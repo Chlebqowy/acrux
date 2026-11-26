@@ -1,0 +1,52 @@
+[package]
+name = "sol"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Sol: desktop home for Antigravity, Claude Code, Codex and local LLM agents, with tabs and usage tracking"
+publish = false
+
+[dependencies]
+# Default features: native window (X11 and Wayland on Linux), the wgpu renderer, clipboard,
+# accessibility and egui's fonts. `persistence`: eframe's storage, used by `app.persist`.
+# For the OpenGL renderer instead of wgpu (older GPUs / drivers):
+#   eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard",
+#       "default_fonts", "glow", "links", "persistence", "system_fonts", "wayland",
+#       "winit/default", "x11"] }
+eframe = { version = "0.37", features = ["persistence"] }
+# Same egui version eframe uses. Listed to turn on `serde`, so egui's data types (Rect, Key,
+# Id, ...) inside this crate's types can be (de)serialized. In code, `egui::` is this crate.
+egui = { version = "0.37", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+# Config file format. Swap for serde_json/toml in `src/config.rs` if you prefer another format.
+ron = "0.12"
+# Lifted from Orbit Deck (agytui): agent backends, ACP, remote bridge, usage, cloud sync
+tokio = { version = "1", features = ["full"] }
+serde_json = "1"
+toml = "0.9"
+dirs = "6"
+chrono = "0.4"
+anyhow = "1"
+futures = "0.3"
+unicode-width = "0.2"
+# Lifted from telemetry-ui: agent token/cost tracking (Claude Code + Antigravity transcripts)
+egui_extras = { version = "0.37", features = ["datepicker", "serde"] }
+egui_plot = "0.38"
+jiff = "0.2"
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# Must stay "unwind": panics inside components are caught and shown in the error popup.
+panic = "unwind"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dev-dependencies]
+# Only for `cargo run --example screenshot`: runs the app headless and renders it offscreen
+# with wgpu (no window), the way eframe would show it.
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

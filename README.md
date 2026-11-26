@@ -1,0 +1,162 @@
+# sol
+
+A general-purpose [egui](https://github.com/emilk/egui) / eframe application template. It
+assumes nothing about what you build: the window is a data-driven layout tree of blocks (any
+of which can size itself to its content), every algorithm (layout, draw order, rendering,
+error presentation) is a swappable trait object with a working default, and every plain-data
+type is `serde`, so layouts, themes, key bindings and even solved layouts can be stored and
+loaded.
+
+```sh
+cargo run                                  # demo of the framework features
+cargo run -- --config config/example.ron   # same, driven by a config file
+cargo run -- --dump-config > my.ron        # every setting with its default
+cargo test                                 # headless: no window needed
+cargo run --example screenshot -- --out screenshots/main.png --keys "f6"   # headless PNG
+```
+
+Demo keys: `1`–`4` switch layouts (split, grid, flow, custom algorithm), `F6`/`Shift+F6` move
+focus (clicking a panel focuses it too), `S` toggles the sidebar, `F` the floating panel, `E`
+shows a sample error, `F12` labels every layout node, `Ctrl+Q` quits (`⌘Q` on macOS).
+
+New project from this template: `new-gui <kebab-name>` (script in `scripts/new-gui.ps1`):
+copies, renames the crate and window title, sets up the chezmoi palette, `git init`, builds.
+
+To start a project by hand: replace `src/setup.rs` (the only app-specific file), rename the package in
+`Cargo.toml` and the `sol::` paths in `src/main.rs` and `tests/`.
+
+## Features
+
+**Layout** (`src/layout/`)
+* A tree of `Node`s: `Split` (rows/columns), `Stack` (layers, floating panels, overlays),
+  `Grid` (cell placement and spans), `Flow` (blocks of different sizes wrapping onto rows),
+  `Custom` (your algorithm), nested to any depth.
+* Sizes (`Extent`, in points): `Length`, `Fill` (weighted), `Percent`, `Ratio`, `Min`, `Max`,
+  `Auto` and `Fit { min, max }`. Content-sized blocks ask the component's `measure`, or are
+  measured from what they actually drew: egui runs an invisible extra pass within the same
+  frame, so a new size never shows up late or flickers.
+* Per node: margin, alignment, offset, z, visibility, responsive `when` conditions, scrolling
+  (a leaf's component, or a container's whole content), free-form `params`, and an optional
+  block (fill, border, title, padding) styled by the theme.
+* The algorithm is pluggable at two levels: register an `Arrange` for one container (or
+  replace a built-in one), or swap the whole `LayoutEngine`.
+
+**Drawing** (`src/render/`)
+* `DrawOrder` decides what is painted on top (and therefore what gets the clicks): tree order,
+  by z, focused-last, or your own function.
+* `RenderPass`es run before/after the nodes (a debug overlay is included); the whole
+  `Renderer` can be replaced.
+* Everything lives in the one native window: overlays and popups are layers inside it, never
+  extra windows or viewports.
+
+**Components** (`src/components/`)
+* `Component` trait: `ui` (plain egui code), plus optional `measure`, `init`, `on_action`,
+  `on_focus`, `tick`, `save`/`load`. Closures work too: `from_fn(|ui, cx| ...)`.
+* Looked up by name, downcast to the concrete type when app code needs it.
+
+**Errors** (`src/error/`)
+* One `AppError` type with kind, severity, causes, origin, location and details; `?` works on
+  any `std::error::Error`.
+* Errors and panics from components, hooks, layout, background threads and the config file all
+  end up in the error popup instead of crashing. Repeats are collapsed; dismissed errors are
+  muted for a while so an error raised every frame can't lock the UI.
+* The popup is an overlay inside the window; configurable (size, position, modal, which
+  details, keys, auto-dismiss) or replaceable through the `ErrorView` trait.
+
+**Input and events**
+* `Keymap` with `"cmd+shift+k"` syntax, focus-scoped bindings, later-wins overrides, and
+  sensible behaviour while a text field has focus. Matched keys are consumed, so widgets don't
+  see them too.
+* `Action`s for everything the app can do; hooks see every action; components receive them.
+* `EventSender` (clone it into any thread): actions, errors, or closures that run on the UI
+  thread with full access to the app. Sending wakes the UI.
+
+**Config and persistence**
+* Everything above can come from a RON file (`config/example.ron`); every field is optional.
+* Opt-in persistence (`app.persist`): layout, focus and component state through eframe's
+  storage.
+
+## Structure
+
+```text
+src/
+├── main.rs          CLI: --config, --dump-config; runs the window
+├── lib.rs           module list + prelude
+├── setup.rs         ★ your app: components, layouts, key bindings, algorithms
+├── app.rs           App: owns everything, runs one frame (input → layout → draw → actions)
+├── window.rs        WindowConfig → eframe NativeOptions, run()
+├── action.rs        Action: everything the app can be told to do
+├── event.rs         EventSender / EventQueue: messages from other threads
+├── keymap.rs        KeySpec ("cmd+s"), Binding, Keymap
+├── theme.rs         Theme, StyleSpec, Color (hex or palette), dotted fallback, role keys
+├── palette.rs       the user's chezmoi palette -> egui Visuals + role keys, with fallbacks
+├── config.rs        Config + AppSettings, RON load/save
+├── name.rs          Name: interned Copy string used as an identifier everywhere
+├── params.rs        Params / Value: free-form data on nodes and actions
+├── components/      Component trait, registry, TextPanel
+├── layout/          Node tree, Extent, BlockSpec, engine, built-in algorithms, ResolvedLayout
+├── render/          Renderer, StandardRenderer, paint helpers, DrawOrder
+└── error/           AppError, ErrorLog, panic capture, ErrorView + ErrorPopup
+tests/app.rs         headless tests (egui::Context::run_ui)
+examples/screenshot.rs  headless PNG + .txt report (egui_kittest, wgpu offscreen; no window)
+scripts/new-gui.ps1  scaffold a new project from this template (not copied into it)
+config/example.ron   annotated example config
+AGENTS.md            guide and recipes for extending the template
+ARCHITECTURE.md      machine-specific parts: palette, screenshots, decisions, gotchas
+```
+
+## Configuration
+
+`cargo run -- --dump-config` prints every setting with its default; `config/example.ron`
+shows the syntax for each kind of value with comments. Layouts in a config file replace the
+built-in layouts of the same name; the theme is merged over the default one; the keymap
+replaces the default bindings.
+
+## Linux
+
+Nothing in the template is platform-specific (`cmd` in key bindings is Ctrl on Linux and
+Windows). eframe's default features include both X11 and Wayland. To build, install the
+development packages eframe needs:
+
+```sh
+# Debian / Ubuntu
+sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
+# Fedora
+sudo dnf install clang clang-devel clang-tools-extra libxkbcommon-devel pkg-config openssl-devel libxcb-devel gtk3-devel atk fontconfig-devel
+```
+
+On NixOS, run inside a shell that puts the window-system and graphics libraries on the
+library path:
+
+```nix
+# shell.nix
+{ pkgs ? import <nixpkgs> { } }:
+pkgs.mkShell rec {
+  nativeBuildInputs = [ pkgs.pkg-config ];
+  buildInputs = with pkgs; [
+    libxkbcommon libGL vulkan-loader wayland
+    xorg.libX11 xorg.libXcursor xorg.libXi xorg.libXrandr
+  ];
+  LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath buildInputs;
+}
+```
+
+`window.app_id` in the config sets the X11 window class / Wayland app id, for window manager
+rules (floating, workspace, size). If the default wgpu renderer has trouble with your GPU
+driver, switch eframe to the OpenGL renderer (`glow` feature, see the comment in
+`Cargo.toml`).
+
+## Serde, Clone and Copy
+
+Every plain-data type derives `Debug`, `Clone`, `PartialEq`, `Serialize` and `Deserialize`, plus
+`Copy`, `Eq`, `Hash` and `Default` wherever all fields allow it (`f32` fields rule out `Eq` and
+`Hash`). Types that own trait objects, channels, closures or borrows (`App`, `Components`,
+`Solver`, `StandardRenderer`, `EventQueue`, `EventSender`, `Event`, and the per-call contexts
+`ComponentCx`, `MeasureCx`, `LayoutCx`, `Scene`) don't, because serializing or copying them has
+no meaning; `ErrorPopup` and `ContentSizes` only hold per-frame state and are just `Clone`.
+No `#[serde(tag)]`, `untagged` or `flatten` is used, so the types work with any
+self-describing serde format.
+
+## Requirements
+
+Rust 1.95+. Dependencies: eframe 0.37 and egui 0.37 (with `serde`), serde 1, ron 0.12.

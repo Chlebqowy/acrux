@@ -1,0 +1,54 @@
+//! A general-purpose [egui](https://github.com/emilk/egui) / eframe application template.
+//!
+//! * [`layout`]: a serializable layout tree with content-sized blocks, solved by a pluggable
+//!   engine.
+//! * [`render`]: pluggable draw order, render passes and renderer.
+//! * [`components`]: the [`Component`](components::Component) trait and its registry.
+//! * [`error`]: one error type, panic capture and a customisable error popup.
+//! * [`app`]: the frame loop tying it all together; [`setup`] is the app-specific part.
+//!
+//! Everything is drawn inside the one native window ([`window`]); popups and overlays are
+//! layers, not extra windows. See `README.md` for an overview and `AGENTS.md` for recipes.
+
+pub mod action;
+pub mod app;
+pub mod components;
+pub mod config;
+pub mod error;
+pub mod event;
+pub mod keymap;
+pub mod layout;
+pub mod name;
+pub mod palette;
+pub mod params;
+pub mod render;
+pub mod setup;
+pub mod sky;
+pub mod telemetry;
+pub mod theme;
+pub mod window;
+
+/// Everything commonly needed, plus `egui` itself.
+pub mod prelude {
+    pub use crate::action::Action;
+    pub use crate::app::App;
+    pub use crate::components::{
+        Component, ComponentCx, Components, MeasureCx, TextPanel, from_fn,
+    };
+    pub use crate::config::{AppSettings, Config};
+    pub use crate::error::popup::{ErrorPopup, ErrorView, PopupConfig, PopupResponse};
+    pub use crate::error::{AppError, ErrorKind, ErrorLog, Report, Result, ResultExt, Severity};
+    pub use crate::event::{Event, EventSender};
+    pub use crate::keymap::{KeySpec, Keymap, Mods};
+    pub use crate::layout::{
+        Anchor, Arrange, Axis, BlockSpec, Condition, Extent, FitAxes, HAlign, Insets, Justify,
+        LayoutCx, LayoutEngine, Measure, Node, NodeKind, Placed, ResolvedLayout, ScrollMode,
+        Solver,
+    };
+    pub use crate::name::Name;
+    pub use crate::palette::UserPalette;
+    pub use crate::params::{Params, Value};
+    pub use crate::render::{Order, RenderPass, Renderer, Scene, StandardRenderer};
+    pub use crate::theme::{Color, Palette, StyleSpec, Theme, ThemeMode};
+    pub use egui;
+}

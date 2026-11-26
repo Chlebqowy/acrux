@@ -1,0 +1,319 @@
+//! Headless tests: the app runs inside `egui::Context::run_ui`, no window needed.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use egui::{Event, FullOutput, Key, Modifiers, Pos2, RawInput, Rect, Sense, Shape, pos2, vec2};
+use sol::layout::{FnSizer, LayoutInput, Metrics, NoSizer};
+use sol::prelude::*;
+
+const SCREEN: Rect = Rect { min: Pos2::ZERO, max: pos2(1000.0, 700.0) };
+
+/// One frame (egui may run several passes).
+fn frame(ctx: &egui::Context, app: &mut App, events: Vec<Event>) -> FullOutput {
+    let input = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
+    let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+    // No renderer here: drop the font texture updates on purpose (egui 0.37 debug-asserts
+    // that every `TexturesDelta` is handled).
+    output.textures_delta.clear();
+    output
+}
+
+fn press(key: Key, modifiers: Modifiers) -> Event {
+    Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+}
+
+fn click(pos: Pos2) -> Vec<Event> {
+    let button = egui::PointerButton::Primary;
+    let modifiers = Modifiers::NONE;
+    vec![
+        Event::PointerMoved(pos),
+        Event::PointerButton { pos, button, pressed: true, modifiers },
+        Event::PointerButton { pos, button, pressed: false, modifiers },
+    ]
+}
+
+/// Every text painted in a frame.
+fn texts(output: &FullOutput) -> Vec<String> {
+    fn walk(shape: &Shape, out: &mut Vec<String>) {
+        match shape {
+            Shape::Text(text) => out.push(text.galley.text().to_owned()),
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &output.shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+fn quiet() -> Config {
+    let mut config = Config::default();
+    config.app.log_errors = false;
+    config
+}
+
+fn app_with(root: Node, components: Components) -> App {
+    App::new(quiet()).with_components(components).with_layout("main", root)
+}
+
+fn solve(root: &Node, sizer: &dyn sol::layout::Sizer) -> ResolvedLayout {
+    let metrics = Metrics::default();
+    let input = LayoutInput { sizer, metrics: &metrics };
+    let mut out = ResolvedLayout::default();
+    out.reset(SCREEN);
+    Solver::new().solve(root, SCREEN, &input, &mut out).unwrap();
+    out
+}
+
+#[test]
+fn splits_divide_space_and_blocks_take_padding() {
+    let root = Node::row([
+        Node::leaf("a").width(Extent::Length(200.0)).titled("A"),
+        Node::leaf("b"),
+        Node::leaf("c").width(Extent::Fill(2.0)),
+    ])
+    .spacing(10.0);
+    let layout = solve(&root, &NoSizer);
+    let a = layout.component(Name::new("a")).unwrap();
+    let b = layout.component(Name::new("b")).unwrap();
+    let c = layout.component(Name::new("c")).unwrap();
+    assert_eq!(a.area.width(), 200.0);
+    assert_eq!(b.area.min.x, 210.0);
+    assert!((c.area.width() - 2.0 * b.area.width()).abs() < 0.01);
+    assert_eq!(c.area.max.x, 1000.0);
+    // Padding 6 on every side plus a title row (18) and gap (4) on top.
+    assert_eq!(a.inner.min, pos2(6.0, 28.0));
+    assert_eq!(layout.items[0].descendants, 3);
+}
+
+#[test]
+fn auto_extents_use_the_sizer_and_conditions_hide_nodes() {
+    let sizer = FnSizer(|node: &Node, _key, request: Measure| {
+        Ok(match node.component().map(|n| n.as_str()) {
+            Some("auto") => Some(if request.is_width() { 123.0 } else { 45.0 }),
+            _ => None,
+        })
+    });
+    let root = Node::column([
+        Node::leaf("auto").size(Extent::Auto, Extent::Auto),
+        Node::leaf("wide-only").when(Condition::ALWAYS.min_width(2000.0)),
+        Node::leaf("rest"),
+    ]);
+    let layout = solve(&root, &sizer);
+    let auto = layout.component(Name::new("auto")).unwrap();
+    assert_eq!(auto.area.size(), vec2(123.0, 45.0));
+    assert!(layout.component(Name::new("wide-only")).is_none());
+    assert_eq!(layout.component(Name::new("rest")).unwrap().area.min.y, 45.0);
+}
+
+#[test]
+fn scrolling_containers_lay_children_out_at_full_size() {
+    let children =
+        (0..10).map(|i| Node::leaf(format!("row.{i}").as_str()).height(Extent::Length(100.0)));
+    let root = Node::column(children).scroll(ScrollMode::Vertical);
+    let layout = solve(&root, &NoSizer);
+    let container = &layout.items[0];
+    assert!(container.scrolls_children());
+    assert_eq!(container.content.height(), 1000.0);
+    let last = layout.component(Name::new("row.9")).unwrap();
+    assert_eq!(last.area.min.y, 900.0);
+    assert_eq!(last.scroller, Some(0));
+}
+
+#[test]
+fn unknown_algorithms_are_reported_and_fall_back_to_stack() {
+    let root = Node::custom("nope", ["x"]);
+    let layout = solve(&root, &NoSizer);
+    assert_eq!(layout.errors.len(), 1);
+    assert_eq!(layout.component(Name::new("x")).unwrap().area, SCREEN);
+}
+
+#[test]
+fn components_draw_and_content_sizes_settle_within_one_frame() {
+    let components = Components::new().with(
+        "boxed",
+        from_fn(|ui, _cx| {
+            ui.allocate_exact_size(vec2(120.0, 30.0), Sense::hover());
+            Ok(())
+        }),
+    );
+    let root = Node::column([Node::leaf("boxed").size(Extent::Auto, Extent::Auto), Node::empty()]);
+    let mut app = app_with(root, components);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, Vec::new());
+    let boxed = app.layout().component(Name::new("boxed")).unwrap();
+    assert_eq!(boxed.inner.size(), vec2(120.0, 30.0));
+    assert!(app.shown_errors().is_empty());
+}
+
+#[test]
+fn errors_and_panics_show_the_popup_and_can_be_dismissed() {
+    let components = Components::new()
+        .with("fails", from_fn(|_, _| Err(AppError::msg("it failed"))))
+        .with("panics", from_fn(|_, _| panic!("it panicked")));
+    let root = Node::row(["fails", "panics"]);
+    let mut app = app_with(root, components);
+    let ctx = egui::Context::default();
+    let output = frame(&ctx, &mut app, Vec::new());
+    let shown = app.shown_errors();
+    assert_eq!(shown.len(), 2);
+    assert!(shown.iter().any(|report| report.error.kind == ErrorKind::Panic));
+    let painted = texts(&output);
+    assert!(painted.iter().any(|text| text.contains("it failed") || text.contains("it panicked")));
+
+    frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::SHIFT)]);
+    assert!(app.shown_errors().is_empty(), "shift+escape dismisses everything");
+}
+
+#[test]
+fn key_bindings_apply_actions_and_modal_popups_block_components() {
+    let seen = Rc::new(Cell::new(0));
+    let counter = seen.clone();
+    let components = Components::new().with(
+        "keys",
+        from_fn(move |ui, _| {
+            if ui.input(|input| input.key_pressed(Key::A)) {
+                counter.set(counter.get() + 1);
+            }
+            Ok(())
+        }),
+    );
+    let mut app = app_with(Node::leaf("keys"), components);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![press(Key::F12, Modifiers::NONE), press(Key::A, Modifiers::NONE)]);
+    assert!(app.is_debug());
+    assert_eq!(seen.get(), 1);
+
+    app.report(AppError::msg("modal"));
+    frame(&ctx, &mut app, vec![press(Key::A, Modifiers::NONE)]);
+    assert_eq!(seen.get(), 1, "a modal popup keeps keys from components");
+    frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::NONE)]);
+    assert!(app.shown_errors().is_empty());
+}
+
+#[test]
+fn focus_moves_with_keys_and_clicks() {
+    let components = Components::new()
+        .with("left", TextPanel::new("left").can_focus(true))
+        .with("right", TextPanel::new("right").can_focus(true))
+        .with("plain", TextPanel::new("not focusable"));
+    let root = Node::row(["left", "right", "plain"]);
+    let mut app = app_with(root, components);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, Vec::new());
+    frame(&ctx, &mut app, vec![press(Key::F6, Modifiers::NONE)]);
+    assert_eq!(app.focus(), Some(Name::new("left")));
+    frame(&ctx, &mut app, vec![press(Key::F6, Modifiers::NONE)]);
+    assert_eq!(app.focus(), Some(Name::new("right")));
+    frame(&ctx, &mut app, vec![press(Key::F6, Modifiers::NONE)]);
+    assert_eq!(app.focus(), Some(Name::new("left")), "wraps around, skipping `plain`");
+
+    let right = app.layout().component(Name::new("right")).unwrap().area.center();
+    frame(&ctx, &mut app, click(right));
+    assert_eq!(app.focus(), Some(Name::new("right")));
+}
+
+#[test]
+fn actions_from_other_threads_wake_the_app() {
+    let mut app =
+        app_with(Node::leaf("text"), Components::new().with("text", TextPanel::new("hi")));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, Vec::new());
+    let sender = app.sender();
+    std::thread::spawn(move || {
+        sender.action(Action::ToggleDebug);
+        sender.run(|app| {
+            app.current = Name::new("main");
+            Ok(())
+        });
+    })
+    .join()
+    .unwrap();
+    frame(&ctx, &mut app, Vec::new());
+    assert!(app.is_debug());
+}
+
+#[test]
+fn toggle_and_hooks_edit_the_tree_at_runtime() {
+    let hits = Rc::new(Cell::new(0));
+    let counter = hits.clone();
+    let components =
+        Components::new().with("a", TextPanel::new("a")).with("b", TextPanel::new("b"));
+    let mut app = app_with(Node::row(["a", "b"]), components).with_action_hook(move |_, action| {
+        if matches!(action, Action::Toggle(_)) {
+            counter.set(counter.get() + 1);
+        }
+        Ok(())
+    });
+    let ctx = egui::Context::default();
+    app.dispatch(Action::Toggle(Name::new("b")));
+    frame(&ctx, &mut app, Vec::new());
+    assert!(app.layout().component(Name::new("b")).is_none());
+    assert_eq!(app.layout().component(Name::new("a")).unwrap().area.width(), 1000.0);
+    assert_eq!(hits.get(), 1);
+}
+
+#[test]
+fn sol_runs_every_layout_without_errors() {
+    let mut config = sol::setup::config();
+    config.app.log_errors = false;
+    let mut app = sol::setup::build(config);
+    let ctx = egui::Context::default();
+    for layout in ["main"] {
+        app.dispatch(Action::SetLayout(Name::new(layout)));
+        frame(&ctx, &mut app, Vec::new());
+        frame(&ctx, &mut app, Vec::new());
+        let errors: Vec<_> = app.shown_errors().iter().map(|r| r.error.message.clone()).collect();
+        assert!(errors.is_empty(), "{layout}: {errors:?}");
+        assert!(app.layout().items.len() >= 3, "{layout}");
+    }
+}
+
+#[derive(Default)]
+struct MemoryStorage(HashMap<String, String>);
+
+impl eframe::Storage for MemoryStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn state_persists_through_storage() {
+    let components = Components::new().with("a", TextPanel::new("a").can_focus(true));
+    let mut app = app_with(Node::leaf("a"), components);
+    app.set_focus(Some(Name::new("a")));
+    app.dispatch(Action::ToggleDebug);
+    let mut storage = MemoryStorage::default();
+    app.save_state(&mut storage);
+
+    let components = Components::new().with("a", TextPanel::new("a").can_focus(true));
+    let mut restored = app_with(Node::leaf("a"), components);
+    restored.restore(&storage);
+    assert_eq!(restored.focus(), Some(Name::new("a")));
+    assert!(restored.is_debug());
+}
+
+/// Needs the real `ron` crate (the offline stubs can't parse).
+#[test]
+fn example_config_parses() {
+    let text = std::fs::read_to_string("config/example.ron").unwrap();
+    let config = Config::parse(&text).unwrap();
+    assert!(config.layouts.contains_key("main"));
+    let again = Config::parse(&config.to_text().unwrap()).unwrap();
+    assert_eq!(again, config);
+}

@@ -1,0 +1,100 @@
+//! Binary entry point.
+//!
+//! ```text
+//! cargo run                          # built-in config from src/setup.rs
+//! cargo run -- --config my.ron       # config file (falls back to built-in on error)
+//! cargo run -- --dump-config         # print the built-in config as a starting point
+//! ```
+
+use std::process::ExitCode;
+
+use sol::config::Config;
+use sol::error::{Result, panic};
+use sol::palette::UserPalette;
+use sol::theme::Theme;
+use sol::{setup, window};
+
+const HELP: &str = "\
+usage: sol [--config <file>] [--dump-config]
+  -c, --config <file>  load a RON config file
+      --dump-config    print the built-in config and exit
+  -h, --help           show this help";
+
+fn main() -> ExitCode {
+    let mut config_path = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                println!("{HELP}");
+                return ExitCode::SUCCESS;
+            }
+            "--dump-config" => {
+                // Every theme key with its effective style (built-in < palette < setup).
+                let mut config = setup::config();
+                let mut theme = Theme::default();
+                theme.merge(&UserPalette::load_user(env!("CARGO_PKG_NAME")).0.under(&config.theme));
+                config.theme = theme;
+                return match config.to_text() {
+                    Ok(text) => {
+                        println!("{text}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+            "-c" | "--config" => match args.next() {
+                Some(path) => config_path = Some(path),
+                None => {
+                    eprintln!("{arg} needs a file path\n\n{HELP}");
+                    return ExitCode::from(2);
+                }
+            },
+            other => {
+                eprintln!("unknown argument `{other}`\n\n{HELP}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    // From here on panics are recorded and shown in the error popup. Panics nobody caught
+    // (outside components and hooks) are printed after the window closes.
+    panic::install();
+    let outcome = std::panic::catch_unwind(|| run(config_path.as_deref()));
+    for report in panic::drain() {
+        eprintln!("{report}");
+    }
+    match outcome {
+        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Err(error)) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+        Err(_) => ExitCode::from(101),
+    }
+}
+
+fn run(config_path: Option<&str>) -> Result<()> {
+    let (mut config, load_error) = match config_path {
+        None => (setup::config(), None),
+        Some(path) => match Config::load(path) {
+            Ok(config) => (config, None),
+            Err(error) => (setup::config(), Some(error)),
+        },
+    };
+    // The user's chezmoi palette (~/.config/<package name>/theme.toml): egui's visuals, plus
+    // the role keys between the built-in theme and the config file's own `theme` overrides.
+    let (palette, palette_error) = UserPalette::load_user(env!("CARGO_PKG_NAME"));
+    config.theme = palette.under(&config.theme);
+    let mut app = setup::build(config).with_visuals(palette.visuals());
+    if let Some(error) = load_error {
+        app.report(error.context("config not loaded, using the built-in one").warning());
+    }
+    if let Some(error) = palette_error {
+        app.report(error);
+    }
+    window::run(app)
+}

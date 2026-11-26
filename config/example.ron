@@ -1,0 +1,148 @@
+// Example config (RON). Every field is optional; missing ones keep their defaults.
+//   cargo run -- --config config/example.ron
+//   cargo run -- --dump-config      (prints every field with its default)
+//
+// RON basics: structs are `(field: value)`, enum variants are written by name,
+// `Option`s can be written without `Some(...)`, maps are `{"key": value}`,
+// fixed-size arrays are tuples: `(800.0, 600.0)`.
+(
+    app: (
+        // 0 = no ticks: the app only wakes up for input, actions and errors.
+        tick_rate_ms: 0,
+        start_layout: "main",
+        // Tree | ZIndex | FocusLast
+        draw_order: FocusLast,
+        mouse_focus: true,
+        log_errors: true,
+        // Restore layout, focus and component state on the next start.
+        persist: false,
+    ),
+    window: (
+        title: "sol",
+        size: (1100.0, 720.0),
+        min_size: (320.0, 200.0),
+        // Window class on X11 / app id on Wayland, for window manager rules.
+        app_id: "sol",
+        zoom: 1.0,
+    ),
+    popup: (
+        width: Fit(min: 300.0, max: 600.0),
+        // Center | TopRight | BottomRight | ...
+        align: Center,
+        modal: true,
+        dismiss_keys: ["escape", "enter"],
+        show_kind: true,
+        // Toast style: dismiss on its own after a while.
+        auto_dismiss_ms: None,
+    ),
+    // Merged over the built-in theme: list only what changes. Colors are "#rrggbb",
+    // "#rrggbbaa" or a palette name (text, strong, weak, panel, window, faint, extreme, code,
+    // border, selection, selection_text, hyperlink, warn, error, transparent).
+    theme: (
+        // System | Dark | Light
+        mode: System,
+        styles: {
+            "block.focused": (border: "hyperlink", border_width: 2.0),
+            "block.title": (fg: "strong", size: 14.0),
+            "popup.backdrop": (bg: "#00000060"),
+        },
+    ),
+    // Replaces the built-in bindings. `cmd` is Ctrl on Linux and Windows, ⌘ on macOS.
+    keymap: (
+        bindings: [
+            (key: "cmd+q", action: Quit),
+            (key: "f6", action: FocusNext),
+            (key: "shift+f6", action: FocusPrev),
+            (key: "f12", action: ToggleDebug, while_typing: true),
+            (key: "1", action: SetLayout("main")),
+            (key: "2", action: SetLayout("grid")),
+            (key: "3", action: SetLayout("flow")),
+            (key: "4", action: SetLayout("tiling")),
+            (key: "s", action: Toggle("sidebar")),
+            (key: "f", action: Toggle("float")),
+            (key: "e", action: ShowError((message: "Raised from config/example.ron", severity: Warning))),
+            (key: "ctrl+d", action: SetThemeMode(Dark)),
+            (key: "ctrl+l", action: SetThemeMode(Light)),
+            // Several actions on one key.
+            (key: "f2", action: Batch([SetLayout("main"), Show("sidebar"), Show("float")])),
+            // Delivered to every component's `on_action` (add `target: "<name>"` for just one);
+            // `scope` makes the binding work only while that component has focus.
+            (key: "x", action: Custom(name: "example", params: {"answer": Int(42)}), scope: "main"),
+        ],
+    ),
+    // Layouts defined here replace the built-in ones with the same name
+    // ("grid", "flow" and "tiling" still come from src/setup.rs).
+    layouts: {
+        "main": (
+            kind: Stack([
+                (
+                    kind: Split(
+                        axis: Vertical,
+                        children: [
+                            (
+                                kind: Leaf("header"),
+                                height: Auto,
+                                margin: (left: 6.0, right: 6.0, top: 6.0, bottom: 6.0),
+                            ),
+                            (
+                                kind: Split(
+                                    axis: Horizontal,
+                                    spacing: 6.0,
+                                    children: [
+                                        (
+                                            id: "sidebar",
+                                            kind: Leaf("sidebar"),
+                                            width: Length(240.0),
+                                            block: (title: "Sidebar (from the config file)"),
+                                            when: (min_width: 640.0),
+                                        ),
+                                        (
+                                            kind: Split(
+                                                axis: Vertical,
+                                                spacing: 6.0,
+                                                children: [
+                                                    (
+                                                        kind: Leaf("main"),
+                                                        block: (title: "Main"),
+                                                        scroll: Vertical,
+                                                    ),
+                                                    (
+                                                        kind: Leaf("auto"),
+                                                        height: Auto,
+                                                        block: (title: "Auto height", title_align: Center),
+                                                    ),
+                                                    (
+                                                        kind: Leaf("widgets"),
+                                                        height: Auto,
+                                                        block: (title: "egui widgets", patch: (bg: "faint")),
+                                                    ),
+                                                ],
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                margin: (left: 6.0, right: 6.0),
+                            ),
+                            (
+                                kind: Leaf("status"),
+                                height: Auto,
+                                margin: (left: 6.0, right: 6.0, top: 6.0, bottom: 6.0),
+                            ),
+                        ],
+                    ),
+                ),
+                (
+                    id: "float",
+                    kind: Leaf("float"),
+                    width: Fit(min: 200.0, max: 320.0),
+                    height: Auto,
+                    align: BottomRight,
+                    offset: (-16.0, -48.0),
+                    z: 1,
+                    block: (title: "Floating"),
+                    when: (min_width: 800.0, min_height: 500.0),
+                ),
+            ]),
+        ),
+    },
+)
