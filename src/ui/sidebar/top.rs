@@ -64,7 +64,7 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
     paint_acrux_mark(ui.painter(), pos2(head.left() + 15.0, head.center().y), 30.0, t);
     let g = galley(ui, "Acrux", 20.0, Color32::WHITE);
     let at = pos2(head.left() + 30.0 + 12.0, head.center().y - g.size().y / 2.0);
-    gradient_text(ui.painter(), at, g, &Gradient::even(120.0, &[t.ramp[0], t.ramp[2]]));
+    gradient_text(ui.painter(), at, g, &Gradient::even(120.0, &[t.ramp_ink[0], t.ramp_ink[2]]));
     let hide = Rect::from_center_size(pos2(head.right() - 15.0, head.center().y), vec2(32.0, 32.0));
     if icon_button(ui, hide, "Hide sidebar (Ctrl+B)", Icon::Menu, 17.0, true, t).clicked() {
         acts.push(Act::Collapse);

@@ -100,6 +100,7 @@ impl Theme {
     pub fn load(mode: ThemeMode) -> Self {
         match mode {
             ThemeMode::Dark => Self::deep_space(),
+            ThemeMode::BlackHole => Self::black_hole(),
             ThemeMode::Light => Self::light_paper_slate(),
             ThemeMode::LightColor => Self::light_color(),
             ThemeMode::Slate => Self::slate(),
@@ -280,7 +281,11 @@ impl Theme {
             text: c(p.text),
             text_secondary: c(blend(p.text, p.muted, 0.5)),
             text_muted: c(p.muted),
-            text_on_accent: c(p.text),
+            text_on_accent: c(if contrast_ratio(p.accent, p.text) >= contrast_ratio(p.accent, (0xF4, 0xF6, 0xFA)) {
+                p.text
+            } else {
+                (0xF4, 0xF6, 0xFA)
+            }),
             primary1: c(p.primary1),
             accent: c(p.accent),
             accent_strong: c(p.accent),
@@ -325,6 +330,33 @@ impl Theme {
                 success: (0x5A, 0xD0, 0x8A),
                 warning: (0xF0, 0xB3, 0x5E),
                 danger: (0xFF, 0x7A, 0x85),
+                purple: (0xD1, 0x79, 0xCA),
+                violet: (0x8F, 0x7D, 0xFF),
+                blue: (0x7A, 0xA2, 0xFF),
+            },
+        )
+    }
+
+    /// "Black Hole" (Orbit mobile): pure black surfaces, the agent's colours only as accents.
+    pub fn black_hole() -> Self {
+        Self::from_palette(
+            ThemeMode::BlackHole,
+            "black hole",
+            &Pal {
+                bg: (0x00, 0x00, 0x00),
+                surface: (0x05, 0x05, 0x08),
+                raised: (0x0E, 0x0E, 0x14),
+                code: (0x00, 0x00, 0x00),
+                selection: (0x17, 0x17, 0x21),
+                border_strong: (0x47, 0x47, 0x50),
+                text: (0xF1, 0xF4, 0xFC),
+                muted: (0x8D, 0x94, 0xAD),
+                primary1: (0x3A, 0x3A, 0xE6),
+                accent: (0x36, 0xBD, 0xD8),
+                info: (0x36, 0xBD, 0xD8),
+                success: (0x5A, 0xD0, 0x8A),
+                warning: (0xF0, 0xB5, 0x4A),
+                danger: (0xEF, 0x7B, 0x6B),
                 purple: (0xD1, 0x79, 0xCA),
                 violet: (0x8F, 0x7D, 0xFF),
                 blue: (0x7A, 0xA2, 0xFF),
@@ -541,10 +573,10 @@ type Rgb = (u8, u8, u8);
 pub fn engine_ramp_stops(kind: BackendKind, mode: ThemeMode) -> (Rgb, Rgb, Rgb) {
     let two = |a: Rgb, b: Rgb| (a, blend(a, b, 0.5), b);
     match (mode, kind) {
-        (ThemeMode::Dark | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Agy) => two((0x36, 0xBD, 0xD8), (0x4F, 0x8D, 0xFF)),
-        (ThemeMode::Dark | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Claude) => two((0xF0, 0xA3, 0x5E), (0xEF, 0x7A, 0x6B)),
-        (ThemeMode::Dark | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Local) => two((0x34, 0xD3, 0x99), (0x22, 0xC1, 0xC3)),
-        (ThemeMode::Dark | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Codex) => two((0xC0, 0x84, 0xFC), (0xE8, 0x79, 0xC9)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Agy) => two((0x36, 0xBD, 0xD8), (0x4F, 0x8D, 0xFF)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Claude) => two((0xF0, 0xA3, 0x5E), (0xEF, 0x7A, 0x6B)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Local) => two((0x34, 0xD3, 0x99), (0x22, 0xC1, 0xC3)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Codex) => two((0xC0, 0x84, 0xFC), (0xE8, 0x79, 0xC9)),
         (ThemeMode::Light, BackendKind::Agy) => two((0x0A, 0x66, 0x7A), (0x1F, 0x4F, 0xC0)),
         (ThemeMode::Light, BackendKind::Claude) => two((0x95, 0x4A, 0x08), (0xA8, 0x3A, 0x2C)),
         (ThemeMode::Light, BackendKind::Local) => two((0x0F, 0x6B, 0x3E), (0x0B, 0x68, 0x6E)),
@@ -598,9 +630,9 @@ pub fn engine_ramp_mid(kind: BackendKind, mode: ThemeMode) -> Color {
 
 impl Theme {
     /// Copy of this theme whose accent family follows the active engine's ramp.
-    /// Custom and Chezmoi keep the user's configured palette untouched.
+    /// Themes without agent colours (Paper, Custom, Chezmoi) stay untouched.
     pub fn for_engine(&self, kind: BackendKind) -> Theme {
-        if matches!(self.mode, ThemeMode::Chezmoi | ThemeMode::Custom) {
+        if !self.mode.agent_colors() {
             return self.clone();
         }
         let (a, m, b) = engine_ramp_stops(kind, self.mode);
@@ -641,7 +673,7 @@ impl Theme {
             ThemeMode::Dark => (((0x10, 0x12, 0x2B), (0x16, 0x19, 0x39), (0x1D, 0x21, 0x47), (0x14, 0x17, 0x34)), 0.8),
             ThemeMode::Light => (((0xE7, 0xEB, 0xF2), (0xEF, 0xF2, 0xF7), (0xF4, 0xF6, 0xFA), (0xE0, 0xE6, 0xF0)), 0.7),
             ThemeMode::LightColor => (((0xD2, 0xE6, 0xFF), (0xDD, 0xEC, 0xFF), (0xEA, 0xF3, 0xFF), (0xC6, 0xDD, 0xFA)), 0.92),
-            ThemeMode::Slate => return,
+            ThemeMode::Slate | ThemeMode::BlackHole => return,
             ThemeMode::Laptop => (((0xF3, 0xE6, 0xCA), (0xF3, 0xEA, 0xDA), (0xF8, 0xF1, 0xE3), (0xEA, 0xDB, 0xBC)), 1.0),
             ThemeMode::Custom | ThemeMode::Chezmoi => return,
         };
@@ -855,6 +887,7 @@ mod tests {
     fn themes() -> Vec<Theme> {
         vec![
             Theme::deep_space(),
+            Theme::black_hole(),
             Theme::light_paper_slate(),
             Theme::light_color(),
             Theme::slate(),

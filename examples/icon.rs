@@ -12,7 +12,8 @@ use std::path::Path;
 
 use acrux::sky;
 use acrux::ui::icons::paint_acrux_mark;
-use acrux::ui::style::{BaseTheme, Tokens};
+use acrux::orbit::theme::Theme;
+use acrux::ui::style::Tokens;
 use egui::{Rect, pos2, vec2};
 use egui_kittest::Harness;
 use image::imageops::FilterType;
@@ -28,7 +29,7 @@ const MARK: f32 = 0.74;
 const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let tokens = Tokens::build(BaseTheme::DeepSpace, None, 0.0, 1.0);
+    let tokens = Tokens::build(&Theme::deep_space(), None, 0.0, 1.0);
     let mut harness = Harness::builder()
         .with_size(vec2(RENDER, RENDER))
         .with_max_steps(4)

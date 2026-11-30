@@ -30,6 +30,8 @@ pub struct SkyPalette {
     pub ramp: [Color32; 4],
     /// Star / dust colour.
     pub ink: Color32,
+    /// Strength of the glows and ribbons (Orbit's `--glow-*`): 1 = Orbit, 0 = Black Hole.
+    pub nebula: f32,
 }
 
 type V3 = [f32; 3];
@@ -79,6 +81,7 @@ struct Ctx {
     ramp: [V3; 4],
     mesh: [V3; 3],
     ink: V3,
+    nebula: f32,
     clock: f32,
     busy: f32,
 }
@@ -109,6 +112,7 @@ pub fn paint(painter: &Painter, rect: Rect, stage: Rect, pal: &SkyPalette, clock
         ramp: pal.ramp.map(v3),
         mesh: pal.mesh.map(v3),
         ink: v3(pal.ink),
+        nebula: pal.nebula.clamp(0.0, 1.5),
         clock,
         busy: busy.clamp(0.0, 1.0),
     };
@@ -143,7 +147,7 @@ fn base(painter: &Painter, rect: Rect, cx: &Ctx, focus: Pos2) {
         let f = i as f32;
         let gx = g.0 + cx.busy * 0.05 * (cx.clock * 0.21 * (1.0 + 0.3 * f) + f * 2.1).sin();
         let gy = g.1 + cx.busy * 0.05 * (cx.clock * 0.17 * (1.0 + 0.2 * f) + f * 1.3).cos();
-        let a = g.4 * (1.0 + 0.22 * cx.breath(g.5 * 0.15));
+        let a = g.4 * cx.nebula * (1.0 + 0.22 * cx.breath(g.5 * 0.15));
         gl.push((rect.left() + gx * w, rect.top() + gy * h, g.2 * span, cx.ramp[g.3], a));
     }
     let mut m = Mesh::default();
@@ -216,6 +220,9 @@ fn soft_disc(m: &mut Mesh, c: Pos2, r: f32, centre: Color32, n: u32) {
 type RibbonDef = (f32, f32, f32, f32, f32, f32, usize, f32);
 
 fn ribbons(painter: &Painter, rect: Rect, cx: &Ctx) {
+    if cx.nebula <= 0.0 {
+        return;
+    }
     const N: usize = 56;
     // (y0, slope, amplitude, waves, speed, half thickness, ramp, alpha)
     let defs: [RibbonDef; 3] = [
@@ -228,7 +235,7 @@ fn ribbons(painter: &Painter, rect: Rect, cx: &Ctx) {
     let mut m = Mesh::default();
     for (i, d) in defs.iter().enumerate() {
         let f = i as f32;
-        let alpha = d.7 * (1.0 + 0.15 * cx.breath(f));
+        let alpha = d.7 * cx.nebula * (1.0 + 0.15 * cx.breath(f));
         let base = m.vertices.len() as u32;
         for s in 0..=N {
             let u = s as f32 / N as f32;
@@ -380,6 +387,7 @@ pub fn demo_palette(world: World, dark: bool) -> SkyPalette {
         mesh: mesh.map(h),
         ramp: ramp.map(h),
         ink: if dark { Color32::from_rgb(0xf4, 0xf7, 0xff) } else { Color32::from_rgb(0x4a, 0x4f, 0x7a) },
+        nebula: 1.0,
     }
 }
 

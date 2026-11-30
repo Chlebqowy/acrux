@@ -142,7 +142,7 @@ pub fn permission(ui: &mut Ui, s: &AppState, t: &Tokens) -> Option<Cmd> {
 pub fn empty(ui: &mut Ui, s: &AppState, t: &Tokens) {
     ui.add_space((ui.available_height() * 0.34).max(S5()));
     ui.vertical_centered(|ui| {
-        gradient_label(ui, s.backend.label(), 28.0, &t.ramp);
+        gradient_label(ui, s.backend.label(), 28.0, &t.ramp_ink);
         ui.add_space(S2);
         ui.label(text(format!("{} · {}", s.current_model_name(), s.workspace_short_name()), t.text2));
         ui.add_space(S1);

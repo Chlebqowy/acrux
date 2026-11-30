@@ -17,12 +17,13 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::orbit::backend::{BackendKind, ResumeMode};
-use crate::orbit::config::AppConfig;
+use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::core::{self, Cmd, Globals, TabHandle, TabSpec};
 use crate::orbit::state::{AppState, PickerKind};
+use crate::orbit::theme::Theme;
 use crate::telemetry::Telemetry;
 use prefs::{Prefs, SavedTab};
-use style::{BaseTheme, Tokens};
+use style::Tokens;
 
 /// Acrux's shared state, handed to every component and render pass. It is built on the first
 /// frame (it needs the egui context for repaints).
@@ -142,6 +143,8 @@ pub struct Acrux {
     pub pane: usize,
     pub telemetry: Option<Telemetry>,
     pub overlay: Overlay,
+    /// The chosen colour theme (`config.theme_mode`), loaded once; `tokens` derive from it.
+    pub theme: Theme,
     pub tokens: Tokens,
     visuals_for: Option<Tokens>,
     /// Linked-mode hue animation (phone connected): current value and 4 s transition.
@@ -185,7 +188,13 @@ impl Acrux {
         } else {
             core::start_globals(rt.handle(), &config, repaint, toast_tx)
         };
-        let tokens = Tokens::build(BaseTheme::DeepSpace, None, 0.0, 1.0);
+        let mut config = config;
+        // Screenshots pick a theme without touching the user's config.
+        if let Some(mode) = std::env::var("ACRUX_THEME").ok().and_then(|v| ThemeMode::parse(&v)) {
+            config.theme_mode = mode;
+        }
+        let theme = Theme::load(config.theme_mode);
+        let tokens = Tokens::build(&theme, None, 0.0, 1.0);
         let mut acrux = Acrux {
             rt,
             globals,
@@ -197,6 +206,7 @@ impl Acrux {
             pane: 0,
             telemetry: None,
             overlay: Overlay::None,
+            theme,
             tokens,
             visuals_for: None,
             hue: 0.0,
@@ -483,6 +493,25 @@ impl Acrux {
         self.toast = Some((text.into(), self.now));
     }
 
+    /// Switch the colour theme, save it (Deck's `theme_mode`) and say so.
+    pub fn set_theme(&mut self, mode: ThemeMode) {
+        self.theme = Theme::load(mode);
+        self.config.theme_mode = mode;
+        self.apply_config();
+        self.set_toast(format!("Theme: {}", mode.label()));
+    }
+
+    /// The next (`step` 1) or previous (`step` -1) theme (Ctrl+T, the sidebar's theme button).
+    pub fn cycle_theme(&mut self, step: i32) {
+        self.set_theme(self.theme.mode.cycle(step, self.config.enable_chezmoi_theme));
+    }
+
+    /// Whether the colours follow the active agent right now (the theme allows it and the
+    /// user hasn't turned it off).
+    pub fn agent_colors(&self) -> bool {
+        self.prefs.per_agent_colors && self.theme.mode.agent_colors()
+    }
+
     /// Per-frame bookkeeping, run first in every frame (from the sky pass): time, busy ease,
     /// sky clock, linked-mode hue, tokens, visuals, background toasts, closed tabs, unread.
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
@@ -539,7 +568,7 @@ impl Acrux {
         self.sat = 1.0 + 0.14 * (self.hue.abs() / 36.0).min(1.0);
 
         let world = if self.prefs.per_agent_colors { state.as_ref().map(|s| s.backend) } else { None };
-        self.tokens = Tokens::build(BaseTheme::DeepSpace, world, self.hue, self.sat);
+        self.tokens = Tokens::build(&self.theme, world, self.hue, self.sat);
         if self.visuals_for.as_ref() != Some(&self.tokens) {
             let v = self.tokens.visuals();
             ctx.all_styles_mut(|s| s.visuals = v.clone());
@@ -557,13 +586,18 @@ impl Acrux {
         }
     }
 
-    /// One agent's own tokens (with the same linked-mode shift), for its tiles and tags.
+    /// One agent's own tokens (with the same linked-mode shift), for its tiles and tags. In a
+    /// theme without agent colours (Paper) every agent gets the theme's own.
     pub fn agent_tokens(&self, kind: BackendKind) -> Tokens {
-        Tokens::build(BaseTheme::DeepSpace, Some(kind), self.hue, self.sat)
+        Tokens::build(&self.theme, Some(kind), self.hue, self.sat)
     }
 
     fn link_hue_target(&self, active: Option<&AppState>) -> f32 {
         let Some(active) = active else { return 0.0 };
+        // Screenshots: `ACRUX_DEMO_LINKED=0` shows a demo's normal (unlinked) colours.
+        if self.demo.is_some() && std::env::var("ACRUX_DEMO_LINKED").is_ok_and(|v| v == "0") {
+            return 0.0;
+        }
         if active.backend == BackendKind::Local {
             return 0.0;
         }

@@ -4,66 +4,85 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+/// The colour themes: Orbit Deck's (PC) and Orbit's mobile app's, merged. Labels are the
+/// mobile app's names; `Laptop` is Deck's warm-paper theme, shown as "Paper".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[derive(Default)]
 pub enum ThemeMode {
     #[default]
     Dark,
+    #[serde(alias = "black-hole")]
+    BlackHole,
     Light,
     #[serde(alias = "light-color", alias = "aurora-light")]
     LightColor,
+    #[serde(alias = "paper")]
+    Laptop,
     Slate,
     Custom,
     Chezmoi,
-    Laptop,
 }
 
-
 impl ThemeMode {
+    /// Cycle order (Ctrl+T, the sidebar's theme button): darks, lights, then the user's own.
+    pub const ALL: [ThemeMode; 8] = [
+        Self::Dark,
+        Self::BlackHole,
+        Self::Slate,
+        Self::Light,
+        Self::LightColor,
+        Self::Laptop,
+        Self::Custom,
+        Self::Chezmoi,
+    ];
+
+    /// The next theme (`step` 1) or the previous one (`step` -1); Chezmoi only when enabled.
+    pub fn cycle(self, step: i32, enable_chezmoi: bool) -> Self {
+        let all: Vec<ThemeMode> = Self::ALL.into_iter().filter(|m| enable_chezmoi || *m != Self::Chezmoi).collect();
+        let n = all.len() as i32;
+        let i = all.iter().position(|m| *m == self).unwrap_or(0) as i32;
+        all[(i + step).rem_euclid(n) as usize]
+    }
+
     pub fn toggle(self, enable_chezmoi: bool) -> Self {
-        match self {
-            Self::Dark => Self::Light,
-            Self::Light => Self::LightColor,
-            Self::LightColor => Self::Slate,
-            Self::Slate => Self::Custom,
-            Self::Custom => {
-                if enable_chezmoi {
-                    Self::Chezmoi
-                } else {
-                    Self::Laptop
-                }
-            }
-            Self::Chezmoi => Self::Dark,
-            Self::Laptop => Self::Dark,
-        }
+        self.cycle(1, enable_chezmoi)
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dark",
-            Self::Light => "Light",
-            Self::LightColor => "Aurora",
+            Self::Dark => "Orbit",
+            Self::BlackHole => "Black Hole",
+            Self::Light => "Starlight",
+            Self::LightColor => "Aurora Light",
+            Self::Laptop => "Paper",
             Self::Slate => "Slate",
             Self::Custom => "Custom",
             Self::Chezmoi => "Chezmoi",
-            Self::Laptop => "Laptop",
         }
     }
 
+    /// Built-in dark themes (Custom and Chezmoi depend on the user's file).
     pub fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::Slate | Self::Custom | Self::Chezmoi)
+        matches!(self, Self::Dark | Self::BlackHole | Self::Slate | Self::Custom | Self::Chezmoi)
+    }
+
+    /// Whether the colours follow the active agent. Paper and the user's own palettes keep
+    /// one accent everywhere.
+    pub fn agent_colors(self) -> bool {
+        !matches!(self, Self::Laptop | Self::Custom | Self::Chezmoi)
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
-            "dark" => Some(Self::Dark),
-            "light" => Some(Self::Light),
-            "lightcolor" | "light-color" | "aurora-light" | "daybreak" => Some(Self::LightColor),
+            "dark" | "orbit" => Some(Self::Dark),
+            "black-hole" | "blackhole" | "black" => Some(Self::BlackHole),
+            "light" | "starlight" => Some(Self::Light),
+            "lightcolor" | "light-color" | "aurora-light" | "aurora" | "daybreak" => Some(Self::LightColor),
             "slate" | "gray" | "dark-gray" => Some(Self::Slate),
             "custom" => Some(Self::Custom),
             "chezmoi" => Some(Self::Chezmoi),
-            "laptop" => Some(Self::Laptop),
+            "laptop" | "paper" => Some(Self::Laptop),
             _ => None,
         }
     }
@@ -247,11 +266,8 @@ impl AppConfig {
             fs::read_to_string(deck).ok()
         });
         let mut cfg: Self = text.and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
-        // Chezmoi is always available in Acrux; Laptop is Orbit Deck (TUI) only.
+        // Chezmoi is always available in Acrux.
         cfg.enable_chezmoi_theme = true;
-        if cfg.theme_mode == ThemeMode::Laptop {
-            cfg.theme_mode = ThemeMode::Dark;
-        }
         cfg
     }
 
@@ -274,5 +290,36 @@ impl AppConfig {
         self.recent_workspaces.retain(|w| !w.eq_ignore_ascii_case(&normalized));
         self.recent_workspaces.insert(0, normalized);
         self.recent_workspaces.truncate(8);
+    }
+}
+
+#[cfg(test)]
+mod theme_mode_tests {
+    use super::ThemeMode;
+
+    #[test]
+    fn cycle_visits_every_theme_and_wraps() {
+        let mut seen = vec![ThemeMode::Dark];
+        let mut m = ThemeMode::Dark;
+        loop {
+            m = m.cycle(1, true);
+            if m == ThemeMode::Dark {
+                break;
+            }
+            seen.push(m);
+        }
+        assert_eq!(seen, ThemeMode::ALL.to_vec());
+        assert_eq!(ThemeMode::Dark.cycle(-1, true), ThemeMode::Chezmoi);
+        assert_eq!(ThemeMode::Dark.cycle(-1, false), ThemeMode::Custom);
+    }
+
+    #[test]
+    fn paper_parses_and_has_no_agent_colours() {
+        assert_eq!(ThemeMode::parse("paper"), Some(ThemeMode::Laptop));
+        assert_eq!(ThemeMode::Laptop.label(), "Paper");
+        assert!(!ThemeMode::Laptop.agent_colors());
+        assert!(ThemeMode::BlackHole.agent_colors());
+        let saved: ThemeMode = toml::Value::String("paper".into()).try_into().unwrap();
+        assert_eq!(saved, ThemeMode::Laptop);
     }
 }

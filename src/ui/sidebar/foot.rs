@@ -1,5 +1,5 @@
-//! The sidebar footer (Orbit's drawer foot: a theme control, the bridge button, one more
-//! action) and the folded rail shown while the sidebar is hidden.
+//! The sidebar footer (Orbit's drawer foot: the theme cycle, agent colours, the bridge button,
+//! usage) and the folded rail shown while the sidebar is hidden.
 
 use egui::{Rect, Ui, pos2, vec2};
 
@@ -17,13 +17,20 @@ pub fn top(rect: Rect) -> f32 {
     rect.bottom() - FOOT_H
 }
 
-/// Agent colours, the phone bridge, usage.
+/// Theme, agent colours, the phone bridge, usage.
 pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let cy = rect.top() + (FOOT_H - 1.0) / 2.0;
-    let colours = Rect::from_center_size(pos2(rect.left() + BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
-    let label = if v.per_agent { "Colours follow the agent (click for Acrux gold)" } else { "Acrux gold everywhere (click to follow the agent)" };
-    if icon_button(ui, colours, label, Icon::Palette, 17.0, true, t).clicked() {
+    let theme = Rect::from_center_size(pos2(rect.left() + BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
+    theme_button(ui, theme, v, acts);
+    let colours = theme.translate(vec2(BTN_H + 2.0, 0.0));
+    let allowed = v.theme.agent_colors();
+    let label = match (allowed, v.per_agent) {
+        (false, _) => format!("{} keeps one accent colour for every agent", v.theme.label()),
+        (true, true) => "Colours follow the agent (click for Acrux gold)".to_owned(),
+        (true, false) => "Acrux gold everywhere (click to follow the agent)".to_owned(),
+    };
+    if icon_button(ui, colours, &label, Icon::Palette, 17.0, allowed, t).clicked() {
         acts.push(Act::ToggleColors);
     }
     let usage_w = button_width(ui, Some(14.0), "Usage", T_SMALL);
@@ -89,5 +96,19 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     if icon_button(ui, usage, "Usage", Icon::Chart, 17.0, true, t).clicked() {
         acts.push(Act::Usage);
     }
+    theme_button(ui, usage.translate(vec2(0.0, -42.0)), v, &mut acts);
     acts
+}
+
+/// Orbit's theme cycle (sun in light themes, moon in dark ones): click for the next theme,
+/// right-click for the previous one.
+fn theme_button(ui: &Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
+    let icon = if v.t.dark { Icon::Moon } else { Icon::Sun };
+    let label = format!("Theme: {} (click for the next, right-click for the previous, Ctrl+T)", v.theme.label());
+    let r = icon_button(ui, rect, &label, icon, 17.0, true, v.t);
+    if r.clicked() {
+        acts.push(Act::CycleTheme(1));
+    } else if r.secondary_clicked() {
+        acts.push(Act::CycleTheme(-1));
+    }
 }

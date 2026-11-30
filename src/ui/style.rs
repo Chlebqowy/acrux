@@ -1,12 +1,14 @@
-//! Design tokens: one theme for now (the deep-space dark one from Orbit Deck), built so more
-//! themes can plug in later. Every colour the UI paints comes from [`Tokens`]: the base theme
-//! supplies surfaces and text, the engine (or Acrux's own gold ramp) supplies the accents, and the
-//! linked-mode hue shift (phone connected) rotates everything at the end.
+//! Design tokens. Every colour the UI paints comes from [`Tokens`]: a base theme (Orbit Deck's
+//! and Orbit mobile's themes, `orbit::theme::Theme`) supplies surfaces and text, the engine ramp
+//! (or Acrux's own gold, or the theme's own accent for themes without agent colours) supplies
+//! the accents and the sky, and the linked-mode hue shift (phone connected) rotates everything
+//! at the end.
 
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 
 use super::paint::{Gradient, fade};
 use crate::orbit::backend::BackendKind;
+use crate::orbit::config::ThemeMode;
 use crate::orbit::theme::{Theme, blend, contrast_ratio, shift_hue};
 use crate::sky::SkyPalette;
 
@@ -24,22 +26,6 @@ pub const ROW: f32 = 26.0;
 pub const T_BODY: f32 = 13.5;
 pub const T_SMALL: f32 = 12.0;
 pub const T_TITLE: f32 = 15.0;
-
-/// Which base theme the tokens start from. Only one exists for now; new themes add a variant
-/// here and a constructor in `orbit::theme`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BaseTheme {
-    #[default]
-    DeepSpace,
-}
-
-impl BaseTheme {
-    fn theme(self) -> Theme {
-        match self {
-            BaseTheme::DeepSpace => Theme::deep_space(),
-        }
-    }
-}
 
 type Rgb = (u8, u8, u8);
 
@@ -67,6 +53,77 @@ pub fn mesh_stops(world: Option<BackendKind>) -> [Rgb; 3] {
         Some(BackendKind::Codex) => [hex(0x261044), hex(0x3e0f35), hex(0x1b1036)],
         Some(BackendKind::Local) => [hex(0x062c2a), hex(0x08263f), hex(0x10204a)],
         None => [hex(0x2a1230), hex(0x33181a), hex(0x1a1840)],
+    }
+}
+
+/// The sky's three mesh hues in `mode` (Orbit mobile's `--bg-1..3`; `None` = Acrux gold).
+fn theme_mesh(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb; 3] {
+    use BackendKind::*;
+    let three = |v: [u32; 3]| v.map(hex);
+    match mode {
+        ThemeMode::Dark => mesh_stops(world),
+        ThemeMode::BlackHole => [(0, 0, 0); 3],
+        ThemeMode::Slate => three(match world {
+            Some(Agy) => [0x1c2026, 0x20242c, 0x242832],
+            Some(Claude) => [0x261f22, 0x292125, 0x27222b],
+            Some(Local) => [0x1c2423, 0x1f2726, 0x20262b],
+            Some(Codex) => [0x231e28, 0x28202b, 0x26202a],
+            None => [0x25221f, 0x29241f, 0x27232a],
+        }),
+        ThemeMode::Light => three(match world {
+            Some(Agy) => [0xddf1fb, 0xe6e7ff, 0xf1e3fb],
+            Some(Claude) => [0xffeedd, 0xffe3ea, 0xf1e4fb],
+            Some(Local) => [0xdcf6ec, 0xdef0fb, 0xe8e9ff],
+            Some(Codex) => [0xf1e3ff, 0xffe3f2, 0xffe6e8],
+            None => [0xfff1dc, 0xffe6e0, 0xf3e6fb],
+        }),
+        ThemeMode::LightColor => three(match world {
+            Some(Agy) => [0xb9e6ff, 0xc9d4ff, 0xe3c9ff],
+            Some(Claude) => [0xffd8b8, 0xffc7dc, 0xe5c9ff],
+            Some(Local) => [0xb8f2dc, 0xbde6ff, 0xcfd6ff],
+            Some(Codex) => [0xe4c4ff, 0xffc4e4, 0xffd0d6],
+            None => [0xffe0b8, 0xffcfd2, 0xe8d2ff],
+        }),
+        // Paper: the warm sheet itself, no agent hues.
+        ThemeMode::Laptop => three([0xf3e6ca, 0xf6ecd8, 0xeadbbc]),
+        ThemeMode::Custom | ThemeMode::Chezmoi => [base.surface.rgb(), base.bg.rgb(), base.surface_alt.rgb()],
+    }
+}
+
+/// The four-stop ramp in `mode`: the engine's (or gold), or the theme's own accent family.
+fn theme_ramp(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb; 4] {
+    match mode {
+        ThemeMode::Laptop => [hex(0xd08a4e), hex(0xb0643a), hex(0x8a4526), hex(0x963838)],
+        ThemeMode::Custom | ThemeMode::Chezmoi => {
+            [base.accent_strong.rgb(), base.accent.rgb(), base.ramp_mid.rgb(), base.ramp.1.rgb()]
+        }
+        _ => ramp_stops(world),
+    }
+}
+
+/// How strongly the sky glows in `mode` (Orbit mobile's `--glow-*`).
+fn theme_nebula(mode: ThemeMode) -> f32 {
+    match mode {
+        ThemeMode::Dark | ThemeMode::LightColor => 1.0,
+        ThemeMode::BlackHole => 0.0,
+        ThemeMode::Slate => 0.35,
+        ThemeMode::Light => 0.7,
+        ThemeMode::Laptop => 0.45,
+        ThemeMode::Custom | ThemeMode::Chezmoi => 0.5,
+    }
+}
+
+/// `c` moved away from the surfaces (darker on light themes, lighter on dark ones) until it
+/// reads at 4.5:1 on every one of them: accent-coloured text.
+fn readable(c: Rgb, on: &[Rgb], dark: bool) -> Rgb {
+    let ok = |c: Rgb| on.iter().all(|s| contrast_ratio(c, *s) >= 4.5);
+    let mut k = 0.0;
+    loop {
+        let out = if dark { blend(c, (0xff, 0xff, 0xff), k) } else { blend(c, (0, 0, 0), k) };
+        if ok(out) || k >= 0.9 {
+            return out;
+        }
+        k += 0.03;
     }
 }
 
@@ -114,7 +171,8 @@ fn with_alpha(c: Color32, a: f32) -> Color32 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tokens {
     pub dark: bool,
-    /// Engine of the active tab, or `None` when per-agent colours are off (Acrux gold).
+    /// Engine of the active tab, or `None` when per-agent colours are off (Acrux gold) or the
+    /// theme has none.
     pub world: Option<BackendKind>,
     pub bg: Color32,
     /// Glass panels over the sky: sidebar, inspector, stage.
@@ -137,6 +195,9 @@ pub struct Tokens {
     pub accent: Color32,
     pub accent_strong: Color32,
     pub ramp: [Color32; 4],
+    /// The ramp made readable on the panels: text painted in the ramp (wordmark, engine name,
+    /// markdown accents). Same as `ramp` wherever that already reads.
+    pub ramp_ink: [Color32; 4],
     pub bar_track: Color32,
     pub info: Color32,
     pub success: Color32,
@@ -161,37 +222,47 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    /// `hue`/`sat`: the linked-mode shift (0 / 1 when no phone is connected).
-    pub fn build(base: BaseTheme, world: Option<BackendKind>, hue: f32, sat: f32) -> Self {
-        let mut theme = base.theme();
-        if let Some(kind) = world {
-            theme = theme.for_engine(kind);
-        }
+    /// `base`: the loaded theme (`Theme::load`). `world`: the active tab's engine, or `None`
+    /// for Acrux gold; ignored by themes without agent colours. `hue`/`sat`: the linked-mode
+    /// shift (0 / 1 when no phone is connected).
+    pub fn build(base: &Theme, world: Option<BackendKind>, hue: f32, sat: f32) -> Self {
+        let mode = base.mode;
+        let world = world.filter(|_| mode.agent_colors());
+        let theme = match world {
+            Some(kind) => base.for_engine(kind),
+            None => base.clone(),
+        };
         let l = |c: Rgb| c32(linked(c, hue, sat));
         let r = |c: crate::orbit::theme::Color| c.rgb();
-        let ramp = ramp_stops(world);
-        let mesh = mesh_stops(world);
+        let ramp = theme_ramp(mode, world, &theme);
+        let mesh = theme_mesh(mode, world, &theme);
         let bg = r(theme.bg);
+        let white = (0xf4, 0xf6, 0xfa);
+        let dark = contrast_ratio(bg, white) > contrast_ratio(bg, (0, 0, 0));
         // Surfaces lean towards the mesh hue under them, so panels read as tinted glass.
         let side = blend(r(theme.surface), mesh[0], 0.35);
         let alt = blend(r(theme.surface_alt), mesh[2], 0.35);
         let stage = blend(bg, mesh[1], 0.4);
         let raised = blend(r(theme.surface_raised), mesh[1], 0.25);
-        let accent = ramp[1];
+        // Accent-coloured text must read on every panel it sits on.
+        let panels = [bg, side, alt, raised];
+        let accent = readable(ramp[1], &panels, dark);
+        let accent_strong = readable(blend(ramp[0], ramp[1], 0.3), &panels, dark);
         let active = blend(r(theme.surface), ramp[1], 0.16);
         let ink = (0x10, 0x12, 0x1a);
-        let on_accent = if contrast_ratio(accent, ink) >= contrast_ratio(accent, (0xf4, 0xf6, 0xfa)) {
-            ink
-        } else {
-            (0xf4, 0xf6, 0xfa)
-        };
-        let dark = true;
+        let on_accent = if contrast_ratio(accent, ink) >= contrast_ratio(accent, white) { ink } else { white };
         let fill = |c: Rgb| c32(deepen(linked(c, hue, sat)));
+        let star = match mode {
+            _ if dark => (0xf4, 0xf7, 0xff),
+            ThemeMode::Laptop => (0x6f, 0x5a, 0x48),
+            _ => (0x4a, 0x4f, 0x7a),
+        };
         let sky_pal = SkyPalette {
             dark,
             mesh: mesh.map(l),
             ramp: ramp.map(l),
-            ink: l((0xf4, 0xf7, 0xff)),
+            ink: l(star),
+            nebula: theme_nebula(mode),
         };
         Tokens {
             dark,
@@ -213,8 +284,9 @@ impl Tokens {
             muted: l(r(theme.text_muted)),
             on_accent: l(on_accent),
             accent: l(accent),
-            accent_strong: l(blend(ramp[0], ramp[1], 0.3)),
+            accent_strong: l(accent_strong),
             ramp: ramp.map(l),
+            ramp_ink: ramp.map(|c| l(readable(c, &panels, dark))),
             bar_track: l(blend(r(theme.surface), ramp[2], 0.22)),
             info: l(r(theme.info)),
             success: l(r(theme.success)),
@@ -258,7 +330,7 @@ impl Tokens {
 
     /// egui's own widget colours (buttons, text fields, scrollbars, selection) from the tokens.
     pub fn visuals(&self) -> egui::Visuals {
-        let mut v = egui::Visuals::dark();
+        let mut v = if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         v.panel_fill = Color32::TRANSPARENT;
         v.window_fill = self.overlay;
         v.extreme_bg_color = self.code;
@@ -358,17 +430,61 @@ pub fn install_fonts(ctx: &egui::Context) {
 mod tests {
     use super::*;
 
+    fn rgb(c: Color32) -> Rgb {
+        (c.r(), c.g(), c.b())
+    }
+
+    /// Built-in themes only: Custom and Chezmoi depend on the user's files.
+    fn themes() -> Vec<Theme> {
+        ThemeMode::ALL
+            .into_iter()
+            .filter(|m| !matches!(m, ThemeMode::Custom | ThemeMode::Chezmoi))
+            .map(Theme::load)
+            .collect()
+    }
+
+    const WORLDS: [Option<BackendKind>; 5] =
+        [None, Some(BackendKind::Agy), Some(BackendKind::Claude), Some(BackendKind::Codex), Some(BackendKind::Local)];
+
     #[test]
-    fn text_on_fill_reads_for_every_world_and_linked_hue() {
-        let worlds = [None, Some(BackendKind::Agy), Some(BackendKind::Claude), Some(BackendKind::Codex), Some(BackendKind::Local)];
-        for world in worlds {
-            for hue in [0.0, 18.0, 36.0] {
-                let t = Tokens::build(BaseTheme::DeepSpace, world, hue, 1.14);
-                for fill in t.fill {
-                    let ratio = contrast_ratio((fill.r(), fill.g(), fill.b()), (t.on_fill.r(), t.on_fill.g(), t.on_fill.b()));
-                    assert!(ratio >= 4.5, "{world:?} hue {hue}: {ratio:.2} on {fill:?}");
+    fn text_on_fill_reads_for_every_theme_world_and_linked_hue() {
+        for base in themes() {
+            for world in WORLDS {
+                for hue in [0.0, 18.0, 36.0] {
+                    let t = Tokens::build(&base, world, hue, 1.14);
+                    for fill in t.fill {
+                        let ratio = contrast_ratio(rgb(fill), rgb(t.on_fill));
+                        assert!(ratio >= 4.5, "{:?} {world:?} hue {hue}: {ratio:.2} on {fill:?}", base.mode);
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn text_and_accent_text_read_on_the_background() {
+        for base in themes() {
+            for world in WORLDS {
+                let t = Tokens::build(&base, world, 0.0, 1.0);
+                for (name, c) in [("text", t.text), ("muted", t.muted), ("accent", t.accent), ("accent_strong", t.accent_strong)] {
+                    let ratio = contrast_ratio(rgb(c), rgb(t.bg));
+                    assert!(ratio >= 4.5, "{:?} {world:?} {name}: {ratio:.2}", base.mode);
+                }
+                assert_eq!(t.dark, base.mode.is_dark(), "{:?}", base.mode);
+            }
+        }
+    }
+
+    #[test]
+    fn paper_ignores_the_agent() {
+        let paper = Theme::load(ThemeMode::Laptop);
+        let gold = Tokens::build(&paper, None, 0.0, 1.0);
+        for world in WORLDS {
+            let t = Tokens::build(&paper, world, 0.0, 1.0);
+            assert_eq!(t, gold, "{world:?}");
+            assert_eq!(t.world, None);
+        }
+        let orbit = Theme::load(ThemeMode::Dark);
+        assert_ne!(Tokens::build(&orbit, Some(BackendKind::Claude), 0.0, 1.0), Tokens::build(&orbit, None, 0.0, 1.0));
     }
 }

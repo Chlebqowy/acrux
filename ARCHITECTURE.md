@@ -31,7 +31,7 @@ src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, us
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
                     dropdown, lists (sessions | split | commands), foot (footer + folded rail)
-src/ui/style.rs     Tokens: every colour (per-agent ramps, glass, fills), fonts (Cascadia Mono)
+src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark
 src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags
@@ -65,8 +65,20 @@ Acrux is built on the first frame (needs the egui context). Each frame `SkyPass:
 `Acrux::begin_frame` (time, busy ease, linked-mode hue, `Tokens`) and paints the sky; then the
 sidebar reads the focused tab's `AppState` snapshot and turns clicks/keys into `Act`s, applied
 after drawing as `orbit::core::Cmd`s to the tab's tokio task (same commands Deck used).
-`ACRUX_DEMO=<scenario>` (+ `ACRUX_DEMO_TABS=claude,agy`, `ACRUX_DEMO_ACTIVE=n`) runs canned tabs
+``ACRUX_DEMO=<scenario>` (+ `ACRUX_DEMO_TABS=claude,agy`, `ACRUX_DEMO_ACTIVE=n`) runs canned tabs
 with no agents: use it for screenshots; tests use `setup::build_with(.., Shell::with_demo(..))`.
+`ACRUX_THEME=<name>` picks a theme without saving it; `ACRUX_DEMO_LINKED=0` drops the demo's
+phone link (normal, unshifted colours).
+
+Themes (Deck's + Orbit mobile's): Orbit (dark), Black Hole, Slate, Starlight (light), Aurora
+Light, Paper (Deck's warm-paper `Laptop`), Custom (`custom-theme.toml`), Chezmoi. The choice is
+`AppConfig::theme_mode` (Deck's `config.toml`); Ctrl+T and the sidebar's sun/moon button cycle it.
+`orbit::theme::Theme::load(mode)` is loaded once into `Acrux::theme`; each frame
+`Tokens::build(&theme, world, hue, sat)` adds the agent (`for_engine` surfaces, the 4-stop ramp,
+the sky mesh from `theme_mesh`, nebula strength). `ThemeMode::agent_colors()` is false for
+Paper, Custom and Chezmoi: they ignore the agent everywhere (tiles too), and the agent-colours
+button is disabled. Text painted in accent/ramp colours goes through `readable` (4.5:1 on every
+panel); `ramp_ink` is the ramp for gradient text.
 
 ## Colours (chezmoi)
 
@@ -104,8 +116,8 @@ with no agents: use it for screenshots; tests use `setup::build_with(.., Shell::
 
 ## Gotchas
 
-* The `populated` demo has a phone linked, so its colours are hue-shifted (+36°); use the
-  `empty` demo to see a world's normal colours.
+* Every demo with content has a phone linked, so its colours are hue-shifted (+36°); add
+  `ACRUX_DEMO_LINKED=0` to see a theme's normal colours.
 
 * egui 0.37: `Rect` has no `Default`; vsync is `wgpu_options.surface.present_mode`; an
   unhandled `TexturesDelta` debug-asserts when dropped (tests clear it).

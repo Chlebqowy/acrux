@@ -141,7 +141,7 @@ pub fn render(md: &str, t: &Tokens, wrap: f32) -> Vec<Block> {
             let text = &trimmed[level + 1..];
             let color = match level {
                 1 => t.accent_strong,
-                2 => t.ramp[1],
+                2 => t.ramp_ink[1],
                 _ => t.blue,
             };
             let size = if level <= 2 { style::T_TITLE } else { style::T_BODY };
@@ -154,12 +154,12 @@ pub fn render(md: &str, t: &Tokens, wrap: f32) -> Vec<Block> {
         nl(&mut job);
         let indent = (line.len() - trimmed.len()) as f32 * 4.0;
         if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")).or_else(|| trimmed.strip_prefix("+ ")) {
-            let mut bullet = fmt(t.ramp[1], style::T_BODY);
+            let mut bullet = fmt(t.ramp_ink[1], style::T_BODY);
             bullet.line_height = None;
             job.append("• ", indent, bullet);
             inline(&mut job, rest, &body, t);
         } else if let Some(pos) = trimmed.find(". ").filter(|&p| p <= 3 && trimmed[..p].chars().all(|c| c.is_ascii_digit())) {
-            job.append(&trimmed[..pos + 2], indent, fmt(t.ramp[1], style::T_BODY));
+            job.append(&trimmed[..pos + 2], indent, fmt(t.ramp_ink[1], style::T_BODY));
             inline(&mut job, &trimmed[pos + 2..], &body, t);
         } else if let Some(rest) = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>').filter(|r| r.is_empty())) {
             job.append("▍ ", indent, fmt(t.violet, style::T_BODY));

@@ -41,7 +41,9 @@ pub fn build_with(config: Config, shell: Shell) -> App {
 }
 
 pub fn keymap() -> Keymap {
-    Keymap::default().bind("ctrl+b", Action::custom(sidebar::TOGGLE).to("sidebar"))
+    Keymap::default()
+        .bind("ctrl+b", Action::custom(sidebar::TOGGLE).to("sidebar"))
+        .bind("ctrl+t", Action::custom(sidebar::CYCLE_THEME).to("sidebar"))
 }
 
 fn env(name: &str) -> Option<String> {

@@ -23,6 +23,7 @@ use super::Shell;
 use super::paint::{Gradient, fade, gradient_rect};
 use super::style::Tokens;
 use crate::orbit::backend::{BackendKind, ResumeMode};
+use crate::orbit::config::ThemeMode;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind, PickerOption, SidebarSection};
 use crate::prelude::*;
@@ -111,6 +112,8 @@ pub enum Act {
     /// Mouse picked a row: keyboard selection follows it.
     Select(Section, usize),
     SetSplit(f32),
+    /// Next (1) or previous (-1) colour theme.
+    CycleTheme(i32),
     ToggleColors,
     ToggleRemote,
     Usage,
@@ -127,7 +130,9 @@ pub struct View<'a> {
     /// The sidebar has keyboard focus and the keyboard is in use.
     pub ring: bool,
     pub split: f32,
+    /// The user's "colours follow the agent" choice (the theme may still not allow it).
     pub per_agent: bool,
+    pub theme: ThemeMode,
 }
 
 impl View<'_> {
@@ -298,6 +303,7 @@ impl Component for Sidebar {
                 ring: cx.focused && acrux.sidebar.keyboard,
                 split: acrux.prefs.sidebar_split,
                 per_agent: acrux.prefs.per_agent_colors,
+                theme: acrux.theme.mode,
             };
             paint_panel(ui, rect, view.t, acrux.prefs.show_sidebar);
             if acrux.prefs.show_sidebar {
@@ -328,12 +334,18 @@ impl Component for Sidebar {
         if action.is_custom(TOGGLE) {
             self.shell.with_loaded(|acrux| toggle(acrux, cx));
         }
+        if action.is_custom(CYCLE_THEME) {
+            self.shell.with_loaded(|acrux| acrux.cycle_theme(1));
+            cx.emit(Action::Redraw);
+        }
         Ok(())
     }
 }
 
 /// `Action::custom(TOGGLE)` shows or hides the sidebar (Ctrl+B).
 pub const TOGGLE: &str = "toggle-sidebar";
+/// `Action::custom(CYCLE_THEME)` switches to the next colour theme (Ctrl+T, as in Deck).
+pub const CYCLE_THEME: &str = "cycle-theme";
 
 fn toggle(acrux: &mut super::Acrux, cx: &mut ComponentCx<'_>) {
     acrux.prefs.show_sidebar = !acrux.prefs.show_sidebar;
@@ -431,6 +443,7 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context, cx: &mut Compo
                 acrux.prefs.save();
             }
         }
+        Act::CycleTheme(step) => acrux.cycle_theme(step),
         Act::ToggleColors => {
             acrux.prefs.per_agent_colors = !acrux.prefs.per_agent_colors;
             if acrux.demo.is_none() {
