@@ -319,3 +319,9 @@ fn example_config_parses() {
     let again = Config::parse(&config.to_text().unwrap()).unwrap();
     assert_eq!(again, config);
 }
+
+#[test]
+fn the_window_icon_decodes() {
+    let icon = eframe::icon_data::from_png_bytes(acrux::APP_ICON_PNG).expect("assets/icon/acrux-ai.png");
+    assert_eq!((icon.width, icon.height), (256, 256));
+}

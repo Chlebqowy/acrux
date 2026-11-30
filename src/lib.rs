@@ -36,6 +36,9 @@ pub const APP_ID: &str = env!("CARGO_PKG_NAME");
 /// The window title (inside the app the name is just "Acrux").
 pub const APP_TITLE: &str = "Acrux AI";
 
+/// The window/taskbar icon: the app's sky behind the Acrux mark (`cargo run --example icon`).
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon/acrux-ai.png");
+
 /// `~/.config/acrux-ai`, where every Acrux file lives.
 pub fn config_dir() -> Option<std::path::PathBuf> {
     dirs::home_dir().map(|h| h.join(".config").join(APP_ID))

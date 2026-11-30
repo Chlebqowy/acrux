@@ -19,6 +19,7 @@ cargo run -- --dump-config                               # every setting, effect
 cargo run --example screenshot -- --out screenshots/main.png [--size 960x640] [--keys "f6 e"]
     [--click "Label"] [--click-at X,Y] [--hover "Label"] [--type "text"] [--scale 1.5]
     [--palette other-theme.toml | --no-palette] [--config file.ron]
+cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit them
 ```
 
 ## Directory map
@@ -35,13 +36,16 @@ src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark
 src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags
 src/ui/stream.rs    the conversation (body placeholder until tab strip/composer land)
-src/sky.rs          the animated background (Acrux's own; never Orbit's backdrop)
+src/sky.rs          the animated background (Acrux's own, no planets; never Orbit's backdrop)
 src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
 src/components/     Component trait + TextPanel
 src/palette.rs      user's chezmoi palette -> egui Visuals + Theme role keys (fallbacks)
 src/main.rs         CLI, panic capture, config + palette loading, window
 src/*.rs, layout/, render/, error/   framework (see AGENTS.md "Mental model")
 examples/screenshot.rs  headless PNG + .txt report for visual checks (dev-deps only)
+examples/icon.rs    renders the app icon: sky::paint + the Acrux mark, rounded, to assets/icon/
+assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.exe, via build.rs)
+build.rs            Windows only: embeds the .ico and "Acrux AI" product name (winresource)
 tests/app.rs        headless end-to-end tests (egui::Context::run_ui)
 config/example.ron  annotated config example
 ```

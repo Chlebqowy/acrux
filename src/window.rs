@@ -66,6 +66,9 @@ impl WindowConfig {
         if let Some(app_id) = &self.app_id {
             viewport = viewport.with_app_id(app_id.clone());
         }
+        if let Ok(icon) = eframe::icon_data::from_png_bytes(crate::APP_ICON_PNG) {
+            viewport = viewport.with_icon(std::sync::Arc::new(icon));
+        }
         let mut options = eframe::NativeOptions { viewport, ..Default::default() };
         // eframe 0.37 keeps vsync in the renderer's options. With the `glow` renderer (see
         // Cargo.toml) set `options.glow_options.vsync = self.vsync` instead.

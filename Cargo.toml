@@ -51,8 +51,12 @@ panic = "unwind"
 [lints.rust]
 unsafe_code = "forbid"
 
+[build-dependencies]
+# Embeds the .exe icon on Windows (build.rs).
+winresource = "0.1"
+
 [dev-dependencies]
-# Only for `cargo run --example screenshot`: runs the app headless and renders it offscreen
-# with wgpu (no window), the way eframe would show it.
+# Only for `cargo run --example screenshot` / `icon`: runs the app headless and renders it
+# offscreen with wgpu (no window), the way eframe would show it. `ico`: the app icon file.
 egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
