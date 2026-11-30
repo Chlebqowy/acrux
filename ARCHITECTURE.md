@@ -26,14 +26,20 @@ cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit 
 ## Directory map
 
 ```
-src/setup.rs        ★ the app: sidebar + body + inspector row, Ctrl+B, the sky pass (runs Acrux's frame start)
+src/setup.rs        ★ the app: sidebar + body + inspector row, Ctrl+B / Ctrl+T / Ctrl+I / Ctrl+Y, the sky pass (runs Acrux's frame start)
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
                     core.rs runs one tab on tokio and publishes AppState snapshots
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
                     dropdown, lists (sessions | split | commands), foot (footer + folded rail)
-src/ui/inspector.rs right sidebar (Deck's inspector): for now only its glass, mirrored;
-                    hidden in windows under 1100 px
+src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
+                    header, scroll), card (mobile .steps-card shell, meters), steps, tools,
+                    agents (subagents), usage (usage + limits), remote; hidden under 1100 px
+src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status chips, the
+                    stream's tool card (mobile show_tool), diff colouring; shared by stream
+                    and inspector
+src/ui/typography.rs every text role (face/weight/size/tracking) + `Ink` colour roles; the
+                    guide is docs/design/typography.md
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
@@ -47,13 +53,16 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
-src/ui/stream.rs    the conversation (body placeholder until tab strip/composer land)
+src/ui/stream.rs    the conversation: messages, markdown, tool cards (`ui::tool`), usage notice
+                    (mobile fx::floating), permission prompt (tab strip/composer still to come)
 src/sky.rs          the animated background (Acrux's own, no planets; never Orbit's backdrop)
 src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
 src/components/     Component trait + TextPanel
 src/palette.rs      user's chezmoi palette -> egui Visuals + Theme role keys (fallbacks)
 src/main.rs         CLI, panic capture, config + palette loading, window
 src/*.rs, layout/, render/, error/   framework (see AGENTS.md "Mental model")
+docs/design/        renderers.md (CSS-pseudocode spec of the inspector + tool cards),
+                    typography.md (all text: faces, roles, where, colours)
 examples/screenshot.rs  headless PNG + .txt report for visual checks (dev-deps only)
 examples/icon.rs    renders the app icon: sky::paint + the Acrux mark, rounded, to assets/icon/
 assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.exe, via build.rs)

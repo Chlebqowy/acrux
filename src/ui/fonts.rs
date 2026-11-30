@@ -104,17 +104,17 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
-    pub fn new(family: Family, weight: Weight, size: f32) -> Self {
+    pub const fn new(family: Family, weight: Weight, size: f32) -> Self {
         Self { family, weight, size, tracking_em: 0.0, line_height: None }
     }
 
     /// `letter-spacing: <em>em`.
-    pub fn tracking(self, em: f32) -> Self {
+    pub const fn tracking(self, em: f32) -> Self {
         Self { tracking_em: em, ..self }
     }
 
     /// `line-height: <m>` (unitless multiple).
-    pub fn line_height(self, m: f32) -> Self {
+    pub const fn line_height(self, m: f32) -> Self {
         Self { line_height: Some(m), ..self }
     }
 

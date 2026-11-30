@@ -6,7 +6,7 @@ use egui::{Rect, Ui, pos2, vec2};
 use super::{AGENTS, Act, View};
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, gradient_rect};
-use crate::ui::style::T_SMALL;
+
 use crate::ui::widgets::{Btn, R_CTRL, button, button_width, icon_button, interact};
 
 const FOOT_H: f32 = 54.0;
@@ -33,9 +33,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     if icon_button(ui, colours, &label, Icon::Palette, 17.0, allowed, t).clicked() {
         acts.push(Act::ToggleColors);
     }
-    let usage_w = button_width(ui, Some(14.0), "Usage", T_SMALL);
+    let usage_w = button_width(ui, Some(14.0), "Usage");
     let usage = Rect::from_min_max(pos2(rect.right() - usage_w, cy - BTN_H / 2.0), pos2(rect.right(), cy + BTN_H / 2.0));
-    if button(ui, usage, Btn::Secondary, R_CTRL, Some((Icon::Chart, 14.0)), "Usage", T_SMALL, true, t)
+    if button(ui, usage, Btn::Secondary, R_CTRL, Some((Icon::Chart, 14.0)), "Usage", true, t)
         .on_hover_text("Tokens and cost of every agent")
         .clicked()
     {
@@ -54,7 +54,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         Some(_) => (Btn::Secondary, "Link phone".to_owned(), "Host the bridge for Orbit on your phone (Ctrl+Y)".to_owned()),
         None => (Btn::Secondary, "Link phone".to_owned(), "Open an agent tab first".to_owned()),
     };
-    let r = button(ui, bridge, kind, R_CTRL, Some((Icon::Phone, 14.0)), &label, T_SMALL, s.is_some(), t);
+    let r = button(ui, bridge, kind, R_CTRL, Some((Icon::Phone, 14.0)), &label, s.is_some(), t);
     let r = if s.is_some() { r.on_hover_text(hint) } else { r.on_disabled_hover_text(hint) };
     if r.clicked() {
         acts.push(Act::ToggleRemote);

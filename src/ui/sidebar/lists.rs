@@ -2,7 +2,7 @@
 //! (Orbit's local / cloud split). Sessions are Orbit's rows (avatar, title, folder, agent tag,
 //! time); commands are Deck's `/name description` rows.
 
-use crate::ui::fonts::{Weight::*, display, mono, sans};
+use crate::ui::typography::{CODE_LINE, INITIALS, ITEM, META, PATH, TEXT};
 use egui::{Align, Color32, CursorIcon, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::{Act, Section, View, session_option};
@@ -10,7 +10,7 @@ use crate::orbit::acp::{SessionSummary, SlashCommandInfo};
 use crate::orbit::state::{ConnectionState, PickerKind};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, galley, gradient_rect, hsl, one_line, path_tail, text_left};
-use crate::ui::style::{T_SMALL, Tokens};
+use crate::ui::style::Tokens;
 use crate::ui::widgets::{Btn, button, button_width, focus_ring, section_label, tag};
 
 const HEAD_H: f32 = 28.0;
@@ -29,13 +29,13 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let head = Rect::from_min_size(area.min, vec2(area.width(), HEAD_H));
     let label = format!("Sessions  {}", sessions.len());
     section_label(ui, head.left(), head.center().y, Some(Icon::Chat), &label, v.kb(Section::Sessions).is_some(), t);
-    let new_w = button_width(ui, Some(12.0), "New", T_SMALL - 0.5);
+    let new_w = button_width(ui, Some(12.0), "New");
     let new = Rect::from_min_max(pos2(head.right() - new_w, head.top() + 1.0), pos2(head.right(), head.bottom() - 1.0));
     let hint = match s {
         Some(s) => format!("Start a new {} session in this tab", s.backend.label()),
         None => "Open a new agent tab".to_owned(),
     };
-    if button(ui, new, Btn::Secondary, 13.0, Some((Icon::Plus, 12.0)), "New", T_SMALL - 0.5, true, t).on_hover_text(hint).clicked() {
+    if button(ui, new, Btn::Secondary, 13.0, Some((Icon::Plus, 12.0)), "New", true, t).on_hover_text(hint).clicked() {
         acts.push(Act::NewSession);
     }
 
@@ -96,7 +96,7 @@ fn scroll_list(ui: &mut Ui, rect: Rect, salt: &str, add: impl FnOnce(&mut Ui)) {
 /// A muted line for an empty list.
 fn note(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.add_space(6.0);
-    let g = ui.painter().layout(text.to_owned(), sans(W400, 11.5), t.muted, ui.available_width() - 8.0);
+    let g = TEXT.galley_wrapped(ui, text, t.muted, ui.available_width() - 8.0);
     let (rect, _) = ui.allocate_exact_size(g.size() + vec2(8.0, 0.0), Sense::hover());
     ui.painter().galley(rect.min + vec2(4.0, 0.0), g, t.muted);
 }
@@ -153,7 +153,7 @@ fn session_row(ui: &mut Ui, x: &SessionSummary, selected: bool, kb: bool, agent:
     let hue = session_hue(&x.id);
     gradient_rect(p, avatar, 10.0, &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]));
     p.rect_stroke(avatar, 10.0, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
-    let g = galley(ui, &session_initials(title), display(W700, 12.0), Color32::WHITE);
+    let g = galley(ui, &session_initials(title), INITIALS, Color32::WHITE);
     p.galley(avatar.center() - g.size() / 2.0, g, Color32::WHITE);
 
     let text_l = avatar.right() + 10.0;
@@ -161,14 +161,14 @@ fn session_row(ui: &mut Ui, x: &SessionSummary, selected: bool, kb: bool, agent:
     let title_c = cy - 9.0;
     let sub_c = cy + 9.0;
     let tag_rect = tag(ui, side_r, title_c, agent, &t.soft_grad(), t.accent_strong);
-    let time = galley(ui, &x.updated_at, sans(W400, 11.0), t.muted);
+    let time = galley(ui, &x.updated_at, META, t.muted);
     let time_l = side_r - time.size().x;
     text_left(p, time, time_l, sub_c, t.muted);
-    let name = one_line(ui, title, sans(W500, 13.0), t.text, tag_rect.left() - 8.0 - text_l);
+    let name = one_line(ui, title, ITEM, t.text, tag_rect.left() - 8.0 - text_l);
     text_left(p, name, text_l, title_c, t.text);
     if !x.cwd.is_empty() && time_l - 8.0 - text_l > 30.0 {
         paint_icon(p, Icon::Folder, pos2(text_l + 5.0, sub_c), 10.5, t.muted);
-        let path = path_tail(ui, &x.cwd, mono(W400, 10.0), t.muted, time_l - 8.0 - (text_l + 14.0));
+        let path = path_tail(ui, &x.cwd, PATH, t.muted, time_l - 8.0 - (text_l + 14.0));
         text_left(p, path, text_l + 14.0, sub_c, t.muted);
     }
     if kb {
@@ -198,12 +198,12 @@ fn command_list(ui: &mut Ui, rect: Rect, commands: &[SlashCommandInfo], v: &View
             } else if r.hovered() {
                 p.rect_filled(row, 8.0, t.hover);
             }
-            let name = galley(ui, &format!("/{}", c.name), mono(W400, 12.0), t.accent_strong);
+            let name = galley(ui, &format!("/{}", c.name), CODE_LINE, t.accent_strong);
             let name_w = name.size().x;
             text_left(p, name, row.left() + 8.0, row.center().y, t.accent_strong);
             let desc_l = row.left() + 8.0 + name_w + 8.0;
             if row.right() - 8.0 - desc_l > 24.0 {
-                let desc = one_line(ui, &c.description, sans(W400, 11.0), t.muted, row.right() - 8.0 - desc_l);
+                let desc = one_line(ui, &c.description, META, t.muted, row.right() - 8.0 - desc_l);
                 text_left(p, desc, desc_l, row.center().y, t.muted);
             }
             if lit {

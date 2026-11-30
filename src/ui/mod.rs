@@ -13,6 +13,8 @@ pub mod prefs;
 pub mod sidebar;
 pub mod stream;
 pub mod style;
+pub mod tool;
+pub mod typography;
 pub mod widgets;
 
 use std::cell::RefCell;
@@ -59,6 +61,15 @@ impl Shell {
     pub fn with_loaded(&self, f: impl FnOnce(&mut Acrux)) {
         if let Some(acrux) = self.cell.borrow_mut().as_mut() {
             f(acrux);
+        }
+    }
+
+    /// Whether the inspector (right sidebar) is shown (before the first frame: the saved
+    /// preference).
+    pub fn inspector_shown(&self) -> bool {
+        match self.cell.try_borrow() {
+            Ok(slot) => slot.as_ref().map_or_else(|| Prefs::load().show_inspector, |acrux| acrux.prefs.show_inspector),
+            Err(_) => true,
         }
     }
 
@@ -175,6 +186,7 @@ pub struct Acrux {
     pub drag_tab: Option<usize>,
     pub focus_composer: bool,
     pub sidebar: sidebar::SidebarState,
+    pub inspector: inspector::InspectorState,
     /// Linked-mode saturation boost, with `hue`.
     pub sat: f32,
 }
@@ -237,6 +249,7 @@ impl Acrux {
             drag_tab: None,
             focus_composer: true,
             sidebar: sidebar::SidebarState::default(),
+            inspector: inspector::InspectorState::default(),
             sat: 1.0,
         };
         acrux.open_initial_tabs(ctx);

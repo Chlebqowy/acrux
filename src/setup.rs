@@ -45,6 +45,8 @@ pub fn keymap() -> Keymap {
     Keymap::default()
         .bind("ctrl+b", Action::custom(sidebar::TOGGLE).to("sidebar"))
         .bind("ctrl+t", Action::custom(sidebar::CYCLE_THEME).to("sidebar"))
+        .bind("ctrl+i", Action::custom(inspector::TOGGLE).to("inspector"))
+        .bind("ctrl+y", Action::custom(inspector::REMOTE).to("inspector"))
 }
 
 fn env(name: &str) -> Option<String> {
@@ -149,7 +151,7 @@ pub fn layouts() -> BTreeMap<Name, Node> {
         Node::leaf("sidebar").width(Extent::Auto),
         Node::leaf("body").margin(Insets::all(12.0)),
         Node::leaf("inspector")
-            .width(Extent::Length(inspector::WIDTH))
+            .width(Extent::Auto)
             .when(Condition::ALWAYS.min_width(inspector::MIN_WINDOW)),
     ]);
     BTreeMap::from([(Name::from_static("main"), main)])
