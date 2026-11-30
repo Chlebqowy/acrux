@@ -1,5 +1,41 @@
 # AGENTS.md
 
+## Sol project rules (read first)
+
+Sol is the desktop sibling of the Orbit apps. Each part has one source app to copy from:
+
+* **UX (behaviour, features, keys, flows)** comes from **Orbit Deck** (`~/Projects/agytui`,
+  ratatui). That includes its sections, focus model, shortcuts and what each action does. The
+  engine is already lifted into `src/orbit/`.
+* **UI (look, components, sizes, rows, controls)** comes from **Orbit's egui app**
+  (`~/Projects/agy-pocket/android-egui`). Port its egui code and adapt it to Sol's tokens
+  (`src/ui/style.rs`) and to desktop input: hover, keyboard, a docked panel instead of a sliding
+  drawer.
+* **Orbit's web UI (`agy-pocket/web`) is no longer supported.** Never use it as a reference,
+  even where the egui code comments cite a CSS rule.
+* **Sol keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop or surface
+  effects (blobs, ribbons, sheens, mesh). Panels are glass over Sol's sky.
+* **Copy code freely** from those projects. Orbit Deck stops being maintained once Sol is done,
+  so copy the code; don't share a crate. Adapt it cleanly and say in the commit what was
+  copied from where.
+* A request about one area ("do the sidebar") means: finish that area properly, and keep the
+  rest compiling with minimal placeholders.
+
+General rules (shared with agy-pocket):
+
+* Split large files into multiple files, one per part.
+* Minimise redundancy: reuse functions, and generalise them when needed.
+* Keep the whole UI consistent and keep one aesthetic.
+* Maintain `ARCHITECTURE.md`.
+* Test on the real machine. Use a VM (`orbit-linux`) only before a release or when the real
+  platform isn't available.
+* Support x86_64 and aarch64.
+* Commit regularly, once per feature, with yourself as co-author.
+* Everything must be legal and follow the agents' terms of service (Claude Code, Antigravity,
+  Codex).
+
+## Framework guide
+
 Guide for AI agents (and humans) extending this template. Read "Mental model" and "Where to
 change what" first; the recipes are copy-paste starting points.
 

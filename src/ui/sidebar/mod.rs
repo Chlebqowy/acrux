@@ -1,0 +1,453 @@
+//! Sol's left sidebar.
+//!
+//! * **UX from Orbit Deck** (`agytui/src/ui/sidebar.rs` and its keys in `main.rs`): the agent,
+//!   workspace, model / mode / effort, sessions and quick commands of the focused tab; Ctrl+B
+//!   hides it; with the keyboard, ←/→ (h/l) change section, ↑/↓ (j/k) move, Enter uses the row,
+//!   Esc closes a list. Every action goes to the tab's engine as the same `Cmd` Deck used.
+//! * **UI from Orbit's egui drawer** (`agy-pocket/android-egui/src/drawer.rs`): the head with
+//!   the mark, agent tiles, the address row, session rows with avatars, the split handle and
+//!   the footer; docked instead of sliding, glass over Sol's own sky (no Orbit backdrop).
+//!
+//! Hidden, it folds to a rail with the mark and the agents (`measure` reports the width).
+
+mod dropdown;
+mod foot;
+mod lists;
+mod top;
+
+use std::sync::Arc;
+
+use egui::{Key, Modifiers, Rect, Ui, pos2};
+
+use super::Shell;
+use super::paint::{Gradient, fade, gradient_rect};
+use super::style::Tokens;
+use crate::orbit::backend::{BackendKind, ResumeMode};
+use crate::orbit::core::Cmd;
+use crate::orbit::state::{AppState, PickerKind, PickerOption, SidebarSection};
+use crate::prelude::*;
+
+/// Expanded width (Orbit's drawer is 304) and the folded rail.
+pub const WIDTH: f32 = 300.0;
+pub const RAIL: f32 = 52.0;
+/// Side padding inside the panel.
+const PAD: f32 = 14.0;
+/// The agents in tile order (Orbit's grid order).
+pub const AGENTS: [BackendKind; 4] = [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Local];
+
+/// The agent's name on tags (Orbit's `agentShort`).
+pub fn agent_short(kind: BackendKind) -> &'static str {
+    match kind {
+        BackendKind::Agy => "agy",
+        BackendKind::Claude => "Claude",
+        BackendKind::Codex => "Codex",
+        BackendKind::Local => "Local",
+    }
+}
+
+/// Keyboard sections, in the order they appear (←/→ walks this list, like Deck's sections).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Section {
+    #[default]
+    Agents,
+    Workspace,
+    Model,
+    Mode,
+    Effort,
+    Sessions,
+    Commands,
+}
+
+impl Section {
+    const ORDER: [Section; 7] = [
+        Section::Agents,
+        Section::Workspace,
+        Section::Model,
+        Section::Mode,
+        Section::Effort,
+        Section::Sessions,
+        Section::Commands,
+    ];
+
+    fn step(self, by: isize) -> Section {
+        let i = Self::ORDER.iter().position(|s| *s == self).unwrap_or(0) as isize;
+        Self::ORDER[(i + by).rem_euclid(Self::ORDER.len() as isize) as usize]
+    }
+
+    /// Sections whose rows open as a list under their control.
+    fn picker(self) -> Option<PickerKind> {
+        match self {
+            Section::Workspace => Some(PickerKind::Workspace),
+            Section::Model => Some(PickerKind::Model),
+            Section::Mode => Some(PickerKind::Mode),
+            Section::Effort => Some(PickerKind::Effort),
+            _ => None,
+        }
+    }
+}
+
+/// What the sidebar remembers between frames (not saved, except the split in `Prefs`).
+#[derive(Debug, Clone, Default)]
+pub struct SidebarState {
+    pub section: Section,
+    pub index: usize,
+    /// The list open under a control (mouse or keyboard).
+    pub open: Option<Section>,
+    /// The keyboard was used since the last click: show the focus ring.
+    pub keyboard: bool,
+    /// Scroll the keyboard row into view on the next frame.
+    pub reveal: bool,
+}
+
+/// What the sidebar asks for; applied after drawing.
+#[derive(Debug, Clone)]
+pub enum Act {
+    Agent(BackendKind),
+    Pick(PickerKind, PickerOption),
+    ChooseFolder,
+    NewSession,
+    Command(usize),
+    Open(Option<Section>),
+    /// Mouse picked a row: keyboard selection follows it.
+    Select(Section, usize),
+    SetSplit(f32),
+    ToggleColors,
+    ToggleRemote,
+    Usage,
+    Collapse,
+}
+
+/// One frame's inputs for the parts.
+pub struct View<'a> {
+    pub t: &'a Tokens,
+    pub state: Option<Arc<AppState>>,
+    /// Each agent's own tokens (tiles keep their colour whichever agent is active).
+    pub worlds: [Tokens; 4],
+    pub nav: &'a SidebarState,
+    /// The sidebar has keyboard focus and the keyboard is in use.
+    pub ring: bool,
+    pub split: f32,
+    pub per_agent: bool,
+}
+
+impl View<'_> {
+    pub fn world(&self, kind: BackendKind) -> &Tokens {
+        &self.worlds[AGENTS.iter().position(|k| *k == kind).unwrap_or(0)]
+    }
+
+    /// The keyboard row of `section`, when the ring shows.
+    pub fn kb(&self, section: Section) -> Option<usize> {
+        (self.ring && self.nav.section == section).then_some(self.nav.index)
+    }
+}
+
+/// The rows of a list section (`Workspace` ends with "Open folder…", added by the dropdown).
+pub fn options(section: Section, s: &AppState) -> Vec<PickerOption> {
+    let opt = |id: &str, label: &str, description: &str, active: bool| PickerOption {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        description: description.to_owned(),
+        active,
+    };
+    match section {
+        Section::Workspace => s
+            .workspaces
+            .iter()
+            .map(|w| {
+                let name = std::path::Path::new(w).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| w.clone());
+                opt(w, &name, w, w.eq_ignore_ascii_case(&s.cwd))
+            })
+            .collect(),
+        Section::Model => s.models.iter().map(|m| opt(&m.id, &m.name, &m.description, m.id == s.current_model)).collect(),
+        Section::Mode => s.modes.iter().map(|m| opt(&m.id, &m.name, &m.description, m.id == s.current_mode)).collect(),
+        Section::Effort => s
+            .effort_levels
+            .iter()
+            .map(|e| opt(&e.to_ascii_lowercase(), e, "", s.current_effort().eq_ignore_ascii_case(e)))
+            .collect(),
+        Section::Agents | Section::Sessions | Section::Commands => Vec::new(),
+    }
+}
+
+/// Rows of `section` for keyboard movement.
+fn section_len(section: Section, s: Option<&AppState>) -> usize {
+    match (section, s) {
+        (Section::Agents, _) => AGENTS.len(),
+        (_, None) => 0,
+        (Section::Workspace, Some(s)) => s.workspaces.len() + 1,
+        (Section::Sessions, Some(s)) => s.sessions.len(),
+        (Section::Commands, Some(s)) => s.slash_commands.len(),
+        (other, Some(s)) => options(other, s).len(),
+    }
+}
+
+/// Where the keyboard lands when entering `section`: the active row of a list, else the top.
+fn entry_index(section: Section, s: Option<&AppState>) -> usize {
+    match (section, s) {
+        (Section::Agents, Some(s)) => AGENTS.iter().position(|k| *k == s.backend).unwrap_or(0),
+        (Section::Sessions, Some(s)) => {
+            s.sessions.iter().position(|x| s.session_id.as_deref() == Some(x.id.as_str())).unwrap_or(0)
+        }
+        (other, Some(s)) if other.picker().is_some() => options(other, s).iter().position(|o| o.active).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The action Enter takes on the keyboard row.
+fn activate(nav: &SidebarState, s: Option<&AppState>) -> Option<Act> {
+    let i = nav.index;
+    match nav.section {
+        Section::Agents => AGENTS.get(i).map(|k| Act::Agent(*k)),
+        Section::Sessions => s?.sessions.get(i).map(|x| Act::Pick(PickerKind::Session, session_option(x))),
+        Section::Commands => (i < s?.slash_commands.len()).then_some(Act::Command(i)),
+        section => {
+            let kind = section.picker()?;
+            if nav.open != Some(section) {
+                return Some(Act::Open(Some(section)));
+            }
+            let opts = options(section, s?);
+            match opts.get(i) {
+                Some(o) => Some(Act::Pick(kind, o.clone())),
+                None if section == Section::Workspace => Some(Act::ChooseFolder),
+                None => None,
+            }
+        }
+    }
+}
+
+pub fn session_option(x: &crate::orbit::acp::SessionSummary) -> PickerOption {
+    PickerOption { id: x.id.clone(), label: x.title.clone(), description: x.cwd.clone(), active: false }
+}
+
+/// Deck's sidebar keys, read while the sidebar has focus and no text field does.
+fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>) -> Vec<Act> {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return Vec::new();
+    }
+    let pressed = |keys: &[Key]| ui.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::NONE, *k)));
+    let mut acts = Vec::new();
+    let mut moved = false;
+    let across = if pressed(&[Key::ArrowLeft, Key::H]) {
+        -1
+    } else if pressed(&[Key::ArrowRight, Key::L]) {
+        1
+    } else {
+        0
+    };
+    if across != 0 {
+        nav.section = nav.section.step(across);
+        nav.index = entry_index(nav.section, s);
+        nav.open = None;
+        moved = true;
+    }
+    let down = if pressed(&[Key::ArrowUp, Key::K]) {
+        -1
+    } else if pressed(&[Key::ArrowDown, Key::J]) {
+        1
+    } else {
+        0
+    };
+    if down != 0 {
+        let len = section_len(nav.section, s);
+        // The first ↑/↓ on a closed list opens it at the current row.
+        if nav.section.picker().is_some() && nav.open != Some(nav.section) {
+            nav.open = Some(nav.section);
+        } else {
+            nav.index = nav.index.saturating_add_signed(down).min(len.saturating_sub(1));
+        }
+        moved = true;
+    }
+    if nav.open.is_some() && pressed(&[Key::Escape]) {
+        nav.open = None;
+        moved = true;
+    }
+    if pressed(&[Key::Enter, Key::Space]) {
+        acts.extend(activate(nav, s));
+        moved = true;
+    }
+    if moved {
+        nav.keyboard = true;
+        nav.reveal = true;
+    }
+    acts
+}
+
+/// The sidebar component: owns nothing but a handle to Sol's shared state.
+pub struct Sidebar {
+    pub shell: Shell,
+}
+
+impl Component for Sidebar {
+    fn ui(&mut self, ui: &mut Ui, cx: &mut ComponentCx<'_>) -> Result<()> {
+        let rect = ui.max_rect();
+        let ctx = ui.ctx().clone();
+        self.shell.with(&ctx, |sol| {
+            let state = sol.active_state();
+            if !cx.focused {
+                sol.sidebar.keyboard = false;
+            }
+            let mut acts = if cx.focused { keys(ui, &mut sol.sidebar, state.as_deref()) } else { Vec::new() };
+            if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
+                sol.sidebar.keyboard = false;
+            }
+            let view = View {
+                t: &sol.tokens,
+                state,
+                worlds: AGENTS.map(|k| sol.agent_tokens(k)),
+                nav: &sol.sidebar,
+                ring: cx.focused && sol.sidebar.keyboard,
+                split: sol.prefs.sidebar_split,
+                per_agent: sol.prefs.per_agent_colors,
+            };
+            paint_panel(ui, rect, view.t, sol.prefs.show_sidebar);
+            if sol.prefs.show_sidebar {
+                acts.extend(draw(ui, rect, &view));
+            } else {
+                acts.extend(foot::rail(ui, rect, &view));
+            }
+            sol.sidebar.reveal = false;
+            for act in acts {
+                apply(sol, act, &ctx, cx);
+            }
+        });
+        Ok(())
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn measure(&self, request: Measure, _cx: &MeasureCx<'_>) -> Option<f32> {
+        match request {
+            Measure::Width { .. } => Some(if self.shell.sidebar_shown() { WIDTH } else { RAIL }),
+            Measure::Height { .. } => None,
+        }
+    }
+
+    fn on_action(&mut self, action: &Action, cx: &mut ComponentCx<'_>) -> Result<()> {
+        if action.is_custom(TOGGLE) {
+            self.shell.with_loaded(|sol| toggle(sol, cx));
+        }
+        Ok(())
+    }
+}
+
+/// `Action::custom(TOGGLE)` shows or hides the sidebar (Ctrl+B).
+pub const TOGGLE: &str = "toggle-sidebar";
+
+fn toggle(sol: &mut super::Sol, cx: &mut ComponentCx<'_>) {
+    sol.prefs.show_sidebar = !sol.prefs.show_sidebar;
+    sol.sidebar.open = None;
+    if sol.demo.is_none() {
+        sol.prefs.save();
+    }
+    cx.emit(Action::Redraw);
+}
+
+/// Glass over the sky: a close-hue vertical sweep and a ramp edge on the right.
+fn paint_panel(ui: &Ui, rect: Rect, t: &Tokens, expanded: bool) {
+    let p = ui.painter();
+    gradient_rect(p, rect, 0.0, &Gradient::even(170.0, &[t.glass_side, t.glass_alt]));
+    let edge = Rect::from_min_max(pos2(rect.right() - 1.0, rect.top()), rect.max);
+    let fade_to = if expanded { 0.55 } else { 0.35 };
+    gradient_rect(p, edge, 0.0, &Gradient::even(180.0, &[fade(t.ramp[0], fade_to), fade(t.ramp[2], fade_to * 0.6), t.border]));
+}
+
+/// The expanded sidebar: top block, lists, footer.
+fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
+    let mut acts = Vec::new();
+    let inner = Rect::from_min_max(pos2(rect.left() + PAD, rect.top()), pos2(rect.right() - 1.0 - PAD, rect.bottom()));
+    let foot_top = foot::top(rect);
+    let y = top::draw(ui, inner, v, &mut acts);
+    super::widgets::hairline(ui, rect.left()..=rect.right() - 1.0, y, v.t);
+    let lists = Rect::from_min_max(pos2(inner.left(), y + 10.0), pos2(inner.right(), foot_top));
+    lists::draw(ui, lists, v, &mut acts);
+    super::widgets::hairline(ui, rect.left()..=rect.right() - 1.0, foot_top, v.t);
+    foot::draw(ui, Rect::from_min_max(pos2(inner.left(), foot_top + 1.0), inner.max), v, &mut acts);
+    // A list open under a control is drawn last, over everything.
+    if let Some(section) = v.nav.open {
+        dropdown::show(ui, inner, section, v, &mut acts);
+    }
+    acts
+}
+
+/// Runs one sidebar action against Sol and the focused tab.
+fn apply(sol: &mut super::Sol, act: Act, ctx: &egui::Context, cx: &mut ComponentCx<'_>) {
+    let has_agent = sol.focused().and_then(super::Tab::agent).is_some();
+    match act {
+        Act::Agent(kind) => {
+            sol.sidebar.open = None;
+            if has_agent {
+                let opt = PickerOption { id: kind.short_label().to_owned(), label: kind.label().to_owned(), description: String::new(), active: false };
+                sol.send(Cmd::Pick(PickerKind::Backend, opt));
+            } else {
+                sol.new_tab(Some(kind));
+            }
+        }
+        Act::Pick(PickerKind::Workspace, opt) if !has_agent => {
+            sol.sidebar.open = None;
+            open_in(sol, opt.id);
+        }
+        Act::Pick(kind, opt) => {
+            sol.sidebar.open = None;
+            sol.send(Cmd::Pick(kind, opt));
+        }
+        Act::ChooseFolder => {
+            sol.sidebar.open = None;
+            let start = sol.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
+            if let Some(dir) = rfd::FileDialog::new().set_directory(&start).pick_folder() {
+                let path = dir.to_string_lossy().to_string();
+                if has_agent {
+                    let opt = PickerOption { id: path.clone(), label: path, description: String::new(), active: false };
+                    sol.send(Cmd::Pick(PickerKind::Workspace, opt));
+                } else {
+                    open_in(sol, path);
+                }
+            }
+        }
+        Act::NewSession => {
+            if has_agent {
+                sol.send(Cmd::Palette("new_session".to_owned()));
+            } else {
+                sol.new_tab(None);
+            }
+        }
+        Act::Command(index) => sol.send(Cmd::Sidebar(SidebarSection::Commands, index)),
+        Act::Open(section) => {
+            sol.sidebar.open = section;
+            if let Some(section) = section {
+                sol.sidebar.section = section;
+                sol.sidebar.index = entry_index(section, sol.active_state().as_deref());
+                sol.sidebar.reveal = true;
+            }
+        }
+        Act::Select(section, index) => {
+            sol.sidebar.section = section;
+            sol.sidebar.index = index;
+        }
+        Act::SetSplit(split) => {
+            sol.prefs.sidebar_split = split;
+            if sol.demo.is_none() {
+                sol.prefs.save();
+            }
+        }
+        Act::ToggleColors => {
+            sol.prefs.per_agent_colors = !sol.prefs.per_agent_colors;
+            if sol.demo.is_none() {
+                sol.prefs.save();
+            }
+        }
+        Act::ToggleRemote => sol.send(Cmd::ToggleRemote),
+        Act::Usage => sol.open_usage(ctx),
+        Act::Collapse => toggle(sol, cx),
+    }
+    ctx.request_repaint();
+}
+
+/// A new agent tab in `cwd` (the focused tab has no agent to move there).
+fn open_in(sol: &mut super::Sol, cwd: String) {
+    let backend = sol.config.backend;
+    let demo = sol.demo.clone();
+    let index = sol.open_agent(backend, cwd, ResumeMode::Fresh, demo, None);
+    sol.select(index);
+}

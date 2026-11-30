@@ -1,0 +1,70 @@
+//! Sol's own preferences and the open tabs, in `~/.config/sol/sol.toml`. Agent settings stay
+//! in Orbit Deck's `config.toml` format next to it (`orbit::config::AppConfig`).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    /// Accent colours, planet and sky follow the active tab's engine; off = Sol gold everywhere.
+    pub per_agent_colors: bool,
+    /// Selecting text copies it, like a terminal.
+    pub copy_on_select: bool,
+    /// Reopen the tabs (and their sessions) from last time.
+    pub restore_tabs: bool,
+    pub show_sidebar: bool,
+    pub show_inspector: bool,
+    /// Share of the sidebar's list area that sessions get (commands get the rest).
+    pub sidebar_split: f32,
+    pub tabs: Vec<SavedTab>,
+    pub active: usize,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            per_agent_colors: true,
+            copy_on_select: true,
+            restore_tabs: true,
+            show_sidebar: true,
+            show_inspector: true,
+            sidebar_split: 0.62,
+            tabs: Vec::new(),
+            active: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTab {
+    /// `agent` or `usage`.
+    pub kind: String,
+    pub backend: String,
+    pub cwd: String,
+    pub session_id: Option<String>,
+    pub title: Option<String>,
+}
+
+impl Prefs {
+    fn path() -> Option<std::path::PathBuf> {
+        dirs::home_dir().map(|h| h.join(".config").join("sol").join("sol.toml"))
+    }
+
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = Self::path() else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(text) = toml::to_string_pretty(self) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+}

@@ -34,6 +34,8 @@ egui_extras = { version = "0.37", features = ["datepicker", "serde"] }
 egui_plot = "0.38"
 jiff = "0.2"
 rfd = "0.18"
+# Orbit's SVG icons (copied from agy-pocket/android-egui), rasterised once per size
+resvg = { version = "0.50.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [profile.release]

@@ -1,6 +1,9 @@
 # ARCHITECTURE.md
 
-**Purpose:** TODO (one or two lines: what this app does and for whom).
+**Purpose:** Sol, the desktop home for coding agents (Antigravity, Claude Code, Codex, local
+LLMs): tabs of agent sessions over an animated sky, plus usage tracking. Behaviour comes from
+Orbit Deck (`~/Projects/agytui`), looks from Orbit's egui app (`agy-pocket/android-egui`);
+see the rules at the top of `AGENTS.md`.
 
 Built from `~/Projects/egui-template` (eframe/egui 0.37). `AGENTS.md` holds the framework's
 mental model, "where to change what", recipes and invariants; this file only adds the parts
@@ -21,8 +24,20 @@ cargo run --example screenshot -- --out screenshots/main.png [--size 960x640] [-
 ## Directory map
 
 ```
-src/setup.rs        ★ the app: components, layouts, keymap, custom algorithms
-src/components/     Component trait + TextPanel; put new panels/widgets here
+src/setup.rs        ★ the app: sidebar + body row, Ctrl+B, the sky pass (runs Sol's frame start)
+src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
+                    core.rs runs one tab on tokio and publishes AppState snapshots
+src/ui/mod.rs       Shell (shared Sol state), tabs, per-frame bookkeeping, copy-on-select
+src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
+                    dropdown, lists (sessions | split | commands), foot (footer + folded rail)
+src/ui/style.rs     Tokens: every colour (per-agent ramps, glass, fills), fonts (Cascadia Mono)
+src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
+src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Sol mark
+src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags
+src/ui/stream.rs    the conversation (body placeholder until tab strip/composer land)
+src/sky.rs          the animated background (Sol's own; never Orbit's backdrop)
+src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
+src/components/     Component trait + TextPanel
 src/palette.rs      user's chezmoi palette -> egui Visuals + Theme role keys (fallbacks)
 src/main.rs         CLI, panic capture, config + palette loading, window
 src/*.rs, layout/, render/, error/   framework (see AGENTS.md "Mental model")
@@ -40,6 +55,14 @@ each frame `App::ui` → `frame_ui` (the first pass installs the visuals and the
 Theme precedence: built-in `Theme::default()` < chezmoi palette < `theme` in the config.
 
 Frame and input flow: see `AGENTS.md` ("Mental model").
+
+Sol: one `ui::Shell` (`Rc<RefCell<Option<Sol>>>`) is shared by `SkyPass` and every component;
+Sol is built on the first frame (needs the egui context). Each frame `SkyPass::before` runs
+`Sol::begin_frame` (time, busy ease, linked-mode hue, `Tokens`) and paints the sky; then the
+sidebar reads the focused tab's `AppState` snapshot and turns clicks/keys into `Act`s, applied
+after drawing as `orbit::core::Cmd`s to the tab's tokio task (same commands Deck used).
+`SOL_DEMO=<scenario>` (+ `SOL_DEMO_TABS=claude,agy`, `SOL_DEMO_ACTIVE=n`) runs canned tabs
+with no agents: use it for screenshots; tests use `setup::build_with(.., Shell::with_demo(..))`.
 
 ## Colours (chezmoi)
 
@@ -70,7 +93,15 @@ Frame and input flow: see `AGENTS.md` ("Mental model").
   egui layers (popups, tooltips) are not checked against layout boxes.
 * `panic = "unwind"` must stay (panics in components become error popups).
 
+* Sidebar width comes from `Component::measure` (300 expanded, 52 rail), so Ctrl+B needs no
+  layout edits. Its lists open as an `egui::Area` under the chip; keyboard and mouse share rows.
+* Filled controls use `Tokens::fill`: ramp stops scaled down (not blended to grey) until
+  `on_fill` text reads at 4.5:1 after the linked hue shift; a test checks every world and hue.
+
 ## Gotchas
+
+* The `populated` demo has a phone linked, so its colours are hue-shifted (+36°); use the
+  `empty` demo to see a world's normal colours.
 
 * egui 0.37: `Rect` has no `Default`; vsync is `wgpu_options.surface.present_mode`; an
   unhandled `TexturesDelta` debug-asserts when dropped (tests clear it).

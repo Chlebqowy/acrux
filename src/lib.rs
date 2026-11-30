@@ -27,6 +27,7 @@ pub mod setup;
 pub mod sky;
 pub mod telemetry;
 pub mod theme;
+pub mod ui;
 pub mod window;
 
 /// Everything commonly needed, plus `egui` itself.

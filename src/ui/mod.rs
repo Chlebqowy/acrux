@@ -1,0 +1,643 @@
+//! Sol's shell: tabs (agent sessions and the usage view), the shared frame state, and the
+//! regions drawn by the template's components (`setup.rs` wires them into the layout).
+
+pub mod icons;
+pub mod markdown;
+pub mod paint;
+pub mod prefs;
+pub mod sidebar;
+pub mod stream;
+pub mod style;
+pub mod widgets;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use tokio::sync::mpsc;
+
+use crate::orbit::backend::{BackendKind, ResumeMode};
+use crate::orbit::config::AppConfig;
+use crate::orbit::core::{self, Cmd, Globals, TabHandle, TabSpec};
+use crate::orbit::state::{AppState, PickerKind};
+use crate::telemetry::Telemetry;
+use prefs::{Prefs, SavedTab};
+use style::{BaseTheme, Tokens};
+
+/// Sol's shared state, handed to every component and render pass. It is built on the first
+/// frame (it needs the egui context for repaints).
+#[derive(Clone)]
+pub struct Shell {
+    cell: Rc<RefCell<Option<Sol>>>,
+    /// Demo scenario (canned tabs, no agents started), e.g. `populated`.
+    demo: Option<String>,
+}
+
+impl Shell {
+    /// Live agents, or the demo named by `SOL_DEMO` (screenshots, previews).
+    pub fn from_env() -> Self {
+        Self::with_demo(std::env::var("SOL_DEMO").ok().filter(|v| !v.is_empty()))
+    }
+
+    pub fn with_demo(demo: Option<String>) -> Self {
+        Self { cell: Rc::default(), demo }
+    }
+
+    /// Runs `f` on Sol, building it first if needed.
+    pub fn with<R>(&self, ctx: &egui::Context, f: impl FnOnce(&mut Sol) -> R) -> R {
+        let mut slot = self.cell.borrow_mut();
+        f(slot.get_or_insert_with(|| Sol::new(ctx, self.demo.clone())))
+    }
+
+    /// Runs `f` only if Sol exists already (actions before the first frame are dropped).
+    pub fn with_loaded(&self, f: impl FnOnce(&mut Sol)) {
+        if let Some(sol) = self.cell.borrow_mut().as_mut() {
+            f(sol);
+        }
+    }
+
+    /// Whether the sidebar is expanded (before the first frame: the saved preference).
+    pub fn sidebar_shown(&self) -> bool {
+        match self.cell.try_borrow() {
+            Ok(slot) => slot.as_ref().map_or_else(|| Prefs::load().show_sidebar, |sol| sol.prefs.show_sidebar),
+            Err(_) => true,
+        }
+    }
+}
+
+pub enum TabKind {
+    Agent(TabHandle),
+    Usage,
+}
+
+pub struct Tab {
+    pub id: u64,
+    pub kind: TabKind,
+    /// Name the user gave the tab (F2 / double-click); otherwise it's derived.
+    pub title: Option<String>,
+    /// Composer text (kept per tab).
+    pub draft: String,
+    pub history_pos: Option<usize>,
+    /// Items seen while this tab was in front; more arriving in the background = unread.
+    pub seen_items: usize,
+    pub unread: bool,
+}
+
+impl Tab {
+    pub fn agent(&self) -> Option<&TabHandle> {
+        match &self.kind {
+            TabKind::Agent(h) => Some(h),
+            TabKind::Usage => None,
+        }
+    }
+
+    pub fn state(&self) -> Option<Arc<AppState>> {
+        self.agent().map(TabHandle::state)
+    }
+
+    pub fn send(&self, cmd: Cmd) {
+        if let Some(h) = self.agent() {
+            h.send(cmd);
+        }
+    }
+
+    /// Label shown in the tab strip.
+    pub fn label(&self) -> String {
+        if let Some(t) = &self.title {
+            return t.clone();
+        }
+        match &self.kind {
+            TabKind::Usage => "Usage".to_string(),
+            TabKind::Agent(h) => {
+                let s = h.state();
+                format!("{} · {}", s.backend.short_label(), s.workspace_short_name())
+            }
+        }
+    }
+}
+
+/// Modal overlays (drawn inside the window, one at a time).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Overlay {
+    None,
+    Palette { query: String, index: usize },
+    Picker { kind: PickerKind, query: String, index: usize },
+    NewTab { index: usize },
+    Rename { tab: u64, text: String },
+    Settings,
+    Keys,
+    Setup { index: usize },
+}
+
+pub struct Sol {
+    pub rt: tokio::runtime::Runtime,
+    pub globals: Globals,
+    pub config: AppConfig,
+    pub prefs: Prefs,
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+    /// Tab shown on the right of the active one (split view), by id.
+    pub split: Option<u64>,
+    /// Which split pane has focus (0 = left/active, 1 = right).
+    pub pane: usize,
+    pub telemetry: Option<Telemetry>,
+    pub overlay: Overlay,
+    pub tokens: Tokens,
+    visuals_for: Option<Tokens>,
+    /// Linked-mode hue animation (phone connected): current value and 4 s transition.
+    pub hue: f32,
+    hue_from: f32,
+    hue_to: f32,
+    hue_started: f64,
+    /// Sky animation clock: only advances while an agent works (eased).
+    pub sky_clock: f64,
+    pub busy: f32,
+    last_time: Option<f64>,
+    toast_rx: mpsc::UnboundedReceiver<String>,
+    pub toast: Option<(String, f64)>,
+    pub now: f64,
+    next_id: u64,
+    pub demo: Option<String>,
+    pub quit: bool,
+    pub fonts_installed: bool,
+    pub drag_tab: Option<usize>,
+    pub focus_composer: bool,
+    pub sidebar: sidebar::SidebarState,
+    /// Linked-mode saturation boost, with `hue`.
+    pub sat: f32,
+}
+
+impl Sol {
+    pub fn new(ctx: &egui::Context, demo: Option<String>) -> Self {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .worker_threads(4)
+            .thread_name("sol-agents")
+            .build()
+            .expect("tokio runtime");
+        let config = AppConfig::load();
+        let prefs = Prefs::load();
+        let repaint_ctx = ctx.clone();
+        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || repaint_ctx.request_repaint());
+        let (toast_tx, toast_rx) = mpsc::unbounded_channel();
+        let globals = if demo.is_some() {
+            core::demo_globals(&config, repaint)
+        } else {
+            core::start_globals(rt.handle(), &config, repaint, toast_tx)
+        };
+        let tokens = Tokens::build(BaseTheme::DeepSpace, None, 0.0, 1.0);
+        let mut sol = Sol {
+            rt,
+            globals,
+            config,
+            prefs,
+            tabs: Vec::new(),
+            active: 0,
+            split: None,
+            pane: 0,
+            telemetry: None,
+            overlay: Overlay::None,
+            tokens,
+            visuals_for: None,
+            hue: 0.0,
+            hue_from: 0.0,
+            hue_to: 0.0,
+            hue_started: 0.0,
+            sky_clock: 0.0,
+            busy: 0.0,
+            last_time: None,
+            toast_rx,
+            toast: None,
+            now: 0.0,
+            next_id: 1,
+            demo,
+            quit: false,
+            fonts_installed: false,
+            drag_tab: None,
+            focus_composer: true,
+            sidebar: sidebar::SidebarState::default(),
+            sat: 1.0,
+        };
+        sol.open_initial_tabs(ctx);
+        sol
+    }
+
+    fn open_initial_tabs(&mut self, ctx: &egui::Context) {
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| ".".to_string());
+        if let Some(demo) = self.demo.clone() {
+            // Screenshot / preview mode: canned conversations, no agents started.
+            let engines = std::env::var("SOL_DEMO_TABS").unwrap_or_else(|_| "claude,agy,codex".to_string());
+            for name in engines.split(',') {
+                if name == "usage" {
+                    self.open_usage(ctx);
+                    continue;
+                }
+                let backend = BackendKind::parse(name).unwrap_or(BackendKind::Claude);
+                self.open_agent(backend, cwd.clone(), ResumeMode::Fresh, Some(demo.clone()), None);
+            }
+            self.active = std::env::var("SOL_DEMO_ACTIVE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            self.active = self.active.min(self.tabs.len().saturating_sub(1));
+            return;
+        }
+        if self.prefs.restore_tabs && !self.prefs.tabs.is_empty() {
+            for saved in self.prefs.tabs.clone() {
+                if saved.kind == "usage" {
+                    self.open_usage(ctx);
+                    self.tabs.last_mut().unwrap().title = saved.title;
+                    continue;
+                }
+                let backend = BackendKind::parse(&saved.backend).unwrap_or(self.config.backend);
+                let cwd = if std::path::Path::new(&saved.cwd).is_dir() { saved.cwd.clone() } else { cwd.clone() };
+                let resume = saved.session_id.clone().map(ResumeMode::ResumeId).unwrap_or(ResumeMode::Fresh);
+                self.open_agent(backend, cwd, resume, None, saved.title);
+            }
+            self.active = self.prefs.active.min(self.tabs.len().saturating_sub(1));
+        } else {
+            self.open_agent(self.config.backend, cwd, ResumeMode::Fresh, None, None);
+        }
+    }
+
+    fn take_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    pub fn open_agent(
+        &mut self,
+        backend: BackendKind,
+        cwd: String,
+        resume: ResumeMode,
+        demo: Option<String>,
+        title: Option<String>,
+    ) -> usize {
+        let spec = TabSpec { backend, cwd, resume, demo };
+        let handle = core::spawn_tab(self.rt.handle(), spec, self.config.clone(), self.globals.clone());
+        let id = self.take_id();
+        self.tabs.push(Tab {
+            id,
+            kind: TabKind::Agent(handle),
+            title,
+            draft: String::new(),
+            history_pos: None,
+            seen_items: 0,
+            unread: false,
+        });
+        self.focus_composer = true;
+        self.tabs.len() - 1
+    }
+
+    /// Open (or focus) the usage tab.
+    pub fn open_usage(&mut self, ctx: &egui::Context) {
+        if let Some(i) = self.tabs.iter().position(|t| matches!(t.kind, TabKind::Usage)) {
+            self.active = i;
+            return;
+        }
+        if self.telemetry.is_none() {
+            self.telemetry = Some(Telemetry::new(ctx));
+        }
+        let id = self.take_id();
+        self.tabs.push(Tab {
+            id,
+            kind: TabKind::Usage,
+            title: None,
+            draft: String::new(),
+            history_pos: None,
+            seen_items: 0,
+            unread: false,
+        });
+        self.active = self.tabs.len() - 1;
+    }
+
+    /// New agent tab next to the active one: same engine and folder unless given.
+    pub fn new_tab(&mut self, backend: Option<BackendKind>) {
+        let (b, cwd) = match self.active_state() {
+            Some(s) => (s.backend, s.cwd.clone()),
+            None => (
+                self.config.backend,
+                std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+            ),
+        };
+        let idx = self.open_agent(backend.unwrap_or(b), cwd, ResumeMode::Fresh, self.demo.clone(), None);
+        let tab = self.tabs.remove(idx);
+        let at = (self.active + 1).min(self.tabs.len());
+        self.tabs.insert(at, tab);
+        self.active = at;
+        self.save_tabs();
+    }
+
+    /// Duplicate: same engine, folder and session (resumed in the new tab).
+    pub fn duplicate_tab(&mut self, index: usize) {
+        let Some(s) = self.tabs.get(index).and_then(Tab::state) else { return };
+        let resume = s.session_id.clone().map(ResumeMode::ResumeId).unwrap_or(ResumeMode::Fresh);
+        let idx = self.open_agent(s.backend, s.cwd.clone(), resume, self.demo.clone(), None);
+        let tab = self.tabs.remove(idx);
+        self.tabs.insert(index + 1, tab);
+        self.active = index + 1;
+        self.save_tabs();
+    }
+
+    pub fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(index);
+        tab.send(Cmd::Shutdown);
+        if self.split == Some(tab.id) {
+            self.split = None;
+        }
+        if self.tabs.is_empty() {
+            self.new_tab(None);
+        }
+        if self.active > index || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        self.pane = 0;
+        self.save_tabs();
+    }
+
+    pub fn close_others(&mut self, keep: usize) {
+        let keep_id = self.tabs[keep].id;
+        for tab in &self.tabs {
+            if tab.id != keep_id {
+                tab.send(Cmd::Shutdown);
+            }
+        }
+        self.tabs.retain(|t| t.id == keep_id);
+        self.active = 0;
+        self.split = None;
+        self.save_tabs();
+    }
+
+    pub fn close_to_right(&mut self, index: usize) {
+        for tab in self.tabs.drain(index + 1..) {
+            tab.send(Cmd::Shutdown);
+        }
+        if self.split.is_some_and(|id| !self.tabs.iter().any(|t| t.id == id)) {
+            self.split = None;
+        }
+        self.active = self.active.min(self.tabs.len() - 1);
+        self.save_tabs();
+    }
+
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let active_id = self.tabs[self.active].id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self.tabs.iter().position(|t| t.id == active_id).unwrap_or(0);
+        self.save_tabs();
+    }
+
+    pub fn select(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.active = index;
+            self.pane = 0;
+            if self.split == Some(self.tabs[index].id) {
+                self.split = None;
+            }
+            self.focus_composer = true;
+            self.save_tabs();
+        }
+    }
+
+    /// Split view: show the next tab on the right, or close the split.
+    pub fn toggle_split(&mut self) {
+        if self.split.take().is_some() {
+            self.pane = 0;
+            return;
+        }
+        if self.tabs.len() < 2 {
+            self.new_tab(None);
+            let right = self.tabs[self.active].id;
+            self.active -= 1;
+            self.split = Some(right);
+        } else {
+            let next = (self.active + 1) % self.tabs.len();
+            self.split = Some(self.tabs[next].id);
+        }
+    }
+
+    pub fn split_index(&self) -> Option<usize> {
+        self.split.and_then(|id| self.tabs.iter().position(|t| t.id == id))
+    }
+
+    /// The tab that has keyboard focus (left/active or the right split pane).
+    pub fn focused_index(&self) -> usize {
+        if self.pane == 1 {
+            self.split_index().unwrap_or(self.active)
+        } else {
+            self.active
+        }
+    }
+
+    pub fn focused(&self) -> Option<&Tab> {
+        self.tabs.get(self.focused_index())
+    }
+
+    pub fn focused_mut(&mut self) -> Option<&mut Tab> {
+        let i = self.focused_index();
+        self.tabs.get_mut(i)
+    }
+
+    pub fn active_state(&self) -> Option<Arc<AppState>> {
+        self.focused().and_then(Tab::state)
+    }
+
+    pub fn send(&self, cmd: Cmd) {
+        if let Some(t) = self.focused() {
+            t.send(cmd);
+        }
+    }
+
+    pub fn save_tabs(&mut self) {
+        if self.demo.is_some() {
+            return;
+        }
+        self.prefs.tabs = self
+            .tabs
+            .iter()
+            .map(|t| match &t.kind {
+                TabKind::Usage => SavedTab { kind: "usage".into(), title: t.title.clone(), ..Default::default() },
+                TabKind::Agent(h) => {
+                    let s = h.state();
+                    SavedTab {
+                        kind: "agent".into(),
+                        backend: s.backend.short_label().to_ascii_lowercase(),
+                        cwd: s.cwd.clone(),
+                        session_id: s.session_id.clone(),
+                        title: t.title.clone(),
+                    }
+                }
+            })
+            .collect();
+        self.prefs.active = self.active;
+        self.prefs.save();
+    }
+
+    pub fn set_toast(&mut self, text: impl Into<String>) {
+        self.toast = Some((text.into(), self.now));
+    }
+
+    /// Per-frame bookkeeping, run first in every frame (from the sky pass): time, busy ease,
+    /// sky clock, linked-mode hue, tokens, visuals, background toasts, closed tabs, unread.
+    pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        if !self.fonts_installed {
+            style::install_fonts(ctx);
+            install_copy_on_select(ctx);
+            self.fonts_installed = true;
+        }
+        let now = ctx.input(|i| i.time);
+        let dt = self.last_time.map(|t| (now - t).clamp(0.0, 0.1)).unwrap_or(0.0);
+        self.last_time = Some(now);
+        self.now = now;
+
+        while let Ok(t) = self.toast_rx.try_recv() {
+            self.set_toast(t);
+        }
+        // Tabs whose agent asked to quit (/exit) close themselves.
+        if let Some(i) = self.tabs.iter().position(|t| t.state().is_some_and(|s| s.should_quit)) {
+            self.close_tab(i);
+        }
+        let focused = self.focused_index();
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            if let Some(s) = tab.state() {
+                if i == focused || Some(tab.id) == self.split {
+                    tab.seen_items = s.items.len();
+                    tab.unread = false;
+                } else if s.items.len() > tab.seen_items {
+                    tab.unread = true;
+                }
+            }
+        }
+
+        let state = self.active_state();
+        let busy_target = state
+            .as_ref()
+            .map(|s| s.turn_active || s.local_status.is_some())
+            .unwrap_or(false);
+        let target = if busy_target { 1.0 } else { 0.0 };
+        // Ease in ~0.6 s, out ~1.2 s, so the sky settles gently into its still frame.
+        let rate = if busy_target { 1.7 } else { 0.85 };
+        self.busy = (self.busy + (target - self.busy).signum() * rate * dt as f32).clamp(0.0, 1.0);
+        self.sky_clock += dt * self.busy as f64;
+
+        // Linked mode (mobile parity): rotate every hue while a phone is connected.
+        let hue_target = self.link_hue_target(state.as_deref());
+        if (hue_target - self.hue_to).abs() > 0.01 {
+            self.hue_from = self.hue;
+            self.hue_to = hue_target;
+            self.hue_started = now;
+        }
+        let t = ((now - self.hue_started) / 4.0).clamp(0.0, 1.0) as f32;
+        let eased = t * t * (3.0 - 2.0 * t);
+        self.hue = self.hue_from + (self.hue_to - self.hue_from) * eased;
+        self.sat = 1.0 + 0.14 * (self.hue.abs() / 36.0).min(1.0);
+
+        let world = if self.prefs.per_agent_colors { state.as_ref().map(|s| s.backend) } else { None };
+        self.tokens = Tokens::build(BaseTheme::DeepSpace, world, self.hue, self.sat);
+        if self.visuals_for.as_ref() != Some(&self.tokens) {
+            let v = self.tokens.visuals();
+            ctx.all_styles_mut(|s| s.visuals = v.clone());
+            self.visuals_for = Some(self.tokens.clone());
+        }
+        if self.busy > 0.0 || t < 1.0 {
+            ctx.request_repaint();
+        }
+        if let Some((_, at)) = &self.toast {
+            if now - at > 4.0 {
+                self.toast = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            }
+        }
+    }
+
+    /// One agent's own tokens (with the same linked-mode shift), for its tiles and tags.
+    pub fn agent_tokens(&self, kind: BackendKind) -> Tokens {
+        Tokens::build(BaseTheme::DeepSpace, Some(kind), self.hue, self.sat)
+    }
+
+    fn link_hue_target(&self, active: Option<&AppState>) -> f32 {
+        let Some(active) = active else { return 0.0 };
+        if active.backend == BackendKind::Local {
+            return 0.0;
+        }
+        if active.link_hue_target.abs() > 0.01 {
+            return active.link_hue_target;
+        }
+        // The bridge is hosted by one tab, but the whole window shows the linked colours.
+        let phone = self.tabs.iter().any(|t| t.state().is_some_and(|s| s.remote_url.is_some() && s.remote_clients > 0));
+        if phone { 36.0 } else { 0.0 }
+    }
+
+    /// Settings changed: save and hand the new config to every tab.
+    pub fn apply_config(&mut self) {
+        if self.demo.is_none() {
+            self.config.save();
+            self.prefs.save();
+        }
+        for tab in &self.tabs {
+            tab.send(Cmd::Config(Box::new(self.config.clone())));
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.save_tabs();
+        for tab in &self.tabs {
+            tab.send(Cmd::Shutdown);
+        }
+        // Give agents a moment to exit cleanly (Orbit Deck's shutdown path).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        while std::time::Instant::now() < deadline
+            && self.tabs.iter().any(|t| t.agent().is_some_and(|h| h.alive.load(std::sync::atomic::Ordering::SeqCst)))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let rt = self.globals.bins.local_rt.clone();
+        self.rt.block_on(async move { rt.shutdown_all_local().await });
+    }
+}
+
+impl Drop for Sol {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Copy on select: when a text selection settles, put it on the clipboard (terminal style).
+struct CopyOnSelect;
+
+impl egui::Plugin for CopyOnSelect {
+    fn debug_name(&self) -> &'static str {
+        "sol copy on select"
+    }
+
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        let enabled = ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("sol.copy_on_select"))).unwrap_or(true);
+        if !enabled {
+            return;
+        }
+        let settled: Vec<String> = output
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::TextSelectionSettled(s) if !s.trim().is_empty() => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        for text in settled {
+            output.platform_output.commands.push(egui::OutputCommand::CopyText(text));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("sol.copied_at"), ctx.input(|i| i.time)));
+        }
+    }
+}
+
+fn install_copy_on_select(ctx: &egui::Context) {
+    ctx.add_plugin(CopyOnSelect);
+}

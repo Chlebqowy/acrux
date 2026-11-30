@@ -261,9 +261,11 @@ fn toggle_and_hooks_edit_the_tree_at_runtime() {
 fn sol_runs_every_layout_without_errors() {
     let mut config = sol::setup::config();
     config.app.log_errors = false;
-    let mut app = sol::setup::build(config);
+    let shell = sol::ui::Shell::with_demo(Some("populated".to_owned()));
+    let mut app = sol::setup::build_with(config, shell);
     let ctx = egui::Context::default();
-    for layout in ["main"] {
+    {
+        let layout = "main";
         app.dispatch(Action::SetLayout(Name::new(layout)));
         frame(&ctx, &mut app, Vec::new());
         frame(&ctx, &mut app, Vec::new());
