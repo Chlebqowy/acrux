@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    /// Accent colours, planet and sky follow the active tab's engine; off = Acrux gold everywhere.
+    /// Accent colours and sky follow the active tab's engine; off = Acrux gold everywhere.
     pub per_agent_colors: bool,
     /// Selecting text copies it, like a terminal.
     pub copy_on_select: bool,

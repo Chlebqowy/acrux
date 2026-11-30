@@ -8,7 +8,7 @@ use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use super::paint::{Gradient, fade};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::theme::{Theme, blend, contrast_ratio, shift_hue};
-use crate::sky::{SkyPalette, World};
+use crate::sky::SkyPalette;
 
 // Spacing scale and radii (the only values layouts use).
 pub const S1: f32 = 4.0;
@@ -254,15 +254,6 @@ impl Tokens {
     /// Colour at `t` (0..1) along the four-stop ramp.
     pub fn ramp_at(&self, t: f32) -> Color32 {
         ramp_sample(&self.ramp, t)
-    }
-
-    pub fn sky_world(&self) -> World {
-        match self.world {
-            Some(BackendKind::Claude) => World::Claude,
-            Some(BackendKind::Codex) => World::Codex,
-            Some(BackendKind::Local) => World::Local,
-            _ => World::Agy,
-        }
     }
 
     /// egui's own widget colours (buttons, text fields, scrollbars, selection) from the tokens.

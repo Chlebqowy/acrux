@@ -49,7 +49,7 @@ fn env(name: &str) -> Option<String> {
 }
 
 /// Runs Acrux's per-frame bookkeeping, then paints the sky behind every node in the focused
-/// tab's world. `ACRUX_SKY_*` env vars override the world, busy level and clock (screenshots).
+/// tab's colours. `ACRUX_SKY_*` env vars override the world, busy level and clock (screenshots).
 pub struct SkyPass {
     shell: Shell,
     world: Option<World>,
@@ -85,12 +85,11 @@ impl RenderPass for SkyPass {
             .map(|item| item.inner)
             .unwrap_or(rect);
         let ctx = ui.ctx().clone();
-        let (pal, world, acrux_clock, acrux_busy) = self.shell.with(&ctx, |acrux| {
+        let (pal, acrux_clock, acrux_busy) = self.shell.with(&ctx, |acrux| {
             acrux.begin_frame(&ctx);
-            (acrux.tokens.sky, acrux.tokens.sky_world(), acrux.sky_clock, acrux.busy)
+            (acrux.tokens.sky, acrux.sky_clock, acrux.busy)
         });
-        let world = self.world.unwrap_or(world);
-        let pal = if self.world.is_some() { sky::demo_palette(world, true) } else { pal };
+        let pal = self.world.map_or(pal, |world| sky::demo_palette(world, true));
         let busy = self.busy.unwrap_or(acrux_busy);
         // A fixed clock (screenshots) wins; an env busy level animates in real time.
         let clock = match (self.clock, self.busy) {
@@ -101,7 +100,7 @@ impl RenderPass for SkyPass {
             }
             _ => acrux_clock,
         };
-        sky::paint(ui.painter(), rect, stage, &pal, world, clock, busy);
+        sky::paint(ui.painter(), rect, stage, &pal, clock, busy);
     }
 }
 
