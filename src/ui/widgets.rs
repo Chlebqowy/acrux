@@ -7,7 +7,7 @@
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::icons::{Icon, paint_icon};
-use super::paint::{Gradient, galley, gradient_rect, one_line, text_left};
+use super::paint::{Gradient, fade, galley, gradient_rect, one_line, text_left};
 use super::style::Tokens;
 
 /// Corner radius of small controls (Orbit: 8).
@@ -149,6 +149,26 @@ pub fn section_label(ui: &Ui, left: f32, cy: f32, icon: Option<Icon>, text: &str
     }
     let g = galley(ui, &text.to_uppercase(), super::style::T_SMALL - 0.5, colour);
     text_left(ui.painter(), g, x, cy, colour);
+}
+
+/// The side of a docked panel that faces the body (where its ramp edge goes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+}
+
+/// A docked panel's glass over the sky: a close-hue vertical sweep and a 1 px ramp edge on the
+/// side facing the body (`strength` = the edge's top opacity; the sidebar's rail uses less).
+pub fn glass_panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, strength: f32) {
+    let p = ui.painter();
+    gradient_rect(p, rect, 0.0, &Gradient::even(170.0, &[t.glass_side, t.glass_alt]));
+    let x = match edge {
+        Edge::Left => rect.left(),
+        Edge::Right => rect.right() - 1.0,
+    };
+    let line = Rect::from_min_max(pos2(x, rect.top()), pos2(x + 1.0, rect.bottom()));
+    gradient_rect(p, line, 0.0, &Gradient::even(180.0, &[fade(t.ramp[0], strength), fade(t.ramp[2], strength * 0.6), t.border]));
 }
 
 /// A thin horizontal rule across `x` at `y`.

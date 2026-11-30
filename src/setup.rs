@@ -1,6 +1,7 @@
 //! Acrux: components, layouts, keymap and the background pass.
 //!
-//! The window is a row: the sidebar (`ui::sidebar`, folds to a rail with Ctrl+B) and the body.
+//! The window is a row: the sidebar (`ui::sidebar`, folds to a rail with Ctrl+B), the body and
+//! the inspector (`ui::inspector`, the right sidebar; hidden in narrow windows).
 //! The body shows the focused tab's conversation until the tab strip, composer and inspector
 //! land. Every component shares one `ui::Shell` (Acrux's state, built on the first frame).
 //!
@@ -14,7 +15,7 @@ use std::collections::BTreeMap;
 use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
-use crate::ui::{Shell, TabKind, sidebar, stream};
+use crate::ui::{Shell, TabKind, inspector, sidebar, stream};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -108,7 +109,8 @@ impl RenderPass for SkyPass {
 
 pub fn components(shell: Shell) -> Components {
     let body = shell.clone();
-    Components::new().with("sidebar", sidebar::Sidebar { shell }).with(
+    let inspector = inspector::Inspector { shell: shell.clone() };
+    Components::new().with("sidebar", sidebar::Sidebar { shell }).with("inspector", inspector).with(
         "body",
         from_fn(move |ui, _cx| {
             let ctx = ui.ctx().clone();
@@ -146,6 +148,9 @@ pub fn layouts() -> BTreeMap<Name, Node> {
     let main = Node::row([
         Node::leaf("sidebar").width(Extent::Auto),
         Node::leaf("body").margin(Insets::all(12.0)),
+        Node::leaf("inspector")
+            .width(Extent::Length(inspector::WIDTH))
+            .when(Condition::ALWAYS.min_width(inspector::MIN_WINDOW)),
     ]);
     BTreeMap::from([(Name::from_static("main"), main)])
 }

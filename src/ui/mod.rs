@@ -3,6 +3,7 @@
 
 pub mod fade;
 pub mod icons;
+pub mod inspector;
 pub mod markdown;
 pub mod paint;
 pub mod prefs;

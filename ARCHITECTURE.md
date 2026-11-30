@@ -26,17 +26,20 @@ cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit 
 ## Directory map
 
 ```
-src/setup.rs        ★ the app: sidebar + body row, Ctrl+B, the sky pass (runs Acrux's frame start)
+src/setup.rs        ★ the app: sidebar + body + inspector row, Ctrl+B, the sky pass (runs Acrux's frame start)
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
                     core.rs runs one tab on tokio and publishes AppState snapshots
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
                     dropdown, lists (sessions | split | commands), foot (footer + folded rail)
+src/ui/inspector.rs right sidebar (Deck's inspector): for now only its glass, mirrored;
+                    hidden in windows under 1100 px
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark
-src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags
+src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags,
+                    `glass_panel` (docked panel background, ramp edge on the body side)
 src/ui/stream.rs    the conversation (body placeholder until tab strip/composer land)
 src/sky.rs          the animated background (Acrux's own, no planets; never Orbit's backdrop)
 src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)

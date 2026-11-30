@@ -20,8 +20,8 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2};
 
 use super::Shell;
-use super::paint::{Gradient, fade, gradient_rect};
 use super::style::Tokens;
+use super::widgets::{Edge, glass_panel};
 use crate::orbit::backend::{BackendKind, ResumeMode};
 use crate::orbit::config::ThemeMode;
 use crate::orbit::core::Cmd;
@@ -305,7 +305,8 @@ impl Component for Sidebar {
                 per_agent: acrux.prefs.per_agent_colors,
                 theme: acrux.theme.mode,
             };
-            paint_panel(ui, rect, view.t, acrux.prefs.show_sidebar);
+            let strength = if acrux.prefs.show_sidebar { 0.55 } else { 0.35 };
+            glass_panel(ui, rect, view.t, Edge::Right, strength);
             if acrux.prefs.show_sidebar {
                 acts.extend(draw(ui, rect, &view));
             } else {
@@ -354,15 +355,6 @@ fn toggle(acrux: &mut super::Acrux, cx: &mut ComponentCx<'_>) {
         acrux.prefs.save();
     }
     cx.emit(Action::Redraw);
-}
-
-/// Glass over the sky: a close-hue vertical sweep and a ramp edge on the right.
-fn paint_panel(ui: &Ui, rect: Rect, t: &Tokens, expanded: bool) {
-    let p = ui.painter();
-    gradient_rect(p, rect, 0.0, &Gradient::even(170.0, &[t.glass_side, t.glass_alt]));
-    let edge = Rect::from_min_max(pos2(rect.right() - 1.0, rect.top()), rect.max);
-    let fade_to = if expanded { 0.55 } else { 0.35 };
-    gradient_rect(p, edge, 0.0, &Gradient::even(180.0, &[fade(t.ramp[0], fade_to), fade(t.ramp[2], fade_to * 0.6), t.border]));
 }
 
 /// The expanded sidebar: top block, lists, footer.
