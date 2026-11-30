@@ -1,0 +1,809 @@
+use crate::orbit::acp::protocol::*;
+use anyhow::{Context, Result};
+use chrono::Local;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, Mutex};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawDirection {
+    Tx,
+    Rx,
+    Stderr,
+}
+
+#[derive(Debug, Clone)]
+pub struct RawLogEntry {
+    pub timestamp: String,
+    pub direction: RawDirection,
+    pub payload: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum AcpEvent {
+    RawLog(RawLogEntry),
+    Connected {
+        agent_name: String,
+        agent_version: String,
+    },
+    SessionReady {
+        session_id: String,
+        modes: Vec<ModeOption>,
+        current_mode: Option<String>,
+        models: Vec<ModelOption>,
+        current_model: Option<String>,
+    },
+    SessionList(Vec<SessionSummary>),
+    AgentMessageChunk(String),
+    AgentThoughtChunk(String),
+    UserMessageChunk(String),
+    ToolCall(ToolUpdatePayload),
+    ToolCallUpdate(ToolUpdatePayload),
+    PlanUpdate(Vec<PlanEntry>),
+    ModeChanged(String),
+    ModelChanged(String),
+    CommandsUpdated(Vec<SlashCommandInfo>),
+    UsageUpdated {
+        used_tokens: u64,
+        max_tokens: u64,
+    },
+    PermissionRequested(PermissionRequest),
+    PromptFinished {
+        stop_reason: String,
+    },
+    LocalStatus(String),
+    RpcError {
+        context: String,
+        message: String,
+    },
+    Disconnected(String),
+}
+
+enum PendingKind {
+    Initialize,
+    SessionNew,
+    SessionLoad(String),
+    SessionList,
+    SessionPrompt,
+    SetMode(String),
+    SetModel(String),
+}
+
+pub struct AcpClient {
+    tx: mpsc::UnboundedSender<String>,
+    next_id: AtomicU64,
+    pending: Arc<Mutex<HashMap<u64, PendingKind>>>,
+    events_tx: mpsc::UnboundedSender<AcpEvent>,
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+impl AcpClient {
+    pub fn spawn(
+        agy_bin: &str,
+        cwd: &str,
+        events_tx: mpsc::UnboundedSender<AcpEvent>,
+    ) -> Result<Self> {
+        let mut cmd = Command::new(agy_bin);
+        cmd.args(["acp", "--stdio"])
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = cmd
+            .spawn()
+            .with_context(|| format!("Failed to spawn `{agy_bin} acp --stdio`"))?;
+
+        let stdin = child.stdin.take().context("Missing ACP child stdin")?;
+        let stdout = child.stdout.take().context("Missing ACP child stdout")?;
+        let stderr = child.stderr.take().context("Missing ACP child stderr")?;
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let pending: Arc<Mutex<HashMap<u64, PendingKind>>> = Arc::new(Mutex::new(HashMap::new()));
+
+        // Writer task
+        let log_tx = events_tx.clone();
+        tokio::spawn(async move {
+            let mut writer = stdin;
+            while let Some(line) = rx.recv().await {
+                let _ = log_tx.send(AcpEvent::RawLog(RawLogEntry {
+                    timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                    direction: RawDirection::Tx,
+                    payload: line.clone(),
+                }));
+                if writer.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+                if writer.write_all(b"\n").await.is_err() {
+                    break;
+                }
+                if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        // Stderr reader task
+        let err_tx = events_tx.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                if !line.trim().is_empty() {
+                    let _ = err_tx.send(AcpEvent::RawLog(RawLogEntry {
+                        timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                        direction: RawDirection::Stderr,
+                        payload: line,
+                    }));
+                }
+            }
+        });
+
+        // Stdout JSON-RPC reader task
+        let out_tx = events_tx.clone();
+        let pending_clone = Arc::clone(&pending);
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let _ = out_tx.send(AcpEvent::RawLog(RawLogEntry {
+                    timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                    direction: RawDirection::Rx,
+                    payload: trimmed.to_string(),
+                }));
+
+                match serde_json::from_str::<Value>(trimmed) {
+                    Ok(msg) => {
+                        dispatch_incoming(msg, &pending_clone, &out_tx).await;
+                    }
+                    Err(e) => {
+                        let _ = out_tx.send(AcpEvent::RpcError {
+                            context: "JSON-RPC parse".to_string(),
+                            message: e.to_string(),
+                        });
+                    }
+                }
+            }
+            let _ = out_tx.send(AcpEvent::Disconnected(
+                "agy acp --stdio process exited".to_string(),
+            ));
+        });
+
+        Ok(Self {
+            tx,
+            next_id: AtomicU64::new(1),
+            pending,
+            events_tx,
+            child: Arc::new(Mutex::new(Some(child))),
+        })
+    }
+
+    async fn send_request(&self, method: &str, params: Value, kind: PendingKind) -> Result<u64> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.pending.lock().await.insert(id, kind);
+        let req = JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: json!(id),
+            method: method.to_string(),
+            params: Some(params),
+        };
+        let line = serde_json::to_string(&req)?;
+        self.tx
+            .send(line)
+            .map_err(|_| anyhow::anyhow!("ACP transport closed"))?;
+        Ok(id)
+    }
+
+    fn send_notification(&self, method: &str, params: Value) -> Result<()> {
+        let notif = JsonRpcNotification {
+            jsonrpc: "2.0".to_string(),
+            method: method.to_string(),
+            params: Some(params),
+        };
+        let line = serde_json::to_string(&notif)?;
+        self.tx
+            .send(line)
+            .map_err(|_| anyhow::anyhow!("ACP transport closed"))?;
+        Ok(())
+    }
+
+    pub fn send_response(&self, id: Value, result: Value) -> Result<()> {
+        let resp = JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id,
+            result: Some(result),
+            error: None,
+        };
+        let line = serde_json::to_string(&resp)?;
+        self.tx
+            .send(line)
+            .map_err(|_| anyhow::anyhow!("ACP transport closed"))?;
+        Ok(())
+    }
+
+    pub async fn initialize(&self) -> Result<()> {
+        self.send_request(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": { "readTextFile": false, "writeTextFile": false },
+                    "terminal": false
+                },
+                "clientInfo": {
+                    "name": "agytui",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }),
+            PendingKind::Initialize,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn session_new(&self, cwd: &str) -> Result<()> {
+        self.send_request(
+            "session/new",
+            json!({
+                "cwd": cwd,
+                "mcpServers": []
+            }),
+            PendingKind::SessionNew,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn session_list(&self, cwd: &str) -> Result<()> {
+        self.send_request(
+            "session/list",
+            json!({ "cwd": cwd }),
+            PendingKind::SessionList,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn session_load(&self, session_id: &str, cwd: &str) -> Result<()> {
+        self.send_request(
+            "session/load",
+            json!({
+                "sessionId": session_id,
+                "cwd": cwd,
+                "mcpServers": []
+            }),
+            PendingKind::SessionLoad(session_id.to_string()),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn session_prompt(&self, session_id: &str, text: &str) -> Result<()> {
+        self.send_request(
+            "session/prompt",
+            json!({
+                "sessionId": session_id,
+                "prompt": [{ "type": "text", "text": text }]
+            }),
+            PendingKind::SessionPrompt,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub fn session_cancel(&self, session_id: &str) -> Result<()> {
+        self.send_notification("session/cancel", json!({ "sessionId": session_id }))
+    }
+
+    pub async fn session_set_mode(&self, session_id: &str, mode_id: &str) -> Result<()> {
+        self.send_request(
+            "session/set_mode",
+            json!({
+                "sessionId": session_id,
+                "modeId": mode_id
+            }),
+            PendingKind::SetMode(mode_id.to_string()),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn session_set_model(&self, session_id: &str, model_id: &str) -> Result<()> {
+        self.send_request(
+            "session/set_model",
+            json!({
+                "sessionId": session_id,
+                "modelId": model_id
+            }),
+            PendingKind::SetModel(model_id.to_string()),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub fn respond_permission(&self, rpc_id: Value, option_id: Option<&str>) -> Result<()> {
+        let outcome = match option_id {
+            Some(id) => json!({ "outcome": "selected", "optionId": id }),
+            None => json!({ "outcome": "cancelled" }),
+        };
+        self.send_response(rpc_id, json!({ "outcome": outcome }))
+    }
+
+    pub async fn shutdown(&self) {
+        if let Some(mut child) = self.child.lock().await.take() {
+            let _ = child.kill().await;
+        }
+        let _ = self
+            .events_tx
+            .send(AcpEvent::Disconnected("Closed by user".to_string()));
+    }
+}
+
+async fn dispatch_incoming(
+    msg: Value,
+    pending: &Arc<Mutex<HashMap<u64, PendingKind>>>,
+    events_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    let has_method = msg.get("method").and_then(Value::as_str);
+    let has_id = msg.get("id").filter(|v| !v.is_null());
+
+    // 1. Server-to-client request (both method and id)
+    if let (Some(method), Some(id)) = (has_method, has_id) {
+        if method == "session/request_permission"
+            && let Some(req) = parse_permission_request(id.clone(), msg.get("params")) {
+                let _ = events_tx.send(AcpEvent::PermissionRequested(req));
+            }
+        return;
+    }
+
+    // 2. Notification (method, no id)
+    if let Some(method) = has_method {
+        if method == "session/update"
+            && let Some(params) = msg.get("params") {
+                handle_session_update(params, events_tx);
+            }
+        return;
+    }
+
+    // 3. Response to our request (id, no method)
+    if let Some(id_val) = has_id {
+        let Some(id_num) = id_val.as_u64() else {
+            return;
+        };
+        let kind = pending.lock().await.remove(&id_num);
+        if let Some(err) = msg.get("error") {
+            let err_msg = err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("Unknown JSON-RPC error")
+                .to_string();
+            let ctx = match kind {
+                Some(PendingKind::Initialize) => "initialize",
+                Some(PendingKind::SessionNew) => "session/new",
+                Some(PendingKind::SessionLoad(_)) => "session/load",
+                Some(PendingKind::SessionList) => "session/list",
+                Some(PendingKind::SessionPrompt) => "session/prompt",
+                Some(PendingKind::SetMode(_)) => "session/set_mode",
+                Some(PendingKind::SetModel(_)) => "session/set_model",
+                None => "rpc",
+            };
+            let _ = events_tx.send(AcpEvent::RpcError {
+                context: ctx.to_string(),
+                message: err_msg,
+            });
+            return;
+        }
+
+        let Some(result) = msg.get("result") else {
+            return;
+        };
+
+        match kind {
+            Some(PendingKind::Initialize) => {
+                let agent_name = result
+                    .pointer("/agentInfo/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Antigravity ACP")
+                    .to_string();
+                let agent_version = result
+                    .pointer("/agentInfo/version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let _ = events_tx.send(AcpEvent::Connected {
+                    agent_name,
+                    agent_version,
+                });
+            }
+            Some(PendingKind::SessionNew) => {
+                emit_session_ready(None, result, events_tx);
+            }
+            Some(PendingKind::SessionLoad(sid)) => {
+                emit_session_ready(Some(sid), result, events_tx);
+            }
+            Some(PendingKind::SessionList) => {
+                let mut sessions = Vec::new();
+                if let Some(arr) = result.get("sessions").and_then(Value::as_array) {
+                    for s in arr {
+                        let id = s
+                            .get("sessionId")
+                            .or_else(|| s.get("id"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        if id.is_empty() {
+                            continue;
+                        }
+                        let title = s
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or(&id[..id.len().min(12)])
+                            .to_string();
+                        let cwd = s
+                            .get("cwd")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let updated_at = s
+                            .get("updatedAt")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        sessions.push(SessionSummary {
+                            id,
+                            title,
+                            cwd,
+                            updated_at,
+                        });
+                    }
+                }
+                let _ = events_tx.send(AcpEvent::SessionList(sessions));
+            }
+            Some(PendingKind::SessionPrompt) => {
+                let stop_reason = result
+                    .get("stopReason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("end_turn")
+                    .to_string();
+                let _ = events_tx.send(AcpEvent::PromptFinished { stop_reason });
+            }
+            Some(PendingKind::SetMode(mode_id)) => {
+                let _ = events_tx.send(AcpEvent::ModeChanged(mode_id));
+            }
+            Some(PendingKind::SetModel(model_id)) => {
+                let _ = events_tx.send(AcpEvent::ModelChanged(model_id));
+            }
+            None => {}
+        }
+    }
+}
+
+fn emit_session_ready(
+    fallback_id: Option<String>,
+    result: &Value,
+    events_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    let session_id = result
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+        .or(fallback_id)
+        .unwrap_or_else(|| "session".to_string());
+
+    let mut modes = Vec::new();
+    let current_mode = result
+        .pointer("/modes/currentModeId")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    if let Some(arr) = result
+        .pointer("/modes/availableModes")
+        .and_then(Value::as_array)
+    {
+        for m in arr {
+            let id = m.get("id").and_then(Value::as_str).unwrap_or_default();
+            if id.is_empty() {
+                continue;
+            }
+            let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
+            let description = m
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            modes.push(ModeOption {
+                id: id.to_string(),
+                name: name.to_string(),
+                description: description.to_string(),
+            });
+        }
+    }
+
+    let mut models = Vec::new();
+    let current_model = result
+        .pointer("/models/currentModelId")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    if let Some(arr) = result
+        .pointer("/models/availableModels")
+        .and_then(Value::as_array)
+    {
+        for m in arr {
+            let id = m
+                .get("modelId")
+                .or_else(|| m.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if id.is_empty() {
+                continue;
+            }
+            let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
+            let description = m
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            models.push(ModelOption {
+                id: id.to_string(),
+                name: name.to_string(),
+                description: description.to_string(),
+            });
+        }
+    }
+
+    let _ = events_tx.send(AcpEvent::SessionReady {
+        session_id,
+        modes,
+        current_mode,
+        models,
+        current_model,
+    });
+}
+
+fn handle_session_update(params: &Value, events_tx: &mpsc::UnboundedSender<AcpEvent>) {
+    let Some(update) = params.get("update") else {
+        return;
+    };
+    let kind = update
+        .get("sessionUpdate")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+
+    match kind {
+        "agent_message_chunk" => {
+            if let Some(content) = update.get("content") {
+                let text = extract_content_text(content);
+                if !text.is_empty() {
+                    let _ = events_tx.send(AcpEvent::AgentMessageChunk(text));
+                }
+            }
+        }
+        "agent_thought_chunk" => {
+            if let Some(content) = update.get("content") {
+                let text = extract_content_text(content);
+                if !text.is_empty() {
+                    let _ = events_tx.send(AcpEvent::AgentThoughtChunk(text));
+                }
+            }
+        }
+        "user_message_chunk" => {
+            if let Some(content) = update.get("content") {
+                let text = extract_content_text(content);
+                if !text.is_empty() {
+                    let _ = events_tx.send(AcpEvent::UserMessageChunk(text));
+                }
+            }
+        }
+        "tool_call" => {
+            let payload = parse_tool_payload(update);
+            let _ = events_tx.send(AcpEvent::ToolCall(payload));
+        }
+        "tool_call_update" => {
+            let payload = parse_tool_payload(update);
+            let _ = events_tx.send(AcpEvent::ToolCallUpdate(payload));
+        }
+        "plan" => {
+            let mut entries = Vec::new();
+            if let Some(arr) = update.get("entries").and_then(Value::as_array) {
+                for item in arr {
+                    let content = item
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let status = PlanStatus::from_str_opt(item.get("status").and_then(Value::as_str));
+                    if !content.is_empty() {
+                        entries.push(PlanEntry { content, status });
+                    }
+                }
+            }
+            let _ = events_tx.send(AcpEvent::PlanUpdate(entries));
+        }
+        "current_mode_update" => {
+            if let Some(mode_id) = update.get("currentModeId").and_then(Value::as_str) {
+                let _ = events_tx.send(AcpEvent::ModeChanged(mode_id.to_string()));
+            }
+        }
+        "available_commands_update" => {
+            let mut cmds = Vec::new();
+            if let Some(arr) = update.get("availableCommands").and_then(Value::as_array) {
+                for c in arr {
+                    let name = c
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let description = c
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    if !name.is_empty() {
+                        cmds.push(SlashCommandInfo { name, description });
+                    }
+                }
+            }
+            let _ = events_tx.send(AcpEvent::CommandsUpdated(cmds));
+        }
+        "usage_update" | "token_usage" => {
+            let used = update
+                .get("usedTokens")
+                .or_else(|| update.get("used"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let max = update
+                .get("maxTokens")
+                .or_else(|| update.get("limit"))
+                .and_then(Value::as_u64)
+                .unwrap_or(200_000);
+            if used > 0 {
+                let _ = events_tx.send(AcpEvent::UsageUpdated {
+                    used_tokens: used,
+                    max_tokens: max,
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_tool_payload(update: &Value) -> ToolUpdatePayload {
+    let tool_call_id = update
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .unwrap_or("tool")
+        .to_string();
+    let title = update
+        .get("title")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    let kind = update
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(|s| ToolCallKind::from_str_opt(Some(s)));
+    let status = update
+        .get("status")
+        .and_then(Value::as_str)
+        .map(|s| ToolCallStatus::from_str_opt(Some(s)));
+    let raw_input = update.get("rawInput").map(pretty_json_compact);
+
+    let mut raw_output = update.get("rawOutput").map(pretty_json_compact);
+    let mut diff_preview = None;
+    if let Some(content) = update.get("content") {
+        let extracted = extract_content_text(content);
+        if extracted.starts_with("--- ") {
+            diff_preview = Some(extracted);
+        } else if !extracted.is_empty() && raw_output.is_none() {
+            raw_output = Some(extracted);
+        }
+    }
+
+    let mut locations = Vec::new();
+    if let Some(arr) = update.get("locations").and_then(Value::as_array) {
+        for loc in arr {
+            if let Some(path) = loc.get("path").and_then(Value::as_str) {
+                if let Some(line) = loc.get("line").and_then(Value::as_u64) {
+                    locations.push(format!("{path}:{line}"));
+                } else {
+                    locations.push(path.to_string());
+                }
+            }
+        }
+    }
+
+    ToolUpdatePayload {
+        tool_call_id,
+        title,
+        kind,
+        status,
+        raw_input,
+        raw_output,
+        diff_preview,
+        locations,
+    }
+}
+
+fn parse_permission_request(rpc_id: Value, params: Option<&Value>) -> Option<PermissionRequest> {
+    let params = params?;
+    let session_id = params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let tc = params.get("toolCall")?;
+    let tool_call_id = tc
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .unwrap_or("tool")
+        .to_string();
+    let title = tc
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Tool call")
+        .to_string();
+    let kind = ToolCallKind::from_str_opt(tc.get("kind").and_then(Value::as_str));
+    let raw_input = tc
+        .get("rawInput")
+        .map(pretty_json_compact)
+        .unwrap_or_default();
+    let summary = if let Some(cmd) = tc
+        .pointer("/rawInput/CommandLine")
+        .or_else(|| tc.pointer("/rawInput/command"))
+        .and_then(Value::as_str)
+    {
+        cmd.to_string()
+    } else if let Some(path) = tc
+        .pointer("/rawInput/Path")
+        .or_else(|| tc.pointer("/rawInput/path"))
+        .and_then(Value::as_str)
+    {
+        path.to_string()
+    } else {
+        title.clone()
+    };
+
+    let mut options = Vec::new();
+    if let Some(arr) = params.get("options").and_then(Value::as_array) {
+        for o in arr {
+            let option_id = o
+                .get("optionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let name = o
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(&option_id)
+                .to_string();
+            let kind = o
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("allow_once")
+                .to_string();
+            if !option_id.is_empty() {
+                options.push(PermissionOption {
+                    option_id,
+                    name,
+                    kind,
+                });
+            }
+        }
+    }
+
+    Some(PermissionRequest {
+        rpc_id,
+        session_id,
+        tool_call_id,
+        title,
+        kind,
+        summary,
+        raw_input,
+        options,
+    })
+}

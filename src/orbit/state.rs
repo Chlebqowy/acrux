@@ -1,0 +1,2262 @@
+#![allow(dead_code)]
+use crate::orbit::acp::protocol::ToolUpdatePayload;
+use crate::orbit::acp::{
+    AcpEvent, ModeOption, ModelOption, PermissionRequest, PlanEntry, RawLogEntry, SessionSummary,
+    SlashCommandInfo, ToolCallKind, ToolCallStatus,
+};
+use crate::orbit::backend::BackendKind;
+use crate::orbit::config::{AppConfig, ThemeMode};
+use crate::orbit::agents::AgentRegistry;
+use crate::orbit::theme::Theme;
+use crate::orbit::usage::LimitsSnapshot;
+use std::collections::VecDeque;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusPane {
+    Composer,
+    Stream,
+    Sidebar,
+    Inspector,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionState {
+    Connecting,
+    Connected,
+    Reconnecting,
+    Error,
+    Demo,
+}
+
+impl ConnectionState {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Connecting | Self::Reconnecting => "◐",
+            Self::Connected => "●",
+            Self::Error => "×",
+            Self::Demo => "◆",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connecting => "Connecting",
+            Self::Connected => "Connected",
+            Self::Reconnecting => "Reconnecting",
+            Self::Error => "Disconnected",
+            Self::Demo => "Preview",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum StreamItem {
+    User {
+        text: String,
+        timestamp: String,
+        /// False when the message was sent while offline or rejected before the agent saw it.
+        delivered: bool,
+    },
+    Assistant {
+        thought: String,
+        thought_expanded: bool,
+        thought_seconds: Option<f32>,
+        markdown: String,
+        streaming: bool,
+        elapsed_secs: Option<f32>,
+    },
+    ToolInline {
+        tool_call_id: String,
+    },
+    SystemNote {
+        text: String,
+        is_error: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolCallRecord {
+    pub id: String,
+    pub title: String,
+    pub kind: ToolCallKind,
+    pub status: ToolCallStatus,
+    pub raw_input: String,
+    pub raw_output: String,
+    pub diff_preview: Option<String>,
+    pub locations: Vec<String>,
+    pub started_at: Instant,
+    pub duration_ms: Option<u64>,
+    pub expanded: bool,
+}
+
+impl ToolCallRecord {
+    pub fn duration_label(&self) -> String {
+        let ms = self
+            .duration_ms
+            .unwrap_or_else(|| self.started_at.elapsed().as_millis() as u64);
+        if ms < 1000 {
+            format!("{ms}ms")
+        } else {
+            format!("{:.1}s", ms as f64 / 1000.0)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SubagentTask {
+    pub name: String,
+    pub role: String,
+    pub status: ToolCallStatus,
+    pub elapsed_label: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandPaletteItem {
+    pub id: &'static str,
+    pub label: String,
+    pub shortcut: String,
+    pub category: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerKind {
+    Model,
+    Mode,
+    Effort,
+    Backend,
+    Session,
+    Workspace,
+}
+
+impl PickerKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Model => "Select model",
+            Self::Mode => "Select mode",
+            Self::Effort => "Select reasoning effort",
+            Self::Backend => "Select agent engine",
+            Self::Session => "Resume conversation",
+            Self::Workspace => "Switch workspace",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "model" | "models" => Some(Self::Model),
+            "mode" | "modes" => Some(Self::Mode),
+            "effort" => Some(Self::Effort),
+            "backend" | "engine" => Some(Self::Backend),
+            "session" | "sessions" | "resume" => Some(Self::Session),
+            "workspace" | "workspaces" | "cd" => Some(Self::Workspace),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PickerOption {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RolloverPhase {
+    Idle,
+    WritingHandoff {
+        backend: BackendKind,
+        cwd: String,
+        model: String,
+        mode: String,
+    },
+    WaitingNewSession {
+        handoff_path: Option<String>,
+        model: String,
+        mode: String,
+    },
+}
+
+/// Independent state for the second tiled agent pane (`Ctrl+\` or `/split`).
+#[derive(Debug, Clone)]
+pub struct SecondaryPane {
+    pub backend: BackendKind,
+    pub connection: ConnectionState,
+    pub agent_name: String,
+    pub session_id: Option<String>,
+    pub cwd: String,
+    pub current_model: String,
+    pub current_mode: String,
+    pub items: Vec<StreamItem>,
+    pub tools: Vec<ToolCallRecord>,
+    pub plan: Vec<PlanEntry>,
+    pub subagents: Vec<SubagentTask>,
+    pub pending_permission: Option<PermissionRequest>,
+    pub permission_queue: VecDeque<PermissionRequest>,
+    pub error_banner: Option<String>,
+    pub turn_active: bool,
+    pub turn_started_at: Option<Instant>,
+    pub stream_scroll: u16,
+    pub stream_auto_follow: bool,
+    pub input_lines: Vec<String>,
+    pub cursor_row: usize,
+    pub cursor_col: usize,
+    pub used_tokens: u64,
+    pub max_tokens: u64,
+}
+
+impl SecondaryPane {
+    pub fn new(backend: BackendKind, cwd: String) -> Self {
+        let (default_model, default_mode) = match backend {
+            BackendKind::Agy => ("gemini-2.5-pro", "code"),
+            BackendKind::Claude => ("sonnet", "default"),
+            BackendKind::Codex => ("o4-mini", "workspace-write"),
+            BackendKind::Local => ("gemma4:12b", "chat"),
+        };
+        Self {
+            backend,
+            connection: ConnectionState::Connecting,
+            agent_name: backend.label().to_string(),
+            session_id: None,
+            cwd,
+            current_model: default_model.to_string(),
+            current_mode: default_mode.to_string(),
+            items: Vec::new(),
+            tools: Vec::new(),
+            plan: Vec::new(),
+            subagents: Vec::new(),
+            pending_permission: None,
+            permission_queue: VecDeque::new(),
+            error_banner: None,
+            turn_active: false,
+            turn_started_at: None,
+            stream_scroll: 0,
+            stream_auto_follow: true,
+            input_lines: vec![String::new()],
+            cursor_row: 0,
+            cursor_col: 0,
+            used_tokens: 0,
+            max_tokens: 200_000,
+        }
+    }
+
+    pub fn push_user_message(&mut self, text: String) {
+        let ts = chrono::Local::now().format("%H:%M").to_string();
+        self.items.push(StreamItem::User {
+            text,
+            timestamp: ts,
+            delivered: true,
+        });
+        self.turn_active = true;
+        self.turn_started_at = Some(Instant::now());
+        self.stream_auto_follow = true;
+        self.error_banner = None;
+    }
+
+    pub fn handle_event(&mut self, ev: AcpEvent) {
+        match ev {
+            AcpEvent::Connected { agent_name, .. } => {
+                self.connection = ConnectionState::Connected;
+                self.agent_name = agent_name;
+                self.error_banner = None;
+            }
+            AcpEvent::SessionReady {
+                session_id,
+                current_mode,
+                current_model,
+                ..
+            } => {
+                self.session_id = Some(session_id);
+                self.connection = ConnectionState::Connected;
+                if let Some(m) = current_mode {
+                    self.current_mode = m;
+                }
+                if let Some(m) = current_model {
+                    self.current_model = m;
+                }
+            }
+            AcpEvent::AgentMessageChunk(chunk) => {
+                let needs_new = !matches!(
+                    self.items.last(),
+                    Some(StreamItem::Assistant {
+                        streaming: true,
+                        ..
+                    })
+                );
+                if needs_new {
+                    self.items.push(StreamItem::Assistant {
+                        thought: String::new(),
+                        thought_expanded: false,
+                        thought_seconds: None,
+                        markdown: String::new(),
+                        streaming: true,
+                        elapsed_secs: None,
+                    });
+                }
+                if let Some(StreamItem::Assistant { markdown, .. }) = self.items.last_mut() {
+                    markdown.push_str(&chunk);
+                    self.used_tokens = self
+                        .used_tokens
+                        .saturating_add((chunk.len() as u64 / 4).max(1));
+                }
+            }
+            AcpEvent::AgentThoughtChunk(chunk) => {
+                let needs_new = !matches!(
+                    self.items.last(),
+                    Some(StreamItem::Assistant {
+                        streaming: true,
+                        ..
+                    })
+                );
+                if needs_new {
+                    self.items.push(StreamItem::Assistant {
+                        thought: String::new(),
+                        thought_expanded: false,
+                        thought_seconds: None,
+                        markdown: String::new(),
+                        streaming: true,
+                        elapsed_secs: None,
+                    });
+                }
+                if let Some(StreamItem::Assistant { thought, .. }) = self.items.last_mut() {
+                    thought.push_str(&chunk);
+                }
+            }
+            AcpEvent::UserMessageChunk(chunk) => {
+                self.items.push(StreamItem::User {
+                    text: chunk,
+                    timestamp: String::new(),
+                    delivered: true,
+                });
+            }
+            AcpEvent::ToolCall(p) => {
+                let id = p.tool_call_id.clone();
+                self.tools.push(ToolCallRecord {
+                    id: id.clone(),
+                    title: p.title.unwrap_or_else(|| "Tool".to_string()),
+                    kind: p.kind.unwrap_or(ToolCallKind::Other),
+                    status: p.status.unwrap_or(ToolCallStatus::InProgress),
+                    raw_input: p.raw_input.unwrap_or_default(),
+                    raw_output: p.raw_output.unwrap_or_default(),
+                    diff_preview: p.diff_preview,
+                    locations: p.locations,
+                    started_at: Instant::now(),
+                    duration_ms: None,
+                    expanded: false,
+                });
+                self.items.push(StreamItem::ToolInline { tool_call_id: id });
+            }
+            AcpEvent::ToolCallUpdate(p) => {
+                if let Some(tc) = self.tools.iter_mut().find(|t| t.id == p.tool_call_id) {
+                    if let Some(s) = p.status {
+                        tc.status = s;
+                    }
+                    if let Some(o) = p.raw_output {
+                        tc.raw_output = o;
+                    }
+                }
+            }
+            AcpEvent::PlanUpdate(entries) => {
+                self.plan = entries;
+            }
+            AcpEvent::PermissionRequested(req) => {
+                if self.pending_permission.is_none() {
+                    self.pending_permission = Some(req);
+                } else {
+                    self.permission_queue.push_back(req);
+                }
+            }
+            AcpEvent::PromptFinished { .. } => {
+                self.turn_active = false;
+                let elapsed = self.turn_started_at.map(|t| t.elapsed().as_secs_f32());
+                if let Some(StreamItem::Assistant {
+                    streaming,
+                    elapsed_secs,
+                    ..
+                }) = self.items.last_mut()
+                {
+                    *streaming = false;
+                    *elapsed_secs = elapsed;
+                }
+            }
+            AcpEvent::RpcError { context, message } => {
+                self.turn_active = false;
+                self.error_banner = Some(format!("{context}: {message}"));
+            }
+            AcpEvent::Disconnected(reason) => {
+                self.turn_active = false;
+                self.connection = ConnectionState::Error;
+                self.error_banner = Some(reason);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarSection {
+    Workspaces,
+    Sessions,
+    Backend,
+    Models,
+    Modes,
+    Commands,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: AppConfig,
+    pub theme: Theme,
+    pub focus: FocusPane,
+    pub backend: BackendKind,
+
+    // Connection & session metadata
+    pub connection: ConnectionState,
+    pub agent_name: String,
+    pub agent_version: String,
+    pub session_id: Option<String>,
+    pub cwd: String,
+    pub workspaces: Vec<String>,
+    pub sessions: Vec<SessionSummary>,
+    pub modes: Vec<ModeOption>,
+    pub current_mode: String,
+    pub models: Vec<ModelOption>,
+    pub current_model: String,
+    pub effort_levels: Vec<&'static str>,
+    pub effort_idx: usize,
+    pub slash_commands: Vec<SlashCommandInfo>,
+
+    // Conversation & live state
+    pub items: Vec<StreamItem>,
+    pub tools: Vec<ToolCallRecord>,
+    pub plan: Vec<PlanEntry>,
+    pub subagents: Vec<SubagentTask>,
+    pub pending_permission: Option<PermissionRequest>,
+    pub permission_queue: VecDeque<PermissionRequest>,
+    pub error_banner: Option<String>,
+    pub token_limit_error: Option<String>,
+    pub toast: Option<(String, Instant)>,
+
+    // Turn & usage metrics
+    pub turn_active: bool,
+    pub turn_started_at: Option<Instant>,
+    pub fixed_turn_elapsed_secs: Option<u64>,
+    pub used_tokens: u64,
+    pub max_tokens: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub turn_count: u32,
+    pub cost_usd: Option<f64>,
+    pub limits: LimitsSnapshot,
+
+    // Mobile remote control (agy-pocket bridge)
+    pub remote_url: Option<String>,
+    pub remote_token: String,
+    pub remote_clients: usize,
+
+    // Tiled 2-agent split, rollover macro, and full pause state
+    pub split_pane: Option<SecondaryPane>,
+    pub active_tile: usize, // 0 = primary, 1 = secondary
+    pub rollover: RolloverPhase,
+    pub paused: bool,
+    pub paused_handoff_path: Option<String>,
+    pub local_status: Option<String>,
+
+    // Layout toggles
+    pub show_sidebar: bool,
+    pub show_inspector: bool,
+    pub show_acp_log: bool,
+    pub show_palette: bool,
+
+    // Navigation & scroll
+    pub stream_scroll: u16,
+    pub stream_auto_follow: bool,
+    pub sidebar_section: SidebarSection,
+    pub sidebar_index: usize,
+    pub inspector_tool_index: usize,
+    pub acp_log: VecDeque<RawLogEntry>,
+    pub acp_log_scroll: u16,
+
+    // Composer input + undo/redo stacks + sent prompt history
+    pub input_lines: Vec<String>,
+    pub cursor_row: usize,
+    pub cursor_col: usize,
+    pub autocomplete_idx: usize,
+    pub undo_stack: Vec<(Vec<String>, usize, usize)>,
+    pub redo_stack: Vec<(Vec<String>, usize, usize)>,
+    pub prompt_history: Vec<String>,
+    pub history_idx: Option<usize>,
+    pub history_draft: Option<String>,
+
+    // Command palette, picker menus & Agent Setup/Auth manager
+    pub palette_query: String,
+    pub palette_idx: usize,
+    pub active_picker: Option<PickerKind>,
+    pub picker_query: String,
+    pub picker_idx: usize,
+    pub show_setup: bool,
+    pub setup_idx: usize,
+    pub show_keybinds: bool,
+    pub keybinds_scroll: u16,
+    pub show_settings: bool,
+    pub settings_idx: usize,
+    pub settings_editing: bool,
+    pub settings_edit_buf: String,
+    pub agent_registry: AgentRegistry,
+
+    // Animation tick
+    pub tick: u64,
+    pub thinking_anim_style: usize,
+    pub thinking_phrase_idx: usize,
+    pub link_hue_current: f32,
+    pub link_hue_target: f32,
+    pub should_quit: bool,
+}
+
+impl AppState {
+    pub fn new(cwd: String, config: AppConfig) -> Self {
+        let theme = Theme::load(config.theme_mode);
+        let show_sidebar = config.show_sidebar;
+        let show_inspector = config.show_inspector;
+
+        let mut workspaces = config.recent_workspaces.clone();
+        if !workspaces.iter().any(|w| w.eq_ignore_ascii_case(&cwd)) {
+            workspaces.insert(0, cwd.clone());
+        }
+        // Discover sibling folders in ~/Projects if list is small
+        if workspaces.len() < 4
+            && let Some(home) = dirs::home_dir() {
+                let projects = home.join("Projects");
+                if let Ok(entries) = std::fs::read_dir(&projects) {
+                    for entry in entries.flatten() {
+                        if entry.path().is_dir() {
+                            let p = entry.path().to_string_lossy().to_string();
+                            if !workspaces.iter().any(|w| w.eq_ignore_ascii_case(&p)) {
+                                workspaces.push(p);
+                                if workspaces.len() >= 6 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+        let effort_levels = vec!["Low", "Medium", "High", "XHigh", "Max"];
+        let effort_idx = effort_levels
+            .iter()
+            .position(|e| e.eq_ignore_ascii_case(&config.effort))
+            .unwrap_or(1);
+
+        let slash_commands = default_slash_commands();
+        let backend = config.backend;
+
+        Self {
+            config,
+            theme,
+            focus: FocusPane::Composer,
+            backend,
+            connection: ConnectionState::Connecting,
+            agent_name: backend.label().to_string(),
+            agent_version: String::new(),
+            session_id: None,
+            cwd,
+            workspaces,
+            sessions: Vec::new(),
+            modes: vec![
+                ModeOption {
+                    id: "code".to_string(),
+                    name: "Code".to_string(),
+                    description: "Full read/edit/run tools".to_string(),
+                },
+                ModeOption {
+                    id: "plan".to_string(),
+                    name: "Plan".to_string(),
+                    description: "Read-only research and planning".to_string(),
+                },
+                ModeOption {
+                    id: "ask".to_string(),
+                    name: "Ask".to_string(),
+                    description: "Quick Q&A without edits".to_string(),
+                },
+            ],
+            current_mode: "code".to_string(),
+            models: vec![
+                ModelOption {
+                    id: "gemini-2.5-pro".to_string(),
+                    name: "Gemini 2.5 Pro".to_string(),
+                    description: "Deep reasoning & coding".to_string(),
+                },
+                ModelOption {
+                    id: "gemini-2.5-flash".to_string(),
+                    name: "Gemini 2.5 Flash".to_string(),
+                    description: "Fast turnaround".to_string(),
+                },
+            ],
+            current_model: "gemini-2.5-pro".to_string(),
+            effort_levels,
+            effort_idx,
+            slash_commands,
+            items: Vec::new(),
+            tools: Vec::new(),
+            plan: Vec::new(),
+            subagents: Vec::new(),
+            pending_permission: None,
+            permission_queue: VecDeque::new(),
+            error_banner: None,
+            token_limit_error: None,
+            toast: None,
+            turn_active: false,
+            turn_started_at: None,
+            fixed_turn_elapsed_secs: None,
+            used_tokens: 0,
+            max_tokens: 200_000,
+            input_tokens: 0,
+            output_tokens: 0,
+            cached_tokens: 0,
+            turn_count: 0,
+            cost_usd: None,
+            limits: LimitsSnapshot::default(),
+            remote_url: None,
+            remote_token: String::new(),
+            remote_clients: 0,
+            split_pane: None,
+            active_tile: 0,
+            rollover: RolloverPhase::Idle,
+            paused: false,
+            paused_handoff_path: None,
+            local_status: None,
+            show_sidebar,
+            show_inspector,
+            show_acp_log: false,
+            show_palette: false,
+            stream_scroll: 0,
+            stream_auto_follow: true,
+            sidebar_section: SidebarSection::Sessions,
+            sidebar_index: 0,
+            inspector_tool_index: 0,
+            acp_log: VecDeque::with_capacity(400),
+            acp_log_scroll: 0,
+            input_lines: vec![String::new()],
+            cursor_row: 0,
+            cursor_col: 0,
+            autocomplete_idx: 0,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            prompt_history: Vec::new(),
+            history_idx: None,
+            history_draft: None,
+            palette_query: String::new(),
+            palette_idx: 0,
+            active_picker: None,
+            picker_query: String::new(),
+            picker_idx: 0,
+            show_setup: false,
+            setup_idx: 0,
+            show_keybinds: false,
+            keybinds_scroll: 0,
+            show_settings: false,
+            settings_idx: 0,
+            settings_editing: false,
+            settings_edit_buf: String::new(),
+            agent_registry: AgentRegistry::default(),
+            tick: 0,
+            thinking_anim_style: 0,
+            thinking_phrase_idx: 0,
+            link_hue_current: 0.0,
+            link_hue_target: 0.0,
+            should_quit: false,
+        }
+    }
+
+    /// Smooth ~4s ease-out hue transition when entering/exiting linked modes.
+    pub fn step_link_hue(&mut self) {
+        let diff = self.link_hue_target - self.link_hue_current;
+        if diff.abs() < 0.25 {
+            self.link_hue_current = self.link_hue_target;
+        } else {
+            let step = (diff * 0.08).clamp(-1.4, 1.4);
+            self.link_hue_current += step;
+        }
+    }
+
+    pub fn workspace_short_name(&self) -> String {
+        Path::new(&self.cwd)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| self.cwd.clone())
+    }
+
+    pub fn current_model_name(&self) -> &str {
+        self.models
+            .iter()
+            .find(|m| m.id == self.current_model)
+            .map(|m| m.name.as_str())
+            .unwrap_or(&self.current_model)
+    }
+
+    pub fn current_mode_name(&self) -> &str {
+        self.modes
+            .iter()
+            .find(|m| m.id == self.current_mode)
+            .map(|m| m.name.as_str())
+            .unwrap_or(&self.current_mode)
+    }
+
+    pub fn current_effort(&self) -> &'static str {
+        self.effort_levels
+            .get(self.effort_idx)
+            .copied()
+            .unwrap_or("Medium")
+    }
+
+    pub fn set_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    pub fn active_toast(&self) -> Option<&str> {
+        self.toast.as_ref().and_then(|(msg, at)| {
+            if at.elapsed() < Duration::from_secs(4) {
+                Some(msg.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn toggle_theme(&mut self) {
+        let next = self.theme.mode.toggle(self.config.enable_chezmoi_theme);
+        self.set_theme(next);
+        self.config.theme_mode = next;
+        self.config.save();
+        self.set_toast(format!("Theme: {}", next.label()));
+    }
+
+    pub fn set_theme(&mut self, mode: ThemeMode) {
+        self.theme = Theme::load(mode);
+    }
+
+    pub fn toggle_sidebar(&mut self) {
+        self.show_sidebar = !self.show_sidebar;
+        self.config.show_sidebar = self.show_sidebar;
+        self.config.save();
+    }
+
+    pub fn toggle_inspector(&mut self) {
+        self.show_inspector = !self.show_inspector;
+        self.config.show_inspector = self.show_inspector;
+        self.config.save();
+    }
+
+    pub fn cycle_effort(&mut self) {
+        self.effort_idx = (self.effort_idx + 1) % self.effort_levels.len();
+        self.config.effort = self.current_effort().to_string();
+        self.config.save();
+        self.set_toast(format!("Effort set to {}", self.current_effort()));
+    }
+
+    pub fn set_effort(&mut self, level: &str) -> bool {
+        if let Some(idx) = self
+            .effort_levels
+            .iter()
+            .position(|e| e.eq_ignore_ascii_case(level))
+        {
+            self.effort_idx = idx;
+            self.config.effort = self.current_effort().to_string();
+            self.config.save();
+            self.set_toast(format!("Effort set to {}", self.current_effort()));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn open_picker(&mut self, kind: PickerKind) {
+        self.show_palette = false;
+        self.active_picker = Some(kind);
+        self.picker_query.clear();
+        let opts = self.picker_options();
+        self.picker_idx = opts.iter().position(|o| o.active).unwrap_or(0);
+    }
+
+    pub fn picker_options(&self) -> Vec<PickerOption> {
+        let Some(kind) = self.active_picker else {
+            return Vec::new();
+        };
+        let all: Vec<PickerOption> = match kind {
+            PickerKind::Model => self
+                .models
+                .iter()
+                .map(|m| PickerOption {
+                    id: m.id.clone(),
+                    label: m.name.clone(),
+                    description: m.description.clone(),
+                    active: m.id == self.current_model,
+                })
+                .collect(),
+            PickerKind::Mode => self
+                .modes
+                .iter()
+                .map(|m| PickerOption {
+                    id: m.id.clone(),
+                    label: m.name.clone(),
+                    description: m.description.clone(),
+                    active: m.id == self.current_mode,
+                })
+                .collect(),
+            PickerKind::Effort => {
+                let descs = [
+                    ("Low", "Fastest, minimal reasoning tokens"),
+                    ("Medium", "Balanced daily coding & speed"),
+                    ("High", "Deeper analysis for tricky bugs"),
+                    ("XHigh", "Extended reasoning for hard architecture"),
+                    ("Max", "Maximum thinking budget"),
+                ];
+                descs
+                    .iter()
+                    .map(|(name, desc)| PickerOption {
+                        id: name.to_ascii_lowercase(),
+                        label: (*name).to_string(),
+                        description: (*desc).to_string(),
+                        active: self.current_effort().eq_ignore_ascii_case(name),
+                    })
+                    .collect()
+            }
+            PickerKind::Backend => {
+                let badge = |k: BackendKind| -> String {
+                    self.agent_registry
+                        .get(k)
+                        .map(|s| format!("[{} {}] ", s.availability.symbol(), s.availability.label()))
+                        .unwrap_or_default()
+                };
+                vec![
+                    PickerOption {
+                        id: "agy".to_string(),
+                        label: "Antigravity".to_string(),
+                        description: format!("{}agy acp --stdio", badge(BackendKind::Agy)),
+                        active: self.backend == BackendKind::Agy,
+                    },
+                    PickerOption {
+                        id: "claude".to_string(),
+                        label: "Claude Code".to_string(),
+                        description: format!("{}claude stream-json", badge(BackendKind::Claude)),
+                        active: self.backend == BackendKind::Claude,
+                    },
+                    PickerOption {
+                        id: "codex".to_string(),
+                        label: "Codex".to_string(),
+                        description: format!("{}codex exec --json", badge(BackendKind::Codex)),
+                        active: self.backend == BackendKind::Codex,
+                    },
+                    PickerOption {
+                        id: "local".to_string(),
+                        label: "Local LLM".to_string(),
+                        description: format!("{}Ollama / local coder ($0)", badge(BackendKind::Local)),
+                        active: self.backend == BackendKind::Local,
+                    },
+                ]
+            }
+            PickerKind::Session => self
+                .sessions
+                .iter()
+                .map(|s| {
+                    let ws = Path::new(&s.cwd)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let short_id: String = s.id.chars().take(8).collect();
+                    let mut meta = Vec::new();
+                    if !ws.is_empty() {
+                        meta.push(ws);
+                    }
+                    if !s.updated_at.is_empty() {
+                        meta.push(s.updated_at.clone());
+                    }
+                    meta.push(short_id);
+                    PickerOption {
+                        id: s.id.clone(),
+                        label: s.title.clone(),
+                        description: meta.join(" · "),
+                        active: self.session_id.as_deref() == Some(s.id.as_str()),
+                    }
+                })
+                .collect(),
+            PickerKind::Workspace => self
+                .workspaces
+                .iter()
+                .map(|w| {
+                    let name = Path::new(w)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| w.clone());
+                    PickerOption {
+                        id: w.clone(),
+                        label: name,
+                        description: w.clone(),
+                        active: w.eq_ignore_ascii_case(&self.cwd),
+                    }
+                })
+                .collect(),
+        };
+
+        let q = self.picker_query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return all;
+        }
+        all.into_iter()
+            .filter(|o| {
+                o.label.to_ascii_lowercase().contains(&q)
+                    || o.id.to_ascii_lowercase().contains(&q)
+                    || o.description.to_ascii_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    pub fn turn_elapsed_secs(&self) -> u64 {
+        if let Some(fixed) = self.fixed_turn_elapsed_secs {
+            return fixed;
+        }
+        self.turn_started_at
+            .map(|t| t.elapsed().as_secs())
+            .unwrap_or(0)
+    }
+
+    pub fn context_ratio(&self) -> f64 {
+        if self.max_tokens == 0 {
+            0.0
+        } else {
+            (self.used_tokens as f64 / self.max_tokens as f64).clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn randomize_thinking_anim(&mut self) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() as usize)
+            .unwrap_or(0);
+        let seed = nanos ^ (self.tick as usize).wrapping_mul(2654435761) ^ (self.turn_count as usize * 31);
+        self.thinking_anim_style = seed % 6;
+        self.thinking_phrase_idx = (seed / 7) % 6;
+    }
+
+    pub fn spinner_glyph(&self) -> &'static str {
+        const STYLES: &[&[&str]] = &[
+            &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], // Braille orbit
+            &["◐", "◓", "◑", "◒"],                                 // Orbital ring
+            &["✦", "✧", "⋆", "✧", "✶", "✧"],                       // Starlight pulse
+            &["▁", "▂", "▃", "▄", "▅", "▆", "▇", "▆", "▅", "▄", "▃", "▂"], // Audio wave
+            &["▖", "▘", "▝", "▗"],                                 // Quadrant scan
+            &["·  ", "·· ", "···", " ··", "  ·", "   "],           // Traveling dots
+        ];
+        let frames = STYLES[self.thinking_anim_style % STYLES.len()];
+        frames[(self.tick as usize) % frames.len()]
+    }
+
+    pub fn completed_glyph(&self) -> &'static str {
+        const FULL: &[&str] = &[
+            "⠿",   // Full 6-dot braille
+            "●",   // Full solid circle
+            "✦",   // Full starlight
+            "█",   // Full wave bar
+            "█",   // Full quadrant block
+            "···", // Full 3 dots
+        ];
+        FULL[self.thinking_anim_style % FULL.len()]
+    }
+
+    pub fn thinking_label(&self) -> &'static str {
+        const PHRASES: &[&str] = &[
+            "Thinking…",
+            "Orbiting…",
+            "Synthesizing…",
+            "Reasoning…",
+            "Analyzing…",
+            "Charting…",
+        ];
+        PHRASES[self.thinking_phrase_idx % PHRASES.len()]
+    }
+
+    pub fn thinking_past_label(&self) -> &'static str {
+        const PAST: &[&str] = &[
+            "Thought",
+            "Orbited",
+            "Synthesized",
+            "Reasoned",
+            "Analyzed",
+            "Charted",
+        ];
+        PAST[self.thinking_phrase_idx % PAST.len()]
+    }
+
+    pub fn input_text(&self) -> String {
+        self.input_lines.join("\n")
+    }
+
+    pub fn snapshot_undo(&mut self) {
+        let snap = (self.input_lines.clone(), self.cursor_row, self.cursor_col);
+        if self.undo_stack.last() != Some(&snap) {
+            self.undo_stack.push(snap);
+            if self.undo_stack.len() > 100 {
+                self.undo_stack.remove(0);
+            }
+            self.redo_stack.clear();
+        }
+    }
+
+    pub fn undo_input(&mut self) -> bool {
+        let Some((lines, row, col)) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.redo_stack
+            .push((self.input_lines.clone(), self.cursor_row, self.cursor_col));
+        self.input_lines = lines;
+        self.cursor_row = row;
+        self.cursor_col = col;
+        true
+    }
+
+    pub fn redo_input(&mut self) -> bool {
+        let Some((lines, row, col)) = self.redo_stack.pop() else {
+            return false;
+        };
+        self.undo_stack
+            .push((self.input_lines.clone(), self.cursor_row, self.cursor_col));
+        self.input_lines = lines;
+        self.cursor_row = row;
+        self.cursor_col = col;
+        true
+    }
+
+    pub fn insert_str(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.snapshot_undo();
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        for (i, ch) in normalized.chars().enumerate() {
+            let _ = i;
+            if ch == '\n' {
+                self.insert_newline_raw();
+            } else {
+                self.insert_char_raw(ch);
+            }
+        }
+        self.autocomplete_idx = 0;
+    }
+
+    pub fn latest_output_text(&self) -> Option<String> {
+        for item in self.items.iter().rev() {
+            if let StreamItem::Assistant { markdown, .. } = item
+                && !markdown.trim().is_empty() {
+                    return Some(markdown.clone());
+                }
+        }
+        None
+    }
+
+    pub fn clear_input(&mut self) {
+        self.input_lines = vec![String::new()];
+        self.cursor_row = 0;
+        self.cursor_col = 0;
+        self.autocomplete_idx = 0;
+        self.history_idx = None;
+        self.history_draft = None;
+    }
+
+    pub fn record_prompt_history(&mut self, text: &str) {
+        let t = text.trim();
+        if t.is_empty() {
+            return;
+        }
+        if self.prompt_history.last().map(|s| s.as_str()) != Some(t) {
+            self.prompt_history.push(t.to_string());
+            if self.prompt_history.len() > 100 {
+                self.prompt_history.remove(0);
+            }
+        }
+        self.history_idx = None;
+        self.history_draft = None;
+    }
+
+    pub fn history_prev(&mut self) {
+        if self.prompt_history.is_empty() {
+            return;
+        }
+        let next_idx = match self.history_idx {
+            None => {
+                self.history_draft = Some(self.input_text());
+                self.prompt_history.len() - 1
+            }
+            Some(0) => 0,
+            Some(i) => i - 1,
+        };
+        self.history_idx = Some(next_idx);
+        self.set_input_from_str(&self.prompt_history[next_idx].clone());
+    }
+
+    pub fn history_next(&mut self) {
+        let Some(cur) = self.history_idx else {
+            return;
+        };
+        if cur + 1 < self.prompt_history.len() {
+            let next_idx = cur + 1;
+            self.history_idx = Some(next_idx);
+            self.set_input_from_str(&self.prompt_history[next_idx].clone());
+        } else {
+            self.history_idx = None;
+            let draft = self.history_draft.take().unwrap_or_default();
+            self.set_input_from_str(&draft);
+        }
+    }
+
+    fn set_input_from_str(&mut self, text: &str) {
+        let lines: Vec<String> = text.lines().map(ToString::to_string).collect();
+        self.input_lines = if lines.is_empty() {
+            vec![String::new()]
+        } else {
+            lines
+        };
+        self.cursor_row = self.input_lines.len() - 1;
+        self.cursor_col = self.input_lines[self.cursor_row].chars().count();
+        self.autocomplete_idx = 0;
+    }
+
+    pub fn move_left(&mut self) {
+        if self.cursor_col > 0 {
+            self.cursor_col -= 1;
+        } else if self.cursor_row > 0 {
+            self.cursor_row -= 1;
+            self.cursor_col = self.input_lines[self.cursor_row].chars().count();
+        }
+    }
+
+    pub fn move_right(&mut self) {
+        let len = self.input_lines[self.cursor_row].chars().count();
+        if self.cursor_col < len {
+            self.cursor_col += 1;
+        } else if self.cursor_row + 1 < self.input_lines.len() {
+            self.cursor_row += 1;
+            self.cursor_col = 0;
+        }
+    }
+
+    pub fn move_word_left(&mut self) {
+        if self.cursor_col == 0 {
+            self.move_left();
+            return;
+        }
+        let chars: Vec<char> = self.input_lines[self.cursor_row].chars().collect();
+        let mut i = self.cursor_col.min(chars.len());
+        while i > 0 && chars[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        while i > 0 && !chars[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        self.cursor_col = i;
+    }
+
+    pub fn move_word_right(&mut self) {
+        let chars: Vec<char> = self.input_lines[self.cursor_row].chars().collect();
+        if self.cursor_col >= chars.len() {
+            self.move_right();
+            return;
+        }
+        let mut i = self.cursor_col;
+        while i < chars.len() && !chars[i].is_whitespace() {
+            i += 1;
+        }
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        self.cursor_col = i;
+    }
+
+    pub fn delete_char_forward(&mut self) {
+        let len = self.input_lines[self.cursor_row].chars().count();
+        if self.cursor_col < len {
+            self.snapshot_undo();
+            let line = &mut self.input_lines[self.cursor_row];
+            let start = char_to_byte_idx(line, self.cursor_col);
+            let end = char_to_byte_idx(line, self.cursor_col + 1);
+            line.replace_range(start..end, "");
+        } else if self.cursor_row + 1 < self.input_lines.len() {
+            self.snapshot_undo();
+            let next = self.input_lines.remove(self.cursor_row + 1);
+            self.input_lines[self.cursor_row].push_str(&next);
+        }
+    }
+
+    pub fn delete_word_backward(&mut self) {
+        let orig_row = self.cursor_row;
+        let orig_col = self.cursor_col;
+        if orig_col == 0 {
+            self.backspace();
+            return;
+        }
+        self.snapshot_undo();
+        self.move_word_left();
+        let new_col = self.cursor_col;
+        if self.cursor_row == orig_row && new_col < orig_col {
+            let line = &mut self.input_lines[orig_row];
+            let start = char_to_byte_idx(line, new_col);
+            let end = char_to_byte_idx(line, orig_col);
+            line.replace_range(start..end, "");
+        }
+    }
+
+    pub fn delete_word_forward(&mut self) {
+        let orig_row = self.cursor_row;
+        let orig_col = self.cursor_col;
+        let len = self.input_lines[orig_row].chars().count();
+        if orig_col >= len {
+            self.delete_char_forward();
+            return;
+        }
+        self.snapshot_undo();
+        self.move_word_right();
+        let end_col = self.cursor_col;
+        self.cursor_col = orig_col;
+        if self.cursor_row == orig_row && end_col > orig_col {
+            let line = &mut self.input_lines[orig_row];
+            let start = char_to_byte_idx(line, orig_col);
+            let end = char_to_byte_idx(line, end_col);
+            line.replace_range(start..end, "");
+        }
+    }
+
+    pub fn insert_char(&mut self, c: char) {
+        self.snapshot_undo();
+        self.insert_char_raw(c);
+        self.autocomplete_idx = 0;
+    }
+
+    fn insert_char_raw(&mut self, c: char) {
+        if let Some(line) = self.input_lines.get_mut(self.cursor_row) {
+            let byte_idx = char_to_byte_idx(line, self.cursor_col);
+            line.insert(byte_idx, c);
+            self.cursor_col += 1;
+        }
+    }
+
+    pub fn insert_newline(&mut self) {
+        self.snapshot_undo();
+        self.insert_newline_raw();
+    }
+
+    fn insert_newline_raw(&mut self) {
+        if let Some(line) = self.input_lines.get_mut(self.cursor_row) {
+            let byte_idx = char_to_byte_idx(line, self.cursor_col);
+            let rest = line.split_off(byte_idx);
+            self.cursor_row += 1;
+            self.cursor_col = 0;
+            self.input_lines.insert(self.cursor_row, rest);
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor_col == 0 && self.cursor_row == 0 {
+            return;
+        }
+        self.snapshot_undo();
+        if self.cursor_col > 0 {
+            if let Some(line) = self.input_lines.get_mut(self.cursor_row) {
+                let end = char_to_byte_idx(line, self.cursor_col);
+                let start = char_to_byte_idx(line, self.cursor_col - 1);
+                line.replace_range(start..end, "");
+                self.cursor_col -= 1;
+            }
+        } else if self.cursor_row > 0 {
+            let current = self.input_lines.remove(self.cursor_row);
+            self.cursor_row -= 1;
+            let prev_len = self.input_lines[self.cursor_row].chars().count();
+            self.input_lines[self.cursor_row].push_str(&current);
+            self.cursor_col = prev_len;
+        }
+        self.autocomplete_idx = 0;
+    }
+
+    pub fn matching_slash_commands(&self) -> Vec<&SlashCommandInfo> {
+        if self.input_lines.len() != 1 {
+            return Vec::new();
+        }
+        let line = self.input_lines[0].trim_start();
+        if !line.starts_with('/') || line.contains(' ') {
+            return Vec::new();
+        }
+        let prefix = &line[1..].to_ascii_lowercase();
+        self.slash_commands
+            .iter()
+            .filter(|c| c.name.to_ascii_lowercase().starts_with(prefix))
+            .collect()
+    }
+
+    pub fn toggle_last_thought(&mut self) {
+        for item in self.items.iter_mut().rev() {
+            if let StreamItem::Assistant {
+                thought,
+                thought_expanded,
+                ..
+            } = item
+                && !thought.is_empty() {
+                    *thought_expanded = !*thought_expanded;
+                    return;
+                }
+        }
+    }
+
+    pub fn toggle_selected_tool_expand(&mut self) {
+        if let Some(t) = self.tools.get_mut(self.inspector_tool_index) {
+            t.expanded = !t.expanded;
+        }
+    }
+
+    pub fn palette_items(&self) -> Vec<CommandPaletteItem> {
+        let all = vec![
+            CommandPaletteItem {
+                id: "switch_backend",
+                label: "Select agent engine (Antigravity / Claude Code)".to_string(),
+                shortcut: "Ctrl+G".to_string(),
+                category: "Backend",
+            },
+            CommandPaletteItem {
+                id: "pick_model",
+                label: "Select model…".to_string(),
+                shortcut: "Ctrl+M".to_string(),
+                category: "Agent",
+            },
+            CommandPaletteItem {
+                id: "pick_mode",
+                label: "Select mode…".to_string(),
+                shortcut: "Ctrl+O".to_string(),
+                category: "Agent",
+            },
+            CommandPaletteItem {
+                id: "pick_effort",
+                label: "Select reasoning effort…".to_string(),
+                shortcut: "Ctrl+E".to_string(),
+                category: "Agent",
+            },
+            CommandPaletteItem {
+                id: "open_settings",
+                label: "Settings & Defaults…".to_string(),
+                shortcut: "Ctrl+,".to_string(),
+                category: "Config",
+            },
+            CommandPaletteItem {
+                id: "show_keybinds",
+                label: "Show all keybindings…".to_string(),
+                shortcut: "F1".to_string(),
+                category: "Help",
+            },
+            CommandPaletteItem {
+                id: "open_setup",
+                label: "Agent Setup & Auth Manager…".to_string(),
+                shortcut: "Ctrl+U".to_string(),
+                category: "Setup",
+            },
+            CommandPaletteItem {
+                id: "halt_agent",
+                label: "Halt active agent turn".to_string(),
+                shortcut: "Alt+X".to_string(),
+                category: "Control",
+            },
+            CommandPaletteItem {
+                id: "resend_unseen",
+                label: "Send unseen messages immediately".to_string(),
+                shortcut: "Alt+Enter".to_string(),
+                category: "Control",
+            },
+            CommandPaletteItem {
+                id: "sync_all",
+                label: "Sync Cloud, Claude (main) & Gemini (gemini branch)".to_string(),
+                shortcut: "/sync".to_string(),
+                category: "Sync",
+            },
+            CommandPaletteItem {
+                id: "rollover_session",
+                label: "Handoff & roll over to fresh session".to_string(),
+                shortcut: "Ctrl+H".to_string(),
+                category: "Macro",
+            },
+            CommandPaletteItem {
+                id: "toggle_pause",
+                label: if self.paused {
+                    "Resume all paused work from checkpoint".to_string()
+                } else {
+                    "Pause & save all work (agents, steps, subagents)".to_string()
+                },
+                shortcut: "Alt+Z".to_string(),
+                category: "Control",
+            },
+            CommandPaletteItem {
+                id: "toggle_split",
+                label: if self.split_pane.is_some() {
+                    "Close second tiled agent pane".to_string()
+                } else {
+                    "Open 2nd tiled agent pane (side-by-side)".to_string()
+                },
+                shortcut: "Ctrl+\\".to_string(),
+                category: "Layout",
+            },
+            CommandPaletteItem {
+                id: "switch_tile",
+                label: "Switch focus between tiled panes".to_string(),
+                shortcut: "Ctrl+W".to_string(),
+                category: "Layout",
+            },
+            CommandPaletteItem {
+                id: "toggle_remote",
+                label: if self.remote_url.is_some() {
+                    "Stop mobile remote control (agy-pocket)".to_string()
+                } else {
+                    "Start mobile remote control (agy-pocket)".to_string()
+                },
+                shortcut: "Ctrl+Y".to_string(),
+                category: "Remote",
+            },
+            CommandPaletteItem {
+                id: "pick_workspace",
+                label: "Switch workspace…".to_string(),
+                shortcut: "Ctrl+D".to_string(),
+                category: "Workspace",
+            },
+            CommandPaletteItem {
+                id: "pick_session",
+                label: "Resume conversation…".to_string(),
+                shortcut: "Ctrl+S".to_string(),
+                category: "Session",
+            },
+            CommandPaletteItem {
+                id: "new_session",
+                label: "Start new session".to_string(),
+                shortcut: "/new".to_string(),
+                category: "Session",
+            },
+            CommandPaletteItem {
+                id: "toggle_theme",
+                label: format!("Theme: {}", self.theme.mode.toggle(self.config.enable_chezmoi_theme).label()),
+                shortcut: "Ctrl+T".to_string(),
+                category: "Appearance",
+            },
+            CommandPaletteItem {
+                id: "toggle_sidebar",
+                label: "Toggle left sidebar".to_string(),
+                shortcut: "Ctrl+B".to_string(),
+                category: "Layout",
+            },
+            CommandPaletteItem {
+                id: "toggle_inspector",
+                label: "Toggle right inspector".to_string(),
+                shortcut: "Ctrl+I".to_string(),
+                category: "Layout",
+            },
+            CommandPaletteItem {
+                id: "toggle_log",
+                label: "Toggle raw protocol log drawer".to_string(),
+                shortcut: "Ctrl+L".to_string(),
+                category: "Debug",
+            },
+            CommandPaletteItem {
+                id: "cycle_model",
+                label: "Cycle active model".to_string(),
+                shortcut: "/model".to_string(),
+                category: "Agent",
+            },
+            CommandPaletteItem {
+                id: "cycle_mode",
+                label: "Cycle agent mode".to_string(),
+                shortcut: "/mode".to_string(),
+                category: "Agent",
+            },
+            CommandPaletteItem {
+                id: "cycle_effort",
+                label: "Cycle reasoning effort".to_string(),
+                shortcut: "Ctrl+E".to_string(),
+                category: "Agent",
+            },
+            CommandPaletteItem {
+                id: "agy_models",
+                label: "List agy models".to_string(),
+                shortcut: "/models".to_string(),
+                category: "agy CLI",
+            },
+            CommandPaletteItem {
+                id: "agy_agents",
+                label: "List agy agents".to_string(),
+                shortcut: "/agents".to_string(),
+                category: "agy CLI",
+            },
+            CommandPaletteItem {
+                id: "agy_mcp",
+                label: "List agy MCP servers".to_string(),
+                shortcut: "/mcp".to_string(),
+                category: "agy CLI",
+            },
+            CommandPaletteItem {
+                id: "agy_plugins",
+                label: "List agy plugins".to_string(),
+                shortcut: "/plugins".to_string(),
+                category: "agy CLI",
+            },
+            CommandPaletteItem {
+                id: "toggle_thought",
+                label: "Expand or collapse latest thinking trace".to_string(),
+                shortcut: "Ctrl+R".to_string(),
+                category: "Stream",
+            },
+            CommandPaletteItem {
+                id: "reconnect",
+                label: format!("Reconnect {}", self.backend.label()),
+                shortcut: "/reconnect".to_string(),
+                category: "Connection",
+            },
+            CommandPaletteItem {
+                id: "clear_stream",
+                label: "Clear visible stream".to_string(),
+                shortcut: "/clear".to_string(),
+                category: "Session",
+            },
+            CommandPaletteItem {
+                id: "quit",
+                label: "Quit Orbit Deck".to_string(),
+                shortcut: "Ctrl+Q".to_string(),
+                category: "App",
+            },
+        ];
+
+        let q = self.palette_query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return all;
+        }
+        all.into_iter()
+            .filter(|item| {
+                item.label.to_ascii_lowercase().contains(&q)
+                    || item.category.to_ascii_lowercase().contains(&q)
+                    || item.shortcut.to_ascii_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    pub fn push_user_message(&mut self, text: String) {
+        let est_in = (text.len() as u64 / 4).max(1);
+        self.input_tokens = self.input_tokens.saturating_add(est_in);
+        self.used_tokens = self.used_tokens.saturating_add(est_in);
+        self.turn_count = self.turn_count.saturating_add(1);
+        let ts = chrono::Local::now().format("%H:%M").to_string();
+        self.items.push(StreamItem::User {
+            text,
+            timestamp: ts,
+            delivered: true,
+        });
+        self.turn_active = true;
+        self.randomize_thinking_anim();
+        self.turn_started_at = Some(Instant::now());
+        self.fixed_turn_elapsed_secs = None;
+        self.stream_auto_follow = true;
+        self.error_banner = None;
+    }
+
+    pub fn mark_last_user_undelivered(&mut self) {
+        for item in self.items.iter_mut().rev() {
+            if let StreamItem::User { delivered, .. } = item {
+                *delivered = false;
+                break;
+            }
+        }
+    }
+
+    pub fn unseen_user_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|it| matches!(it, StreamItem::User { delivered: false, .. }))
+            .count()
+    }
+
+    /// Collect indices & texts of all unseen (`delivered == false`) user messages in order.
+    pub fn unseen_user_messages(&self) -> Vec<(usize, String)> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, it)| match it {
+                StreamItem::User {
+                    text,
+                    delivered: false,
+                    ..
+                } => Some((i, text.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn set_user_delivered(&mut self, indices: &[usize], val: bool) {
+        for &i in indices {
+            if let Some(StreamItem::User { delivered, .. }) = self.items.get_mut(i) {
+                *delivered = val;
+            }
+        }
+    }
+
+    /// Concrete, real-time description of what the agent is currently doing instead of just "Thinking…".
+    pub fn live_activity_detail(&self) -> String {
+        if let Some(loc) = &self.local_status {
+            return loc.clone();
+        }
+        if let Some(req) = &self.pending_permission {
+            return format!("Waiting for approval: {}", req.title);
+        }
+        if let Some(tc) = self
+            .tools
+            .iter()
+            .rev()
+            .find(|t| t.status == ToolCallStatus::InProgress)
+        {
+            return format!("Running {} ({})", tc.title, tc.duration_label());
+        }
+        if let Some(step) = self
+            .plan
+            .iter()
+            .find(|p| p.status == crate::orbit::acp::PlanStatus::InProgress)
+        {
+            let done = self
+                .plan
+                .iter()
+                .filter(|p| p.status == crate::orbit::acp::PlanStatus::Completed)
+                .count();
+            return format!(
+                "Step {}/{}: {}",
+                done + 1,
+                self.plan.len(),
+                truncate_ellipsis(&step.content, 48)
+            );
+        }
+        if let Some(StreamItem::Assistant {
+            thought,
+            markdown,
+            streaming: true,
+            ..
+        }) = self.items.last()
+        {
+            let elapsed = self.turn_elapsed_secs();
+            if markdown.is_empty() && !thought.is_empty()
+                && let Some(last_line) = thought
+                    .lines()
+                    .rev()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                {
+                    return format!("Reasoning: {}", truncate_ellipsis(last_line, 54));
+                }
+            if !markdown.is_empty() {
+                let est_tok = (markdown.len() / 4).max(1);
+                return format!("Writing response · ~{est_tok} tok · {elapsed}s");
+            }
+        }
+        let elapsed = self.turn_elapsed_secs();
+        format!(
+            "{} · waiting for {} ({elapsed}s)",
+            self.thinking_label(),
+            self.current_model_name()
+        )
+    }
+
+    pub fn handle_acp_event(&mut self, ev: AcpEvent) {
+        match ev {
+            AcpEvent::RawLog(entry) => {
+                if self.acp_log.len() >= 400 {
+                    self.acp_log.pop_front();
+                }
+                self.acp_log.push_back(entry);
+            }
+            AcpEvent::Connected {
+                agent_name,
+                agent_version,
+            } => {
+                self.connection = ConnectionState::Connected;
+                self.agent_name = agent_name;
+                self.agent_version = agent_version;
+                self.error_banner = None;
+            }
+            AcpEvent::SessionReady {
+                session_id,
+                modes,
+                current_mode,
+                models,
+                current_model,
+            } => {
+                self.session_id = Some(session_id.clone());
+                self.connection = ConnectionState::Connected;
+                self.error_banner = None;
+                self.token_limit_error = None;
+                if !modes.is_empty() {
+                    self.modes = modes;
+                }
+                if let Some(m) = current_mode {
+                    self.current_mode = m;
+                }
+                if !models.is_empty() {
+                    self.models = models;
+                }
+                if let Some(m) = current_model {
+                    self.current_model = m;
+                }
+                if !self.sessions.iter().any(|s| s.id == session_id) {
+                    self.sessions.insert(
+                        0,
+                        SessionSummary {
+                            id: session_id,
+                            title: "Current session".to_string(),
+                            cwd: self.cwd.clone(),
+                            updated_at: "now".to_string(),
+                        },
+                    );
+                }
+            }
+            AcpEvent::SessionList(list) => {
+                for s in list {
+                    if !self.sessions.iter().any(|existing| existing.id == s.id) {
+                        self.sessions.push(s);
+                    }
+                }
+            }
+            AcpEvent::AgentMessageChunk(chunk) => {
+                self.token_limit_error = None;
+                self.ensure_streaming_assistant();
+                if let Some(StreamItem::Assistant { markdown, .. }) = self.items.last_mut() {
+                    markdown.push_str(&chunk);
+                    let delta = (chunk.len() as u64 / 4).max(1);
+                    self.output_tokens = self.output_tokens.saturating_add(delta);
+                    self.used_tokens = self.used_tokens.saturating_add(delta);
+                }
+            }
+            AcpEvent::AgentThoughtChunk(chunk) => {
+                self.ensure_streaming_assistant();
+                if let Some(StreamItem::Assistant {
+                    thought,
+                    thought_seconds,
+                    ..
+                }) = self.items.last_mut()
+                {
+                    thought.push_str(&chunk);
+                    if let Some(start) = self.turn_started_at {
+                        *thought_seconds = Some(start.elapsed().as_secs_f32());
+                    }
+                }
+            }
+            AcpEvent::UserMessageChunk(chunk) => {
+                self.items.push(StreamItem::User {
+                    text: chunk,
+                    timestamp: String::new(),
+                    delivered: true,
+                });
+            }
+            AcpEvent::ToolCall(payload) => {
+                self.upsert_tool(payload, true);
+            }
+            AcpEvent::ToolCallUpdate(payload) => {
+                self.upsert_tool(payload, false);
+            }
+            AcpEvent::PlanUpdate(entries) => {
+                self.plan = entries;
+            }
+            AcpEvent::ModeChanged(mode_id) => {
+                self.current_mode = mode_id;
+            }
+            AcpEvent::ModelChanged(model_id) => {
+                self.current_model = model_id;
+            }
+            AcpEvent::CommandsUpdated(cmds) => {
+                if !cmds.is_empty() {
+                    for c in cmds {
+                        if !self.slash_commands.iter().any(|x| x.name == c.name) {
+                            self.slash_commands.push(c);
+                        }
+                    }
+                }
+            }
+            AcpEvent::UsageUpdated {
+                used_tokens,
+                max_tokens,
+            } => {
+                self.used_tokens = used_tokens;
+                if max_tokens > 0 {
+                    self.max_tokens = max_tokens;
+                }
+            }
+            AcpEvent::PermissionRequested(req) => {
+                if self.pending_permission.is_none() {
+                    self.pending_permission = Some(req);
+                } else {
+                    self.permission_queue.push_back(req);
+                }
+            }
+            AcpEvent::LocalStatus(msg) => {
+                self.local_status = if msg.trim().is_empty() {
+                    None
+                } else {
+                    Some(msg)
+                };
+            }
+            AcpEvent::PromptFinished { stop_reason } => {
+                self.local_status = None;
+                self.turn_active = false;
+                let elapsed = self.turn_started_at.map(|t| t.elapsed().as_secs_f32());
+                if let Some(StreamItem::Assistant {
+                    streaming,
+                    elapsed_secs,
+                    ..
+                }) = self.items.last_mut()
+                {
+                    *streaming = false;
+                    *elapsed_secs = elapsed;
+                }
+                if stop_reason == "cancelled" {
+                    self.items.push(StreamItem::SystemNote {
+                        text: "Turn cancelled.".to_string(),
+                        is_error: false,
+                    });
+                }
+            }
+            AcpEvent::RpcError { context, message } => {
+                self.local_status = None;
+                self.turn_active = false;
+                if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
+                    *streaming = false;
+                }
+                if matches!(self.items.last(), Some(StreamItem::User { .. })) {
+                    self.mark_last_user_undelivered();
+                }
+                if is_token_limit_message(&message) {
+                    self.token_limit_error = Some(message);
+                } else {
+                    self.error_banner = Some(format!("{context}: {message}"));
+                }
+                if context == "session/new" || context == "initialize" {
+                    self.connection = ConnectionState::Error;
+                }
+            }
+            AcpEvent::Disconnected(reason) => {
+                self.local_status = None;
+                self.turn_active = false;
+                self.connection = ConnectionState::Error;
+                if matches!(self.items.last(), Some(StreamItem::User { .. })) {
+                    self.mark_last_user_undelivered();
+                }
+                if is_token_limit_message(&reason) {
+                    self.token_limit_error = Some(reason);
+                } else {
+                    self.error_banner = Some(reason);
+                }
+            }
+        }
+    }
+
+    fn ensure_streaming_assistant(&mut self) {
+        let needs_new = !matches!(
+            self.items.last(),
+            Some(StreamItem::Assistant {
+                streaming: true,
+                ..
+            })
+        );
+        if needs_new {
+            self.items.push(StreamItem::Assistant {
+                thought: String::new(),
+                thought_expanded: false,
+                thought_seconds: None,
+                markdown: String::new(),
+                streaming: true,
+                elapsed_secs: None,
+            });
+        }
+    }
+
+    fn upsert_tool(&mut self, payload: ToolUpdatePayload, is_new: bool) {
+        if let Some(existing) = self.tools.iter_mut().find(|t| t.id == payload.tool_call_id) {
+            if let Some(title) = payload.title {
+                existing.title = title;
+            }
+            if let Some(kind) = payload.kind {
+                existing.kind = kind;
+            }
+            if let Some(status) = payload.status {
+                existing.status = status;
+                if matches!(status, ToolCallStatus::Completed | ToolCallStatus::Failed)
+                    && existing.duration_ms.is_none()
+                {
+                    existing.duration_ms = Some(existing.started_at.elapsed().as_millis() as u64);
+                }
+            }
+            if let Some(inp) = payload.raw_input {
+                existing.raw_input = inp;
+            }
+            if let Some(out) = payload.raw_output {
+                existing.raw_output = out;
+            }
+            if let Some(diff) = payload.diff_preview {
+                existing.diff_preview = Some(diff);
+            }
+            if !payload.locations.is_empty() {
+                existing.locations = payload.locations;
+            }
+            return;
+        }
+
+        let id = payload.tool_call_id.clone();
+        let rec = ToolCallRecord {
+            id: id.clone(),
+            title: payload.title.unwrap_or_else(|| "Tool call".to_string()),
+            kind: payload.kind.unwrap_or(ToolCallKind::Other),
+            status: payload.status.unwrap_or(ToolCallStatus::InProgress),
+            raw_input: payload.raw_input.unwrap_or_default(),
+            raw_output: payload.raw_output.unwrap_or_default(),
+            diff_preview: payload.diff_preview,
+            locations: payload.locations,
+            started_at: Instant::now(),
+            duration_ms: None,
+            expanded: false,
+        };
+        self.tools.push(rec);
+        self.inspector_tool_index = self.tools.len().saturating_sub(1);
+        if is_new {
+            self.items.push(StreamItem::ToolInline { tool_call_id: id });
+        }
+    }
+
+    pub fn advance_permission_queue(&mut self) {
+        self.pending_permission = self.permission_queue.pop_front();
+    }
+
+    /// Returns `(headline, detail)` when the active engine has hit its token/usage limit.
+    pub fn out_of_tokens_notice(&self) -> Option<(String, String)> {
+        if let Some(err) = &self.token_limit_error {
+            return Some((
+                format!("{} usage / token limit reached", self.backend.label()),
+                err.clone(),
+            ));
+        }
+        match self.backend {
+            BackendKind::Claude => {
+                if self.limits.claude.is_5h_exhausted() {
+                    let reset = self
+                        .limits
+                        .claude
+                        .resets_5h
+                        .as_deref()
+                        .map(|r| format!(" · resets at {r}"))
+                        .unwrap_or_default();
+                    return Some((
+                        "Claude 5-hour limit reached (100%)".to_string(),
+                        format!("No 5h tokens left{reset}. Switch engine or wait for reset."),
+                    ));
+                }
+                if self.limits.claude.is_7d_exhausted() {
+                    let reset = self
+                        .limits
+                        .claude
+                        .resets_7d
+                        .as_deref()
+                        .map(|r| format!(" · resets {r}"))
+                        .unwrap_or_default();
+                    return Some((
+                        "Claude 7-day weekly limit reached (100%)".to_string(),
+                        format!("Weekly Claude quota exhausted{reset}."),
+                    ));
+                }
+            }
+            BackendKind::Agy => {
+                if self.limits.agy.is_5h_exhausted() {
+                    return Some((
+                        "Antigravity 5-hour limit reached (100%)".to_string(),
+                        "Rolling 5-hour Antigravity quota is full. Switch engines or adjust cap in Ctrl+,.".to_string(),
+                    ));
+                }
+                if self.limits.agy.is_7d_exhausted() {
+                    return Some((
+                        "Antigravity 7-day weekly limit reached (100%)".to_string(),
+                        "Rolling 7-day Antigravity quota is full. Switch engines or adjust cap in Ctrl+,.".to_string(),
+                    ));
+                }
+            }
+            BackendKind::Codex | BackendKind::Local => {}
+        }
+        None
+    }
+}
+
+pub fn is_token_limit_message(msg: &str) -> bool {
+    let l = msg.to_ascii_lowercase();
+    [
+        "out of tokens",
+        "usage limit",
+        "rate limit",
+        "rate_limit",
+        "limit reached",
+        "hit your limit",
+        "quota exceeded",
+        "insufficient_quota",
+        "credit balance",
+        "429",
+        "too many requests",
+        "context window",
+        "context length exceeded",
+        "token limit",
+        "capacity limit",
+    ]
+    .iter()
+    .any(|needle| l.contains(needle))
+}
+
+pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
+    vec![
+        // agytui local controls
+        SlashCommandInfo {
+            name: "new".to_string(),
+            description: "Start a fresh session".to_string(),
+        },
+        SlashCommandInfo {
+            name: "continue".to_string(),
+            description: "Continue most recent session (agy / claude)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "resume".to_string(),
+            description: "Open conversation picker (or /resume <id>)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "clear".to_string(),
+            description: "Clear the visible stream".to_string(),
+        },
+        SlashCommandInfo {
+            name: "backend".to_string(),
+            description: "Switch Antigravity / Claude Code".to_string(),
+        },
+        SlashCommandInfo {
+            name: "settings".to_string(),
+            description: "Open visual Settings & Defaults modal (Ctrl+,)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "config".to_string(),
+            description: "Open visual Settings & Defaults modal".to_string(),
+        },
+        SlashCommandInfo {
+            name: "set-default".to_string(),
+            description: "Set default manually (/set-default model|effort <val>)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "workspace".to_string(),
+            description: "Add or switch workspace (/workspace <path>, or Ctrl+D)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "cd".to_string(),
+            description: "Add & switch to a workspace folder (/cd <path>)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "keys".to_string(),
+            description: "Show all keybindings cheatsheet (F1 / /help)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "help".to_string(),
+            description: "Show all keybindings cheatsheet (F1)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "setup".to_string(),
+            description: "Open Agent Setup & Auth Manager (Ctrl+U)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "auth".to_string(),
+            description: "Authenticate an agent engine in-TUI (Ctrl+U)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "codex".to_string(),
+            description: "Switch to OpenAI Codex CLI (optional prompt)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "claude".to_string(),
+            description: "Switch to Claude Code (optional prompt)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "local".to_string(),
+            description: "Switch to Local LLM (Ollama / coder)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "coder".to_string(),
+            description: "Ask verified local Qwen2.5-Coder-14B".to_string(),
+        },
+        SlashCommandInfo {
+            name: "model".to_string(),
+            description: "Open model picker (or /model <name>)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "mode".to_string(),
+            description: "Open mode picker (or /mode <name>)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "effort".to_string(),
+            description: "Open effort picker (or /effort <level>)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "theme".to_string(),
+            description: "Toggle Dark / Light theme".to_string(),
+        },
+        SlashCommandInfo {
+            name: "log".to_string(),
+            description: "Toggle raw protocol log drawer".to_string(),
+        },
+        SlashCommandInfo {
+            name: "halt".to_string(),
+            description: "Immediately halt active agent turn (Alt+X)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "resend".to_string(),
+            description: "Immediately send unseen messages (Alt+Enter)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "sync".to_string(),
+            description: "Sync Cloud, Claude main & forked Gemini branch (/sync [now|on|off|status])".to_string(),
+        },
+        SlashCommandInfo {
+            name: "rollover".to_string(),
+            description: "Macro: /handoff -> new session -> /pickup (Ctrl+H)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "pause".to_string(),
+            description: "Pause & save all panes/steps/subagents (Alt+Z)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "unpause".to_string(),
+            description: "Restore & resume saved pause checkpoint".to_string(),
+        },
+        SlashCommandInfo {
+            name: "split".to_string(),
+            description: "Open 2nd tiled agent (/split agy|claude|local)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "unsplit".to_string(),
+            description: "Close 2nd tiled agent pane".to_string(),
+        },
+        SlashCommandInfo {
+            name: "remote".to_string(),
+            description: "Host remote control for agy-pocket phone (Ctrl+Y)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "connect-phone".to_string(),
+            description: "Connect TUI to phone agy-pocket (/connect-phone <url> [token])".to_string(),
+        },
+        SlashCommandInfo {
+            name: "exit".to_string(),
+            description: "Quit agytui (alias: /quit)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "reconnect".to_string(),
+            description: "Restart active backend process".to_string(),
+        },
+        // agy CLI subcommands
+        SlashCommandInfo {
+            name: "agy".to_string(),
+            description: "Run an agy CLI subcommand (e.g. /agy mcp list)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "models".to_string(),
+            description: "Run `agy models`".to_string(),
+        },
+        SlashCommandInfo {
+            name: "agents".to_string(),
+            description: "Run `agy agents`".to_string(),
+        },
+        SlashCommandInfo {
+            name: "mcp".to_string(),
+            description: "Run `agy mcp list`".to_string(),
+        },
+        SlashCommandInfo {
+            name: "plugins".to_string(),
+            description: "Run `agy plugins list`".to_string(),
+        },
+        // Built-in agy slash commands (forwarded directly to session/prompt)
+        SlashCommandInfo {
+            name: "plan".to_string(),
+            description: "agy: step-by-step planning before execution".to_string(),
+        },
+        SlashCommandInfo {
+            name: "goal".to_string(),
+            description: "agy: thorough long-running goal mode".to_string(),
+        },
+        SlashCommandInfo {
+            name: "compact".to_string(),
+            description: "agy / claude: compact conversation context".to_string(),
+        },
+        SlashCommandInfo {
+            name: "boost".to_string(),
+            description: "agy: deep thinking & rigorous verification".to_string(),
+        },
+        SlashCommandInfo {
+            name: "grill-me".to_string(),
+            description: "agy: interactive interview on a plan".to_string(),
+        },
+        SlashCommandInfo {
+            name: "teamwork".to_string(),
+            description: "agy: multi-agent team workflow".to_string(),
+        },
+        SlashCommandInfo {
+            name: "swarm".to_string(),
+            description: "agy: shared-board agent swarm".to_string(),
+        },
+        SlashCommandInfo {
+            name: "browser".to_string(),
+            description: "agy: web browsing & interaction".to_string(),
+        },
+        SlashCommandInfo {
+            name: "schedule".to_string(),
+            description: "agy: one-shot timer or recurring cron".to_string(),
+        },
+        SlashCommandInfo {
+            name: "learn".to_string(),
+            description: "agy: persist learned behavior".to_string(),
+        },
+        SlashCommandInfo {
+            name: "handoff".to_string(),
+            description: "Write a handoff for another session".to_string(),
+        },
+        SlashCommandInfo {
+            name: "pickup".to_string(),
+            description: "Pick up a handoff from another session".to_string(),
+        },
+    ]
+}
+
+fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
+    s.char_indices()
+        .nth(char_idx)
+        .map(|(i, _)| i)
+        .unwrap_or(s.len())
+}
+
+pub fn truncate_ellipsis(s: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let count = s.chars().count();
+    if count <= max_chars {
+        return s.to_string();
+    }
+    if max_chars <= 1 {
+        return "…".to_string();
+    }
+    let mut out: String = s.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
+pub fn truncate_middle_path(s: &str, max_chars: usize) -> String {
+    let count = s.chars().count();
+    if count <= max_chars || max_chars < 6 {
+        return truncate_ellipsis(s, max_chars);
+    }
+    let head = (max_chars - 1) / 3;
+    let tail = max_chars - 1 - head;
+    let start: String = s.chars().take(head).collect();
+    let end: String = s.chars().skip(count.saturating_sub(tail)).collect();
+    format!("{start}…{end}")
+}

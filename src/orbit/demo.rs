@@ -1,0 +1,329 @@
+use crate::orbit::acp::{
+    PermissionOption, PermissionRequest, PlanEntry, PlanStatus, RawDirection, RawLogEntry,
+    SessionSummary, ToolCallKind, ToolCallStatus,
+};
+use crate::orbit::state::{AppState, ConnectionState, StreamItem, SubagentTask, ToolCallRecord};
+use serde_json::json;
+use std::time::Instant;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoScenario {
+    Populated,
+    Streaming,
+    Permission,
+    Empty,
+    Error,
+    OutOfTokens,
+}
+
+impl DemoScenario {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "populated" => Some(Self::Populated),
+            "streaming" => Some(Self::Streaming),
+            "permission" => Some(Self::Permission),
+            "empty" => Some(Self::Empty),
+            "error" => Some(Self::Error),
+            "out-of-tokens" | "tokens" | "limit" => Some(Self::OutOfTokens),
+            _ => None,
+        }
+    }
+}
+
+pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
+    state.connection = ConnectionState::Connected;
+    state.agent_name = "Antigravity ACP".to_string();
+    state.agent_version = "1.5.16".to_string();
+    state.session_id = Some("sess_01jb9k4m8x".to_string());
+    state.cwd = r"C:\Users\Chlebqowy\Projects\agytui".to_string();
+    state.workspaces = vec![
+        r"C:\Users\Chlebqowy\Projects\agytui".to_string(),
+        r"C:\Users\Chlebqowy\Projects\telemetry-ui".to_string(),
+        r"C:\Users\Chlebqowy\Projects\stillwater".to_string(),
+        r"C:\Users\Chlebqowy\Projects\BytebeatSynth".to_string(),
+    ];
+    state.sessions = vec![
+        SessionSummary {
+            id: "sess_01jb9k4m8x".to_string(),
+            title: "ACP reconnect & border merge".to_string(),
+            cwd: state.cwd.clone(),
+            updated_at: "now".to_string(),
+        },
+        SessionSummary {
+            id: "sess_01jb8z2q1a".to_string(),
+            title: "Paper-slate light theme".to_string(),
+            cwd: state.cwd.clone(),
+            updated_at: "2h ago".to_string(),
+        },
+        SessionSummary {
+            id: "sess_01jb7p9w4c".to_string(),
+            title: "Audit token telemetry parser".to_string(),
+            cwd: r"C:\Users\Chlebqowy\Projects\telemetry-ui".to_string(),
+            updated_at: "yesterday".to_string(),
+        },
+    ];
+
+    state.acp_log.clear();
+    state.acp_log.push_back(RawLogEntry {
+        timestamp: "21:42:01.104".to_string(),
+        direction: RawDirection::Tx,
+        payload: r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"#.to_string(),
+    });
+    state.acp_log.push_back(RawLogEntry {
+        timestamp: "21:42:01.219".to_string(),
+        direction: RawDirection::Rx,
+        payload: r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.16"}}}"#.to_string(),
+    });
+    state.acp_log.push_back(RawLogEntry {
+        timestamp: "21:42:01.224".to_string(),
+        direction: RawDirection::Tx,
+        payload: r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"C:\\Users\\Chlebqowy\\Projects\\agytui"}}"#.to_string(),
+    });
+
+    state.items.clear();
+    state.tools.clear();
+    state.plan.clear();
+    state.subagents.clear();
+    state.pending_permission = None;
+    state.error_banner = None;
+    state.turn_active = false;
+    state.fixed_turn_elapsed_secs = Some(0);
+    state.used_tokens = 0;
+    state.max_tokens = 200_000;
+
+    match scenario {
+        DemoScenario::Empty => {
+            state.sessions.truncate(1);
+            state.used_tokens = 2_400;
+        }
+        DemoScenario::Error => {
+            state.connection = ConnectionState::Error;
+            state.error_banner = Some(
+                "agy acp --stdio exited (code 1): language server failed to bind local pipe. Press Ctrl+P → Reconnect or run `agy --login`.".to_string(),
+            );
+            state.items.push(StreamItem::User {
+                text: "Check why the language server pipe timed out on startup.".to_string(),
+                timestamp: "21:41".to_string(),
+                delivered: false,
+            });
+            state.items.push(StreamItem::SystemNote {
+                text: "Connection lost before the agent finished responding. Your draft input is preserved below.".to_string(),
+                is_error: true,
+            });
+            state.input_lines = vec!["Retry the health check with verbose ACP logging".to_string()];
+            state.cursor_col = state.input_lines[0].chars().count();
+            state.used_tokens = 14_200;
+        }
+        DemoScenario::OutOfTokens => {
+            populate_conversation(state, false);
+            state.backend = crate::orbit::backend::BackendKind::Claude;
+            state.agent_name = "Claude Code".to_string();
+            state.limits.claude.exact_pct_5h = Some(1.0);
+            state.limits.claude.exact_pct_7d = Some(0.45);
+            state.limits.claude.resets_5h = Some("19:30".to_string());
+            state.limits.claude.resets_7d = Some("Nov 27 01:00".to_string());
+        }
+        DemoScenario::Populated => {
+            populate_conversation(state, false);
+        }
+        DemoScenario::Streaming => {
+            populate_conversation(state, true);
+        }
+        DemoScenario::Permission => {
+            populate_conversation(state, true);
+            state.pending_permission = Some(PermissionRequest {
+                rpc_id: json!(42),
+                session_id: "sess_01jb9k4m8x".to_string(),
+                tool_call_id: "tc_3".to_string(),
+                title: "run_command".to_string(),
+                kind: ToolCallKind::Execute,
+                summary: "cargo test --workspace -- --nocapture".to_string(),
+                raw_input: r#"{"CommandLine":"cargo test --workspace -- --nocapture","Cwd":"C:\\Users\\Chlebqowy\\Projects\\agytui"}"#.to_string(),
+                options: vec![
+                    PermissionOption {
+                        option_id: "allow_once".to_string(),
+                        name: "Allow once".to_string(),
+                        kind: "allow_once".to_string(),
+                    },
+                    PermissionOption {
+                        option_id: "allow_always".to_string(),
+                        name: "Always allow".to_string(),
+                        kind: "allow_always".to_string(),
+                    },
+                    PermissionOption {
+                        option_id: "reject_once".to_string(),
+                        name: "Deny".to_string(),
+                        kind: "reject_once".to_string(),
+                    },
+                ],
+            });
+        }
+    }
+}
+
+fn populate_conversation(state: &mut AppState, streaming: bool) {
+    state.used_tokens = 74_800;
+    state.max_tokens = 200_000;
+    state.input_tokens = 62_400;
+    state.output_tokens = 12_400;
+    state.cached_tokens = 38_200;
+    state.turn_count = 4;
+    state.cost_usd = Some(0.18);
+    state.limits.agy.tokens_5h = 2_100_000;
+    state.limits.agy.tokens_7d = 9_000_000;
+    state.limits.claude.tokens_5h = 17_088_000;
+    state.limits.claude.tokens_7d = 125_000_000;
+    state.remote_url = Some("http://192.168.1.42:8787".to_string());
+    state.remote_clients = 1;
+    state.fixed_turn_elapsed_secs = Some(if streaming { 14 } else { 9 });
+    state.turn_active = streaming;
+    state.tick = 4;
+
+    state.plan = vec![
+        PlanEntry {
+            content: "Inspect ACP stdio handshake".to_string(),
+            status: PlanStatus::Completed,
+        },
+        PlanEntry {
+            content: "Collapse touching pane dividers".to_string(),
+            status: PlanStatus::Completed,
+        },
+        PlanEntry {
+            content: "Add streaming diff preview".to_string(),
+            status: if streaming {
+                PlanStatus::InProgress
+            } else {
+                PlanStatus::Completed
+            },
+        },
+        PlanEntry {
+            content: "Verify Dark and Light snapshots".to_string(),
+            status: if streaming {
+                PlanStatus::Pending
+            } else {
+                PlanStatus::Completed
+            },
+        },
+    ];
+
+    state.tools = vec![
+        ToolCallRecord {
+            id: "tc_1".to_string(),
+            title: "read_file".to_string(),
+            kind: ToolCallKind::Read,
+            status: ToolCallStatus::Completed,
+            raw_input: r#"{"Path":"src/acp/client.rs","StartLine":1,"EndLine":140}"#.to_string(),
+            raw_output: "Read 140 lines (4.8 KB)".to_string(),
+            diff_preview: None,
+            locations: vec!["src/acp/client.rs:1".to_string()],
+            started_at: Instant::now(),
+            duration_ms: Some(38),
+            expanded: false,
+        },
+        ToolCallRecord {
+            id: "tc_2".to_string(),
+            title: "edit_file".to_string(),
+            kind: ToolCallKind::Edit,
+            status: ToolCallStatus::Completed,
+            raw_input: r#"{"Path":"src/ui/mod.rs"}"#.to_string(),
+            raw_output: "Updated 14 lines in src/ui/mod.rs".to_string(),
+            diff_preview: Some(
+                "--- src/ui/mod.rs\n+++ src/ui/mod.rs\n-Block::bordered()\n+Block::default().borders(Borders::LEFT).merge_borders(MergeStrategy::Exact)".to_string(),
+            ),
+            locations: vec!["src/ui/mod.rs:48".to_string()],
+            started_at: Instant::now(),
+            duration_ms: Some(112),
+            expanded: true,
+        },
+    ];
+
+    if streaming {
+        state.tools.push(ToolCallRecord {
+            id: "tc_3".to_string(),
+            title: "run_command".to_string(),
+            kind: ToolCallKind::Execute,
+            status: ToolCallStatus::InProgress,
+            raw_input: r#"{"CommandLine":"cargo test --workspace"}"#.to_string(),
+            raw_output: "Compiling agytui v0.1.0...\nrunning 6 tests".to_string(),
+            diff_preview: None,
+            locations: vec![],
+            started_at: Instant::now(),
+            duration_ms: Some(1420),
+            expanded: false,
+        });
+        state.subagents = vec![SubagentTask {
+            name: "research".to_string(),
+            role: "ACP schema audit".to_string(),
+            status: ToolCallStatus::InProgress,
+            elapsed_label: "3.4s".to_string(),
+        }];
+    } else {
+        state.tools.push(ToolCallRecord {
+            id: "tc_3".to_string(),
+            title: "run_command".to_string(),
+            kind: ToolCallKind::Execute,
+            status: ToolCallStatus::Completed,
+            raw_input: r#"{"CommandLine":"cargo test --lib"}"#.to_string(),
+            raw_output: "test result: ok. 6 passed; 0 failed".to_string(),
+            diff_preview: None,
+            locations: vec![],
+            started_at: Instant::now(),
+            duration_ms: Some(1840),
+            expanded: false,
+        });
+    }
+    state.inspector_tool_index = 1;
+
+    state.items.push(StreamItem::User {
+        text: "Refactor the three-region layout so adjacent panes never render double borders, and verify contrast in both Dark and paper-slate Light modes.".to_string(),
+        timestamp: "21:42".to_string(),
+        delivered: true,
+    });
+
+    state.items.push(StreamItem::ToolInline {
+        tool_call_id: "tc_1".to_string(),
+    });
+    state.items.push(StreamItem::ToolInline {
+        tool_call_id: "tc_2".to_string(),
+    });
+
+    let assistant_md = if streaming {
+        "I've replaced the 4-sided pane boxes with single-edge hairline dividers (`Borders::RIGHT` on the sidebar, `Borders::LEFT` on the inspector) and subtle surface contrast.\n\n```rust\nlet inspector_block = Block::default()\n    .borders(Borders::LEFT)\n    .border_style(Style::default().fg(theme.border))\n    .style(Style::default().bg(theme.surface));\n```\n\nRunning the contrast and layout snapshot tests now to confirm zero border collisions across narrow and wide terminals"
+    } else {
+        "Replaced the 4-sided pane boxes with single-edge hairline dividers and subtle surface elevation so adjacent regions never produce double vertical or horizontal border lines.\n\n- **Sidebar & Inspector** use `theme.surface` with a single inner edge divider.\n- **Center stream** stays on `theme.bg` with a centered ~78ch readable column.\n- **Contrast checks** pass WCAG AA (≥ 4.5:1) for all text and semantic roles in both Dark and paper-slate Light modes.\n\n```rust\nlet divider = Block::default()\n    .borders(Borders::LEFT)\n    .border_style(Style::default().fg(theme.border))\n    .style(Style::default().bg(theme.surface));\n```"
+    };
+
+    state.items.push(StreamItem::Assistant {
+        thought: "Checking src/ui/mod.rs for any overlapping Block::bordered() calls. Using Borders::RIGHT on left sidebar and Borders::LEFT on right inspector keeps a single crisp 1-cell divider while letting surface contrast define each region.".to_string(),
+        thought_expanded: false,
+        thought_seconds: Some(1.6),
+        markdown: assistant_md.to_string(),
+        streaming,
+        elapsed_secs: if streaming { None } else { Some(8.4) },
+    });
+
+    if streaming {
+        state.items.push(StreamItem::ToolInline {
+            tool_call_id: "tc_3".to_string(),
+        });
+    }
+}
+
+pub fn populate_demo_secondary(state: &mut AppState, backend: crate::orbit::backend::BackendKind) {
+    let mut sec = crate::orbit::state::SecondaryPane::new(backend, state.cwd.clone());
+    sec.connection = ConnectionState::Connected;
+    sec.items.push(StreamItem::User {
+        text: "Review the WebSocket RFC 6455 handshake in src/remote.rs for edge cases.".to_string(),
+        timestamp: "21:43".to_string(),
+        delivered: true,
+    });
+    sec.items.push(StreamItem::Assistant {
+        thought: String::new(),
+        thought_expanded: false,
+        thought_seconds: None,
+        markdown: "Checked `src/remote.rs`: SHA-1 + Base64 `Sec-WebSocket-Accept` matches the RFC 6455 vector, and frame masking handles 7-bit, 16-bit, and 64-bit payload lengths cleanly.".to_string(),
+        streaming: false,
+        elapsed_secs: Some(3.2),
+    });
+    state.split_pane = Some(sec);
+}

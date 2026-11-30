@@ -1,0 +1,1951 @@
+//! Orbit Deck's agent/session logic (lifted from agytui `src/main.rs`): backend start/switch,
+//! prompts, slash commands, palette and picker actions, pause/rollover, remote bridge.
+//! The terminal UI, key handling and CLI parsing were removed; `core.rs` drives these.
+#![allow(dead_code, clippy::too_many_arguments)]
+
+use crate::orbit::acp::{AcpClient, AcpEvent};
+use crate::orbit::backend::{
+    discover_agy_sessions, discover_claude_sessions, discover_codex_sessions,
+    discover_local_sessions, run_agy_subcommand, run_coder_cli, AgentClient, BackendKind,
+    ClaudeClient, CodexClient, LocalClient, LocalRuntimeManager, ResumeMode,
+};
+use crate::orbit::checkpoint::{
+    clear_paused_state_file, load_paused_state,
+    mark_all_active_halted, save_last_layout, save_paused_state,
+};
+use crate::orbit::remote::{RemoteCommand, RemotePhoneClient, RemoteServer, RemoteSnapshot};
+use crate::orbit::agents::AgentRegistry;
+use crate::orbit::state::{
+    AppState, ConnectionState, FocusPane, PickerKind, PickerOption, RolloverPhase, SecondaryPane,
+    SidebarSection, StreamItem,
+};
+use crate::orbit::{cloud, sync};
+use serde_json::json;
+use tokio::sync::mpsc;
+
+#[derive(Clone)]
+pub struct BinPaths {
+    pub agy: String,
+    pub claude: String,
+    pub codex: String,
+    pub remote_port: u16,
+    pub remote_token: String,
+    pub local_rt: std::sync::Arc<LocalRuntimeManager>,
+}
+
+impl BinPaths {
+    /// Orbit Deck's CLI defaults (`--agy-bin agy`, `--claude-bin claude`, ...).
+    pub fn defaults(ollama_url: &str) -> Self {
+        Self {
+            agy: "agy".to_string(),
+            claude: "claude".to_string(),
+            codex: "codex".to_string(),
+            remote_port: 8787,
+            remote_token: String::new(),
+            local_rt: std::sync::Arc::new(LocalRuntimeManager::new(ollama_url.to_string())),
+        }
+    }
+}
+
+pub(crate) async fn start_backend_session(
+    bins: &BinPaths,
+    cwd: &str,
+    resume: &ResumeMode,
+    acp_tx: mpsc::UnboundedSender<AcpEvent>,
+    state: &mut AppState,
+) -> Option<AgentClient> {
+    state.connection = ConnectionState::Connecting;
+    state.error_banner = None;
+    state.agent_name = state.backend.label().to_string();
+
+    match state.backend {
+        BackendKind::Agy => match AcpClient::spawn(&bins.agy, cwd, acp_tx) {
+            Ok(c) => {
+                state.sessions = discover_agy_sessions(cwd, 40);
+                if let Err(e) = c.initialize().await {
+                    state.connection = ConnectionState::Error;
+                    state.error_banner = Some(format!("ACP initialize failed: {e}"));
+                    return None;
+                }
+                Some(AgentClient::Agy(c))
+            }
+            Err(e) => {
+                state.connection = ConnectionState::Error;
+                state.error_banner = Some(format!(
+                    "{e}. Make sure `agy` is on PATH, or press Ctrl+G to switch to Claude Code."
+                ));
+                None
+            }
+        },
+        BackendKind::Claude => match ClaudeClient::spawn(&bins.claude, cwd, None, None, resume, acp_tx) {
+            Ok(c) => {
+                state.sessions = discover_claude_sessions(cwd, 30);
+                Some(AgentClient::Claude(c))
+            }
+            Err(e) => {
+                state.connection = ConnectionState::Error;
+                state.error_banner = Some(format!(
+                    "{e}. Make sure `claude` is on PATH, or press Ctrl+G to switch engines."
+                ));
+                None
+            }
+        },
+        BackendKind::Codex => {
+            state.sessions = discover_codex_sessions(30);
+            let codex = CodexClient::start(
+                bins.codex.clone(),
+                cwd.to_string(),
+                resume,
+                acp_tx,
+            );
+            Some(AgentClient::Codex(codex))
+        }
+        BackendKind::Local => {
+            state.local_status = Some("Launching local LLM…".to_string());
+            let ready = bins.local_rt.acquire().await;
+            state.local_status = None;
+            state.sessions = discover_local_sessions(30);
+            let local = LocalClient::start(
+                state.config.ollama_url.clone(),
+                cwd.to_string(),
+                resume,
+                acp_tx,
+            );
+            if !ready {
+                state.set_toast("Local LLM: starting Ollama / coder on demand");
+            }
+            Some(AgentClient::Local(local))
+        }
+    }
+}
+
+pub(crate) async fn switch_backend(
+    target: BackendKind,
+    resume: &ResumeMode,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    let was_local = matches!(client.as_ref(), Some(AgentClient::Local(_)));
+    if let Some(old) = client.take() {
+        old.shutdown().await;
+    }
+    if was_local && target != BackendKind::Local {
+        if bins.local_rt.release().await {
+            state.set_toast("Local LLM stopped · GPU VRAM freed");
+        }
+    } else if was_local && target == BackendKind::Local {
+        // Re-acquiring below; release the old slot first without shutting down if another pane holds it
+        let _ = bins.local_rt.release().await;
+    }
+    state.backend = target;
+    state.config.backend = target;
+    state.config.save();
+    state.items.clear();
+    state.tools.clear();
+    state.plan.clear();
+    state.subagents.clear();
+    state.pending_permission = None;
+    state.permission_queue.clear();
+    state.used_tokens = 0;
+    state.turn_active = false;
+    state.session_id = None;
+
+    let cwd_clone = state.cwd.clone();
+    *client = start_backend_session(bins, &cwd_clone, resume, acp_tx.clone(), state).await;
+    state.set_toast(format!("Switched engine to {}", target.label()));
+}
+
+pub(crate) async fn open_secondary_tile(
+    backend: BackendKind,
+    cwd: String,
+    resume: &ResumeMode,
+    bins: &BinPaths,
+    state: &mut AppState,
+    sec_client: &mut Option<AgentClient>,
+    sec_acp_tx: mpsc::UnboundedSender<AcpEvent>,
+) {
+    let was_local = matches!(sec_client.as_ref(), Some(AgentClient::Local(_)));
+    if let Some(old) = sec_client.take() {
+        old.shutdown().await;
+    }
+    if was_local {
+        let _ = bins.local_rt.release().await;
+    }
+    let mut pane = SecondaryPane::new(backend, cwd.clone());
+    let spawned = match backend {
+        BackendKind::Agy => match AcpClient::spawn(&bins.agy, &cwd, sec_acp_tx) {
+            Ok(c) => {
+                if let Err(e) = c.initialize().await {
+                    pane.connection = ConnectionState::Error;
+                    pane.error_banner = Some(format!("ACP init failed: {e}"));
+                    None
+                } else {
+                    Some(AgentClient::Agy(c))
+                }
+            }
+            Err(e) => {
+                pane.connection = ConnectionState::Error;
+                pane.error_banner = Some(e.to_string());
+                None
+            }
+        },
+        BackendKind::Claude => match ClaudeClient::spawn(&bins.claude, &cwd, None, None, resume, sec_acp_tx) {
+            Ok(c) => Some(AgentClient::Claude(c)),
+            Err(e) => {
+                pane.connection = ConnectionState::Error;
+                pane.error_banner = Some(e.to_string());
+                None
+            }
+        },
+        BackendKind::Codex => Some(AgentClient::Codex(CodexClient::start(
+            bins.codex.clone(),
+            cwd,
+            resume,
+            sec_acp_tx,
+        ))),
+        BackendKind::Local => {
+            let _ = bins.local_rt.acquire().await;
+            Some(AgentClient::Local(LocalClient::start(
+                state.config.ollama_url.clone(),
+                cwd,
+                resume,
+                sec_acp_tx,
+            )))
+        }
+    };
+    *sec_client = spawned;
+    state.split_pane = Some(pane);
+    state.active_tile = 1;
+    save_last_layout(state);
+}
+
+pub(crate) async fn close_secondary_tile(
+    state: &mut AppState,
+    sec_client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+) {
+    let was_local = matches!(sec_client.as_ref(), Some(AgentClient::Local(_)));
+    if let Some(old) = sec_client.take() {
+        old.shutdown().await;
+    }
+    if was_local && bins.local_rt.release().await {
+        state.set_toast("Local LLM stopped · GPU VRAM freed");
+    }
+    state.split_pane = None;
+    state.active_tile = 0;
+    save_last_layout(state);
+}
+
+pub(crate) async fn halt_active_agent(
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    sec_client: &Option<AgentClient>,
+) {
+    if state.active_tile == 1
+        && let Some(sec) = &mut state.split_pane {
+            if let (Some(c), Some(sid)) = (sec_client.as_ref(), sec.session_id.as_deref()) {
+                let _ = c.session_cancel(sid);
+            }
+            if let Some(req) = sec.pending_permission.take()
+                && let Some(c) = sec_client.as_ref() {
+                    let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
+                }
+            sec.turn_active = false;
+            for item in &mut sec.items {
+                if let StreamItem::Assistant { streaming, .. } = item {
+                    *streaming = false;
+                }
+            }
+            mark_all_active_halted(&mut sec.tools, &mut sec.subagents);
+            sec.items.push(StreamItem::SystemNote {
+                text: "Agent halted by user (Alt+X / /halt).".to_string(),
+                is_error: false,
+            });
+            state.set_toast("Halted Pane 2 agent");
+            return;
+        }
+
+    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+        let _ = c.session_cancel(sid);
+    }
+    if let Some(req) = state.pending_permission.take()
+        && let Some(c) = client.as_ref() {
+            let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
+        }
+    let elapsed = state.turn_started_at.map(|t| t.elapsed().as_secs_f32());
+    state.turn_active = false;
+    state.local_status = None;
+    state.rollover = RolloverPhase::Idle;
+    for item in &mut state.items {
+        if let StreamItem::Assistant {
+            streaming,
+            elapsed_secs,
+            ..
+        } = item
+            && *streaming {
+                *streaming = false;
+                if elapsed_secs.is_none() {
+                    *elapsed_secs = elapsed;
+                }
+            }
+    }
+    mark_all_active_halted(&mut state.tools, &mut state.subagents);
+    state.items.push(StreamItem::SystemNote {
+        text: "Agent halted by user (Alt+X / /halt).".to_string(),
+        is_error: false,
+    });
+    state.set_toast("Halted active agent");
+}
+
+pub(crate) async fn start_rollover_macro(
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+) {
+    state.rollover = RolloverPhase::WritingHandoff {
+        backend: state.backend,
+        cwd: state.cwd.clone(),
+        model: state.current_model.clone(),
+        mode: state.current_mode.clone(),
+    };
+    state.set_toast("Rollover 1/3: Writing handoff…");
+    let prompt = "/handoff Write a complete handoff file to ~/.gemini/handoffs/ so a fresh session can immediately pick up this work.".to_string();
+    send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
+}
+
+pub(crate) async fn pause_all_work(
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    sec_client: &Option<AgentClient>,
+) {
+    // 1. Halt primary pane
+    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+        let _ = c.session_cancel(sid);
+    }
+    if let Some(req) = state.pending_permission.take()
+        && let Some(c) = client.as_ref() {
+            let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
+        }
+    state.turn_active = false;
+    mark_all_active_halted(&mut state.tools, &mut state.subagents);
+
+    // 2. Halt secondary tiled pane if open
+    if let Some(sec) = &mut state.split_pane {
+        if let (Some(c), Some(sid)) = (sec_client.as_ref(), sec.session_id.as_deref()) {
+            let _ = c.session_cancel(sid);
+        }
+        if let Some(req) = sec.pending_permission.take()
+            && let Some(c) = sec_client.as_ref() {
+                let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
+            }
+        sec.turn_active = false;
+        mark_all_active_halted(&mut sec.tools, &mut sec.subagents);
+    }
+
+    // 3. Save full checkpoint JSON + human-readable handoff markdown
+    match save_paused_state(state) {
+        Ok(snap) => {
+            state.paused = true;
+            state.paused_handoff_path = if snap.handoff_path.is_empty() {
+                None
+            } else {
+                Some(snap.handoff_path.clone())
+            };
+            save_last_layout(state);
+            state.items.push(StreamItem::SystemNote {
+                text: format!(
+                    "Paused all work ({} pane(s)) & saved snapshot to {}",
+                    snap.panes.len(),
+                    snap.handoff_path
+                ),
+                is_error: false,
+            });
+            state.set_toast("All work paused & saved (Alt+Z to resume)");
+        }
+        Err(e) => {
+            state.error_banner = Some(format!("Failed to save pause snapshot: {e}"));
+        }
+    }
+}
+
+pub(crate) async fn resume_paused_work(
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    sec_client: &mut Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+    sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    let Some(snap) = load_paused_state() else {
+        state.paused = false;
+        state.set_toast("No saved pause checkpoint found");
+        return;
+    };
+
+    state.paused = false;
+    let handoff = snap.handoff_path.clone();
+
+    if let Some(p1) = snap.panes.first() {
+        if !p1.draft_input.is_empty() {
+            state.input_lines = p1.draft_input.lines().map(ToString::to_string).collect();
+            if state.input_lines.is_empty() {
+                state.input_lines.push(String::new());
+            }
+            state.cursor_row = state.input_lines.len() - 1;
+            state.cursor_col = state.input_lines[state.cursor_row].chars().count();
+        }
+        if p1.backend != state.backend {
+            let r = p1
+                .session_id
+                .clone()
+                .map(ResumeMode::ResumeId)
+                .unwrap_or(ResumeMode::ContinueLatest);
+            switch_backend(p1.backend, &r, state, client, bins, acp_tx).await;
+        }
+    }
+
+    if let Some(p2) = snap.panes.get(1)
+        && state.split_pane.is_none() {
+            let r = p2
+                .session_id
+                .clone()
+                .map(ResumeMode::ResumeId)
+                .unwrap_or(ResumeMode::ContinueLatest);
+            open_secondary_tile(
+                p2.backend,
+                p2.cwd.clone(),
+                &r,
+                bins,
+                state,
+                sec_client,
+                sec_acp_tx.clone(),
+            )
+            .await;
+        }
+
+    clear_paused_state_file();
+    state.paused_handoff_path = None;
+    let resume_prompt = if !handoff.is_empty() {
+        format!("/pickup {handoff} Resume the paused work, including any interrupted steps, skills, and subagents.")
+    } else {
+        "Resume the paused work from where we stopped, including any interrupted steps, skills, and subagents.".to_string()
+    };
+    send_prompt_to_active_backend(resume_prompt, state, client, remote_srv).await;
+    state.set_toast("Resumed paused workspace");
+}
+
+pub(crate) async fn send_prompt_to_active_backend(
+    text: String,
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+) {
+    state.push_user_message(text.clone());
+    if let Some(srv) = remote_srv.as_ref() {
+        srv.push_history(json!({
+            "sessionUpdate": "user_message",
+            "content": { "type": "text", "text": text }
+        }))
+        .await;
+        srv.broadcast_json(json!({
+            "type": "acp:prompt_started",
+            "sessionId": state.session_id.as_deref().unwrap_or("live"),
+            "text": text
+        }));
+    }
+    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+        if let Err(e) = c.session_prompt(sid, &text).await {
+            state.mark_last_user_undelivered();
+            state.error_banner = Some(format!("Failed to send prompt: {e}"));
+            state.turn_active = false;
+        }
+    } else {
+        state.mark_last_user_undelivered();
+        state.set_toast("Offline preview — message not seen by agent (/reconnect)");
+        state.turn_active = false;
+    }
+}
+
+pub(crate) async fn resend_unseen_messages(
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+) {
+    let unseen = state.unseen_user_messages();
+    if unseen.is_empty() {
+        state.set_toast("No unseen messages to send");
+        return;
+    }
+    let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.clone()) else {
+        state.set_toast("Still offline — run /reconnect then press Alt+Enter");
+        return;
+    };
+
+    let indices: Vec<usize> = unseen.iter().map(|(i, _)| *i).collect();
+    let combined = unseen
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    state.set_user_delivered(&indices, true);
+    state.turn_active = true;
+    state.randomize_thinking_anim();
+    state.turn_started_at = Some(std::time::Instant::now());
+    state.fixed_turn_elapsed_secs = None;
+    state.stream_auto_follow = true;
+    state.error_banner = None;
+
+    if let Some(srv) = remote_srv.as_ref() {
+        srv.broadcast_json(json!({
+            "type": "acp:prompt_started",
+            "sessionId": sid,
+            "text": combined
+        }));
+    }
+
+    if let Err(e) = c.session_prompt(&sid, &combined).await {
+        state.set_user_delivered(&indices, false);
+        state.error_banner = Some(format!("Failed to resend: {e}"));
+        state.turn_active = false;
+    } else {
+        let n = indices.len();
+        state.set_toast(format!(
+            "Sent {} unseen message{}",
+            n,
+            if n == 1 { "" } else { "s" }
+        ));
+    }
+}
+
+pub(crate) fn answer_permission(
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    preferred_kinds: &[&str],
+) {
+    let Some(req) = state.pending_permission.take() else {
+        return;
+    };
+    let (opt_id, label) = match req
+        .find_option(preferred_kinds)
+        .or_else(|| req.options.first())
+    {
+        Some(o) => (Some(o.option_id.clone()), o.name.clone()),
+        None => (None, "Cancelled".to_string()),
+    };
+    if let Some(c) = client.as_ref() {
+        let _ = c.respond_permission(req.rpc_id, opt_id.as_deref(), &req.raw_input);
+    }
+    state.set_toast(format!("{}: {label}", req.title));
+    state.advance_permission_queue();
+}
+
+pub(crate) async fn run_palette_action(
+    id: &str,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    sec_client: &mut Option<AgentClient>,
+    remote_srv: &mut Option<RemoteServer>,
+    pending_agy_resume: &mut ResumeMode,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+    sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+    remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
+) {
+    state.show_palette = false;
+                match id {
+                    "open_settings" => {
+                        state.show_settings = true;
+                        state.settings_editing = false;
+                    }
+                    "show_keybinds" => {
+                        state.show_keybinds = true;
+                        state.keybinds_scroll = 0;
+                    }
+                    "open_setup" => {
+                        state.agent_registry = AgentRegistry::detect(
+                            &bins.agy,
+                            &bins.claude,
+                            &bins.codex,
+                            &state.config.ollama_url,
+                        );
+                        state.show_setup = true;
+                    }
+                    "halt_agent" => halt_active_agent(state, client, sec_client).await,
+                    "resend_unseen" => resend_unseen_messages(state, client, remote_srv).await,
+                    "sync_all" => {
+                        if state.config.auto_sync_cloud && !state.items.is_empty() {
+                            let _ = cloud::save_current_conversation(state, None);
+                        }
+                        let cfg = state.config.clone();
+                        state.set_toast("Syncing Cloud, Claude & Gemini…");
+                        if let Ok(rep) = tokio::task::spawn_blocking(move || sync::sync_all(&cfg)).await {
+                            state.items.push(StreamItem::SystemNote {
+                                text: format!("{}\n{}", rep.summary, rep.details),
+                                is_error: !rep.ok,
+                            });
+                            state.set_toast(rep.summary);
+                        }
+                    }
+                    "rollover_session" => start_rollover_macro(state, client, remote_srv).await,
+                    "toggle_pause" => {
+                        if state.paused || load_paused_state().is_some() {
+                            resume_paused_work(
+                                state,
+                                client,
+                                sec_client,
+                                remote_srv,
+                                bins,
+                                acp_tx,
+                                sec_acp_tx,
+                            )
+                            .await;
+                        } else {
+                            pause_all_work(state, client, sec_client).await;
+                        }
+                    }
+                    "toggle_split" => {
+                        if state.split_pane.is_some() {
+                            close_secondary_tile(state, sec_client, bins).await;
+                        } else {
+                            let next_bk = state.backend.toggle();
+                            let cwd = state.cwd.clone();
+                            open_secondary_tile(
+                                next_bk,
+                                cwd,
+                                &ResumeMode::Fresh,
+                                bins,
+                                state,
+                                sec_client,
+                                sec_acp_tx.clone(),
+                            )
+                            .await;
+                        }
+                    }
+                    "switch_tile" => {
+                        if state.split_pane.is_some() {
+                            state.active_tile = if state.active_tile == 0 { 1 } else { 0 };
+                        }
+                    }
+                    "switch_backend" => state.open_picker(PickerKind::Backend),
+                    "pick_model" => state.open_picker(PickerKind::Model),
+                    "pick_mode" => state.open_picker(PickerKind::Mode),
+                    "pick_effort" => state.open_picker(PickerKind::Effort),
+                    "pick_workspace" => state.open_picker(PickerKind::Workspace),
+                    "pick_session" => open_session_picker(state, client).await,
+                    "toggle_remote" => {
+                        toggle_remote_server(bins, state, remote_srv, remote_tx.clone()).await;
+                    }
+                    "new_session" => {
+                        execute_slash_command("/new", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                    }
+                    "toggle_theme" => state.toggle_theme(),
+                    "toggle_sidebar" => state.toggle_sidebar(),
+                    "toggle_inspector" => state.toggle_inspector(),
+                    "toggle_log" => state.show_acp_log = !state.show_acp_log,
+                    "cycle_model" => state.open_picker(PickerKind::Model),
+                    "cycle_mode" => state.open_picker(PickerKind::Mode),
+                    "cycle_effort" => state.open_picker(PickerKind::Effort),
+                    "agy_models" => {
+                        execute_slash_command("/models", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                    }
+                    "agy_agents" => {
+                        execute_slash_command("/agents", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                    }
+                    "agy_mcp" => {
+                        execute_slash_command("/mcp", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                    }
+                    "agy_plugins" => {
+                        execute_slash_command("/plugins", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                    }
+                    "toggle_thought" => state.toggle_last_thought(),
+                    "reconnect" => {
+                        execute_slash_command("/reconnect", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                    }
+                    "clear_stream" => {
+                        execute_slash_command("/clear", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                    }
+                    "quit" => state.should_quit = true,
+                    _ => {}
+                }
+}
+
+
+pub(crate) async fn apply_picker_choice(
+    kind: PickerKind,
+    chosen: Option<PickerOption>,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    state.active_picker = None;
+            if let Some(opt) = chosen {
+                match kind {
+                    PickerKind::Model => apply_model_selection(&opt.id, &opt.label, state, client).await,
+                    PickerKind::Mode => apply_mode_selection(&opt.id, &opt.label, state, client).await,
+                    PickerKind::Effort => {
+                        state.set_effort(&opt.label);
+                    }
+                    PickerKind::Backend => {
+                        if let Some(target) = BackendKind::parse(&opt.id)
+                            && target != state.backend {
+                                switch_backend(
+                                    target,
+                                    &ResumeMode::Fresh,
+                                    state,
+                                    client,
+                                    bins,
+                                    acp_tx,
+                                )
+                                .await;
+                            }
+                    }
+                    PickerKind::Workspace => {
+                        switch_workspace(opt.id, state, client, bins, acp_tx).await;
+                    }
+                    PickerKind::Session => {
+                        if state.backend == BackendKind::Claude {
+                            switch_backend(
+                                BackendKind::Claude,
+                                &ResumeMode::ResumeId(opt.id.clone()),
+                                state,
+                                client,
+                                bins,
+                                acp_tx,
+                            )
+                            .await;
+                            state.set_toast(format!("Resumed: {}", opt.label));
+                        } else if let Some(c) = client.as_ref() {
+                            state.items.clear();
+                            let _ = c.session_load(&opt.id, &state.cwd).await;
+                            state.set_toast(format!("Loaded: {}", opt.label));
+                        }
+                    }
+                }
+            }
+}
+
+
+pub(crate) async fn open_session_picker(state: &mut AppState, client: &Option<AgentClient>) {
+    match state.backend {
+        BackendKind::Claude => {
+            state.sessions = discover_claude_sessions(&state.cwd, 40);
+        }
+        BackendKind::Codex => {
+            state.sessions = discover_codex_sessions(40);
+        }
+        BackendKind::Local => {
+            state.sessions = discover_local_sessions(40);
+        }
+        BackendKind::Agy => {
+            state.sessions = discover_agy_sessions(&state.cwd, 40);
+            if let Some(c) = client.as_ref() {
+                let _ = c.session_list(&state.cwd).await;
+            }
+        }
+    }
+    state.open_picker(PickerKind::Session);
+}
+
+pub(crate) async fn switch_workspace(
+    raw_path: String,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    let expanded = if let Some(rest) = raw_path.strip_prefix('~') {
+        if let Some(home) = dirs::home_dir() {
+            let trimmed = rest.trim_start_matches(['/', '\\']);
+            home.join(trimmed).to_string_lossy().to_string()
+        } else {
+            raw_path
+        }
+    } else {
+        raw_path
+    };
+    let p = std::path::PathBuf::from(&expanded);
+    let resolved = if p.is_absolute() {
+        p
+    } else {
+        std::path::Path::new(&state.cwd).join(p)
+    };
+    if !resolved.is_dir() {
+        state.set_toast(format!("Folder not found: {}", resolved.display()));
+        return;
+    }
+    let ws = resolved.to_string_lossy().to_string();
+    state.cwd = ws.clone();
+    state.config.push_workspace(&ws);
+    state.config.save();
+    if !state.workspaces.iter().any(|w| w.eq_ignore_ascii_case(&ws)) {
+        state.workspaces.insert(0, ws.clone());
+    }
+    state.items.clear();
+    if state.backend == BackendKind::Agy {
+        if let Some(c) = client.as_ref() {
+            let _ = c.session_new(&ws).await;
+            let _ = c.session_list(&ws).await;
+        }
+    } else {
+        switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+    }
+    save_last_layout(state);
+    state.set_toast(format!("Workspace: {}", state.workspace_short_name()));
+}
+
+pub(crate) async fn apply_model_selection(
+    model_id: &str,
+    model_name: &str,
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+) {
+    state.current_model = model_id.to_string();
+    // Apply per-model saved default effort if configured
+    let eff = state.config.effort_for_model(model_id);
+    if let Some(idx) = state
+        .effort_levels
+        .iter()
+        .position(|e| e.eq_ignore_ascii_case(&eff))
+    {
+        state.effort_idx = idx;
+    }
+    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+        let _ = c.session_set_model(sid, model_id).await;
+    }
+    state.set_toast(format!("Model: {model_name} (effort: {})", state.current_effort()));
+}
+
+pub(crate) async fn apply_mode_selection(
+    mode_id: &str,
+    mode_name: &str,
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+) {
+    state.current_mode = mode_id.to_string();
+    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+        let _ = c.session_set_mode(sid, mode_id).await;
+    }
+    state.set_toast(format!("Mode: {mode_name}"));
+}
+
+pub(crate) async fn execute_slash_command(
+    cmd: &str,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    sec_client: &mut Option<AgentClient>,
+    remote_srv: &mut Option<RemoteServer>,
+    pending_agy_resume: &mut ResumeMode,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+    sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+    remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
+) {
+    let parts: Vec<&str> = cmd.split_whitespace().collect();
+    let head = parts.first().copied().unwrap_or_default();
+    let rest_args: Vec<String> = parts.iter().skip(1).map(|s| (*s).to_string()).collect();
+
+    match head {
+        "/halt" | "/stop" => {
+            halt_active_agent(state, client, sec_client).await;
+        }
+        "/resend" => {
+            resend_unseen_messages(state, client, remote_srv).await;
+        }
+        "/rollover" | "/handoff-new" | "/cycle-session" => {
+            start_rollover_macro(state, client, remote_srv).await;
+        }
+        "/pause" => {
+            pause_all_work(state, client, sec_client).await;
+        }
+        "/unpause" => {
+            resume_paused_work(
+                state,
+                client,
+                sec_client,
+                remote_srv,
+                bins,
+                acp_tx,
+                sec_acp_tx,
+            )
+            .await;
+        }
+        "/split" => {
+            let target = rest_args
+                .first()
+                .and_then(|s| BackendKind::parse(s))
+                .unwrap_or_else(|| state.backend.toggle());
+            let cwd = state.cwd.clone();
+            open_secondary_tile(
+                target,
+                cwd,
+                &ResumeMode::Fresh,
+                bins,
+                state,
+                sec_client,
+                sec_acp_tx.clone(),
+            )
+            .await;
+            state.set_toast(format!("Opened 2nd tiled pane ({})", target.label()));
+        }
+        "/unsplit" => {
+            close_secondary_tile(state, sec_client, bins).await;
+            state.set_toast("Closed 2nd tiled pane");
+        }
+        "/new" => {
+            state.items.clear();
+            state.tools.clear();
+            state.plan.clear();
+            state.subagents.clear();
+            state.used_tokens = 0;
+            if state.backend == BackendKind::Claude {
+                switch_backend(
+                    BackendKind::Claude,
+                    &ResumeMode::Fresh,
+                    state,
+                    client,
+                    bins,
+                    acp_tx,
+                )
+                .await;
+            } else if let Some(c) = client.as_ref() {
+                let _ = c.session_new(&state.cwd).await;
+            }
+            state.set_toast("Started new session");
+        }
+        "/continue" => {
+            if state.backend == BackendKind::Claude {
+                switch_backend(
+                    BackendKind::Claude,
+                    &ResumeMode::ContinueLatest,
+                    state,
+                    client,
+                    bins,
+                    acp_tx,
+                )
+                .await;
+                state.set_toast("Continuing latest Claude Code session");
+            } else if let Some(c) = client.as_ref() {
+                state.items.clear();
+                *pending_agy_resume = ResumeMode::ContinueLatest;
+                let _ = c.session_list(&state.cwd).await;
+                state.set_toast("Loading latest Antigravity session…");
+            }
+        }
+        "/resume" => {
+            let sid = rest_args.first().cloned().unwrap_or_default();
+            if sid.is_empty() {
+                open_session_picker(state, client).await;
+            } else if state.backend == BackendKind::Claude {
+                switch_backend(
+                    BackendKind::Claude,
+                    &ResumeMode::ResumeId(sid.clone()),
+                    state,
+                    client,
+                    bins,
+                    acp_tx,
+                )
+                .await;
+                state.set_toast(format!("Resuming Claude session {sid}"));
+            } else if let Some(c) = client.as_ref() {
+                state.items.clear();
+                let _ = c.session_load(&sid, &state.cwd).await;
+                state.set_toast(format!("Resuming Antigravity session {sid}"));
+            }
+        }
+        "/exit" | "/quit" => {
+            state.should_quit = true;
+        }
+        "/clear" => {
+            state.items.clear();
+            state.set_toast("Cleared stream");
+        }
+        "/theme" => state.toggle_theme(),
+        "/log" => state.show_acp_log = !state.show_acp_log,
+        "/backend" => {
+            if let Some(target) = rest_args.first().and_then(|s| BackendKind::parse(s)) {
+                switch_backend(target, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+            } else {
+                state.open_picker(PickerKind::Backend);
+            }
+        }
+        "/settings" | "/config" => {
+            state.show_settings = true;
+            state.settings_editing = false;
+        }
+        "/set-default" => {
+            let sub = rest_args.first().map(|s| s.to_ascii_lowercase());
+            let val = rest_args.get(1).cloned().unwrap_or_default();
+            match sub.as_deref() {
+                Some("model") => {
+                    let target_model = if val.is_empty() {
+                        state.current_model.clone()
+                    } else {
+                        val
+                    };
+                    let bk = state.backend;
+                    state.config.set_default_model(bk, target_model.clone());
+                    state.set_toast(format!(
+                        "Default {} model set to `{target_model}`",
+                        bk.label()
+                    ));
+                }
+                Some("effort") => {
+                    let target_eff = if val.is_empty() {
+                        state.current_effort().to_string()
+                    } else {
+                        val
+                    };
+                    let m = state.current_model.clone();
+                    state.config.set_model_effort(&m, Some(&target_eff));
+                    let _ = state.set_effort(&target_eff);
+                    state.set_toast(format!("Default effort for `{m}` set to {target_eff}"));
+                }
+                Some("cap") => {
+                    let which = rest_args.get(1).map(|s| s.to_ascii_lowercase());
+                    let num_val = rest_args.get(2).and_then(|s| parse_token_cap(s));
+                    if let (Some(w), Some(n)) = (which.as_deref(), num_val) {
+                        match w {
+                            "agy5h" => {
+                                state.config.agy_5h_cap = n;
+                                state.limits.agy.cap_5h = n;
+                            }
+                            "agy7d" => {
+                                state.config.agy_7d_cap = n;
+                                state.limits.agy.cap_7d = n;
+                            }
+                            "claude5h" => {
+                                state.config.claude_5h_cap = n;
+                                state.limits.claude.cap_5h = n;
+                            }
+                            "claude7d" => {
+                                state.config.claude_7d_cap = n;
+                                state.limits.claude.cap_7d = n;
+                            }
+                            _ => {}
+                        }
+                        state.config.save();
+                        state.set_toast(format!("Updated {w} cap to {n}"));
+                    } else {
+                        state.set_toast("Usage: /set-default cap agy5h|agy7d|claude5h|claude7d 25M");
+                    }
+                }
+                _ => {
+                    state.show_settings = true;
+                    state.settings_editing = false;
+                }
+            }
+        }
+        "/workspace" | "/cd" | "/add-workspace" => {
+            let raw = rest_args.join(" ");
+            if raw.trim().is_empty() {
+                state.open_picker(PickerKind::Workspace);
+            } else {
+                switch_workspace(raw, state, client, bins, acp_tx).await;
+            }
+        }
+        "/keys" | "/help" | "/keybinds" => {
+            state.show_keybinds = true;
+            state.keybinds_scroll = 0;
+        }
+        "/setup" | "/auth" => {
+            state.agent_registry = AgentRegistry::detect(
+                &bins.agy,
+                &bins.claude,
+                &bins.codex,
+                &state.config.ollama_url,
+            );
+            state.show_setup = true;
+        }
+        "/codex" => {
+            if state.backend != BackendKind::Codex {
+                switch_backend(
+                    BackendKind::Codex,
+                    &ResumeMode::Fresh,
+                    state,
+                    client,
+                    bins,
+                    acp_tx,
+                )
+                .await;
+            }
+            if !rest_args.is_empty() {
+                let prompt = rest_args.join(" ");
+                send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
+            }
+        }
+        "/claude" => {
+            if state.backend != BackendKind::Claude {
+                switch_backend(
+                    BackendKind::Claude,
+                    &ResumeMode::Fresh,
+                    state,
+                    client,
+                    bins,
+                    acp_tx,
+                )
+                .await;
+            }
+            if !rest_args.is_empty() {
+                let prompt = rest_args.join(" ");
+                send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
+            }
+        }
+        "/local" => {
+            if state.backend != BackendKind::Local {
+                switch_backend(
+                    BackendKind::Local,
+                    &ResumeMode::Fresh,
+                    state,
+                    client,
+                    bins,
+                    acp_tx,
+                )
+                .await;
+            }
+            if !rest_args.is_empty() {
+                let prompt = rest_args.join(" ");
+                send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
+            }
+        }
+        "/coder" => {
+            let prompt = rest_args.join(" ");
+            if prompt.is_empty() {
+                switch_backend(
+                    BackendKind::Local,
+                    &ResumeMode::Fresh,
+                    state,
+                    client,
+                    bins,
+                    acp_tx,
+                )
+                .await;
+                apply_mode_selection("coder-verify", "Coder Verified", state, client).await;
+                apply_model_selection("coder", "Qwen2.5-Coder 14B", state, client).await;
+            } else {
+                state.push_user_message(format!("/coder {prompt}"));
+                state.local_status = Some("Computing (coder verified)…".to_string());
+                match run_coder_cli(&state.cwd, &prompt).await {
+                    Ok(ans) => {
+                        state.local_status = None;
+                        state.items.push(StreamItem::Assistant {
+                            thought: String::new(),
+                            thought_expanded: false,
+                            thought_seconds: None,
+                            markdown: ans,
+                            streaming: false,
+                            elapsed_secs: None,
+                        });
+                        state.turn_active = false;
+                        state.stream_auto_follow = true;
+                    }
+                    Err(e) => {
+                        state.local_status = None;
+                        state.mark_last_user_undelivered();
+                        state.items.push(StreamItem::SystemNote {
+                            text: format!("Local coder failed: {e}"),
+                            is_error: true,
+                        });
+                        state.turn_active = false;
+                    }
+                }
+            }
+        }
+        "/connect-phone" | "/connect-pc" | "/connect" => {
+            let url = rest_args
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
+            let tok = rest_args.get(1).cloned().unwrap_or_default();
+            if let Some(old) = client.take() {
+                old.shutdown().await;
+            }
+            state.items.clear();
+            state.tools.clear();
+            state.plan.clear();
+            state.connection = ConnectionState::Connecting;
+            match RemotePhoneClient::connect(&url, &tok, acp_tx.clone()).await {
+                Ok(pc) => {
+                    *client = Some(AgentClient::RemotePhone(pc));
+                    state.set_toast(format!("Connected to Orbit peer: {url}"));
+                }
+                Err(e) => {
+                    state.connection = ConnectionState::Error;
+                    state.error_banner = Some(format!(
+                        "{e}. Tip: pass `<url> [token]` (PC↔PC or PC↔Phone), or over USB run `adb forward tcp:8787 tcp:8787`."
+                    ));
+                }
+            }
+        }
+        "/sync" => {
+            let sub = rest_args
+                .first()
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_else(|| "now".to_string());
+            match sub.as_str() {
+                "off" => {
+                    state.config.auto_sync_cloud = false;
+                    state.config.auto_sync_agent_setup = false;
+                    state.config.save();
+                    state.set_toast("Auto-sync disabled (run `/sync on` to re-enable)");
+                }
+                "on" => {
+                    state.config.auto_sync_cloud = true;
+                    state.config.auto_sync_agent_setup = true;
+                    state.config.save();
+                    state.set_toast("Auto-sync enabled for Cloud, Claude & Gemini");
+                }
+                "status" => {
+                    state.items.push(StreamItem::SystemNote {
+                        text: format!(
+                            "Auto-sync: cloud={} ({} @ {}), agent_setup={} (claude: {}, gemini: {})",
+                            state.config.auto_sync_cloud,
+                            if state.config.cloud_repo_url.is_empty() {
+                                "(not set)"
+                            } else {
+                                &state.config.cloud_repo_url
+                            },
+                            state.config.cloud_branch,
+                            state.config.auto_sync_agent_setup,
+                            state.config.claude_branch,
+                            state.config.gemini_branch,
+                        ),
+                        is_error: false,
+                    });
+                }
+                _ => {
+                    if state.config.auto_sync_cloud && !state.items.is_empty() {
+                        let _ = cloud::save_current_conversation(state, None);
+                    }
+                    let cfg = state.config.clone();
+                    if let Ok(rep) = tokio::task::spawn_blocking(move || sync::sync_all(&cfg)).await {
+                        state.items.push(StreamItem::SystemNote {
+                            text: format!("{}\n{}", rep.summary, rep.details),
+                            is_error: !rep.ok,
+                        });
+                        state.set_toast(rep.summary);
+                    }
+                }
+            }
+        }
+        "/cloud" => {
+            let sub = rest_args.first().map(|s| s.to_ascii_lowercase()).unwrap_or_else(|| "list".to_string());
+            match sub.as_str() {
+                "repo" => {
+                    let repo = rest_args.get(1).cloned().unwrap_or_default();
+                    if repo.is_empty() {
+                        state.items.push(StreamItem::SystemNote {
+                            text: format!(
+                                "Cloud repo: {} (branch: {}). Set with `/cloud repo <git-url> [branch]`.",
+                                if state.config.cloud_repo_url.is_empty() { "(not set)" } else { &state.config.cloud_repo_url },
+                                state.config.cloud_branch
+                            ),
+                            is_error: false,
+                        });
+                    } else {
+                        state.config.cloud_repo_url = repo.clone();
+                        if let Some(br) = rest_args.get(2) {
+                            state.config.cloud_branch = br.clone();
+                        }
+                        state.config.save();
+                        state.set_toast(format!("Cloud repo set to {repo}"));
+                    }
+                }
+                "save" => {
+                    let title = if rest_args.len() > 1 {
+                        Some(rest_args[1..].join(" "))
+                    } else {
+                        None
+                    };
+                    match cloud::save_current_conversation(state, title.as_deref()) {
+                        Ok(conv) => {
+                            let repo = state.config.cloud_repo_url.clone();
+                            let branch = state.config.cloud_branch.clone();
+                            if !repo.is_empty() {
+                                let (ok, log) = cloud::sync_cloud_repo(&repo, &branch);
+                                state.items.push(StreamItem::SystemNote {
+                                    text: format!("Saved cloud conversation `{}` ({}) & synced:\n{log}", conv.title, conv.id),
+                                    is_error: !ok,
+                                });
+                                state.set_toast(if ok { "Saved & synced to cloud" } else { "Saved locally (cloud push failed)" });
+                            } else {
+                                state.items.push(StreamItem::SystemNote {
+                                    text: format!("Saved cloud conversation `{}` (`{}`). Configure `/cloud repo <git-url>` to push across PC & phone.", conv.title, conv.id),
+                                    is_error: false,
+                                });
+                                state.set_toast("Saved to ~/.orbit-cloud");
+                            }
+                        }
+                        Err(e) => {
+                            state.items.push(StreamItem::SystemNote {
+                                text: format!("Cloud save failed: {e}"),
+                                is_error: true,
+                            });
+                        }
+                    }
+                }
+                "sync" => {
+                    let repo = state.config.cloud_repo_url.clone();
+                    let branch = state.config.cloud_branch.clone();
+                    let (ok, log) = cloud::sync_cloud_repo(&repo, &branch);
+                    let count = cloud::list_conversations().len();
+                    state.items.push(StreamItem::SystemNote {
+                        text: format!("Cloud sync ({count} conversations):\n{log}"),
+                        is_error: !ok,
+                    });
+                    state.set_toast(if ok { format!("Cloud synced ({count})") } else { "Cloud sync failed".to_string() });
+                }
+                "open" | "load" => {
+                    let q = rest_args.get(1).map(String::as_str).unwrap_or("");
+                    if let Some(conv) = cloud::load_conversation(q) {
+                        state.items.clear();
+                        for m in &conv.messages {
+                            match m.role.as_str() {
+                                "user" => state.items.push(StreamItem::User {
+                                    text: m.text.clone(),
+                                    timestamp: String::new(),
+                                    delivered: true,
+                                }),
+                                "system" => state.items.push(StreamItem::SystemNote {
+                                    text: m.text.clone(),
+                                    is_error: false,
+                                }),
+                                _ => state.items.push(StreamItem::Assistant {
+                                    thought: m.thinking.clone().unwrap_or_default(),
+                                    thought_expanded: false,
+                                    thought_seconds: None,
+                                    markdown: m.text.clone(),
+                                    streaming: false,
+                                    elapsed_secs: None,
+                                }),
+                            }
+                        }
+                        state.set_toast(format!("Loaded cloud conversation: {}", conv.title));
+                    } else {
+                        state.set_toast("No matching cloud conversation found");
+                    }
+                }
+                _ => {
+                    let convs = cloud::list_conversations();
+                    if convs.is_empty() {
+                        state.items.push(StreamItem::SystemNote {
+                            text: "No cloud conversations yet. Use `/cloud save`, `/cloud repo <git-url>`, `/cloud sync`, `/cloud open <id>`.".to_string(),
+                            is_error: false,
+                        });
+                    } else {
+                        let lines: Vec<String> = convs
+                            .iter()
+                            .take(20)
+                            .map(|c| {
+                                format!(
+                                    "- `{}` — **{}** ({}, {} msgs, from {})",
+                                    c.id,
+                                    c.title,
+                                    c.backend,
+                                    c.messages.len(),
+                                    if c.source_host.is_empty() { "local" } else { &c.source_host }
+                                )
+                            })
+                            .collect();
+                        state.items.push(StreamItem::SystemNote {
+                            text: format!("Cloud conversations ({}):\n{}\n\nOpen one with `/cloud open <id>`.", convs.len(), lines.join("\n")),
+                            is_error: false,
+                        });
+                    }
+                }
+            }
+        }
+        "/remote" => {
+            match rest_args.first().map(|s| s.to_ascii_lowercase()).as_deref() {
+                Some("off") | Some("stop") => {
+                    if let Some(srv) = remote_srv.take() {
+                        srv.stop().await;
+                    }
+                    state.remote_url = None;
+                    state.remote_clients = 0;
+                    state.set_toast("Remote control stopped");
+                }
+                Some("on") | Some("start") => {
+                    if remote_srv.is_none() {
+                        start_remote_server(bins, state, remote_srv, remote_tx.clone()).await;
+                    }
+                }
+                _ => {
+                    toggle_remote_server(bins, state, remote_srv, remote_tx.clone()).await;
+                }
+            }
+        }
+        "/agy" => {
+            if rest_args.is_empty() {
+                if state.backend != BackendKind::Agy {
+                    switch_backend(
+                        BackendKind::Agy,
+                        &ResumeMode::Fresh,
+                        state,
+                        client,
+                        bins,
+                        acp_tx,
+                    )
+                    .await;
+                } else {
+                    run_and_show_agy_cli(&bins.agy, &["help".to_string()], state).await;
+                }
+            } else {
+                run_and_show_agy_cli(&bins.agy, &rest_args, state).await;
+            }
+        }
+        "/models" => {
+            run_and_show_agy_cli(&bins.agy, &["models".to_string()], state).await;
+        }
+        "/agents" => {
+            run_and_show_agy_cli(&bins.agy, &["agents".to_string()], state).await;
+        }
+        "/mcp" => {
+            let mut args = vec!["mcp".to_string()];
+            if rest_args.is_empty() {
+                args.push("list".to_string());
+            } else {
+                args.extend(rest_args);
+            }
+            run_and_show_agy_cli(&bins.agy, &args, state).await;
+        }
+        "/plugins" => {
+            let mut args = vec!["plugins".to_string()];
+            if rest_args.is_empty() {
+                args.push("list".to_string());
+            } else {
+                args.extend(rest_args);
+            }
+            run_and_show_agy_cli(&bins.agy, &args, state).await;
+        }
+        "/model" => {
+            if let Some(wanted) = rest_args.first() {
+                if let Some(found) = state.models.iter().find(|m| {
+                    m.id.eq_ignore_ascii_case(wanted)
+                        || m.name.to_ascii_lowercase().contains(&wanted.to_ascii_lowercase())
+                }) {
+                    let id = found.id.clone();
+                    let name = found.name.clone();
+                    apply_model_selection(&id, &name, state, client).await;
+                } else {
+                    state.open_picker(PickerKind::Model);
+                    state.picker_query = wanted.clone();
+                }
+            } else {
+                state.open_picker(PickerKind::Model);
+            }
+        }
+        "/mode" => {
+            if let Some(wanted) = rest_args.first() {
+                if let Some(found) = state.modes.iter().find(|m| {
+                    m.id.eq_ignore_ascii_case(wanted)
+                        || m.name.to_ascii_lowercase().contains(&wanted.to_ascii_lowercase())
+                }) {
+                    let id = found.id.clone();
+                    let name = found.name.clone();
+                    apply_mode_selection(&id, &name, state, client).await;
+                } else {
+                    state.open_picker(PickerKind::Mode);
+                    state.picker_query = wanted.clone();
+                }
+            } else {
+                state.open_picker(PickerKind::Mode);
+            }
+        }
+        "/effort" => {
+            if let Some(wanted) = rest_args.first() {
+                if !state.set_effort(wanted) {
+                    state.open_picker(PickerKind::Effort);
+                    state.picker_query = wanted.clone();
+                }
+            } else {
+                state.open_picker(PickerKind::Effort);
+            }
+        }
+        "/reconnect" => {
+            if let Some(old) = client.take() {
+                old.shutdown().await;
+            }
+            let reconnect_cwd = state.cwd.clone();
+            *client = start_backend_session(
+                bins,
+                &reconnect_cwd,
+                &ResumeMode::Fresh,
+                acp_tx.clone(),
+                state,
+            )
+            .await;
+            state.set_toast(format!("Reconnecting {}…", state.backend.label()));
+        }
+        _ => {
+            // Forward all agy / Claude slash commands (/goal, /plan, /compact, /boost, /swarm, /grill-me, etc.)
+            send_prompt_to_active_backend(cmd.to_string(), state, client, remote_srv).await;
+        }
+    }
+}
+
+pub(crate) async fn run_and_show_agy_cli(agy_bin: &str, args: &[String], state: &mut AppState) {
+    let label = format!("agy {}", args.join(" "));
+    state.items.push(StreamItem::User {
+        text: format!("/{label}"),
+        timestamp: chrono::Local::now().format("%H:%M").to_string(),
+        delivered: true,
+    });
+    match run_agy_subcommand(agy_bin, &state.cwd, args).await {
+        Ok(out) => {
+            state.items.push(StreamItem::Assistant {
+                thought: String::new(),
+                thought_expanded: false,
+                thought_seconds: None,
+                markdown: format!("```text\n{out}\n```"),
+                streaming: false,
+                elapsed_secs: None,
+            });
+            state.stream_auto_follow = true;
+        }
+        Err(e) => {
+            state.items.push(StreamItem::SystemNote {
+                text: format!("{label} failed: {e}"),
+                is_error: true,
+            });
+        }
+    }
+}
+
+pub(crate) async fn activate_sidebar_selection(
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    sec_client: &mut Option<AgentClient>,
+    remote_srv: &mut Option<RemoteServer>,
+    pending_agy_resume: &mut ResumeMode,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+    sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+    remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
+) {
+    match state.sidebar_section {
+        SidebarSection::Workspaces => {
+            if let Some(ws) = state.workspaces.get(state.sidebar_index).cloned() {
+                state.cwd = ws.clone();
+                state.config.push_workspace(&ws);
+                state.config.save();
+                state.items.clear();
+                if state.backend == BackendKind::Claude {
+                    switch_backend(
+                        BackendKind::Claude,
+                        &ResumeMode::Fresh,
+                        state,
+                        client,
+                        bins,
+                        acp_tx,
+                    )
+                    .await;
+                } else if let Some(c) = client.as_ref() {
+                    let _ = c.session_new(&ws).await;
+                    let _ = c.session_list(&ws).await;
+                }
+                state.set_toast(format!("Workspace: {}", state.workspace_short_name()));
+            }
+        }
+        SidebarSection::Sessions => {
+            if let Some(sess) = state.sessions.get(state.sidebar_index).cloned() {
+                state.items.clear();
+                if let Some(c) = client.as_ref() {
+                    let _ = c.session_load(&sess.id, &state.cwd).await;
+                }
+                state.set_toast(format!("Loaded session: {}", sess.title));
+            }
+        }
+        SidebarSection::Backend => {
+            state.open_picker(PickerKind::Backend);
+        }
+        SidebarSection::Models => {
+            state.open_picker(PickerKind::Model);
+        }
+        SidebarSection::Modes => {
+            state.open_picker(PickerKind::Mode);
+        }
+        SidebarSection::Commands => {
+            if let Some(cmd) = state.slash_commands.get(state.sidebar_index).cloned() {
+                let full = format!("/{}", cmd.name);
+                execute_slash_command(
+                    &full,
+                    state,
+                    client,
+                    sec_client,
+                    remote_srv,
+                    pending_agy_resume,
+                    bins,
+                    acp_tx,
+                    sec_acp_tx,
+                    remote_tx,
+                )
+                .await;
+            }
+        }
+    }
+    state.focus = FocusPane::Composer;
+}
+
+pub(crate) async fn start_remote_server(
+    bins: &BinPaths,
+    state: &mut AppState,
+    remote_srv: &mut Option<RemoteServer>,
+    remote_tx: mpsc::UnboundedSender<RemoteCommand>,
+) {
+    let snap = build_remote_snapshot(state);
+    match RemoteServer::start(bins.remote_port, bins.remote_token.clone(), snap, remote_tx).await {
+        Ok(srv) => {
+            let url = srv.lan_url.clone();
+            state.remote_url = Some(url.clone());
+            state.remote_token = bins.remote_token.clone();
+            state.remote_clients = 0;
+            *remote_srv = Some(srv);
+            state.set_toast(format!("Remote control listening on {url}"));
+        }
+        Err(e) => {
+            state.error_banner = Some(format!("Remote control failed: {e}"));
+        }
+    }
+}
+
+pub(crate) async fn toggle_remote_server(
+    bins: &BinPaths,
+    state: &mut AppState,
+    remote_srv: &mut Option<RemoteServer>,
+    remote_tx: mpsc::UnboundedSender<RemoteCommand>,
+) {
+    if let Some(srv) = remote_srv.take() {
+        srv.stop().await;
+        state.remote_url = None;
+        state.remote_clients = 0;
+        state.set_toast("Mobile remote control stopped");
+    } else {
+        start_remote_server(bins, state, remote_srv, remote_tx).await;
+    }
+}
+
+pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "orbit-host".to_string());
+    let available_modes = state
+        .modes
+        .iter()
+        .map(|m| json!({ "id": m.id, "name": m.name, "description": m.description }))
+        .collect();
+    let available_models = state
+        .models
+        .iter()
+        .map(|m| json!({ "modelId": m.id, "id": m.id, "name": m.name, "description": m.description }))
+        .collect();
+    let pending_permissions = state
+        .pending_permission
+        .iter()
+        .map(|p| {
+            json!({
+                "rpcId": p.rpc_id,
+                "sessionId": p.session_id,
+                "toolCall": { "toolCallId": p.tool_call_id, "title": p.title, "kind": p.kind.label() },
+                "options": p.options.iter().map(|o| json!({
+                    "optionId": o.option_id,
+                    "name": o.name,
+                    "kind": o.kind
+                })).collect::<Vec<_>>()
+            })
+        })
+        .collect();
+
+    RemoteSnapshot {
+        host,
+        cwd: state.cwd.clone(),
+        session_id: state
+            .session_id
+            .clone()
+            .unwrap_or_else(|| "live".to_string()),
+        session_title: state.workspace_short_name(),
+        backend_name: state.backend.label().to_string(),
+        model_id: state.current_model.clone(),
+        mode_id: state.current_mode.clone(),
+        acp_running: state.connection == ConnectionState::Connected,
+        available_modes,
+        available_models,
+        pending_permissions,
+        history_events: Vec::new(),
+    }
+}
+
+pub(crate) async fn mirror_event_to_remote(
+    ev: &AcpEvent,
+    state: &AppState,
+    remote_srv: &Option<RemoteServer>,
+) {
+    let Some(srv) = remote_srv.as_ref() else {
+        return;
+    };
+    let sid = state.session_id.as_deref().unwrap_or("live");
+    match ev {
+        AcpEvent::AgentMessageChunk(text) => {
+            let upd = json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": text }
+            });
+            srv.push_history(upd.clone()).await;
+            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
+        }
+        AcpEvent::AgentThoughtChunk(text) => {
+            let upd = json!({
+                "sessionUpdate": "agent_thought_chunk",
+                "content": { "type": "text", "text": text }
+            });
+            srv.push_history(upd.clone()).await;
+            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
+        }
+        AcpEvent::ToolCall(tc) => {
+            let upd = json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": tc.tool_call_id,
+                "title": tc.title.as_deref().unwrap_or("Tool"),
+                "status": "in_progress"
+            });
+            srv.push_history(upd.clone()).await;
+            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
+        }
+        AcpEvent::ToolCallUpdate(tc) => {
+            let upd = json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": tc.tool_call_id,
+                "status": tc.status.map(|s| s.label().to_ascii_lowercase()).unwrap_or_else(|| "completed".to_string()),
+                "rawOutput": tc.raw_output
+            });
+            srv.push_history(upd.clone()).await;
+            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
+        }
+        AcpEvent::PlanUpdate(entries) => {
+            let upd = json!({
+                "sessionUpdate": "plan",
+                "entries": entries.iter().map(|e| json!({
+                    "content": e.content,
+                    "status": match e.status {
+                        crate::orbit::acp::PlanStatus::Completed => "completed",
+                        crate::orbit::acp::PlanStatus::InProgress => "in_progress",
+                        crate::orbit::acp::PlanStatus::Pending => "pending",
+                    }
+                })).collect::<Vec<_>>()
+            });
+            srv.push_history(upd.clone()).await;
+            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
+        }
+        AcpEvent::PermissionRequested(req) => {
+            srv.broadcast_json(json!({
+                "type": "acp:permission_request",
+                "permission": {
+                    "rpcId": req.rpc_id,
+                    "sessionId": req.session_id,
+                    "toolCall": { "toolCallId": req.tool_call_id, "title": req.title, "kind": req.kind.label() },
+                    "options": req.options.iter().map(|o| json!({
+                        "optionId": o.option_id,
+                        "name": o.name,
+                        "kind": o.kind
+                    })).collect::<Vec<_>>()
+                }
+            }));
+        }
+        AcpEvent::PromptFinished { stop_reason } => {
+            srv.broadcast_json(json!({
+                "type": "acp:prompt_finished",
+                "sessionId": sid,
+                "stopReason": stop_reason
+            }));
+        }
+        _ => {}
+    }
+}
+
+pub(crate) async fn handle_remote_command(
+    rcmd: RemoteCommand,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    match rcmd {
+        RemoteCommand::ClientCountChanged(n) => {
+            state.remote_clients = n;
+            if n > 0 {
+                state.set_toast(format!("agy-pocket phone connected ({n})"));
+            } else {
+                state.set_toast("agy-pocket phone disconnected");
+            }
+        }
+        RemoteCommand::Prompt { text } => {
+            send_prompt_to_active_backend(text, state, client, remote_srv).await;
+        }
+        RemoteCommand::NewSession { cwd } => {
+            if let Some(dir) = cwd
+                && std::path::Path::new(&dir).is_dir() {
+                    state.cwd = dir;
+                }
+            state.items.clear();
+            state.tools.clear();
+            state.plan.clear();
+            if state.backend == BackendKind::Claude {
+                switch_backend(
+                    BackendKind::Claude,
+                    &ResumeMode::Fresh,
+                    state,
+                    client,
+                    bins,
+                    acp_tx,
+                )
+                .await;
+            } else if let Some(c) = client.as_ref() {
+                let _ = c.session_new(&state.cwd).await;
+            }
+        }
+        RemoteCommand::Cancel => {
+            if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+                let _ = c.session_cancel(sid);
+            }
+        }
+        RemoteCommand::SetMode { mode_id } => {
+            apply_mode_selection(&mode_id, &mode_id, state, client).await;
+        }
+        RemoteCommand::SetModel { model_id } => {
+            apply_model_selection(&model_id, &model_id, state, client).await;
+        }
+        RemoteCommand::PermissionRespond {
+            rpc_id,
+            option_id,
+            cancelled,
+        } => {
+            if let Some(req) = state.pending_permission.take() {
+                let chosen = if cancelled { None } else { option_id.as_deref() };
+                if let Some(c) = client.as_ref() {
+                    let _ = c.respond_permission(req.rpc_id.clone(), chosen, &req.raw_input);
+                }
+                if let Some(srv) = remote_srv.as_ref() {
+                    srv.broadcast_json(json!({
+                        "type": "acp:permission_resolved",
+                        "rpcId": rpc_id,
+                        "outcome": if cancelled { json!({"outcome":"cancelled"}) } else { json!({"outcome":"selected","optionId": chosen}) }
+                    }));
+                }
+                state.set_toast("Permission answered from phone");
+                state.advance_permission_queue();
+            }
+        }
+    }
+}
+
+pub(crate) fn parse_token_cap(s: &str) -> Option<u64> {
+    let t = s.trim().to_ascii_lowercase();
+    if let Some(m) = t.strip_suffix('m') {
+        return m.parse::<f64>().ok().map(|v| (v * 1_000_000.0).round() as u64);
+    }
+    if let Some(k) = t.strip_suffix('k') {
+        return k.parse::<f64>().ok().map(|v| (v * 1_000.0).round() as u64);
+    }
+    t.parse::<u64>().ok()
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn clipboard_set(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn clipboard_set(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let candidates: &[(&str, &[&str])] = &[
+        ("wl-copy", &[]),
+        ("xclip", &["-selection", "clipboard"]),
+        ("xsel", &["--clipboard", "--input"]),
+        ("pbcopy", &[]),
+    ];
+    for (prog, args) in candidates {
+        if let Ok(mut child) = Command::new(prog)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if child.wait().map(|s| s.success()).unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn clipboard_get() -> Option<String> {
+    use std::process::{Command, Stdio};
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Raw",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if out.status.success() {
+        Some(String::from_utf8_lossy(&out.stdout).to_string())
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn clipboard_get() -> Option<String> {
+    use std::process::{Command, Stdio};
+    let candidates: &[(&str, &[&str])] = &[
+        ("wl-paste", &["--no-newline"]),
+        ("xclip", &["-selection", "clipboard", "-o"]),
+        ("xsel", &["--clipboard", "--output"]),
+        ("pbpaste", &[]),
+    ];
+    for (prog, args) in candidates {
+        if let Ok(out) = Command::new(prog)
+            .args(*args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        {
+            if out.status.success() {
+                return Some(String::from_utf8_lossy(&out.stdout).to_string());
+            }
+        }
+    }
+    None
+}

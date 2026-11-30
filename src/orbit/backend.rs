@@ -1,0 +1,2039 @@
+#![allow(dead_code)]
+use crate::orbit::acp::protocol::ToolUpdatePayload;
+use crate::orbit::acp::{
+    AcpClient, AcpEvent, ModeOption, ModelOption, PermissionOption, PermissionRequest, PlanEntry,
+    PlanStatus, RawDirection, RawLogEntry, SessionSummary, SlashCommandInfo, ToolCallKind,
+    ToolCallStatus,
+};
+use crate::orbit::remote::RemotePhoneClient;
+use anyhow::{Context, Result};
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, Mutex};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[derive(Default)]
+pub enum BackendKind {
+    #[default]
+    Agy,
+    Claude,
+    Codex,
+    Local,
+}
+
+
+impl BackendKind {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Agy => Self::Claude,
+            Self::Claude => Self::Codex,
+            Self::Codex => Self::Local,
+            Self::Local => Self::Agy,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Agy => "Antigravity",
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Local => "Local LLM",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Agy => "agy",
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Local => "local",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "agy" | "antigravity" => Some(Self::Agy),
+            "claude" | "claude-code" | "cc" => Some(Self::Claude),
+            "codex" | "openai" => Some(Self::Codex),
+            "local" | "ollama" | "coder" | "aichat" | "llm" => Some(Self::Local),
+            _ => None,
+        }
+    }
+}
+
+/// Unified client wrapping `agy acp --stdio`, `claude -p stream-json`, `codex exec --json`,
+/// Local LLM (Ollama / local coder), or an outbound WebSocket connection to an Orbit phone bridge.
+pub enum AgentClient {
+    Agy(AcpClient),
+    Claude(ClaudeClient),
+    Codex(CodexClient),
+    Local(LocalClient),
+    RemotePhone(RemotePhoneClient),
+}
+
+impl AgentClient {
+    pub async fn initialize(&self) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.initialize().await,
+            Self::Claude(_) | Self::Codex(_) | Self::Local(_) | Self::RemotePhone(_) => Ok(()),
+        }
+    }
+
+    pub async fn session_new(&self, cwd: &str) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.session_new(cwd).await,
+            Self::Claude(_) => Ok(()),
+            Self::Codex(c) => {
+                c.reset_thread().await;
+                Ok(())
+            }
+            Self::Local(c) => {
+                c.reset_session().await;
+                Ok(())
+            }
+            Self::RemotePhone(c) => c.session_new(cwd),
+        }
+    }
+
+    pub async fn session_list(&self, cwd: &str) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.session_list(cwd).await,
+            Self::Claude(_) | Self::Codex(_) | Self::Local(_) | Self::RemotePhone(_) => Ok(()),
+        }
+    }
+
+    pub async fn session_load(&self, session_id: &str, cwd: &str) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.session_load(session_id, cwd).await,
+            Self::Claude(_) | Self::RemotePhone(_) => Ok(()),
+            Self::Codex(c) => {
+                c.set_thread_id(Some(session_id.to_string())).await;
+                Ok(())
+            }
+            Self::Local(c) => c.load_chat(session_id).await,
+        }
+    }
+
+    pub async fn session_prompt(&self, session_id: &str, text: &str) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.session_prompt(session_id, text).await,
+            Self::Claude(c) => c.send_user_message(text),
+            Self::Codex(c) => c.send_prompt(text).await,
+            Self::Local(c) => c.send_prompt(text).await,
+            Self::RemotePhone(c) => c.session_prompt(session_id, text),
+        }
+    }
+
+    pub fn session_cancel(&self, session_id: &str) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.session_cancel(session_id),
+            Self::Claude(c) => c.send_interrupt(),
+            Self::Codex(c) => {
+                c.cancel();
+                Ok(())
+            }
+            Self::Local(c) => {
+                c.cancel();
+                Ok(())
+            }
+            Self::RemotePhone(c) => c.session_cancel(session_id),
+        }
+    }
+
+    pub async fn session_set_mode(&self, session_id: &str, mode_id: &str) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.session_set_mode(session_id, mode_id).await,
+            Self::Claude(c) => c.set_permission_mode(mode_id),
+            Self::Codex(c) => {
+                c.set_mode(mode_id).await;
+                Ok(())
+            }
+            Self::Local(c) => {
+                c.set_mode(mode_id).await;
+                Ok(())
+            }
+            Self::RemotePhone(c) => c.session_set_mode(session_id, mode_id),
+        }
+    }
+
+    pub async fn session_set_model(&self, session_id: &str, model_id: &str) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.session_set_model(session_id, model_id).await,
+            Self::Claude(c) => c.set_model(model_id),
+            Self::Codex(c) => {
+                c.set_model(model_id).await;
+                Ok(())
+            }
+            Self::Local(c) => {
+                c.set_model(model_id).await;
+                Ok(())
+            }
+            Self::RemotePhone(c) => c.session_set_model(session_id, model_id),
+        }
+    }
+
+    pub fn respond_permission(
+        &self,
+        rpc_id: Value,
+        option_id: Option<&str>,
+        raw_input: &str,
+    ) -> Result<()> {
+        match self {
+            Self::Agy(c) => c.respond_permission(rpc_id, option_id),
+            Self::Claude(c) => c.respond_permission(rpc_id, option_id, raw_input),
+            Self::Codex(_) | Self::Local(_) => Ok(()),
+            Self::RemotePhone(c) => c.respond_permission(rpc_id, option_id),
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        match self {
+            Self::Agy(c) => c.shutdown().await,
+            Self::Claude(c) => c.shutdown().await,
+            Self::Codex(c) => c.cancel(),
+            Self::Local(c) => c.cancel(),
+            Self::RemotePhone(c) => c.shutdown(),
+        }
+    }
+}
+
+/// Async child-process client speaking Claude Code's bidirectional `stream-json` NDJSON protocol.
+pub struct ClaudeClient {
+    tx: mpsc::UnboundedSender<String>,
+    next_req_id: AtomicU64,
+    events_tx: mpsc::UnboundedSender<AcpEvent>,
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+/// Resume/continue mode when spawning a backend session.
+#[derive(Debug, Clone, Default)]
+pub enum ResumeMode {
+    #[default]
+    Fresh,
+    ContinueLatest,
+    ResumeId(String),
+}
+
+impl ClaudeClient {
+    pub fn spawn(
+        claude_bin: &str,
+        cwd: &str,
+        model: Option<&str>,
+        mode: Option<&str>,
+        resume: &ResumeMode,
+        events_tx: mpsc::UnboundedSender<AcpEvent>,
+    ) -> Result<Self> {
+        let mut cmd = Command::new(claude_bin);
+        cmd.args([
+            "-p",
+            "--verbose",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--include-partial-messages",
+            "--permission-prompts",
+            "host",
+        ]);
+        match resume {
+            ResumeMode::Fresh => {}
+            ResumeMode::ContinueLatest => {
+                cmd.arg("--continue");
+            }
+            ResumeMode::ResumeId(id) => {
+                cmd.args(["--resume", id]);
+            }
+        }
+        if let Some(m) = model.filter(|s| !s.is_empty()) {
+            cmd.args(["--model", m]);
+        }
+        if let Some(pm) = mode.filter(|s| !s.is_empty()) {
+            cmd.args(["--permission-mode", pm]);
+        }
+        cmd.current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = cmd
+            .spawn()
+            .with_context(|| format!("Failed to spawn `{claude_bin}` (Claude Code CLI)"))?;
+
+        let stdin = child.stdin.take().context("Missing Claude stdin")?;
+        let stdout = child.stdout.take().context("Missing Claude stdout")?;
+        let stderr = child.stderr.take().context("Missing Claude stderr")?;
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+
+        // Writer task
+        let log_tx = events_tx.clone();
+        tokio::spawn(async move {
+            let mut writer = stdin;
+            while let Some(line) = rx.recv().await {
+                let _ = log_tx.send(AcpEvent::RawLog(RawLogEntry {
+                    timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                    direction: RawDirection::Tx,
+                    payload: line.clone(),
+                }));
+                if writer.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+                if writer.write_all(b"\n").await.is_err() {
+                    break;
+                }
+                if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        // Stderr reader task
+        let err_tx = events_tx.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                if !line.trim().is_empty() {
+                    let _ = err_tx.send(AcpEvent::RawLog(RawLogEntry {
+                        timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                        direction: RawDirection::Stderr,
+                        payload: line,
+                    }));
+                }
+            }
+        });
+
+        // Stdout NDJSON reader task
+        let out_tx = events_tx.clone();
+        let saw_stream_deltas = Arc::new(AtomicBool::new(false));
+        tokio::spawn(async move {
+            // Immediately announce connected so user can send first prompt (Claude emits `system/init` on first turn)
+            let _ = out_tx.send(AcpEvent::Connected {
+                agent_name: "Claude Code".to_string(),
+                agent_version: "stream-json".to_string(),
+            });
+            let _ = out_tx.send(AcpEvent::SessionReady {
+                session_id: "claude-live".to_string(),
+                modes: claude_default_modes(),
+                current_mode: Some("default".to_string()),
+                models: claude_default_models(),
+                current_model: Some("sonnet".to_string()),
+            });
+
+            let mut reader = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let _ = out_tx.send(AcpEvent::RawLog(RawLogEntry {
+                    timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                    direction: RawDirection::Rx,
+                    payload: trimmed.to_string(),
+                }));
+                if let Ok(msg) = serde_json::from_str::<Value>(trimmed) {
+                    dispatch_claude_message(&msg, &out_tx, &saw_stream_deltas);
+                }
+            }
+            let _ = out_tx.send(AcpEvent::Disconnected(
+                "Claude Code process exited".to_string(),
+            ));
+        });
+
+        Ok(Self {
+            tx,
+            next_req_id: AtomicU64::new(1),
+            events_tx,
+            child: Arc::new(Mutex::new(Some(child))),
+        })
+    }
+
+    fn send_json(&self, v: Value) -> Result<()> {
+        let line = serde_json::to_string(&v)?;
+        self.tx
+            .send(line)
+            .map_err(|_| anyhow::anyhow!("Claude Code stdin closed"))
+    }
+
+    pub fn send_user_message(&self, text: &str) -> Result<()> {
+        self.send_json(json!({
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": text
+            }
+        }))
+    }
+
+    pub fn send_interrupt(&self) -> Result<()> {
+        let id = self.next_req_id.fetch_add(1, Ordering::Relaxed);
+        self.send_json(json!({
+            "type": "control_request",
+            "request_id": format!("req_{id}"),
+            "request": { "subtype": "interrupt" }
+        }))
+    }
+
+    pub fn set_permission_mode(&self, mode: &str) -> Result<()> {
+        let id = self.next_req_id.fetch_add(1, Ordering::Relaxed);
+        self.send_json(json!({
+            "type": "control_request",
+            "request_id": format!("req_{id}"),
+            "request": {
+                "subtype": "set_permission_mode",
+                "mode": mode
+            }
+        }))
+    }
+
+    pub fn set_model(&self, model: &str) -> Result<()> {
+        let id = self.next_req_id.fetch_add(1, Ordering::Relaxed);
+        self.send_json(json!({
+            "type": "control_request",
+            "request_id": format!("req_{id}"),
+            "request": {
+                "subtype": "set_model",
+                "model": model
+            }
+        }))
+    }
+
+    pub fn respond_permission(
+        &self,
+        rpc_id: Value,
+        option_id: Option<&str>,
+        raw_input: &str,
+    ) -> Result<()> {
+        let request_id = rpc_id
+            .as_str()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| rpc_id.to_string());
+        let allow = matches!(option_id, Some("allow_once") | Some("allow_always"));
+        let response_body = if allow {
+            let updated_input: Value = serde_json::from_str(raw_input).unwrap_or_else(|_| json!({}));
+            json!({
+                "behavior": "allow",
+                "updatedInput": updated_input
+            })
+        } else {
+            json!({
+                "behavior": "deny",
+                "message": "Denied by user in agytui"
+            })
+        };
+        self.send_json(json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": request_id,
+                "response": response_body
+            }
+        }))
+    }
+
+    pub async fn shutdown(&self) {
+        if let Some(mut child) = self.child.lock().await.take() {
+            let _ = child.kill().await;
+        }
+        let _ = self
+            .events_tx
+            .send(AcpEvent::Disconnected("Closed by user".to_string()));
+    }
+}
+
+pub fn claude_default_models() -> Vec<ModelOption> {
+    vec![
+        ModelOption {
+            id: "sonnet".to_string(),
+            name: "Claude Sonnet".to_string(),
+            description: "Balanced daily coding".to_string(),
+        },
+        ModelOption {
+            id: "opus".to_string(),
+            name: "Claude Opus".to_string(),
+            description: "Deep architecture & debugging".to_string(),
+        },
+        ModelOption {
+            id: "haiku".to_string(),
+            name: "Claude Haiku".to_string(),
+            description: "Fast lightweight tasks".to_string(),
+        },
+    ]
+}
+
+pub fn claude_default_modes() -> Vec<ModeOption> {
+    vec![
+        ModeOption {
+            id: "default".to_string(),
+            name: "Default".to_string(),
+            description: "Prompt before risky tools".to_string(),
+        },
+        ModeOption {
+            id: "acceptEdits".to_string(),
+            name: "Accept Edits".to_string(),
+            description: "Auto-approve file edits".to_string(),
+        },
+        ModeOption {
+            id: "plan".to_string(),
+            name: "Plan".to_string(),
+            description: "Read-only planning mode".to_string(),
+        },
+        ModeOption {
+            id: "auto".to_string(),
+            name: "Auto".to_string(),
+            description: "Autonomous tool approval".to_string(),
+        },
+    ]
+}
+
+fn dispatch_claude_message(
+    msg: &Value,
+    tx: &mpsc::UnboundedSender<AcpEvent>,
+    saw_stream_deltas: &Arc<AtomicBool>,
+) {
+    let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
+
+    match msg_type {
+        "system" => {
+            if msg.get("subtype").and_then(Value::as_str) == Some("init") {
+                let version = msg
+                    .get("claude_code_version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let session_id = msg
+                    .get("session_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("claude-live")
+                    .to_string();
+                let model = msg
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+                let mode = msg
+                    .get("permissionMode")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+
+                let _ = tx.send(AcpEvent::Connected {
+                    agent_name: "Claude Code".to_string(),
+                    agent_version: version,
+                });
+                let _ = tx.send(AcpEvent::SessionReady {
+                    session_id,
+                    modes: claude_default_modes(),
+                    current_mode: mode,
+                    models: claude_default_models(),
+                    current_model: model,
+                });
+
+                if let Some(arr) = msg.get("slash_commands").and_then(Value::as_array) {
+                    let cmds: Vec<SlashCommandInfo> = arr
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|name| SlashCommandInfo {
+                            name: name.trim_start_matches('/').to_string(),
+                            description: "Claude Code command".to_string(),
+                        })
+                        .collect();
+                    if !cmds.is_empty() {
+                        let _ = tx.send(AcpEvent::CommandsUpdated(cmds));
+                    }
+                }
+            }
+        }
+
+        "stream_event" => {
+            let Some(ev) = msg.get("event") else {
+                return;
+            };
+            if ev.get("type").and_then(Value::as_str) == Some("content_block_delta")
+                && let Some(delta) = ev.get("delta") {
+                    match delta.get("type").and_then(Value::as_str).unwrap_or_default() {
+                        "text_delta" => {
+                            if let Some(t) = delta.get("text").and_then(Value::as_str) {
+                                saw_stream_deltas.store(true, Ordering::Relaxed);
+                                let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));
+                            }
+                        }
+                        "thinking_delta" => {
+                            if let Some(t) = delta.get("thinking").and_then(Value::as_str) {
+                                saw_stream_deltas.store(true, Ordering::Relaxed);
+                                let _ = tx.send(AcpEvent::AgentThoughtChunk(t.to_string()));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+        }
+
+        "assistant" => {
+            let streamed = saw_stream_deltas.swap(false, Ordering::Relaxed);
+            if let Some(usage) = msg.pointer("/message/usage") {
+                let input = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let cache_read = usage
+                    .get("cache_read_input_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let output = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let total = input + cache_read + output;
+                if total > 0 {
+                    let _ = tx.send(AcpEvent::UsageUpdated {
+                        used_tokens: total,
+                        max_tokens: 200_000,
+                    });
+                }
+            }
+            if let Some(blocks) = msg.pointer("/message/content").and_then(Value::as_array) {
+                for b in blocks {
+                    match b.get("type").and_then(Value::as_str).unwrap_or_default() {
+                        "text" if !streamed => {
+                            if let Some(t) = b.get("text").and_then(Value::as_str) {
+                                let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));
+                            }
+                        }
+                        "thinking" if !streamed => {
+                            if let Some(t) = b.get("thinking").and_then(Value::as_str) {
+                                let _ = tx.send(AcpEvent::AgentThoughtChunk(t.to_string()));
+                            }
+                        }
+                        "tool_use" => {
+                            let id = b
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("tool")
+                                .to_string();
+                            let name = b
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Tool")
+                                .to_string();
+                            let input_val = b.get("input").cloned().unwrap_or(Value::Null);
+
+                            // Mirror Claude Code TodoWrite into the right-side Steps checklist
+                            if name == "TodoWrite"
+                                && let Some(todos) = input_val.get("todos").and_then(Value::as_array) {
+                                    let entries: Vec<PlanEntry> = todos
+                                        .iter()
+                                        .filter_map(|t| {
+                                            let content = t.get("content")?.as_str()?.to_string();
+                                            let status = PlanStatus::from_str_opt(
+                                                t.get("status").and_then(Value::as_str),
+                                            );
+                                            Some(PlanEntry { content, status })
+                                        })
+                                        .collect();
+                                    let _ = tx.send(AcpEvent::PlanUpdate(entries));
+                                }
+
+                            let mut locations = Vec::new();
+                            if let Some(p) = input_val
+                                .get("file_path")
+                                .or_else(|| input_val.get("path"))
+                                .and_then(Value::as_str)
+                            {
+                                locations.push(p.to_string());
+                            }
+                            let kind = classify_claude_tool(&name);
+                            let raw_input = serde_json::to_string(&input_val).unwrap_or_default();
+                            let _ = tx.send(AcpEvent::ToolCall(ToolUpdatePayload {
+                                tool_call_id: id,
+                                title: Some(name),
+                                kind: Some(kind),
+                                status: Some(ToolCallStatus::InProgress),
+                                raw_input: Some(raw_input),
+                                raw_output: None,
+                                diff_preview: None,
+                                locations,
+                            }));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        "user" => {
+            if let Some(blocks) = msg.pointer("/message/content").and_then(Value::as_array) {
+                for b in blocks {
+                    if b.get("type").and_then(Value::as_str) == Some("tool_result") {
+                        let id = b
+                            .get("tool_use_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("tool")
+                            .to_string();
+                        let is_err = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                        let output = b
+                            .get("content")
+                            .map(|c| {
+                                if let Some(s) = c.as_str() {
+                                    s.to_string()
+                                } else {
+                                    c.to_string()
+                                }
+                            })
+                            .unwrap_or_default();
+                        let _ = tx.send(AcpEvent::ToolCallUpdate(ToolUpdatePayload {
+                            tool_call_id: id,
+                            title: None,
+                            kind: None,
+                            status: Some(if is_err {
+                                ToolCallStatus::Failed
+                            } else {
+                                ToolCallStatus::Completed
+                            }),
+                            raw_input: None,
+                            raw_output: Some(output),
+                            diff_preview: None,
+                            locations: Vec::new(),
+                        }));
+                    }
+                }
+            }
+        }
+
+        "control_request" => {
+            let req_id = msg
+                .get("request_id")
+                .cloned()
+                .unwrap_or_else(|| json!("req"));
+            if let Some(req) = msg.get("request")
+                && req.get("subtype").and_then(Value::as_str) == Some("can_use_tool") {
+                    let tool_name = req
+                        .get("tool_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Tool")
+                        .to_string();
+                    let input_val = req.get("input").cloned().unwrap_or_else(|| json!({}));
+                    let summary = input_val
+                        .get("command")
+                        .or_else(|| input_val.get("file_path"))
+                        .or_else(|| input_val.get("path"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(&tool_name)
+                        .to_string();
+                    let raw_input = serde_json::to_string(&input_val).unwrap_or_default();
+                    let _ = tx.send(AcpEvent::PermissionRequested(PermissionRequest {
+                        rpc_id: req_id,
+                        session_id: "claude-live".to_string(),
+                        tool_call_id: tool_name.clone(),
+                        title: tool_name.clone(),
+                        kind: classify_claude_tool(&tool_name),
+                        summary,
+                        raw_input,
+                        options: vec![
+                            PermissionOption {
+                                option_id: "allow_once".to_string(),
+                                name: "Allow once".to_string(),
+                                kind: "allow_once".to_string(),
+                            },
+                            PermissionOption {
+                                option_id: "allow_always".to_string(),
+                                name: "Always allow".to_string(),
+                                kind: "allow_always".to_string(),
+                            },
+                            PermissionOption {
+                                option_id: "reject_once".to_string(),
+                                name: "Deny".to_string(),
+                                kind: "reject_once".to_string(),
+                            },
+                        ],
+                    }));
+                }
+        }
+
+        "result" => {
+            saw_stream_deltas.store(false, Ordering::Relaxed);
+            let is_error = msg.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            if is_error {
+                let err_text = msg
+                    .get("result")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Claude Code turn failed")
+                    .to_string();
+                let _ = tx.send(AcpEvent::RpcError {
+                    context: "claude".to_string(),
+                    message: err_text,
+                });
+            }
+            let stop_reason = msg
+                .get("subtype")
+                .and_then(Value::as_str)
+                .unwrap_or("end_turn")
+                .to_string();
+            let _ = tx.send(AcpEvent::PromptFinished { stop_reason });
+        }
+
+        _ => {}
+    }
+}
+
+fn classify_claude_tool(name: &str) -> ToolCallKind {
+    match name {
+        "Read" | "NotebookRead" => ToolCallKind::Read,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolCallKind::Edit,
+        "Bash" | "PowerShell" => ToolCallKind::Execute,
+        "Grep" | "Glob" => ToolCallKind::Search,
+        "WebFetch" | "WebSearch" => ToolCallKind::Fetch,
+        _ => ToolCallKind::Other,
+    }
+}
+
+/// Discover global Antigravity (`agy`) conversations across all workspaces from
+/// `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl`.
+/// Conversations matching `current_cwd` are sorted first, then newest globally.
+pub fn discover_agy_sessions(current_cwd: &str, limit: usize) -> Vec<SessionSummary> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let root = home.join(".gemini").join("antigravity-cli").join("brain");
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Vec::new();
+    };
+
+    let mut convs: Vec<(String, std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(id) = dir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let transcript = dir
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        if !transcript.is_file() {
+            continue;
+        }
+        let mtime = std::fs::metadata(&transcript)
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        convs.push((id.to_string(), transcript, mtime));
+    }
+
+    convs.sort_by_key(|c| std::cmp::Reverse(c.2));
+
+    let mut matching_cwd = Vec::new();
+    let mut others = Vec::new();
+
+    for (id, path, mtime) in convs.into_iter().take(limit * 2) {
+        let (title, cwd) = peek_agy_transcript_meta(&path, &id);
+        let summary = SessionSummary {
+            id,
+            title,
+            cwd: cwd.clone(),
+            updated_at: format_relative_time(mtime),
+        };
+        if !current_cwd.is_empty() && cwd.eq_ignore_ascii_case(current_cwd) {
+            matching_cwd.push(summary);
+        } else {
+            others.push(summary);
+        }
+        if matching_cwd.len() + others.len() >= limit * 2 {
+            break;
+        }
+    }
+
+    matching_cwd.extend(others);
+    matching_cwd.truncate(limit);
+    matching_cwd
+}
+
+fn peek_agy_transcript_meta(path: &std::path::Path, fallback_id: &str) -> (String, String) {
+    use std::io::BufRead;
+    let mut title = String::new();
+    let mut cwd = String::new();
+
+    if let Ok(file) = std::fs::File::open(path) {
+        let reader = std::io::BufReader::new(file);
+        for line in reader.lines().take(30).flatten() {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if title.is_empty() && v.get("type").and_then(Value::as_str) == Some("USER_INPUT")
+                && let Some(content) = v.get("content").and_then(Value::as_str) {
+                    let extracted = if let Some(start) = content.find("<USER_REQUEST>") {
+                        let after = &content[start + "<USER_REQUEST>".len()..];
+                        after.split("</USER_REQUEST>").next().unwrap_or(after)
+                    } else {
+                        content
+                    };
+                    let cleaned = extracted.replace(['\r', '\n'], " ");
+                    let trimmed = cleaned.trim();
+                    if !trimmed.is_empty() {
+                        title = trimmed.chars().take(60).collect();
+                    }
+                }
+            if cwd.is_empty() {
+                if let Some(c) = v.get("cwd").and_then(Value::as_str) {
+                    cwd = c.to_string();
+                } else if let Some(arr) = v.get("workspaces").and_then(Value::as_array)
+                    && let Some(first) = arr.first().and_then(Value::as_str) {
+                        cwd = first.to_string();
+                    }
+            }
+            if !title.is_empty() && !cwd.is_empty() {
+                break;
+            }
+        }
+    }
+
+    if title.is_empty() {
+        title = fallback_id.chars().take(12).collect();
+    }
+    (title, cwd)
+}
+
+/// Discover recent Claude Code conversations from `~/.claude/projects/*/*.jsonl`.
+/// Sessions matching `current_cwd` are sorted first, then most-recently-modified.
+pub fn discover_claude_sessions(current_cwd: &str, limit: usize) -> Vec<SessionSummary> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let projects_dir = home.join(".claude").join("projects");
+    let Ok(project_entries) = std::fs::read_dir(&projects_dir) else {
+        return Vec::new();
+    };
+
+    let mut files: Vec<(std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+    for proj in project_entries.flatten() {
+        if !proj.path().is_dir() {
+            continue;
+        }
+        let Ok(children) = std::fs::read_dir(proj.path()) else {
+            continue;
+        };
+        for child in children.flatten() {
+            let p = child.path();
+            if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+                let mtime = child
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                files.push((p, mtime));
+            }
+        }
+    }
+
+    // Sort newest first
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+
+    let mut matching_cwd = Vec::new();
+    let mut others = Vec::new();
+
+    for (path, mtime) in files.into_iter().take(limit * 3) {
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let (title, cwd) = peek_claude_jsonl_meta(&path, stem);
+        let updated_at = format_relative_time(mtime);
+        let summary = SessionSummary {
+            id: stem.to_string(),
+            title,
+            cwd: cwd.clone(),
+            updated_at,
+        };
+        if !current_cwd.is_empty() && cwd.eq_ignore_ascii_case(current_cwd) {
+            matching_cwd.push(summary);
+        } else {
+            others.push(summary);
+        }
+        if matching_cwd.len() + others.len() >= limit * 2 {
+            break;
+        }
+    }
+
+    matching_cwd.extend(others);
+    matching_cwd.truncate(limit);
+    matching_cwd
+}
+
+fn peek_claude_jsonl_meta(path: &std::path::Path, fallback_id: &str) -> (String, String) {
+    use std::io::BufRead;
+    let mut title = String::new();
+    let mut cwd = String::new();
+
+    if let Ok(file) = std::fs::File::open(path) {
+        let reader = std::io::BufReader::new(file);
+        for line in reader.lines().take(50).flatten() {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if cwd.is_empty()
+                && let Some(c) = v.get("cwd").and_then(Value::as_str) {
+                    cwd = c.to_string();
+                }
+            if v.get("type").and_then(Value::as_str) == Some("custom-title")
+                && let Some(ct) = v.get("customTitle").and_then(Value::as_str)
+                    && !ct.trim().is_empty() {
+                        title = ct.trim().to_string();
+                    }
+            if title.is_empty() && v.get("type").and_then(Value::as_str) == Some("user") {
+                let raw = v.pointer("/message/content").and_then(|c| {
+                    if let Some(s) = c.as_str() {
+                        Some(s.to_string())
+                    } else if let Some(arr) = c.as_array() {
+                        arr.iter().find_map(|item| {
+                            if item.get("type").and_then(Value::as_str) == Some("text") {
+                                item.get("text").and_then(Value::as_str).map(ToString::to_string)
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    }
+                });
+                if let Some(text) = raw {
+                    let cleaned = text.replace(['\r', '\n'], " ");
+                    let trimmed = cleaned.trim();
+                    if !trimmed.is_empty() && !trimmed.starts_with("<local-command") {
+                        title = trimmed.chars().take(60).collect();
+                    }
+                }
+            }
+            if !title.is_empty() && !cwd.is_empty() {
+                break;
+            }
+        }
+    }
+
+    if title.is_empty() {
+        title = fallback_id.chars().take(12).collect();
+    }
+    (title, cwd)
+}
+
+fn format_relative_time(t: std::time::SystemTime) -> String {
+    let Ok(elapsed) = t.elapsed() else {
+        return "now".to_string();
+    };
+    let secs = elapsed.as_secs();
+    if secs < 60 {
+        "just now".to_string()
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86400)
+    }
+}
+
+/// OpenAI Codex CLI client (`codex exec --json` / `codex exec resume <id> --json`).
+pub struct CodexClient {
+    codex_bin: String,
+    cwd: String,
+    model: Arc<Mutex<String>>,
+    mode: Arc<Mutex<String>>,
+    thread_id: Arc<Mutex<Option<String>>>,
+    events_tx: mpsc::UnboundedSender<AcpEvent>,
+    active_task: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
+}
+
+impl CodexClient {
+    pub fn start(
+        codex_bin: String,
+        cwd: String,
+        resume: &ResumeMode,
+        events_tx: mpsc::UnboundedSender<AcpEvent>,
+    ) -> Self {
+        let initial_thread = match resume {
+            ResumeMode::ResumeId(id) => Some(id.clone()),
+            ResumeMode::ContinueLatest => Some("--last".to_string()),
+            ResumeMode::Fresh => None,
+        };
+        let sid_label = initial_thread
+            .clone()
+            .unwrap_or_else(|| "codex-live".to_string());
+
+        let _ = events_tx.send(AcpEvent::Connected {
+            agent_name: "Codex".to_string(),
+            agent_version: "exec --json".to_string(),
+        });
+        let _ = events_tx.send(AcpEvent::SessionReady {
+            session_id: sid_label,
+            modes: codex_default_modes(),
+            current_mode: Some("workspace-write".to_string()),
+            models: codex_default_models(),
+            current_model: Some("o4-mini".to_string()),
+        });
+
+        Self {
+            codex_bin,
+            cwd,
+            model: Arc::new(Mutex::new("o4-mini".to_string())),
+            mode: Arc::new(Mutex::new("workspace-write".to_string())),
+            thread_id: Arc::new(Mutex::new(initial_thread)),
+            events_tx,
+            active_task: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    pub async fn reset_thread(&self) {
+        self.cancel();
+        *self.thread_id.lock().await = None;
+    }
+
+    pub async fn set_thread_id(&self, tid: Option<String>) {
+        *self.thread_id.lock().await = tid;
+    }
+
+    pub async fn set_model(&self, m: &str) {
+        *self.model.lock().await = m.to_string();
+    }
+
+    pub async fn set_mode(&self, m: &str) {
+        *self.mode.lock().await = m.to_string();
+    }
+
+    pub fn cancel(&self) {
+        if let Ok(mut g) = self.active_task.lock()
+            && let Some(h) = g.take() {
+                h.abort();
+            }
+    }
+
+    pub async fn send_prompt(&self, text: &str) -> Result<()> {
+        self.cancel();
+        let bin = self.codex_bin.clone();
+        let cwd = self.cwd.clone();
+        let model = self.model.lock().await.clone();
+        let mode = self.mode.lock().await.clone();
+        let tid_arc = Arc::clone(&self.thread_id);
+        let existing_tid = tid_arc.lock().await.clone();
+        let tx = self.events_tx.clone();
+        let prompt = text.to_string();
+
+        let handle = tokio::spawn(async move {
+            let mut cmd = Command::new(&bin);
+            cmd.arg("exec");
+            if let Some(tid) = &existing_tid {
+                cmd.arg("resume");
+                if tid == "--last" {
+                    cmd.arg("--last");
+                } else {
+                    cmd.arg(tid);
+                }
+            }
+            cmd.args(["--json", "--sandbox", &mode]);
+            if !model.is_empty() {
+                cmd.args(["-m", &model]);
+            }
+            cmd.arg(&prompt)
+                .current_dir(&cwd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+
+            let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
+                timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                direction: RawDirection::Tx,
+                payload: format!("{bin} exec --json -m {model} --sandbox {mode} \"{prompt}\""),
+            }));
+
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(AcpEvent::RpcError {
+                        context: "codex".to_string(),
+                        message: format!(
+                            "Failed to spawn `{bin}`: {e}. Press Ctrl+U to install or auth Codex."
+                        ),
+                    });
+                    return;
+                }
+            };
+
+            if let Some(stderr) = child.stderr.take() {
+                let err_tx = tx.clone();
+                tokio::spawn(async move {
+                    let mut r = BufReader::new(stderr).lines();
+                    while let Ok(Some(l)) = r.next_line().await {
+                        if !l.trim().is_empty() {
+                            let _ = err_tx.send(AcpEvent::RawLog(RawLogEntry {
+                                timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                                direction: RawDirection::Stderr,
+                                payload: l,
+                            }));
+                        }
+                    }
+                });
+            }
+
+            if let Some(stdout) = child.stdout.take() {
+                let mut reader = BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
+                        timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                        direction: RawDirection::Rx,
+                        payload: trimmed.to_string(),
+                    }));
+                    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+                        dispatch_codex_event(&v, &tid_arc, &tx).await;
+                    }
+                }
+            }
+
+            let _ = child.wait().await;
+            let _ = tx.send(AcpEvent::PromptFinished {
+                stop_reason: "end_turn".to_string(),
+            });
+        });
+
+        if let Ok(mut g) = self.active_task.lock() {
+            *g = Some(handle.abort_handle());
+        }
+        Ok(())
+    }
+}
+
+async fn dispatch_codex_event(
+    v: &Value,
+    tid_arc: &Arc<Mutex<Option<String>>>,
+    tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    match v.get("type").and_then(Value::as_str).unwrap_or_default() {
+        "thread.started" => {
+            if let Some(tid) = v.get("thread_id").and_then(Value::as_str) {
+                *tid_arc.lock().await = Some(tid.to_string());
+                let _ = tx.send(AcpEvent::SessionReady {
+                    session_id: tid.to_string(),
+                    modes: codex_default_modes(),
+                    current_mode: None,
+                    models: codex_default_models(),
+                    current_model: None,
+                });
+            }
+        }
+        "item.started" | "item.updated" | "item.completed" => {
+            let Some(item) = v.get("item") else {
+                return;
+            };
+            let item_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
+            let ev_type = v.get("type").and_then(Value::as_str).unwrap_or_default();
+            match item_type {
+                "agent_message" if ev_type == "item.completed" => {
+                    if let Some(t) = item.get("text").and_then(Value::as_str)
+                        && !t.is_empty() {
+                            let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));
+                        }
+                }
+                "reasoning" if ev_type == "item.completed" => {
+                    if let Some(t) = item.get("text").and_then(Value::as_str)
+                        && !t.is_empty() {
+                            let _ = tx.send(AcpEvent::AgentThoughtChunk(t.to_string()));
+                        }
+                }
+                "command_execution" => {
+                    let id = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("cmd")
+                        .to_string();
+                    let command = item
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .unwrap_or("command")
+                        .to_string();
+                    let output = item
+                        .get("aggregated_output")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string);
+                    let status = if ev_type == "item.completed" {
+                        let code = item.get("exit_code").and_then(Value::as_i64).unwrap_or(0);
+                        if code == 0 {
+                            ToolCallStatus::Completed
+                        } else {
+                            ToolCallStatus::Failed
+                        }
+                    } else {
+                        ToolCallStatus::InProgress
+                    };
+                    let payload = ToolUpdatePayload {
+                        tool_call_id: id,
+                        title: Some("shell".to_string()),
+                        kind: Some(ToolCallKind::Execute),
+                        status: Some(status),
+                        raw_input: Some(command),
+                        raw_output: output,
+                        diff_preview: None,
+                        locations: Vec::new(),
+                    };
+                    if ev_type == "item.started" {
+                        let _ = tx.send(AcpEvent::ToolCall(payload));
+                    } else {
+                        let _ = tx.send(AcpEvent::ToolCallUpdate(payload));
+                    }
+                }
+                "file_change" => {
+                    let id = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("edit")
+                        .to_string();
+                    let locs: Vec<String> = item
+                        .get("changes")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|c| c.get("path").and_then(Value::as_str).map(ToString::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let payload = ToolUpdatePayload {
+                        tool_call_id: id,
+                        title: Some("file_change".to_string()),
+                        kind: Some(ToolCallKind::Edit),
+                        status: Some(ToolCallStatus::Completed),
+                        raw_input: None,
+                        raw_output: None,
+                        diff_preview: None,
+                        locations: locs,
+                    };
+                    let _ = tx.send(AcpEvent::ToolCall(payload));
+                }
+                _ => {}
+            }
+        }
+        "turn.completed" => {
+            if let Some(u) = v.get("usage") {
+                let inp = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let out = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                if inp + out > 0 {
+                    let _ = tx.send(AcpEvent::UsageUpdated {
+                        used_tokens: inp + out,
+                        max_tokens: 200_000,
+                    });
+                }
+            }
+        }
+        "error" | "turn.failed" => {
+            let msg = v
+                .get("message")
+                .or_else(|| v.pointer("/error/message"))
+                .and_then(Value::as_str)
+                .unwrap_or("Codex turn failed")
+                .to_string();
+            let _ = tx.send(AcpEvent::RpcError {
+                context: "codex".to_string(),
+                message: msg,
+            });
+        }
+        _ => {}
+    }
+}
+
+pub fn codex_default_models() -> Vec<ModelOption> {
+    vec![
+        ModelOption {
+            id: "o4-mini".to_string(),
+            name: "o4-mini".to_string(),
+            description: "Fast reasoning & coding".to_string(),
+        },
+        ModelOption {
+            id: "o3".to_string(),
+            name: "o3".to_string(),
+            description: "Deep reasoning model".to_string(),
+        },
+        ModelOption {
+            id: "gpt-5-codex".to_string(),
+            name: "GPT-5 Codex".to_string(),
+            description: "Agentic software engineering".to_string(),
+        },
+    ]
+}
+
+pub fn codex_default_modes() -> Vec<ModeOption> {
+    vec![
+        ModeOption {
+            id: "workspace-write".to_string(),
+            name: "Workspace Write".to_string(),
+            description: "Edit files inside workspace".to_string(),
+        },
+        ModeOption {
+            id: "read-only".to_string(),
+            name: "Read Only".to_string(),
+            description: "Inspect code without writes".to_string(),
+        },
+        ModeOption {
+            id: "danger-full-access".to_string(),
+            name: "Full Access".to_string(),
+            description: "Unrestricted command execution".to_string(),
+        },
+    ]
+}
+
+pub fn discover_codex_sessions(limit: usize) -> Vec<SessionSummary> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let root = home.join(".codex").join("sessions");
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let mut files = Vec::new();
+    collect_codex_jsonl(&root, &mut files);
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+
+    files
+        .into_iter()
+        .take(limit)
+        .filter_map(|(p, mtime)| {
+            let stem = p.file_stem()?.to_str()?.to_string();
+            Some(SessionSummary {
+                id: stem.clone(),
+                title: stem.chars().take(48).collect(),
+                cwd: "codex".to_string(),
+                updated_at: format_relative_time(mtime),
+            })
+        })
+        .collect()
+}
+
+fn collect_codex_jsonl(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, std::time::SystemTime)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_codex_jsonl(&p, out);
+        } else if p.extension().and_then(|x| x.to_str()) == Some("jsonl") {
+            let mtime = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            out.push((p, mtime));
+        }
+    }
+}
+
+/// Manages automatic startup and GPU VRAM cleanup for local LLM backends (Ollama & `coder`).
+/// Launches `ollama serve` on demand when a Local session opens, and unloads models / stops `coder`
+/// automatically as soon as zero Local sessions remain open.
+pub struct LocalRuntimeManager {
+    ollama_addr: String,
+    active_sessions: AtomicU64,
+    ollama_child: Mutex<Option<Child>>,
+    last_model: Mutex<String>,
+}
+
+impl LocalRuntimeManager {
+    pub fn new(ollama_addr: String) -> Self {
+        Self {
+            ollama_addr,
+            active_sessions: AtomicU64::new(0),
+            ollama_child: Mutex::new(None),
+            last_model: Mutex::new("gemma4:12b".to_string()),
+        }
+    }
+
+    pub async fn acquire(&self) -> bool {
+        self.active_sessions.fetch_add(1, Ordering::SeqCst);
+        self.ensure_ollama_running().await
+    }
+
+    pub async fn set_active_model(&self, model: &str) {
+        *self.last_model.lock().await = model.to_string();
+    }
+
+    pub async fn ensure_ollama_running(&self) -> bool {
+        if is_tcp_reachable(&self.ollama_addr) {
+            return true;
+        }
+        let mut guard = self.ollama_child.lock().await;
+        if guard.is_none() {
+            let mut cmd = Command::new("ollama");
+            cmd.arg("serve")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            if let Ok(child) = cmd.spawn() {
+                *guard = Some(child);
+            }
+        }
+        drop(guard);
+
+        for _ in 0..25 {
+            if is_tcp_reachable(&self.ollama_addr) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+        }
+        false
+    }
+
+    /// Decrement open local session count; when it reaches 0, stop `coder` (`llama-server`)
+    /// and unload Ollama models + stop any `ollama serve` instance we launched.
+    pub async fn release(&self) -> bool {
+        let prev = self.active_sessions.load(Ordering::SeqCst);
+        if prev == 0 {
+            return false;
+        }
+        let remaining = self.active_sessions.fetch_sub(1, Ordering::SeqCst).saturating_sub(1);
+        if remaining == 0 {
+            self.shutdown_all_local().await;
+            return true;
+        }
+        false
+    }
+
+    pub async fn shutdown_all_local(&self) {
+        // 1. Stop `coder` (llama.cpp server) if installed
+        let coder_bin = if cfg!(target_os = "windows") {
+            "coder.cmd"
+        } else {
+            "coder"
+        };
+        let _ = Command::new(coder_bin)
+            .arg("stop")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+
+        // 2. Ask Ollama to unload models from VRAM immediately (keep_alive: 0)
+        if is_tcp_reachable(&self.ollama_addr) {
+            let active_model = self.last_model.lock().await.clone();
+            for m in [active_model.as_str(), "gemma4:12b", "coder"] {
+                let _ = unload_ollama_model(&self.ollama_addr, m).await;
+            }
+        }
+
+        // 3. Kill our spawned `ollama serve` child process if we started it
+        if let Some(mut child) = self.ollama_child.lock().await.take() {
+            let _ = child.kill().await;
+        }
+    }
+}
+
+fn is_tcp_reachable(addr: &str) -> bool {
+    let host_port = addr
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/');
+    let Ok(sock_addr) = host_port.parse::<std::net::SocketAddr>() else {
+        return false;
+    };
+    std::net::TcpStream::connect_timeout(&sock_addr, std::time::Duration::from_millis(80)).is_ok()
+}
+
+async fn unload_ollama_model(addr: &str, model: &str) -> Result<()> {
+    let host_port = addr
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/');
+    let mut stream = tokio::net::TcpStream::connect(host_port).await?;
+    let body = json!({
+        "model": model,
+        "keep_alive": 0
+    })
+    .to_string();
+    let req = format!(
+        "POST /api/generate HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
+/// Local LLM / Local Coder client:
+/// - In `chat` mode: streams multi-turn conversations from Ollama (`127.0.0.1:11434/api/chat`, e.g. `gemma4:12b` or `coder`)
+///   and auto-saves/resumes chats in `~/zimage/chats/<name>.json` (compatible with `aichat`).
+/// - In `coder-verify` mode: runs `coder ask "<prompt>" --raw` (Qwen2.5-Coder-14B with automatic anti-hallucination checks).
+pub struct LocalClient {
+    ollama_addr: String,
+    cwd: String,
+    model: Arc<Mutex<String>>,
+    mode: Arc<Mutex<String>>,
+    session_name: Arc<Mutex<String>>,
+    history: Arc<Mutex<Vec<Value>>>,
+    events_tx: mpsc::UnboundedSender<AcpEvent>,
+    active_task: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
+}
+
+impl LocalClient {
+    pub fn start(
+        ollama_addr: String,
+        cwd: String,
+        resume: &ResumeMode,
+        events_tx: mpsc::UnboundedSender<AcpEvent>,
+    ) -> Self {
+        let mut initial_model = "gemma4:12b".to_string();
+        let mut initial_name = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+        let mut initial_history: Vec<Value> = Vec::new();
+
+        match resume {
+            ResumeMode::ContinueLatest => {
+                if let Some(latest) = discover_local_sessions(1).into_iter().next()
+                    && let Some((m, msgs)) = load_local_chat_file(&latest.id) {
+                        initial_model = m;
+                        initial_name = latest.id;
+                        initial_history = msgs;
+                    }
+            }
+            ResumeMode::ResumeId(id) => {
+                if let Some((m, msgs)) = load_local_chat_file(id) {
+                    initial_model = m;
+                    initial_name = id.clone();
+                    initial_history = msgs;
+                }
+            }
+            ResumeMode::Fresh => {}
+        }
+
+        let _ = events_tx.send(AcpEvent::Connected {
+            agent_name: "Local LLM".to_string(),
+            agent_version: "Ollama / coder".to_string(),
+        });
+        let _ = events_tx.send(AcpEvent::SessionReady {
+            session_id: initial_name.clone(),
+            modes: local_default_modes(),
+            current_mode: Some("chat".to_string()),
+            models: local_default_models(),
+            current_model: Some(initial_model.clone()),
+        });
+
+        // Replay loaded local conversation into the stream
+        for msg in &initial_history {
+            let role = msg.get("role").and_then(Value::as_str).unwrap_or_default();
+            let content = msg.get("content").and_then(Value::as_str).unwrap_or_default();
+            if role == "user" && !content.is_empty() {
+                let _ = events_tx.send(AcpEvent::UserMessageChunk(content.to_string()));
+            } else if role == "assistant" && !content.is_empty() {
+                let _ = events_tx.send(AcpEvent::AgentMessageChunk(content.to_string()));
+                let _ = events_tx.send(AcpEvent::PromptFinished {
+                    stop_reason: "end_turn".to_string(),
+                });
+            }
+        }
+
+        Self {
+            ollama_addr,
+            cwd,
+            model: Arc::new(Mutex::new(initial_model)),
+            mode: Arc::new(Mutex::new("chat".to_string())),
+            session_name: Arc::new(Mutex::new(initial_name)),
+            history: Arc::new(Mutex::new(initial_history)),
+            events_tx,
+            active_task: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    pub async fn reset_session(&self) {
+        self.cancel();
+        *self.session_name.lock().await = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+        self.history.lock().await.clear();
+    }
+
+    pub async fn load_chat(&self, name: &str) -> Result<()> {
+        self.cancel();
+        if let Some((m, msgs)) = load_local_chat_file(name) {
+            *self.model.lock().await = m.clone();
+            *self.session_name.lock().await = name.to_string();
+            *self.history.lock().await = msgs.clone();
+            let _ = self.events_tx.send(AcpEvent::ModelChanged(m));
+            for msg in &msgs {
+                let role = msg.get("role").and_then(Value::as_str).unwrap_or_default();
+                let content = msg.get("content").and_then(Value::as_str).unwrap_or_default();
+                if role == "user" && !content.is_empty() {
+                    let _ = self.events_tx.send(AcpEvent::UserMessageChunk(content.to_string()));
+                } else if role == "assistant" && !content.is_empty() {
+                    let _ = self.events_tx.send(AcpEvent::AgentMessageChunk(content.to_string()));
+                    let _ = self.events_tx.send(AcpEvent::PromptFinished {
+                        stop_reason: "end_turn".to_string(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn set_model(&self, model: &str) {
+        *self.model.lock().await = model.to_string();
+    }
+
+    pub async fn set_mode(&self, mode: &str) {
+        *self.mode.lock().await = mode.to_string();
+    }
+
+    pub fn cancel(&self) {
+        if let Ok(mut guard) = self.active_task.lock()
+            && let Some(handle) = guard.take() {
+                handle.abort();
+            }
+    }
+
+    pub async fn send_prompt(&self, text: &str) -> Result<()> {
+        self.cancel();
+        let mode = self.mode.lock().await.clone();
+        let model = self.model.lock().await.clone();
+        let session_name = self.session_name.lock().await.clone();
+        let ollama_addr = self.ollama_addr.clone();
+        let cwd = self.cwd.clone();
+        let tx = self.events_tx.clone();
+        let history_arc = Arc::clone(&self.history);
+        let prompt_text = text.to_string();
+
+        history_arc
+            .lock()
+            .await
+            .push(json!({ "role": "user", "content": prompt_text }));
+
+        let handle = tokio::spawn(async move {
+            let _ = tx.send(AcpEvent::LocalStatus("Launching / loading model…".to_string()));
+            if mode == "coder-verify" {
+                let _ = tx.send(AcpEvent::LocalStatus("Computing (coder verified)…".to_string()));
+                let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
+                    timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                    direction: RawDirection::Tx,
+                    payload: format!("coder ask \"{}\" --raw", prompt_text),
+                }));
+                let res = run_coder_cli(&cwd, &prompt_text).await;
+                let _ = tx.send(AcpEvent::LocalStatus(String::new()));
+                match res {
+                    Ok(answer) => {
+                        let _ = tx.send(AcpEvent::AgentMessageChunk(answer.clone()));
+                        history_arc
+                            .lock()
+                            .await
+                            .push(json!({ "role": "assistant", "content": answer }));
+                        save_local_chat_file(&session_name, "coder", &history_arc.lock().await);
+                        let _ = tx.send(AcpEvent::PromptFinished {
+                            stop_reason: "end_turn".to_string(),
+                        });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(AcpEvent::RpcError {
+                            context: "local coder".to_string(),
+                            message: e.to_string(),
+                        });
+                    }
+                }
+                return;
+            }
+
+            // Stream from Ollama /api/chat over Tokio TCP
+            let _ = tx.send(AcpEvent::LocalStatus(format!("Computing ({model})…")));
+            let msgs = history_arc.lock().await.clone();
+            let mut full_msgs = vec![json!({
+                "role": "system",
+                "content": "You are a helpful, concise local coding & research assistant."
+            })];
+            full_msgs.extend(msgs);
+
+            let body = json!({
+                "model": model,
+                "messages": full_msgs,
+                "stream": true,
+                "keep_alive": "30m"
+            })
+            .to_string();
+
+            let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
+                timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                direction: RawDirection::Tx,
+                payload: format!("POST http://{ollama_addr}/api/chat (model={model})"),
+            }));
+
+            match stream_ollama_chat(&ollama_addr, &body, &tx).await {
+                Ok(reply) => {
+                    let _ = tx.send(AcpEvent::LocalStatus(String::new()));
+                    history_arc
+                        .lock()
+                        .await
+                        .push(json!({ "role": "assistant", "content": reply }));
+                    save_local_chat_file(&session_name, &model, &history_arc.lock().await);
+                    let _ = tx.send(AcpEvent::PromptFinished {
+                        stop_reason: "end_turn".to_string(),
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(AcpEvent::LocalStatus(String::new()));
+                    let _ = tx.send(AcpEvent::RpcError {
+                        context: "Ollama".to_string(),
+                        message: format!("{e}. Start Ollama (`ollama serve`) or switch to `coder-verify` mode."),
+                    });
+                }
+            }
+        });
+
+        if let Ok(mut guard) = self.active_task.lock() {
+            *guard = Some(handle.abort_handle());
+        }
+        Ok(())
+    }
+}
+
+async fn stream_ollama_chat(
+    addr: &str,
+    json_body: &str,
+    tx: &mpsc::UnboundedSender<AcpEvent>,
+) -> Result<String> {
+    use tokio::io::AsyncReadExt;
+    let host_port = addr
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/');
+    let mut stream = tokio::net::TcpStream::connect(host_port)
+        .await
+        .with_context(|| format!("Could not connect to Ollama at {host_port}"))?;
+
+    let req = format!(
+        "POST /api/chat HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json_body}",
+        json_body.len()
+    );
+    stream.write_all(req.as_bytes()).await?;
+    stream.flush().await?;
+
+    // Read response headers
+    let mut raw_buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let header_end;
+    loop {
+        let n = stream.read(&mut tmp).await?;
+        if n == 0 {
+            anyhow::bail!("Ollama closed connection before headers");
+        }
+        raw_buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = raw_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = pos + 4;
+            break;
+        }
+    }
+
+    let mut leftover = String::from_utf8_lossy(&raw_buf[header_end..]).to_string();
+    let mut full_reply = String::new();
+
+    loop {
+        while let Some(nl) = leftover.find('\n') {
+            let line = leftover[..nl].trim().to_string();
+            leftover = leftover[nl + 1..].to_string();
+            if line.is_empty() || !line.starts_with('{') {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if let Some(err) = v.get("error").and_then(Value::as_str) {
+                    anyhow::bail!("{err}");
+                }
+                if let Some(thinking) = v.pointer("/message/thinking").and_then(Value::as_str)
+                    && !thinking.is_empty() {
+                        let _ = tx.send(AcpEvent::AgentThoughtChunk(thinking.to_string()));
+                    }
+                if let Some(piece) = v.pointer("/message/content").and_then(Value::as_str)
+                    && !piece.is_empty() {
+                        full_reply.push_str(piece);
+                        let _ = tx.send(AcpEvent::AgentMessageChunk(piece.to_string()));
+                    }
+            }
+        }
+        let n = stream.read(&mut tmp).await?;
+        if n == 0 {
+            break;
+        }
+        leftover.push_str(&String::from_utf8_lossy(&tmp[..n]));
+    }
+
+    Ok(full_reply)
+}
+
+pub async fn run_coder_cli(cwd: &str, prompt: &str) -> Result<String> {
+    let bin = if cfg!(target_os = "windows") {
+        "coder.cmd"
+    } else {
+        "coder"
+    };
+    let out = Command::new(bin)
+        .args(["ask", prompt, "--raw"])
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .with_context(|| format!("Failed to run `{bin} ask`"))?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !stdout.is_empty() {
+        Ok(stdout)
+    } else if !stderr.is_empty() {
+        anyhow::bail!("{stderr}")
+    } else {
+        anyhow::bail!("coder exited with code {}", out.status.code().unwrap_or(1))
+    }
+}
+
+pub fn local_default_models() -> Vec<ModelOption> {
+    vec![
+        ModelOption {
+            id: "gemma4:12b".to_string(),
+            name: "Gemma 4 12B (Ollama)".to_string(),
+            description: "Local general chat (aichat default)".to_string(),
+        },
+        ModelOption {
+            id: "coder".to_string(),
+            name: "Qwen2.5-Coder 14B".to_string(),
+            description: "Local coding model (Ollama / llama.cpp)".to_string(),
+        },
+    ]
+}
+
+pub fn local_default_modes() -> Vec<ModeOption> {
+    vec![
+        ModeOption {
+            id: "chat".to_string(),
+            name: "Local Chat".to_string(),
+            description: "Streaming multi-turn Ollama chat (auto-saved)".to_string(),
+        },
+        ModeOption {
+            id: "coder-verify".to_string(),
+            name: "Coder Verified".to_string(),
+            description: "coder ask with automatic anti-hallucination checks".to_string(),
+        },
+    ]
+}
+
+fn local_chats_dir() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|h| h.join("zimage").join("chats"))
+}
+
+pub fn discover_local_sessions(limit: usize) -> Vec<SessionSummary> {
+    let Some(dir) = local_chats_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(std::path::PathBuf, std::time::SystemTime)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) == Some("json") {
+                let mtime = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                Some((p, mtime))
+            } else {
+                None
+            }
+        })
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+
+    let mut out = Vec::new();
+    for (p, mtime) in files.into_iter().take(limit) {
+        let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let mut title = stem.to_string();
+        let mut model = "local".to_string();
+        if let Ok(txt) = std::fs::read_to_string(&p)
+            && let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if let Some(m) = v.get("model").and_then(Value::as_str) {
+                    model = m.to_string();
+                }
+                if let Some(arr) = v.get("messages").and_then(Value::as_array)
+                    && let Some(first_user) = arr.iter().find_map(|m| {
+                        if m.get("role").and_then(Value::as_str) == Some("user") {
+                            m.get("content").and_then(Value::as_str)
+                        } else {
+                            None
+                        }
+                    }) {
+                        let cleaned = first_user.replace(['\r', '\n'], " ");
+                        let trimmed = cleaned.trim();
+                        if !trimmed.is_empty() {
+                            title = trimmed.chars().take(55).collect();
+                        }
+                    }
+            }
+        out.push(SessionSummary {
+            id: stem.to_string(),
+            title,
+            cwd: model,
+            updated_at: format_relative_time(mtime),
+        });
+    }
+    out
+}
+
+fn load_local_chat_file(name: &str) -> Option<(String, Vec<Value>)> {
+    let dir = local_chats_dir()?;
+    let txt = std::fs::read_to_string(dir.join(format!("{name}.json"))).ok()?;
+    let v: Value = serde_json::from_str(&txt).ok()?;
+    let model = v
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("gemma4:12b")
+        .to_string();
+    let msgs = v
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Some((model, msgs))
+}
+
+fn save_local_chat_file(name: &str, model: &str, messages: &[Value]) {
+    let Some(dir) = local_chats_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let payload = json!({
+        "model": model,
+        "system": "You are a helpful, concise local coding & research assistant.",
+        "messages": messages
+    });
+    if let Ok(txt) = serde_json::to_string_pretty(&payload) {
+        let _ = std::fs::write(dir.join(format!("{name}.json")), txt);
+    }
+}
+
+/// Run a one-shot `agy` CLI subcommand (e.g. `agy models`, `agy agents`, `agy mcp list`, `agy plugins list`)
+/// and return its combined output.
+pub async fn run_agy_subcommand(agy_bin: &str, cwd: &str, args: &[String]) -> Result<String> {
+    let out = Command::new(agy_bin)
+        .args(args)
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .with_context(|| format!("Failed to run `{agy_bin} {}`", args.join(" ")))?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut combined = String::new();
+    if !stdout.trim().is_empty() {
+        combined.push_str(stdout.trim_end());
+    }
+    if !stderr.trim().is_empty() {
+        if !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(stderr.trim_end());
+    }
+    if combined.is_empty() {
+        combined = format!("(exit code {})", out.status.code().unwrap_or(0));
+    }
+    Ok(combined)
+}

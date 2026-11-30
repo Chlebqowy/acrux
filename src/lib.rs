@@ -22,6 +22,7 @@ pub mod name;
 pub mod palette;
 pub mod params;
 pub mod render;
+pub mod orbit;
 pub mod setup;
 pub mod sky;
 pub mod telemetry;

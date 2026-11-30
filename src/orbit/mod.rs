@@ -1,0 +1,19 @@
+//! Orbit Deck's engine, lifted from `~/Projects/agytui` (Orbit Deck will stop being maintained
+//! once Sol is done, so this is a copy, not a shared crate). Everything here is UI-agnostic:
+//! `core` runs one agent tab on tokio and publishes snapshots to the egui UI.
+#![allow(dead_code)]
+
+pub mod acp;
+pub mod agents;
+pub mod backend;
+pub mod checkpoint;
+pub mod cloud;
+pub mod config;
+pub mod core;
+pub mod demo;
+pub mod engine;
+pub mod remote;
+pub mod state;
+pub mod sync;
+pub mod theme;
+pub mod usage;

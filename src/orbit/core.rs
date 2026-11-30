@@ -1,0 +1,492 @@
+//! One agent tab: an async task that owns Orbit Deck's `AppState` and agent client, runs the
+//! Deck's event loop (lifted from agytui `run_event_loop`, terminal input replaced by [`Cmd`]s
+//! from the UI) and publishes a cloned snapshot of the state for egui to draw.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tokio::sync::{mpsc, watch};
+
+use crate::orbit::acp::AcpEvent;
+use crate::orbit::backend::{AgentClient, BackendKind, ResumeMode};
+use crate::orbit::checkpoint::{find_latest_handoff, load_paused_state};
+use crate::orbit::cloud;
+use crate::orbit::config::AppConfig;
+use crate::orbit::agents::AgentRegistry;
+use crate::orbit::engine::*;
+use crate::orbit::remote::{RemoteCommand, RemoteServer};
+use crate::orbit::state::{AppState, PickerKind, PickerOption, RolloverPhase, SidebarSection};
+use crate::orbit::usage::LimitsSnapshot;
+
+/// What the UI asks a tab to do.
+#[derive(Debug, Clone)]
+pub enum Cmd {
+    /// Composer Enter: a `/slash` command or a prompt.
+    Submit(String),
+    /// Alt+Enter: resend messages the agent never saw.
+    ResendUnseen,
+    /// Esc / Alt+X: stop the running turn.
+    Halt,
+    /// Answer the pending permission prompt with the first option of these kinds.
+    Permission(Vec<&'static str>),
+    /// A command-palette entry id (see `AppState::palette_items`).
+    Palette(String),
+    OpenPicker(PickerKind),
+    OpenSessionPicker,
+    Pick(PickerKind, PickerOption),
+    ClosePicker,
+    /// Activate a sidebar row (workspace, session, engine, model, mode, quick command).
+    Sidebar(SidebarSection, usize),
+    /// Ctrl+Y: host / stop the phone bridge.
+    ToggleRemote,
+    /// Settings changed in the UI (shared config file).
+    Config(Box<AppConfig>),
+    /// Clear the overlay flags the engine raised (settings, keybinds, setup, palette).
+    DismissOverlays,
+    ToggleThought(usize),
+    ToggleTool(String),
+    Shutdown,
+}
+
+/// Process-wide services shared by every tab.
+#[derive(Clone)]
+pub struct Globals {
+    pub bins: BinPaths,
+    pub limits: watch::Receiver<LimitsSnapshot>,
+    pub sync_trigger: mpsc::UnboundedSender<AppConfig>,
+    pub repaint: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// How a tab starts.
+#[derive(Debug, Clone)]
+pub struct TabSpec {
+    pub backend: BackendKind,
+    pub cwd: String,
+    pub resume: ResumeMode,
+    /// Show a demo scenario instead of starting an agent (screenshots, previews).
+    pub demo: Option<String>,
+}
+
+/// The UI's handle to a running tab.
+pub struct TabHandle {
+    pub tx: mpsc::UnboundedSender<Cmd>,
+    pub snapshot: Arc<Mutex<Arc<AppState>>>,
+    pub alive: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl TabHandle {
+    pub fn send(&self, cmd: Cmd) {
+        let _ = self.tx.send(cmd);
+    }
+
+    pub fn state(&self) -> Arc<AppState> {
+        self.snapshot.lock().map(|s| s.clone()).unwrap_or_else(|p| p.into_inner().clone())
+    }
+}
+
+/// Build the tab's initial state (like Orbit Deck's `main`) and start its task.
+pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, globals: Globals) -> TabHandle {
+    let mut state = AppState::new(spec.cwd.clone(), config);
+    state.backend = spec.backend;
+    state.agent_registry = AgentRegistry::detect(
+        &globals.bins.agy,
+        &globals.bins.claude,
+        &globals.bins.codex,
+        &state.config.ollama_url,
+    );
+    if let Some(name) = &spec.demo
+        && let Some(scenario) = crate::orbit::demo::DemoScenario::parse(name) {
+            crate::orbit::demo::apply_demo(&mut state, scenario);
+            state.backend = spec.backend;
+        }
+    let snapshot = Arc::new(Mutex::new(Arc::new(state.clone())));
+    let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (tx, rx) = mpsc::unbounded_channel();
+    let core = Core {
+        state,
+        snapshot: snapshot.clone(),
+        alive: alive.clone(),
+        globals,
+        demo: spec.demo.is_some(),
+        last_publish: Instant::now(),
+        dirty: false,
+    };
+    rt.spawn(core.run(spec.resume, rx));
+    TabHandle { tx, snapshot, alive }
+}
+
+struct Core {
+    state: AppState,
+    snapshot: Arc<Mutex<Arc<AppState>>>,
+    alive: Arc<std::sync::atomic::AtomicBool>,
+    globals: Globals,
+    demo: bool,
+    last_publish: Instant,
+    dirty: bool,
+}
+
+impl Core {
+    fn publish(&mut self) {
+        if let Ok(mut s) = self.snapshot.lock() {
+            *s = Arc::new(self.state.clone());
+        }
+        self.last_publish = Instant::now();
+        self.dirty = false;
+        (self.globals.repaint)();
+    }
+
+    /// Publish now if the last snapshot is older than a frame, else on the next tick.
+    fn changed(&mut self) {
+        if self.last_publish.elapsed() >= Duration::from_millis(30) {
+            self.publish();
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    async fn run(mut self, initial_resume: ResumeMode, mut cmd_rx: mpsc::UnboundedReceiver<Cmd>) {
+        let bins = self.globals.bins.clone();
+        let (acp_tx, mut acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
+        let (sec_acp_tx, _sec_acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
+        let (remote_tx, mut remote_rx) = mpsc::unbounded_channel::<RemoteCommand>();
+        let mut client: Option<AgentClient> = None;
+        // Orbit Deck's second tile is replaced by Sol's tabs; it is never opened here.
+        let mut sec_client: Option<AgentClient> = None;
+        let mut remote_srv: Option<RemoteServer> = None;
+        let mut pending_agy_resume = initial_resume.clone();
+        let mut limits = self.globals.limits.clone();
+        let mut last_auto_sync: Option<Instant> = None;
+
+        if !self.demo {
+            // Optional agents: if the backend isn't installed, pick the first available one.
+            if !self.state.agent_registry.is_installed(self.state.backend) {
+                if let Some(avail) = self.state.agent_registry.first_available() {
+                    self.state.backend = avail;
+                    self.state.set_toast(format!("{} isn't installed; using {}", "That engine", avail.label()));
+                } else {
+                    self.state.show_setup = true;
+                }
+            }
+            let cwd = self.state.cwd.clone();
+            if self.state.agent_registry.is_installed(self.state.backend) {
+                self.publish();
+                client = start_backend_session(&bins, &cwd, &initial_resume, acp_tx.clone(), &mut self.state).await;
+            } else {
+                self.state.connection = crate::orbit::state::ConnectionState::Error;
+                self.state.error_banner =
+                    Some("No agent CLI found yet. Open Agent setup (Ctrl+U) to install or sign in to one.".to_string());
+            }
+            if load_paused_state().is_some() {
+                self.state.set_toast("Saved pause checkpoint found: Alt+Z or /unpause resumes it");
+            }
+            self.state.limits = limits.borrow().clone();
+        }
+        self.publish();
+
+        let mut ticker = tokio::time::interval(Duration::from_millis(120));
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    self.state.tick = self.state.tick.wrapping_add(1);
+                    // Linked-mode hue target (as in Orbit Deck / the phone app): only while a phone is
+                    // connected to this tab's bridge, or this tab drives a phone. Local LLM never shifts.
+                    let target = if self.state.backend == BackendKind::Local {
+                        0.0
+                    } else if matches!(client.as_ref(), Some(AgentClient::RemotePhone(_))) {
+                        -34.0
+                    } else if self.state.remote_url.is_some() && self.state.remote_clients > 0 {
+                        36.0
+                    } else {
+                        0.0
+                    };
+                    if target != self.state.link_hue_target {
+                        self.state.link_hue_target = target;
+                        self.dirty = true;
+                    }
+                    // Toasts expire and turn timers advance, so refresh while something is live.
+                    if self.state.turn_active || self.state.toast.is_some() || self.state.local_status.is_some() {
+                        self.dirty = true;
+                    }
+                    if self.dirty {
+                        self.publish();
+                    }
+                }
+                Ok(()) = limits.changed() => {
+                    self.state.limits = limits.borrow().clone();
+                    self.changed();
+                }
+                Some(ev) = acp_rx.recv() => {
+                    self.on_acp_event(ev, &mut client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &mut last_auto_sync).await;
+                    self.changed();
+                }
+                Some(rcmd) = remote_rx.recv() => {
+                    handle_remote_command(rcmd, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
+                    self.changed();
+                }
+                cmd = cmd_rx.recv() => {
+                    let Some(cmd) = cmd else { break };
+                    if matches!(cmd, Cmd::Shutdown) {
+                        break;
+                    }
+                    self.on_cmd(cmd, &mut client, &mut sec_client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &sec_acp_tx, &remote_tx).await;
+                    self.publish();
+                }
+            }
+        }
+
+        // Clean exit (Orbit Deck's shutdown path).
+        if !self.demo && self.state.config.auto_sync_cloud && !self.state.items.is_empty() {
+            let _ = cloud::save_current_conversation(&self.state, None);
+        }
+        if let Some(srv) = remote_srv {
+            srv.stop().await;
+        }
+        if let Some(c) = client {
+            c.shutdown().await;
+        }
+        self.alive.store(false, std::sync::atomic::Ordering::SeqCst);
+        (self.globals.repaint)();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn on_acp_event(
+        &mut self,
+        ev: AcpEvent,
+        client: &mut Option<AgentClient>,
+        remote_srv: &mut Option<RemoteServer>,
+        pending_agy_resume: &mut ResumeMode,
+        bins: &BinPaths,
+        acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+        last_auto_sync: &mut Option<Instant>,
+    ) {
+        let state = &mut self.state;
+        let agy_connected_now = matches!(ev, AcpEvent::Connected { .. }) && state.backend == BackendKind::Agy;
+        let got_session_list = matches!(ev, AcpEvent::SessionList(_));
+        let got_session_ready = matches!(ev, AcpEvent::SessionReady { .. });
+        let prompt_done = matches!(ev, AcpEvent::PromptFinished { .. });
+
+        mirror_event_to_remote(&ev, state, remote_srv).await;
+        state.handle_acp_event(ev);
+
+        if got_session_ready {
+            // Phase 3 of /rollover: pick up the handoff in the brand-new session.
+            if let RolloverPhase::WaitingNewSession { handoff_path, model, mode } = state.rollover.clone() {
+                state.rollover = RolloverPhase::Idle;
+                apply_model_selection(&model, &model, state, client).await;
+                apply_mode_selection(&mode, &mode, state, client).await;
+                let pickup_cmd = match handoff_path {
+                    Some(p) => format!("/pickup {p}"),
+                    None => "/pickup".to_string(),
+                };
+                state.set_toast("Rollover 3/3: picking up handoff…");
+                send_prompt_to_active_backend(pickup_cmd, state, client, remote_srv).await;
+            }
+        }
+
+        // Phase 2 of /rollover: handoff written -> stop old session and create a fresh one.
+        if prompt_done
+            && let RolloverPhase::WritingHandoff { backend, cwd, model, mode } = state.rollover.clone() {
+                let latest_handoff = find_latest_handoff().map(|p| p.to_string_lossy().to_string());
+                state.rollover = RolloverPhase::WaitingNewSession { handoff_path: latest_handoff, model, mode };
+                state.set_toast("Rollover 2/3: creating fresh session…");
+                state.items.clear();
+                state.tools.clear();
+                state.plan.clear();
+                state.subagents.clear();
+                state.used_tokens = 0;
+                if backend == BackendKind::Agy {
+                    if let Some(c) = client.as_ref() {
+                        let _ = c.session_new(&cwd).await;
+                    }
+                } else {
+                    switch_backend(backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+                }
+            }
+
+        if let Some(srv) = remote_srv.as_ref() {
+            srv.update_snapshot(build_remote_snapshot(state)).await;
+        }
+        if prompt_done && state.config.auto_sync_cloud && !state.items.is_empty() {
+            let _ = cloud::save_current_conversation(state, None);
+            let due = last_auto_sync.map(|t| t.elapsed().as_secs() >= 25).unwrap_or(true);
+            if due {
+                *last_auto_sync = Some(Instant::now());
+                let _ = self.globals.sync_trigger.send(state.config.clone());
+            }
+        }
+        if agy_connected_now {
+            if let Some(c) = client.as_ref() {
+                match pending_agy_resume.clone() {
+                    ResumeMode::Fresh => {
+                        let _ = c.session_new(&state.cwd).await;
+                        let _ = c.session_list(&state.cwd).await;
+                    }
+                    ResumeMode::ContinueLatest => {
+                        let _ = c.session_list(&state.cwd).await;
+                    }
+                    ResumeMode::ResumeId(sid) => {
+                        *pending_agy_resume = ResumeMode::Fresh;
+                        let _ = c.session_load(&sid, &state.cwd).await;
+                        let _ = c.session_list(&state.cwd).await;
+                        state.set_toast(format!("Resuming agy session {sid}"));
+                    }
+                }
+            }
+        } else if got_session_list && matches!(pending_agy_resume, ResumeMode::ContinueLatest) {
+            *pending_agy_resume = ResumeMode::Fresh;
+            if let Some(c) = client.as_ref() {
+                if let Some(latest) = state.sessions.first().cloned() {
+                    let _ = c.session_load(&latest.id, &state.cwd).await;
+                    state.set_toast(format!("Continued session: {}", latest.title));
+                } else {
+                    let _ = c.session_new(&state.cwd).await;
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn on_cmd(
+        &mut self,
+        cmd: Cmd,
+        client: &mut Option<AgentClient>,
+        sec_client: &mut Option<AgentClient>,
+        remote_srv: &mut Option<RemoteServer>,
+        pending_agy_resume: &mut ResumeMode,
+        bins: &BinPaths,
+        acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+        sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+        remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
+    ) {
+        let state = &mut self.state;
+        match cmd {
+            Cmd::Submit(text) => {
+                // Orbit Deck's composer Enter (minus autocomplete, which the UI resolves).
+                let trimmed = text.trim().to_string();
+                if trimmed.is_empty() {
+                    return;
+                }
+                state.record_prompt_history(&trimmed);
+                if trimmed.starts_with('/') {
+                    execute_slash_command(
+                        &trimmed, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx,
+                        sec_acp_tx, remote_tx,
+                    )
+                    .await;
+                } else {
+                    state.randomize_thinking_anim();
+                    state.fixed_turn_elapsed_secs = None;
+                    send_prompt_to_active_backend(trimmed, state, client, remote_srv).await;
+                }
+            }
+            Cmd::ResendUnseen => resend_unseen_messages(state, client, remote_srv).await,
+            Cmd::Halt => halt_active_agent(state, client, sec_client).await,
+            Cmd::Permission(kinds) => answer_permission(state, client, &kinds),
+            Cmd::Palette(id) => {
+                run_palette_action(
+                    &id, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx,
+                    remote_tx,
+                )
+                .await
+            }
+            Cmd::OpenPicker(kind) => state.open_picker(kind),
+            Cmd::OpenSessionPicker => open_session_picker(state, client).await,
+            Cmd::Pick(kind, opt) => apply_picker_choice(kind, Some(opt), state, client, bins, acp_tx).await,
+            Cmd::ClosePicker => state.active_picker = None,
+            Cmd::Sidebar(section, index) => {
+                state.sidebar_section = section;
+                state.sidebar_index = index;
+                activate_sidebar_selection(
+                    state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx,
+                )
+                .await;
+            }
+            Cmd::ToggleRemote => toggle_remote_server(bins, state, remote_srv, remote_tx.clone()).await,
+            Cmd::Config(cfg) => {
+                state.config = *cfg;
+            }
+            Cmd::DismissOverlays => {
+                state.show_settings = false;
+                state.show_keybinds = false;
+                state.show_setup = false;
+                state.show_palette = false;
+            }
+            Cmd::ToggleThought(index) => {
+                if let Some(crate::orbit::state::StreamItem::Assistant { thought_expanded, .. }) =
+                    state.items.get_mut(index)
+                {
+                    *thought_expanded = !*thought_expanded;
+                }
+            }
+            Cmd::ToggleTool(id) => {
+                if let Some(t) = state.tools.iter_mut().find(|t| t.id == id) {
+                    t.expanded = !t.expanded;
+                }
+            }
+            Cmd::Shutdown => {}
+        }
+    }
+}
+
+/// Start the process-wide background services: the 5 h / 7 day limits scanner and the cloud
+/// sync loop (both lifted from Orbit Deck's `main`). Returns the shared [`Globals`].
+pub fn start_globals(
+    rt: &tokio::runtime::Handle,
+    config: &AppConfig,
+    repaint: Arc<dyn Fn() + Send + Sync>,
+    toasts: mpsc::UnboundedSender<String>,
+) -> Globals {
+    let bins = BinPaths::defaults(&config.ollama_url);
+    let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
+    let (agy_5h, agy_7d, claude_5h, claude_7d) =
+        (config.agy_5h_cap, config.agy_7d_cap, config.claude_5h_cap, config.claude_7d_cap);
+    rt.spawn(async move {
+        loop {
+            let snap = tokio::task::spawn_blocking(move || {
+                crate::orbit::usage::scan_limits(agy_5h, agy_7d, claude_5h, claude_7d)
+            })
+            .await;
+            if let Ok(s) = snap
+                && limits_tx.send(s).is_err() {
+                    break;
+                }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
+
+    let (sync_trigger_tx, mut sync_trigger_rx) = mpsc::unbounded_channel::<AppConfig>();
+    if config.auto_sync_cloud || config.auto_sync_agent_setup {
+        let startup_cfg = config.clone();
+        rt.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let mut active_cfg = startup_cfg;
+            let run = |cfg: AppConfig| tokio::task::spawn_blocking(move || crate::orbit::sync::sync_all(&cfg));
+            if let Ok(rep) = run(active_cfg.clone()).await
+                && !rep.summary.is_empty() {
+                    let _ = toasts.send(rep.summary);
+                }
+            let mut periodic = tokio::time::interval(Duration::from_secs(300));
+            periodic.tick().await;
+            loop {
+                tokio::select! {
+                    _ = periodic.tick() => {}
+                    Some(new_cfg) = sync_trigger_rx.recv() => active_cfg = new_cfg,
+                    else => break,
+                }
+                if let Ok(rep) = run(active_cfg.clone()).await
+                    && !rep.summary.is_empty() {
+                        let _ = toasts.send(rep.summary);
+                    }
+            }
+        });
+    }
+    Globals { bins, limits: limits_rx, sync_trigger: sync_trigger_tx, repaint }
+}
+
+/// Globals for demo/screenshot runs: no limits scanner, no cloud sync.
+pub fn demo_globals(config: &AppConfig, repaint: Arc<dyn Fn() + Send + Sync>) -> Globals {
+    let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
+    std::mem::forget(limits_tx);
+    let (sync_trigger, _rx) = mpsc::unbounded_channel();
+    Globals { bins: BinPaths::defaults(&config.ollama_url), limits: limits_rx, sync_trigger, repaint }
+}
