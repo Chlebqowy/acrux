@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::fs;
 
 /// Default mapping from UI roles to chezmoi theme palette keys.
-/// Users can override any role in `~/.config/sol/theme.toml` with e.g. `role.accent = "light_cyan"`.
+/// Users can override any role in `~/.config/acrux-ai/theme.toml` with e.g. `role.accent = "light_cyan"`.
 pub const DEFAULT_ROLES: &[(&str, &str)] = &[
     ("bg", "bg"),
     ("text", "fg"),
@@ -109,16 +109,16 @@ impl Theme {
         }
     }
 
-    /// User-customisable theme (`~/.config/sol/custom-theme.toml`, available to all users).
+    /// User-customisable theme (`~/.config/acrux-ai/custom-theme.toml`, available to all users).
     pub fn load_custom() -> Self {
         Self::load_toml_theme(
             ThemeMode::Custom,
             AppConfig::custom_theme_path(),
-            "custom (~/.config/sol/custom-theme.toml)",
+            "custom (~/.config/acrux-ai/custom-theme.toml)",
         )
     }
 
-    /// Config-gated chezmoi palette (`~/.config/sol/theme.toml`).
+    /// Config-gated chezmoi palette (`~/.config/acrux-ai/theme.toml`).
     pub fn load_chezmoi() -> Self {
         Self::load_toml_theme(
             ThemeMode::Chezmoi,

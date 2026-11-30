@@ -1,5 +1,5 @@
 //! Orbit Deck's engine, lifted from `~/Projects/agytui` (Orbit Deck will stop being maintained
-//! once Sol is done, so this is a copy, not a shared crate). Everything here is UI-agnostic:
+//! once Acrux is done, so this is a copy, not a shared crate). Everything here is UI-agnostic:
 //! `core` runs one agent tab on tokio and publishes snapshots to the egui UI.
 #![allow(dead_code)]
 

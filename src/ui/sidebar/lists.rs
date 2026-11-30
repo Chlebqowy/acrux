@@ -51,7 +51,7 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let mut height = (room * v.split).clamp(min_sessions, max_sessions);
     let handle_at = |h: f32| Rect::from_min_size(pos2(area.left(), list_top + h), vec2(area.width(), HANDLE_H));
     let handle = ui
-        .interact(handle_at(height), ui.scope_id().with("sol-sidebar-split"), Sense::drag())
+        .interact(handle_at(height), ui.scope_id().with("acrux-sidebar-split"), Sense::drag())
         .on_hover_and_drag_cursor(CursorIcon::ResizeVertical)
         .on_hover_text("Drag to resize sessions and commands");
     if handle.dragged() && handle.drag_delta().y != 0.0 {
@@ -103,7 +103,7 @@ fn note(ui: &mut Ui, text: &str, t: &Tokens) {
 fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let s = v.state.as_deref();
-    scroll_list(ui, rect, "sol-sidebar-sessions", |ui| {
+    scroll_list(ui, rect, "acrux-sidebar-sessions", |ui| {
         let Some(s) = s else {
             note(ui, "Pick an agent above to open a tab with its sessions.", t);
             return;
@@ -178,7 +178,7 @@ fn session_row(ui: &mut Ui, x: &SessionSummary, selected: bool, kb: bool, agent:
 
 fn command_list(ui: &mut Ui, rect: Rect, commands: &[SlashCommandInfo], v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
-    scroll_list(ui, rect, "sol-sidebar-commands", |ui| {
+    scroll_list(ui, rect, "acrux-sidebar-commands", |ui| {
         if commands.is_empty() {
             note(ui, "Commands appear once the agent connects.", t);
             return;

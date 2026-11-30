@@ -129,6 +129,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "acrux-ai"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "egui_kittest",
+ "egui_plot",
+ "futures",
+ "image",
+ "jiff",
+ "resvg",
+ "rfd",
+ "ron",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "unicode-width",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3490,31 +3515,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "sol"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "dirs",
- "eframe",
- "egui",
- "egui_extras",
- "egui_kittest",
- "egui_plot",
- "futures",
- "image",
- "jiff",
- "resvg",
- "rfd",
- "ron",
- "serde",
- "serde_json",
- "tokio",
- "toml 0.9.12+spec-1.1.0",
- "unicode-width",
 ]
 
 [[package]]

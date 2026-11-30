@@ -1,0 +1,5 @@
+- Bring back the themes from the mobile app and the laptop one from the tui
+- Bring back the fading between colors
+- Add cloud UI but without cloud support yet
+- Right sidebar
+- Composer

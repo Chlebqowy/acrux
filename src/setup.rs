@@ -1,12 +1,12 @@
-//! Sol: components, layouts, keymap and the background pass.
+//! Acrux: components, layouts, keymap and the background pass.
 //!
 //! The window is a row: the sidebar (`ui::sidebar`, folds to a rail with Ctrl+B) and the body.
 //! The body shows the focused tab's conversation until the tab strip, composer and inspector
-//! land. Every component shares one `ui::Shell` (Sol's state, built on the first frame).
+//! land. Every component shares one `ui::Shell` (Acrux's state, built on the first frame).
 //!
 //! ```text
-//! SOL_DEMO=populated cargo run --example screenshot -- --out screenshots/main.png --size 1440x900
-//! SOL_SKY_WORLD=claude SOL_SKY_BUSY=1 SOL_SKY_CLOCK=12.5 ...   # sky overrides
+//! ACRUX_DEMO=populated cargo run --example screenshot -- --out screenshots/main.png --size 1440x900
+//! ACRUX_SKY_WORLD=claude ACRUX_SKY_BUSY=1 ACRUX_SKY_CLOCK=12.5 ...   # sky overrides
 //! ```
 
 use std::collections::BTreeMap;
@@ -18,7 +18,8 @@ use crate::ui::{Shell, TabKind, sidebar, stream};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
-    config.window.title = "Sol".to_owned();
+    config.window.title = crate::APP_TITLE.to_owned();
+    config.window.app_id = Some(crate::APP_ID.to_owned());
     config.window.size = Some([1440.0, 900.0]);
     config.window.min_size = Some([720.0, 480.0]);
     config
@@ -47,8 +48,8 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-/// Runs Sol's per-frame bookkeeping, then paints the sky behind every node in the focused
-/// tab's world. `SOL_SKY_*` env vars override the world, busy level and clock (screenshots).
+/// Runs Acrux's per-frame bookkeeping, then paints the sky behind every node in the focused
+/// tab's world. `ACRUX_SKY_*` env vars override the world, busy level and clock (screenshots).
 pub struct SkyPass {
     shell: Shell,
     world: Option<World>,
@@ -58,7 +59,7 @@ pub struct SkyPass {
 
 impl SkyPass {
     pub fn new(shell: Shell) -> Self {
-        let world = env("SOL_SKY_WORLD").map(|w| match w.as_str() {
+        let world = env("ACRUX_SKY_WORLD").map(|w| match w.as_str() {
             "claude" => World::Claude,
             "codex" => World::Codex,
             "local" => World::Local,
@@ -67,8 +68,8 @@ impl SkyPass {
         Self {
             shell,
             world,
-            busy: env("SOL_SKY_BUSY").and_then(|v| v.parse().ok()),
-            clock: env("SOL_SKY_CLOCK").and_then(|v| v.parse().ok()),
+            busy: env("ACRUX_SKY_BUSY").and_then(|v| v.parse().ok()),
+            clock: env("ACRUX_SKY_CLOCK").and_then(|v| v.parse().ok()),
         }
     }
 }
@@ -84,13 +85,13 @@ impl RenderPass for SkyPass {
             .map(|item| item.inner)
             .unwrap_or(rect);
         let ctx = ui.ctx().clone();
-        let (pal, world, sol_clock, sol_busy) = self.shell.with(&ctx, |sol| {
-            sol.begin_frame(&ctx);
-            (sol.tokens.sky, sol.tokens.sky_world(), sol.sky_clock, sol.busy)
+        let (pal, world, acrux_clock, acrux_busy) = self.shell.with(&ctx, |acrux| {
+            acrux.begin_frame(&ctx);
+            (acrux.tokens.sky, acrux.tokens.sky_world(), acrux.sky_clock, acrux.busy)
         });
         let world = self.world.unwrap_or(world);
         let pal = if self.world.is_some() { sky::demo_palette(world, true) } else { pal };
-        let busy = self.busy.unwrap_or(sol_busy);
+        let busy = self.busy.unwrap_or(acrux_busy);
         // A fixed clock (screenshots) wins; an env busy level animates in real time.
         let clock = match (self.clock, self.busy) {
             (Some(c), _) => c,
@@ -98,7 +99,7 @@ impl RenderPass for SkyPass {
                 ui.ctx().request_repaint();
                 scene.time
             }
-            _ => sol_clock,
+            _ => acrux_clock,
         };
         sky::paint(ui.painter(), rect, stage, &pal, world, clock, busy);
     }
@@ -110,14 +111,14 @@ pub fn components(shell: Shell) -> Components {
         "body",
         from_fn(move |ui, _cx| {
             let ctx = ui.ctx().clone();
-            body.with(&ctx, |sol| {
-                let t = sol.tokens.clone();
-                let index = sol.focused_index();
-                let Some(tab) = sol.tabs.get(index) else { return };
+            body.with(&ctx, |acrux| {
+                let t = acrux.tokens.clone();
+                let index = acrux.focused_index();
+                let Some(tab) = acrux.tabs.get(index) else { return };
                 match &tab.kind {
                     TabKind::Agent(handle) => {
                         let state = handle.state();
-                        let id = egui::Id::unique("sol-stream").with(tab.id);
+                        let id = egui::Id::unique("acrux-stream").with(tab.id);
                         for cmd in stream::conversation(ui, &state, &t, id) {
                             tab.send(cmd);
                         }
@@ -129,7 +130,7 @@ pub fn components(shell: Shell) -> Components {
                             warning: t.warning,
                             critical: t.danger,
                         };
-                        if let Some(telemetry) = sol.telemetry.as_mut() {
+                        if let Some(telemetry) = acrux.telemetry.as_mut() {
                             telemetry.ui(ui, &colors);
                         }
                     }

@@ -1,7 +1,11 @@
-# sol
+# Acrux AI
 
-A general-purpose [egui](https://github.com/emilk/egui) / eframe application template. It
-assumes nothing about what you build: the window is a data-driven layout tree of blocks (any
+The desktop home for coding agents (Antigravity, Claude Code, Codex and local LLMs), with tabs,
+an animated sky and usage tracking. Named after Acrux (α Crucis), the brightest star of the
+Southern Cross. Settings live in `~/.config/acrux-ai/`.
+
+It is built on a general-purpose [egui](https://github.com/emilk/egui) / eframe framework
+(from `egui-template`) that assumes nothing about the app: the window is a data-driven layout tree of blocks (any
 of which can size itself to its content), every algorithm (layout, draw order, rendering,
 error presentation) is a swappable trait object with a working default, and every plain-data
 type is `serde`, so layouts, themes, key bindings and even solved layouts can be stored and
@@ -23,7 +27,7 @@ New project from this template: `new-gui <kebab-name>` (script in `scripts/new-g
 copies, renames the crate and window title, sets up the chezmoi palette, `git init`, builds.
 
 To start a project by hand: replace `src/setup.rs` (the only app-specific file), rename the package in
-`Cargo.toml` and the `sol::` paths in `src/main.rs` and `tests/`.
+`Cargo.toml` and the `acrux::` paths in `src/main.rs` and `tests/`.
 
 ## Features
 

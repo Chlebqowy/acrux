@@ -150,7 +150,7 @@ impl Core {
         let (sec_acp_tx, _sec_acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
         let (remote_tx, mut remote_rx) = mpsc::unbounded_channel::<RemoteCommand>();
         let mut client: Option<AgentClient> = None;
-        // Orbit Deck's second tile is replaced by Sol's tabs; it is never opened here.
+        // Orbit Deck's second tile is replaced by Acrux's tabs; it is never opened here.
         let mut sec_client: Option<AgentClient> = None;
         let mut remote_srv: Option<RemoteServer> = None;
         let mut pending_agy_resume = initial_resume.clone();

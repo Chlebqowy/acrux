@@ -1,4 +1,4 @@
-//! A general-purpose [egui](https://github.com/emilk/egui) / eframe application template.
+//! Acrux AI: the desktop home for coding agents, built on an [egui](https://github.com/emilk/egui) / eframe framework.
 //!
 //! * [`layout`]: a serializable layout tree with content-sized blocks, solved by a pluggable
 //!   engine.
@@ -29,6 +29,17 @@ pub mod telemetry;
 pub mod theme;
 pub mod ui;
 pub mod window;
+
+/// The name Acrux AI uses outside the app: binary, app id and config folder (`~/.config/acrux-ai`).
+pub const APP_ID: &str = env!("CARGO_PKG_NAME");
+
+/// The window title (inside the app the name is just "Acrux").
+pub const APP_TITLE: &str = "Acrux AI";
+
+/// `~/.config/acrux-ai`, where every Acrux file lives.
+pub fn config_dir() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|h| h.join(".config").join(APP_ID))
+}
 
 /// Everything commonly needed, plus `egui` itself.
 pub mod prelude {

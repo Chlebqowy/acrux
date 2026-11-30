@@ -29,7 +29,7 @@ pub fn show(ui: &Ui, inner: Rect, section: Section, v: &View<'_>, acts: &mut Vec
     // Keyboard highlight: shown whenever this list is the keyboard section.
     let highlight = (v.nav.section == section).then_some(v.nav.index);
     let width = inner.width();
-    let area = egui::Area::new(Id::unique("sol-sidebar-list").with(section as u8))
+    let area = egui::Area::new(Id::unique("acrux-sidebar-list").with(section as u8))
         .order(Order::Foreground)
         .fixed_pos(pos2(inner.left(), anchor.bottom() + 4.0))
         .show(ui.ctx(), |ui| {

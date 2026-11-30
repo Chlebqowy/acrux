@@ -18,11 +18,11 @@
         persist: false,
     ),
     window: (
-        title: "sol",
+        title: "Acrux AI",
         size: (1100.0, 720.0),
         min_size: (320.0, 200.0),
         // Window class on X11 / app id on Wayland, for window manager rules.
-        app_id: "sol",
+        app_id: "acrux-ai",
         zoom: 1.0,
     ),
     popup: (

@@ -4,7 +4,7 @@
 use egui::{Rect, Ui, pos2, vec2};
 
 use super::{AGENTS, Act, View};
-use crate::ui::icons::{Icon, paint_icon, paint_sol_mark};
+use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, gradient_rect};
 use crate::ui::style::T_SMALL;
 use crate::ui::widgets::{Btn, R_CTRL, button, button_width, icon_button, interact};
@@ -22,7 +22,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let cy = rect.top() + (FOOT_H - 1.0) / 2.0;
     let colours = Rect::from_center_size(pos2(rect.left() + BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
-    let label = if v.per_agent { "Colours follow the agent (click for Sol gold)" } else { "Sol gold everywhere (click to follow the agent)" };
+    let label = if v.per_agent { "Colours follow the agent (click for Acrux gold)" } else { "Acrux gold everywhere (click to follow the agent)" };
     if icon_button(ui, colours, label, Icon::Palette, 17.0, true, t).clicked() {
         acts.push(Act::ToggleColors);
     }
@@ -59,7 +59,7 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let t = v.t;
     let mut acts = Vec::new();
     let x = rect.center().x - 0.5;
-    paint_sol_mark(ui.painter(), pos2(x, rect.top() + 32.0), 28.0, t);
+    paint_acrux_mark(ui.painter(), pos2(x, rect.top() + 32.0), 28.0, t);
     let show = Rect::from_center_size(pos2(x, rect.top() + 72.0), vec2(36.0, 36.0));
     if icon_button(ui, show, "Show sidebar (Ctrl+B)", Icon::Sidebar, 17.0, true, t).clicked() {
         acts.push(Act::Collapse);

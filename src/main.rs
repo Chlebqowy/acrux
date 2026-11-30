@@ -8,14 +8,14 @@
 
 use std::process::ExitCode;
 
-use sol::config::Config;
-use sol::error::{Result, panic};
-use sol::palette::UserPalette;
-use sol::theme::Theme;
-use sol::{setup, window};
+use acrux::config::Config;
+use acrux::error::{Result, panic};
+use acrux::palette::UserPalette;
+use acrux::theme::Theme;
+use acrux::{setup, window};
 
 const HELP: &str = "\
-usage: sol [--config <file>] [--dump-config]
+usage: acrux-ai [--config <file>] [--dump-config]
   -c, --config <file>  load a RON config file
       --dump-config    print the built-in config and exit
   -h, --help           show this help";
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
                 // Every theme key with its effective style (built-in < palette < setup).
                 let mut config = setup::config();
                 let mut theme = Theme::default();
-                theme.merge(&UserPalette::load_user(env!("CARGO_PKG_NAME")).0.under(&config.theme));
+                theme.merge(&UserPalette::load_user(acrux::APP_ID).0.under(&config.theme));
                 config.theme = theme;
                 return match config.to_text() {
                     Ok(text) => {
@@ -87,7 +87,7 @@ fn run(config_path: Option<&str>) -> Result<()> {
     };
     // The user's chezmoi palette (~/.config/<package name>/theme.toml): egui's visuals, plus
     // the role keys between the built-in theme and the config file's own `theme` overrides.
-    let (palette, palette_error) = UserPalette::load_user(env!("CARGO_PKG_NAME"));
+    let (palette, palette_error) = UserPalette::load_user(acrux::APP_ID);
     config.theme = palette.under(&config.theme);
     let mut app = setup::build(config).with_visuals(palette.visuals());
     if let Some(error) = load_error {

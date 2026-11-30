@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use egui::{Event, FullOutput, Key, Modifiers, Pos2, RawInput, Rect, Sense, Shape, pos2, vec2};
-use sol::layout::{FnSizer, LayoutInput, Metrics, NoSizer};
-use sol::prelude::*;
+use acrux::layout::{FnSizer, LayoutInput, Metrics, NoSizer};
+use acrux::prelude::*;
 
 const SCREEN: Rect = Rect { min: Pos2::ZERO, max: pos2(1000.0, 700.0) };
 
@@ -60,7 +60,7 @@ fn app_with(root: Node, components: Components) -> App {
     App::new(quiet()).with_components(components).with_layout("main", root)
 }
 
-fn solve(root: &Node, sizer: &dyn sol::layout::Sizer) -> ResolvedLayout {
+fn solve(root: &Node, sizer: &dyn acrux::layout::Sizer) -> ResolvedLayout {
     let metrics = Metrics::default();
     let input = LayoutInput { sizer, metrics: &metrics };
     let mut out = ResolvedLayout::default();
@@ -258,11 +258,11 @@ fn toggle_and_hooks_edit_the_tree_at_runtime() {
 }
 
 #[test]
-fn sol_runs_every_layout_without_errors() {
-    let mut config = sol::setup::config();
+fn acrux_runs_every_layout_without_errors() {
+    let mut config = acrux::setup::config();
     config.app.log_errors = false;
-    let shell = sol::ui::Shell::with_demo(Some("populated".to_owned()));
-    let mut app = sol::setup::build_with(config, shell);
+    let shell = acrux::ui::Shell::with_demo(Some("populated".to_owned()));
+    let mut app = acrux::setup::build_with(config, shell);
     let ctx = egui::Context::default();
     {
         let layout = "main";

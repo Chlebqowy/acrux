@@ -1,5 +1,5 @@
-//! Painted controls shared by Sol's panels, copied from Orbit's egui drawer
-//! (`agy-pocket/android-egui/src/drawer.rs`, "Controls") and adapted to Sol's [`Tokens`] and to
+//! Painted controls shared by Acrux's panels, copied from Orbit's egui drawer
+//! (`agy-pocket/android-egui/src/drawer.rs`, "Controls") and adapted to Acrux's [`Tokens`] and to
 //! the desktop: every control has a hover state, a tooltip and a visible keyboard focus.
 //!
 //! Each takes the rect it fills: panels lay themselves out with explicit rects like Orbit does.
@@ -34,7 +34,7 @@ pub fn interact(
     enabled: bool,
     selected: Option<bool>,
 ) -> Response {
-    let id = ui.scope_id().with(("sol-ctrl", salt));
+    let id = ui.scope_id().with(("acrux-ctrl", salt));
     let r = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
     let label = label.to_owned();
     r.widget_info(move || match selected {

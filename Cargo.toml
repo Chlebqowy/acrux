@@ -1,10 +1,14 @@
 [package]
-name = "sol"
+name = "acrux-ai"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
-description = "Sol: desktop home for Antigravity, Claude Code, Codex and local LLM agents, with tabs and usage tracking"
+description = "Acrux AI: desktop home for Antigravity, Claude Code, Codex and local LLM agents, with tabs and usage tracking"
 publish = false
+
+# Outside the app it is "acrux-ai" (binary, app id, config folder); in code the library is `acrux`.
+[lib]
+name = "acrux"
 
 [dependencies]
 # Default features: native window (X11 and Wayland on Linux), the wgpu renderer, clipboard,

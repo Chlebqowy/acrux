@@ -1,6 +1,6 @@
 //! Design tokens: one theme for now (the deep-space dark one from Orbit Deck), built so more
 //! themes can plug in later. Every colour the UI paints comes from [`Tokens`]: the base theme
-//! supplies surfaces and text, the engine (or Sol's own gold ramp) supplies the accents, and the
+//! supplies surfaces and text, the engine (or Acrux's own gold ramp) supplies the accents, and the
 //! linked-mode hue shift (phone connected) rotates everything at the end.
 
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
@@ -54,7 +54,7 @@ pub fn ramp_stops(world: Option<BackendKind>) -> [Rgb; 4] {
         Some(BackendKind::Claude) => [hex(0xffd08a), hex(0xf0a35e), hex(0xef7a6b), hex(0xe0609a)],
         Some(BackendKind::Codex) => [hex(0xf0b3ff), hex(0xc084fc), hex(0xe879c9), hex(0xff8fb1)],
         Some(BackendKind::Local) => [hex(0xa7f3d0), hex(0x34d399), hex(0x22c1c3), hex(0x3aa0d8)],
-        // Sol: the sun's corona, gold to ember.
+        // Acrux: the sun's corona, gold to ember.
         None => [hex(0xffe29a), hex(0xffc24b), hex(0xff9a3d), hex(0xff7a59)],
     }
 }
@@ -114,7 +114,7 @@ fn with_alpha(c: Color32, a: f32) -> Color32 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tokens {
     pub dark: bool,
-    /// Engine of the active tab, or `None` when per-agent colours are off (Sol gold).
+    /// Engine of the active tab, or `None` when per-agent colours are off (Acrux gold).
     pub world: Option<BackendKind>,
     pub bg: Color32,
     /// Glass panels over the sky: sidebar, inspector, stage.

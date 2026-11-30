@@ -268,7 +268,7 @@ pub fn rounded_rect_points(rect: Rect, radius: f32) -> Vec<Pos2> {
 // ---------------------------------------------------------------------------------------------
 // Text
 
-/// A monospace galley (Sol draws all text in its TTY font, see `style::install_fonts`).
+/// A monospace galley (Acrux draws all text in its TTY font, see `style::install_fonts`).
 pub fn galley(ui: &Ui, text: &str, size: f32, colour: Color32) -> Arc<Galley> {
     ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::monospace(size), colour)
 }
@@ -283,7 +283,7 @@ pub fn one_line(ui: &Ui, text: &str, size: f32, colour: Color32, max_w: f32) -> 
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-/// Keeps the end of a path when it runs out of room (`…\Projects\sol`).
+/// Keeps the end of a path when it runs out of room (`…\Projects\acrux-ai`).
 pub fn path_tail(ui: &Ui, path: &str, size: f32, colour: Color32, width: f32) -> Arc<Galley> {
     let full = galley(ui, path, size, colour);
     if full.size().x <= width {

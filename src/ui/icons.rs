@@ -4,7 +4,7 @@
 //! drawn, so icons stay crisp at any zoom and take any colour.
 //!
 //! `paint_icon(painter, Icon::Settings, center, 16.0, t.text)`; `Icon::agent(backend)` is the
-//! agent's own icon. [`paint_sol_mark`] is Sol's brand mark (a sun), drawn with meshes so it
+//! agent's own icon. [`paint_acrux_mark`] is Acrux's brand mark (a sun), drawn with meshes so it
 //! follows the live ramp.
 
 use std::collections::HashMap;
@@ -96,9 +96,9 @@ icons! {
     Code => "code", 16;
     /// `ShellIcon`: prompt in a window (Shell tab).
     Shell => "shell", 16;
-    /// Sol: a panel with a side column (show / hide the sidebar).
+    /// Acrux: a panel with a side column (show / hide the sidebar).
     Sidebar => "sidebar", 16;
-    /// Sol: bars on a baseline (the usage view).
+    /// Acrux: bars on a baseline (the usage view).
     Chart => "chart", 16;
 }
 
@@ -133,7 +133,7 @@ struct Cache(Arc<Mutex<HashMap<(Icon, u32), TextureHandle>>>);
 
 /// The cached mask texture of `icon` at `px` physical pixels.
 fn texture(ctx: &egui::Context, icon: Icon, px: u32) -> TextureHandle {
-    let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("sol-icon-cache")).clone());
+    let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("acrux-icon-cache")).clone());
     let mut map = cache.0.lock().unwrap_or_else(|e| e.into_inner());
     map.entry((icon, px))
         .or_insert_with(|| ctx.load_texture(format!("icon-{}-{px}", icon.web_name()), rasterize(icon, px), TextureOptions::LINEAR))
@@ -166,9 +166,9 @@ pub fn icon(ui: &mut Ui, icon: Icon, size: f32, colour: Color32) -> Response {
     resp
 }
 
-/// Sol's mark at `size` points: a sun disc in the ramp's warm end, a corona of twelve rays that
+/// Acrux's mark at `size` points: a sun disc in the ramp's warm end, a corona of twelve rays that
 /// alternate long and short, and one small planet on its orbit.
-pub fn paint_sol_mark(painter: &Painter, center: Pos2, size: f32, t: &Tokens) {
+pub fn paint_acrux_mark(painter: &Painter, center: Pos2, size: f32, t: &Tokens) {
     let u = size / 32.0;
     let glow = Rect::from_center_size(center, Vec2::splat(size));
     gradient_circle(painter, center, 13.0 * u, &Gradient::even(135.0, &[fade(t.ramp[0], 0.22), fade(t.ramp[2], 0.0)]));

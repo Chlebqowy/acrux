@@ -1,9 +1,9 @@
 //! Agent usage tracking lifted from `~/Projects/telemetry-ui` (Claude Code + Antigravity
 //! transcripts: tokens, cost, chats, subagents, categories, over time).
 //!
-//! STUB: being lifted separately; the public API below is the contract Sol's UI uses.
+//! STUB: being lifted separately; the public API below is the contract Acrux's UI uses.
 
-/// Chart and accent colours handed in by Sol's theme.
+/// Chart and accent colours handed in by Acrux's theme.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TelemetryColors {
     /// Categorical series colours, in order.
@@ -28,7 +28,7 @@ impl Telemetry {
         let _ = ctx;
     }
 
-    /// Draw the usage view into `ui` (no full-area background fill: Sol paints its own panel).
+    /// Draw the usage view into `ui` (no full-area background fill: Acrux paints its own panel).
     pub fn ui(&mut self, ui: &mut egui::Ui, colors: &TelemetryColors) {
         let _ = colors;
         ui.label("Usage");

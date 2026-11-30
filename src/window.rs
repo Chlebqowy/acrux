@@ -29,7 +29,7 @@ pub struct WindowConfig {
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
-            title: "sol".to_owned(),
+            title: crate::APP_TITLE.to_owned(),
             size: Some([960.0, 640.0]),
             min_size: Some([320.0, 200.0]),
             maximized: false,

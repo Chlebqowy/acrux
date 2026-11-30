@@ -1,4 +1,4 @@
-//! Sol's shell: tabs (agent sessions and the usage view), the shared frame state, and the
+//! Acrux's shell: tabs (agent sessions and the usage view), the shared frame state, and the
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
 pub mod icons;
@@ -24,42 +24,42 @@ use crate::telemetry::Telemetry;
 use prefs::{Prefs, SavedTab};
 use style::{BaseTheme, Tokens};
 
-/// Sol's shared state, handed to every component and render pass. It is built on the first
+/// Acrux's shared state, handed to every component and render pass. It is built on the first
 /// frame (it needs the egui context for repaints).
 #[derive(Clone)]
 pub struct Shell {
-    cell: Rc<RefCell<Option<Sol>>>,
+    cell: Rc<RefCell<Option<Acrux>>>,
     /// Demo scenario (canned tabs, no agents started), e.g. `populated`.
     demo: Option<String>,
 }
 
 impl Shell {
-    /// Live agents, or the demo named by `SOL_DEMO` (screenshots, previews).
+    /// Live agents, or the demo named by `ACRUX_DEMO` (screenshots, previews).
     pub fn from_env() -> Self {
-        Self::with_demo(std::env::var("SOL_DEMO").ok().filter(|v| !v.is_empty()))
+        Self::with_demo(std::env::var("ACRUX_DEMO").ok().filter(|v| !v.is_empty()))
     }
 
     pub fn with_demo(demo: Option<String>) -> Self {
         Self { cell: Rc::default(), demo }
     }
 
-    /// Runs `f` on Sol, building it first if needed.
-    pub fn with<R>(&self, ctx: &egui::Context, f: impl FnOnce(&mut Sol) -> R) -> R {
+    /// Runs `f` on Acrux, building it first if needed.
+    pub fn with<R>(&self, ctx: &egui::Context, f: impl FnOnce(&mut Acrux) -> R) -> R {
         let mut slot = self.cell.borrow_mut();
-        f(slot.get_or_insert_with(|| Sol::new(ctx, self.demo.clone())))
+        f(slot.get_or_insert_with(|| Acrux::new(ctx, self.demo.clone())))
     }
 
-    /// Runs `f` only if Sol exists already (actions before the first frame are dropped).
-    pub fn with_loaded(&self, f: impl FnOnce(&mut Sol)) {
-        if let Some(sol) = self.cell.borrow_mut().as_mut() {
-            f(sol);
+    /// Runs `f` only if Acrux exists already (actions before the first frame are dropped).
+    pub fn with_loaded(&self, f: impl FnOnce(&mut Acrux)) {
+        if let Some(acrux) = self.cell.borrow_mut().as_mut() {
+            f(acrux);
         }
     }
 
     /// Whether the sidebar is expanded (before the first frame: the saved preference).
     pub fn sidebar_shown(&self) -> bool {
         match self.cell.try_borrow() {
-            Ok(slot) => slot.as_ref().map_or_else(|| Prefs::load().show_sidebar, |sol| sol.prefs.show_sidebar),
+            Ok(slot) => slot.as_ref().map_or_else(|| Prefs::load().show_sidebar, |acrux| acrux.prefs.show_sidebar),
             Err(_) => true,
         }
     }
@@ -129,7 +129,7 @@ pub enum Overlay {
     Setup { index: usize },
 }
 
-pub struct Sol {
+pub struct Acrux {
     pub rt: tokio::runtime::Runtime,
     pub globals: Globals,
     pub config: AppConfig,
@@ -167,12 +167,12 @@ pub struct Sol {
     pub sat: f32,
 }
 
-impl Sol {
+impl Acrux {
     pub fn new(ctx: &egui::Context, demo: Option<String>) -> Self {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .worker_threads(4)
-            .thread_name("sol-agents")
+            .thread_name("acrux-agents")
             .build()
             .expect("tokio runtime");
         let config = AppConfig::load();
@@ -186,7 +186,7 @@ impl Sol {
             core::start_globals(rt.handle(), &config, repaint, toast_tx)
         };
         let tokens = Tokens::build(BaseTheme::DeepSpace, None, 0.0, 1.0);
-        let mut sol = Sol {
+        let mut acrux = Acrux {
             rt,
             globals,
             config,
@@ -218,8 +218,8 @@ impl Sol {
             sidebar: sidebar::SidebarState::default(),
             sat: 1.0,
         };
-        sol.open_initial_tabs(ctx);
-        sol
+        acrux.open_initial_tabs(ctx);
+        acrux
     }
 
     fn open_initial_tabs(&mut self, ctx: &egui::Context) {
@@ -228,7 +228,7 @@ impl Sol {
             .unwrap_or_else(|_| ".".to_string());
         if let Some(demo) = self.demo.clone() {
             // Screenshot / preview mode: canned conversations, no agents started.
-            let engines = std::env::var("SOL_DEMO_TABS").unwrap_or_else(|_| "claude,agy,codex".to_string());
+            let engines = std::env::var("ACRUX_DEMO_TABS").unwrap_or_else(|_| "claude,agy,codex".to_string());
             for name in engines.split(',') {
                 if name == "usage" {
                     self.open_usage(ctx);
@@ -237,7 +237,7 @@ impl Sol {
                 let backend = BackendKind::parse(name).unwrap_or(BackendKind::Claude);
                 self.open_agent(backend, cwd.clone(), ResumeMode::Fresh, Some(demo.clone()), None);
             }
-            self.active = std::env::var("SOL_DEMO_ACTIVE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            self.active = std::env::var("ACRUX_DEMO_ACTIVE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
             return;
         }
@@ -603,7 +603,7 @@ impl Sol {
     }
 }
 
-impl Drop for Sol {
+impl Drop for Acrux {
     fn drop(&mut self) {
         self.shutdown();
     }
@@ -614,11 +614,11 @@ struct CopyOnSelect;
 
 impl egui::Plugin for CopyOnSelect {
     fn debug_name(&self) -> &'static str {
-        "sol copy on select"
+        "acrux copy on select"
     }
 
     fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
-        let enabled = ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("sol.copy_on_select"))).unwrap_or(true);
+        let enabled = ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("acrux.copy_on_select"))).unwrap_or(true);
         if !enabled {
             return;
         }
@@ -633,7 +633,7 @@ impl egui::Plugin for CopyOnSelect {
             .collect();
         for text in settled {
             output.platform_output.commands.push(egui::OutputCommand::CopyText(text));
-            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("sol.copied_at"), ctx.input(|i| i.time)));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("acrux.copied_at"), ctx.input(|i| i.time)));
         }
     }
 }

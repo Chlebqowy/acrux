@@ -1,4 +1,4 @@
-//! Sol's own preferences and the open tabs, in `~/.config/sol/sol.toml`. Agent settings stay
+//! Acrux's own preferences and the open tabs, in `~/.config/acrux-ai/prefs.toml`. Agent settings stay
 //! in Orbit Deck's `config.toml` format next to it (`orbit::config::AppConfig`).
 
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    /// Accent colours, planet and sky follow the active tab's engine; off = Sol gold everywhere.
+    /// Accent colours, planet and sky follow the active tab's engine; off = Acrux gold everywhere.
     pub per_agent_colors: bool,
     /// Selecting text copies it, like a terminal.
     pub copy_on_select: bool,
@@ -48,7 +48,7 @@ pub struct SavedTab {
 
 impl Prefs {
     fn path() -> Option<std::path::PathBuf> {
-        dirs::home_dir().map(|h| h.join(".config").join("sol").join("sol.toml"))
+        crate::config_dir().map(|d| d.join("prefs.toml"))
     }
 
     pub fn load() -> Self {

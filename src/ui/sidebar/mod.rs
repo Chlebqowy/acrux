@@ -1,4 +1,4 @@
-//! Sol's left sidebar.
+//! Acrux's left sidebar.
 //!
 //! * **UX from Orbit Deck** (`agytui/src/ui/sidebar.rs` and its keys in `main.rs`): the agent,
 //!   workspace, model / mode / effort, sessions and quick commands of the focused tab; Ctrl+B
@@ -6,7 +6,7 @@
 //!   Esc closes a list. Every action goes to the tab's engine as the same `Cmd` Deck used.
 //! * **UI from Orbit's egui drawer** (`agy-pocket/android-egui/src/drawer.rs`): the head with
 //!   the mark, agent tiles, the address row, session rows with avatars, the split handle and
-//!   the footer; docked instead of sliding, glass over Sol's own sky (no Orbit backdrop).
+//!   the footer; docked instead of sliding, glass over Acrux's own sky (no Orbit backdrop).
 //!
 //! Hidden, it folds to a rail with the mark and the agents (`measure` reports the width).
 
@@ -272,7 +272,7 @@ fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>) -> Vec<Act> {
     acts
 }
 
-/// The sidebar component: owns nothing but a handle to Sol's shared state.
+/// The sidebar component: owns nothing but a handle to Acrux's shared state.
 pub struct Sidebar {
     pub shell: Shell,
 }
@@ -281,33 +281,33 @@ impl Component for Sidebar {
     fn ui(&mut self, ui: &mut Ui, cx: &mut ComponentCx<'_>) -> Result<()> {
         let rect = ui.max_rect();
         let ctx = ui.ctx().clone();
-        self.shell.with(&ctx, |sol| {
-            let state = sol.active_state();
+        self.shell.with(&ctx, |acrux| {
+            let state = acrux.active_state();
             if !cx.focused {
-                sol.sidebar.keyboard = false;
+                acrux.sidebar.keyboard = false;
             }
-            let mut acts = if cx.focused { keys(ui, &mut sol.sidebar, state.as_deref()) } else { Vec::new() };
+            let mut acts = if cx.focused { keys(ui, &mut acrux.sidebar, state.as_deref()) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
-                sol.sidebar.keyboard = false;
+                acrux.sidebar.keyboard = false;
             }
             let view = View {
-                t: &sol.tokens,
+                t: &acrux.tokens,
                 state,
-                worlds: AGENTS.map(|k| sol.agent_tokens(k)),
-                nav: &sol.sidebar,
-                ring: cx.focused && sol.sidebar.keyboard,
-                split: sol.prefs.sidebar_split,
-                per_agent: sol.prefs.per_agent_colors,
+                worlds: AGENTS.map(|k| acrux.agent_tokens(k)),
+                nav: &acrux.sidebar,
+                ring: cx.focused && acrux.sidebar.keyboard,
+                split: acrux.prefs.sidebar_split,
+                per_agent: acrux.prefs.per_agent_colors,
             };
-            paint_panel(ui, rect, view.t, sol.prefs.show_sidebar);
-            if sol.prefs.show_sidebar {
+            paint_panel(ui, rect, view.t, acrux.prefs.show_sidebar);
+            if acrux.prefs.show_sidebar {
                 acts.extend(draw(ui, rect, &view));
             } else {
                 acts.extend(foot::rail(ui, rect, &view));
             }
-            sol.sidebar.reveal = false;
+            acrux.sidebar.reveal = false;
             for act in acts {
-                apply(sol, act, &ctx, cx);
+                apply(acrux, act, &ctx, cx);
             }
         });
         Ok(())
@@ -326,7 +326,7 @@ impl Component for Sidebar {
 
     fn on_action(&mut self, action: &Action, cx: &mut ComponentCx<'_>) -> Result<()> {
         if action.is_custom(TOGGLE) {
-            self.shell.with_loaded(|sol| toggle(sol, cx));
+            self.shell.with_loaded(|acrux| toggle(acrux, cx));
         }
         Ok(())
     }
@@ -335,11 +335,11 @@ impl Component for Sidebar {
 /// `Action::custom(TOGGLE)` shows or hides the sidebar (Ctrl+B).
 pub const TOGGLE: &str = "toggle-sidebar";
 
-fn toggle(sol: &mut super::Sol, cx: &mut ComponentCx<'_>) {
-    sol.prefs.show_sidebar = !sol.prefs.show_sidebar;
-    sol.sidebar.open = None;
-    if sol.demo.is_none() {
-        sol.prefs.save();
+fn toggle(acrux: &mut super::Acrux, cx: &mut ComponentCx<'_>) {
+    acrux.prefs.show_sidebar = !acrux.prefs.show_sidebar;
+    acrux.sidebar.open = None;
+    if acrux.demo.is_none() {
+        acrux.prefs.save();
     }
     cx.emit(Action::Redraw);
 }
@@ -371,83 +371,83 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     acts
 }
 
-/// Runs one sidebar action against Sol and the focused tab.
-fn apply(sol: &mut super::Sol, act: Act, ctx: &egui::Context, cx: &mut ComponentCx<'_>) {
-    let has_agent = sol.focused().and_then(super::Tab::agent).is_some();
+/// Runs one sidebar action against Acrux and the focused tab.
+fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context, cx: &mut ComponentCx<'_>) {
+    let has_agent = acrux.focused().and_then(super::Tab::agent).is_some();
     match act {
         Act::Agent(kind) => {
-            sol.sidebar.open = None;
+            acrux.sidebar.open = None;
             if has_agent {
                 let opt = PickerOption { id: kind.short_label().to_owned(), label: kind.label().to_owned(), description: String::new(), active: false };
-                sol.send(Cmd::Pick(PickerKind::Backend, opt));
+                acrux.send(Cmd::Pick(PickerKind::Backend, opt));
             } else {
-                sol.new_tab(Some(kind));
+                acrux.new_tab(Some(kind));
             }
         }
         Act::Pick(PickerKind::Workspace, opt) if !has_agent => {
-            sol.sidebar.open = None;
-            open_in(sol, opt.id);
+            acrux.sidebar.open = None;
+            open_in(acrux, opt.id);
         }
         Act::Pick(kind, opt) => {
-            sol.sidebar.open = None;
-            sol.send(Cmd::Pick(kind, opt));
+            acrux.sidebar.open = None;
+            acrux.send(Cmd::Pick(kind, opt));
         }
         Act::ChooseFolder => {
-            sol.sidebar.open = None;
-            let start = sol.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
+            acrux.sidebar.open = None;
+            let start = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
             if let Some(dir) = rfd::FileDialog::new().set_directory(&start).pick_folder() {
                 let path = dir.to_string_lossy().to_string();
                 if has_agent {
                     let opt = PickerOption { id: path.clone(), label: path, description: String::new(), active: false };
-                    sol.send(Cmd::Pick(PickerKind::Workspace, opt));
+                    acrux.send(Cmd::Pick(PickerKind::Workspace, opt));
                 } else {
-                    open_in(sol, path);
+                    open_in(acrux, path);
                 }
             }
         }
         Act::NewSession => {
             if has_agent {
-                sol.send(Cmd::Palette("new_session".to_owned()));
+                acrux.send(Cmd::Palette("new_session".to_owned()));
             } else {
-                sol.new_tab(None);
+                acrux.new_tab(None);
             }
         }
-        Act::Command(index) => sol.send(Cmd::Sidebar(SidebarSection::Commands, index)),
+        Act::Command(index) => acrux.send(Cmd::Sidebar(SidebarSection::Commands, index)),
         Act::Open(section) => {
-            sol.sidebar.open = section;
+            acrux.sidebar.open = section;
             if let Some(section) = section {
-                sol.sidebar.section = section;
-                sol.sidebar.index = entry_index(section, sol.active_state().as_deref());
-                sol.sidebar.reveal = true;
+                acrux.sidebar.section = section;
+                acrux.sidebar.index = entry_index(section, acrux.active_state().as_deref());
+                acrux.sidebar.reveal = true;
             }
         }
         Act::Select(section, index) => {
-            sol.sidebar.section = section;
-            sol.sidebar.index = index;
+            acrux.sidebar.section = section;
+            acrux.sidebar.index = index;
         }
         Act::SetSplit(split) => {
-            sol.prefs.sidebar_split = split;
-            if sol.demo.is_none() {
-                sol.prefs.save();
+            acrux.prefs.sidebar_split = split;
+            if acrux.demo.is_none() {
+                acrux.prefs.save();
             }
         }
         Act::ToggleColors => {
-            sol.prefs.per_agent_colors = !sol.prefs.per_agent_colors;
-            if sol.demo.is_none() {
-                sol.prefs.save();
+            acrux.prefs.per_agent_colors = !acrux.prefs.per_agent_colors;
+            if acrux.demo.is_none() {
+                acrux.prefs.save();
             }
         }
-        Act::ToggleRemote => sol.send(Cmd::ToggleRemote),
-        Act::Usage => sol.open_usage(ctx),
-        Act::Collapse => toggle(sol, cx),
+        Act::ToggleRemote => acrux.send(Cmd::ToggleRemote),
+        Act::Usage => acrux.open_usage(ctx),
+        Act::Collapse => toggle(acrux, cx),
     }
     ctx.request_repaint();
 }
 
 /// A new agent tab in `cwd` (the focused tab has no agent to move there).
-fn open_in(sol: &mut super::Sol, cwd: String) {
-    let backend = sol.config.backend;
-    let demo = sol.demo.clone();
-    let index = sol.open_agent(backend, cwd, ResumeMode::Fresh, demo, None);
-    sol.select(index);
+fn open_in(acrux: &mut super::Acrux, cwd: String) {
+    let backend = acrux.config.backend;
+    let demo = acrux.demo.clone();
+    let index = acrux.open_agent(backend, cwd, ResumeMode::Fresh, demo, None);
+    acrux.select(index);
 }

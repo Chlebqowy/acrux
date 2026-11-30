@@ -662,13 +662,13 @@ fn meteors(painter: &Painter, rect: Rect, cx: &Ctx) {
 
 fn grain_texture(ctx: &egui::Context) -> TextureHandle {
     #[allow(deprecated)]
-    let id = egui::Id::new("sol_sky_grain_texture");
+    let id = egui::Id::new("acrux_sky_grain_texture");
     if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return t;
     }
     let px: Vec<Color32> = (0..128 * 128u32).map(|i| Color32::from_white_alpha((hash(i + 99) * 20.0) as u8)).collect();
     let img = egui::ColorImage { size: [128, 128], source_size: vec2(128.0, 128.0), pixels: px };
-    let t = ctx.load_texture("sol_sky_grain", img, TextureOptions::NEAREST_REPEAT);
+    let t = ctx.load_texture("acrux_sky_grain", img, TextureOptions::NEAREST_REPEAT);
     ctx.data_mut(|d| d.insert_temp(id, t.clone()));
     t
 }

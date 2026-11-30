@@ -222,7 +222,7 @@ impl AppConfig {
 
 impl AppConfig {
     pub fn config_dir() -> Option<PathBuf> {
-        dirs::home_dir().map(|h| h.join(".config").join("sol"))
+        crate::config_dir()
     }
 
     pub fn config_path() -> Option<PathBuf> {
@@ -247,7 +247,7 @@ impl AppConfig {
             fs::read_to_string(deck).ok()
         });
         let mut cfg: Self = text.and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
-        // Chezmoi is always available in Sol; Laptop is Orbit Deck (TUI) only.
+        // Chezmoi is always available in Acrux; Laptop is Orbit Deck (TUI) only.
         cfg.enable_chezmoi_theme = true;
         if cfg.theme_mode == ThemeMode::Laptop {
             cfg.theme_mode = ThemeMode::Dark;

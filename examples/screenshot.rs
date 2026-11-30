@@ -29,8 +29,8 @@ use std::process::ExitCode;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use sol::prelude::*;
-use sol::setup;
+use acrux::prelude::*;
+use acrux::setup;
 
 const HELP: &str = "\
 usage: screenshot --out <file.png> [--size WxH] [--scale F] [--config <file.ron>]

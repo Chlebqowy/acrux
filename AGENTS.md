@@ -1,25 +1,31 @@
 # AGENTS.md
 
-## Sol project rules (read first)
+## Acrux project rules (read first)
 
-Sol is the desktop sibling of the Orbit apps. Each part has one source app to copy from:
+Acrux is the desktop sibling of the Orbit apps (named after α Crucis, the brightest star of the
+Southern Cross). Each part has one source app to copy from:
 
 * **UX (behaviour, features, keys, flows)** comes from **Orbit Deck** (`~/Projects/agytui`,
   ratatui). That includes its sections, focus model, shortcuts and what each action does. The
   engine is already lifted into `src/orbit/`.
 * **UI (look, components, sizes, rows, controls)** comes from **Orbit's egui app**
-  (`~/Projects/agy-pocket/android-egui`). Port its egui code and adapt it to Sol's tokens
+  (`~/Projects/agy-pocket/android-egui`). Port its egui code and adapt it to Acrux's tokens
   (`src/ui/style.rs`) and to desktop input: hover, keyboard, a docked panel instead of a sliding
   drawer.
 * **Orbit's web UI (`agy-pocket/web`) is no longer supported.** Never use it as a reference,
   even where the egui code comments cite a CSS rule.
-* **Sol keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop or surface
-  effects (blobs, ribbons, sheens, mesh). Panels are glass over Sol's sky.
-* **Copy code freely** from those projects. Orbit Deck stops being maintained once Sol is done,
+* **Acrux keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop or surface
+  effects (blobs, ribbons, sheens, mesh). Panels are glass over Acrux's sky.
+* **Copy code freely** from those projects. Orbit Deck stops being maintained once Acrux is done,
   so copy the code; don't share a crate. Adapt it cleanly and say in the commit what was
   copied from where.
 * A request about one area ("do the sidebar") means: finish that area properly, and keep the
   rest compiling with minimal placeholders.
+
+* **Naming:** inside the app (UI text, code, comments) it is **Acrux**. Outside the app it is
+  **Acrux AI**: window title (`APP_TITLE`), README, repo `acrux-ai`, binary/app id/config folder
+  `acrux-ai` (`APP_ID`, `config_dir()` = `~/.config/acrux-ai`, all in `src/lib.rs`). The
+  library is `acrux` (`use acrux::prelude::*`). It is not published as a crate.
 
 General rules (shared with agy-pocket):
 
@@ -125,7 +131,7 @@ Node::leaf("component")                   drawn by a component; Node::empty() dr
 ### A component
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 /// A counter: shows how a component draws, reacts to input, actions and focus, and persists.
 #[derive(Debug, Clone, Default)]
@@ -184,7 +190,7 @@ A leaf with `Extent::Auto` (or `Fit`) gets the size of its content. Two ways:
   frame):
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 pub struct Note {
     pub text: String,
@@ -213,7 +219,7 @@ at any depth.
 ### Background work
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 /// Read a file on another thread and hand the result to a component on the UI thread.
 pub fn load_in_background(cx: &mut ComponentCx<'_>, path: String) {
@@ -237,8 +243,8 @@ or call `sender.run` repeatedly.
 ### A layout algorithm
 
 ```rust
-use sol::layout::{Item, distribute};
-use sol::prelude::*;
+use acrux::layout::{Item, distribute};
+use acrux::prelude::*;
 
 /// Children side by side, as wide as their `weight` param says.
 pub fn weighted(
@@ -280,7 +286,7 @@ struct and override `measure`.
 ### Draw order
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 /// Paint in reverse tree order (children below their parents).
 pub fn reversed() -> StandardRenderer {
@@ -297,7 +303,7 @@ Use it with `App::with_renderer(reversed())`. Built-ins: `Order::Tree`, `Order::
 ### A render pass
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 /// A frame counter in the bottom-right corner, over everything else.
 pub struct FrameCounter;
@@ -319,7 +325,7 @@ impl RenderPass for FrameCounter {
 Toasts instead of a modal box, no code beyond the config:
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 pub fn toasts() -> ErrorPopup {
     ErrorPopup::new(PopupConfig {
@@ -336,7 +342,7 @@ pub fn toasts() -> ErrorPopup {
 Or anything else, through the trait (it gets every pending report, newest first):
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 /// Errors as a clickable line at the bottom of the window.
 pub struct ErrorLine;
@@ -374,7 +380,7 @@ Everything stays inside the main window. For app-level overlays, add a layer to 
 and toggle it:
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 pub fn with_palette(main: Node) -> Node {
     Node::stack([
@@ -401,7 +407,7 @@ Built-in actions cover the common cases: `Show` / `Hide` / `Toggle(name)`, `SetL
 For anything else, use a hook (it can change anything in the app):
 
 ```rust
-use sol::prelude::*;
+use acrux::prelude::*;
 
 /// `Custom("add-panel")` appends a new panel to the current layout.
 pub fn add_panel(app: &mut App, action: &Action) -> Result<()> {
@@ -425,8 +431,8 @@ The layout engine works anywhere, for example inside a component that lays out i
 children:
 
 ```rust
-use sol::layout::{LayoutInput, Metrics, NoSizer};
-use sol::prelude::*;
+use acrux::layout::{LayoutInput, Metrics, NoSizer};
+use acrux::prelude::*;
 
 pub struct Board {
     pub tree: Node,
