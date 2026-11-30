@@ -1,6 +1,7 @@
 //! Acrux's shell: tabs (agent sessions and the usage view), the shared frame state, and the
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
+pub mod fade;
 pub mod icons;
 pub mod markdown;
 pub mod paint;
@@ -146,6 +147,10 @@ pub struct Acrux {
     /// The chosen colour theme (`config.theme_mode`), loaded once; `tokens` derive from it.
     pub theme: Theme,
     pub tokens: Tokens,
+    /// Each agent's own tokens (tiles, tags), in `sidebar::AGENTS` order.
+    agent_tokens: Vec<Tokens>,
+    /// Fades `tokens` and `agent_tokens` on agent and theme switches.
+    fade: fade::ColorFade,
     visuals_for: Option<Tokens>,
     /// Linked-mode hue animation (phone connected): current value and 4 s transition.
     pub hue: f32,
@@ -208,6 +213,8 @@ impl Acrux {
             overlay: Overlay::None,
             theme,
             tokens,
+            agent_tokens: Vec::new(),
+            fade: fade::ColorFade::default(),
             visuals_for: None,
             hue: 0.0,
             hue_from: 0.0,
@@ -568,13 +575,17 @@ impl Acrux {
         self.sat = 1.0 + 0.14 * (self.hue.abs() / 36.0).min(1.0);
 
         let world = if self.prefs.per_agent_colors { state.as_ref().map(|s| s.backend) } else { None };
-        self.tokens = Tokens::build(&self.theme, world, self.hue, self.sat);
+        let target = Tokens::build(&self.theme, world, self.hue, self.sat);
+        let agents = sidebar::AGENTS.iter().map(|k| Tokens::build(&self.theme, Some(*k), self.hue, self.sat)).collect();
+        self.agent_tokens.resize(sidebar::AGENTS.len(), target.clone());
+        let key = (self.theme.mode, target.world);
+        let fading = self.fade.step(now, key, (&mut self.tokens, &mut self.agent_tokens), (target, agents));
         if self.visuals_for.as_ref() != Some(&self.tokens) {
             let v = self.tokens.visuals();
             ctx.all_styles_mut(|s| s.visuals = v.clone());
             self.visuals_for = Some(self.tokens.clone());
         }
-        if self.busy > 0.0 || t < 1.0 {
+        if self.busy > 0.0 || t < 1.0 || fading {
             ctx.request_repaint();
         }
         if let Some((_, at)) = &self.toast {
@@ -589,7 +600,8 @@ impl Acrux {
     /// One agent's own tokens (with the same linked-mode shift), for its tiles and tags. In a
     /// theme without agent colours (Paper) every agent gets the theme's own.
     pub fn agent_tokens(&self, kind: BackendKind) -> Tokens {
-        Tokens::build(&self.theme, Some(kind), self.hue, self.sat)
+        let i = sidebar::AGENTS.iter().position(|k| *k == kind).unwrap_or(0);
+        self.agent_tokens.get(i).cloned().unwrap_or_else(|| Tokens::build(&self.theme, Some(kind), self.hue, self.sat))
     }
 
     fn link_hue_target(&self, active: Option<&AppState>) -> f32 {

@@ -13,7 +13,9 @@
 //! `--keys "k1 k2"` (keymap syntax: `f6`, `shift+f6`, `cmd+s`, `e`), `--click <label>` (a
 //! widget by its visible label: exact match, else the first label containing it),
 //! `--click-at X,Y` (points), `--hover <label>`, `--hover-at X,Y`, `--type <text>` (into the
-//! focused text field).
+//! focused text field). `--frames N` runs exactly N frames after the last step instead (with
+//! `--step-dt S` seconds per frame, default 0.25) to catch an animation mid-way, e.g. the
+//! colour fade: `--keys ctrl+t --frames 2 --step-dt 0.05`.
 //!
 //! The `.txt` report lists the solved layout (every node's box), every labelled widget
 //! AccessKit sees (role, label, rect) and the errors on screen. Printed findings:
@@ -36,7 +38,8 @@ const HELP: &str = "\
 usage: screenshot --out <file.png> [--size WxH] [--scale F] [--config <file.ron>]
                   [--palette <theme.toml> | --no-palette]
                   [--keys \"k1 k2 ...\"] [--click <label>] [--click-at X,Y]
-                  [--hover <label>] [--hover-at X,Y] [--type <text>]   (steps run in order)";
+                  [--hover <label>] [--hover-at X,Y] [--type <text>]   (steps run in order)
+                  [--frames N] [--step-dt S]   (stop N frames after the last step)";
 
 /// Points of slack before a widget counts as sticking out.
 const SLACK: f32 = 0.5;
@@ -58,6 +61,8 @@ struct Args {
     config: Option<PathBuf>,
     palette: Option<PathBuf>,
     no_palette: bool,
+    frames: Option<usize>,
+    step_dt: f32,
 }
 
 fn main() -> ExitCode {
@@ -79,6 +84,8 @@ fn parse_args() -> Result<Args, String> {
         config: None,
         palette: None,
         no_palette: false,
+        frames: None,
+        step_dt: 0.25,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -110,6 +117,14 @@ fn parse_args() -> Result<Args, String> {
             "--config" => args.config = Some(PathBuf::from(value()?)),
             "--palette" => args.palette = Some(PathBuf::from(value()?)),
             "--no-palette" => args.no_palette = true,
+            "--frames" => {
+                let text = value()?;
+                args.frames = Some(text.parse().map_err(|_| format!("bad frame count `{text}`"))?);
+            }
+            "--step-dt" => {
+                let text = value()?;
+                args.step_dt = text.parse().map_err(|_| format!("bad step `{text}`"))?;
+            }
             "-h" | "--help" => return Err("help".into()),
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -168,6 +183,7 @@ fn run(args: &Args) -> Result<(), String> {
         .with_pixels_per_point(args.scale)
         .with_os(egui::os::OperatingSystem::Windows)
         .with_max_steps(16)
+        .with_step_dt(args.step_dt)
         .with_accessibility_check(false)
         .allow_missing_glyphs()
         .with_render_cursor(false)
@@ -175,7 +191,7 @@ fn run(args: &Args) -> Result<(), String> {
         .build_eframe(|cc| app.start(cc));
     harness.run_ok();
 
-    for step in &args.steps {
+    for (i, step) in args.steps.iter().enumerate() {
         match step {
             Step::Key(spec) => harness.key_press_modifiers(modifiers(spec.mods), spec.key),
             Step::Click(label) => find(&harness, label)?.click(),
@@ -194,7 +210,10 @@ fn run(args: &Args) -> Result<(), String> {
             Step::HoverAt(pos) => harness.hover_at(*pos),
             Step::Type(text) => harness.event(Event::Text(text.clone())),
         }
-        harness.run_ok();
+        match args.frames {
+            Some(n) if i + 1 == args.steps.len() => harness.run_steps(n),
+            _ => _ = harness.run_ok(),
+        }
     }
 
     let image = harness.render()?;

@@ -32,6 +32,38 @@ pub struct SkyPalette {
     pub ink: Color32,
     /// Strength of the glows and ribbons (Orbit's `--glow-*`): 1 = Orbit, 0 = Black Hole.
     pub nebula: f32,
+    /// Strength of the stars, dust, vignette and grain: 1, except mid-fade (see [`Self::lerp`]).
+    pub detail: f32,
+}
+
+impl SkyPalette {
+    /// `self` faded towards `to` by `t` (0..1). Across a dark/light switch the glows and the
+    /// detail fade out to the midpoint, where their style swaps, and back in, so nothing pops.
+    pub fn lerp(&self, to: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let (dark, nebula, detail) = if self.dark == to.dark {
+            (to.dark, mix(self.nebula, to.nebula), mix(self.detail, to.detail))
+        } else if t < 0.5 {
+            let k = 1.0 - 2.0 * t;
+            (self.dark, self.nebula * k, self.detail * k)
+        } else {
+            let k = 2.0 * t - 1.0;
+            (to.dark, to.nebula * k, to.detail * k)
+        };
+        SkyPalette {
+            dark,
+            mesh: mix_colors(&self.mesh, &to.mesh, t),
+            ramp: mix_colors(&self.ramp, &to.ramp, t),
+            ink: self.ink.lerp_to_gamma(to.ink, t),
+            nebula,
+            detail,
+        }
+    }
+}
+
+/// Each colour of `a` faded towards the same one of `b` by `t` (0..1).
+pub fn mix_colors<const N: usize>(a: &[Color32; N], b: &[Color32; N], t: f32) -> [Color32; N] {
+    std::array::from_fn(|i| a[i].lerp_to_gamma(b[i], t))
 }
 
 type V3 = [f32; 3];
@@ -82,6 +114,7 @@ struct Ctx {
     mesh: [V3; 3],
     ink: V3,
     nebula: f32,
+    detail: f32,
     clock: f32,
     busy: f32,
 }
@@ -113,6 +146,7 @@ pub fn paint(painter: &Painter, rect: Rect, stage: Rect, pal: &SkyPalette, clock
         mesh: pal.mesh.map(v3),
         ink: v3(pal.ink),
         nebula: pal.nebula.clamp(0.0, 1.5),
+        detail: pal.detail.clamp(0.0, 1.0),
         clock,
         busy: busy.clamp(0.0, 1.0),
     };
@@ -273,7 +307,7 @@ fn stars(painter: &Painter, rect: Rect, cx: &Ctx) {
         let hp = hash(i * 5 + 4);
         let hs = hash(i * 5 + 5);
         let p = pos2(rect.left() + (hx * w + cx.clock * speeds[depth]).rem_euclid(w), rect.top() + hy * h);
-        let tw = 1.0 - 0.55 * cx.busy * (0.5 + 0.5 * (cx.clock * (1.0 + 2.2 * hs) + hp * TAU).sin());
+        let tw = cx.detail * (1.0 - 0.55 * cx.busy * (0.5 + 0.5 * (cx.clock * (1.0 + 2.2 * hs) + hp * TAU).sin()));
         if cx.dark {
             let size = [0.7, 1.0, 1.5][depth] * (0.8 + 0.5 * hs);
             let a = [0.45, 0.7, 0.95][depth] * (0.6 + 0.4 * hp) * tw;
@@ -316,7 +350,7 @@ fn meteors(painter: &Painter, rect: Rect, cx: &Ctx) {
     let start = pos2(rect.left() + (0.45 + 0.5 * hash(hs * 7 + 2)) * w, rect.top() + (0.04 + 0.2 * hash(hs * 7 + 3)) * h);
     let dir = vec2(-0.86, 0.5).normalized();
     let head = start + dir * 0.38 * w * t;
-    let fade = (t * PI).sin() * cx.busy;
+    let fade = (t * PI).sin() * cx.busy * cx.detail;
     let tc = mixv(cx.ink, cx.ramp[0], 0.35);
     let pts: Vec<_> = (0..=16)
         .map(|k| {
@@ -352,7 +386,7 @@ fn finish(painter: &Painter, rect: Rect, cx: &Ctx) {
             for i in 0..=NX {
                 let (u, v) = (i as f32 / NX as f32 * 2.0 - 1.0, j as f32 / NY as f32 * 2.0 - 1.0);
                 let d = (u * u + v * v).sqrt() / 1.414;
-                let a = 0.55 * smooth(0.45, 1.0, d).powf(1.3);
+                let a = 0.55 * cx.detail * smooth(0.45, 1.0, d).powf(1.3);
                 m.colored_vertex(pos2(rect.left() + (u + 1.0) * 0.5 * rect.width(), rect.top() + (v + 1.0) * 0.5 * rect.height()), col([0.0, 0.0, 0.02], a));
             }
         }
@@ -367,7 +401,7 @@ fn finish(painter: &Painter, rect: Rect, cx: &Ctx) {
     }
     let tex = grain_texture(painter.ctx());
     let mut m = Mesh::with_texture(tex.id());
-    let tint = if cx.dark { Color32::WHITE } else { Color32::from_rgb(40, 40, 70) };
+    let tint = if cx.dark { Color32::WHITE } else { Color32::from_rgb(40, 40, 70) }.gamma_multiply(cx.detail);
     m.add_rect_with_uv(rect, Rect::from_min_size(Pos2::ZERO, vec2(rect.width() / 128.0, rect.height() / 128.0)), tint);
     painter.add(Shape::mesh(m));
 }
@@ -388,6 +422,7 @@ pub fn demo_palette(world: World, dark: bool) -> SkyPalette {
         ramp: ramp.map(h),
         ink: if dark { Color32::from_rgb(0xf4, 0xf7, 0xff) } else { Color32::from_rgb(0x4a, 0x4f, 0x7a) },
         nebula: 1.0,
+        detail: 1.0,
     }
 }
 

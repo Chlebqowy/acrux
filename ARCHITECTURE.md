@@ -19,6 +19,7 @@ cargo run -- --dump-config                               # every setting, effect
 cargo run --example screenshot -- --out screenshots/main.png [--size 960x640] [--keys "f6 e"]
     [--click "Label"] [--click-at X,Y] [--hover "Label"] [--type "text"] [--scale 1.5]
     [--palette other-theme.toml | --no-palette] [--config file.ron]
+    [--frames N --step-dt S]     # stop N frames after the last step (animations mid-way)
 cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit them
 ```
 
@@ -31,6 +32,7 @@ src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, us
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
                     dropdown, lists (sessions | split | commands), foot (footer + folded rail)
+src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark
@@ -77,7 +79,10 @@ Light, Paper (Deck's warm-paper `Laptop`), Custom (`custom-theme.toml`), Chezmoi
 `Tokens::build(&theme, world, hue, sat)` adds the agent (`for_engine` surfaces, the 4-stop ramp,
 the sky mesh from `theme_mesh`, nebula strength). `ThemeMode::agent_colors()` is false for
 Paper, Custom and Chezmoi: they ignore the agent everywhere (tiles too), and the agent-colours
-button is disabled. Text painted in accent/ramp colours goes through `readable` (4.5:1 on every
+button is disabled. A change of theme or engine (incl. the agent-colours switch) doesn't snap:
+`fade::ColorFade` eases the shown `tokens` and the per-agent tile tokens from what is on screen
+to the new ones (`Tokens::lerp`; across dark/light the sky's glows and `detail` dip to zero at
+the midpoint where their style swaps). Text painted in accent/ramp colours goes through `readable` (4.5:1 on every
 panel); `ramp_ink` is the ramp for gradient text.
 
 ## Colours (chezmoi)

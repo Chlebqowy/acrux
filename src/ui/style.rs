@@ -10,7 +10,7 @@ use super::paint::{Gradient, fade};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
 use crate::orbit::theme::{Theme, blend, contrast_ratio, shift_hue};
-use crate::sky::SkyPalette;
+use crate::sky::{SkyPalette, mix_colors};
 
 // Spacing scale and radii (the only values layouts use).
 pub const S1: f32 = 4.0;
@@ -263,6 +263,7 @@ impl Tokens {
             ramp: ramp.map(l),
             ink: l(star),
             nebula: theme_nebula(mode),
+            detail: 1.0,
         };
         Tokens {
             dark,
@@ -305,6 +306,54 @@ impl Tokens {
             line: fade(l(ramp[1]), 0.45),
             danger_tint: fade(l(r(theme.danger)), 0.15),
             sky: sky_pal,
+        }
+    }
+
+    /// `self` faded towards `to` by `t` (0..1): every colour mixes, the light/dark switch
+    /// (egui's base visuals) happens halfway, the engine is `to`'s at once.
+    pub fn lerp(&self, to: &Self, t: f32) -> Self {
+        let c = |a: Color32, b: Color32| a.lerp_to_gamma(b, t);
+        Tokens {
+            dark: if t < 0.5 { self.dark } else { to.dark },
+            world: to.world,
+            bg: c(self.bg, to.bg),
+            glass_side: c(self.glass_side, to.glass_side),
+            glass_alt: c(self.glass_alt, to.glass_alt),
+            glass_stage: c(self.glass_stage, to.glass_stage),
+            raised: c(self.raised, to.raised),
+            overlay: c(self.overlay, to.overlay),
+            code: c(self.code, to.code),
+            active: c(self.active, to.active),
+            active_end: c(self.active_end, to.active_end),
+            hover: c(self.hover, to.hover),
+            border: c(self.border, to.border),
+            border_strong: c(self.border_strong, to.border_strong),
+            text: c(self.text, to.text),
+            text2: c(self.text2, to.text2),
+            muted: c(self.muted, to.muted),
+            on_accent: c(self.on_accent, to.on_accent),
+            accent: c(self.accent, to.accent),
+            accent_strong: c(self.accent_strong, to.accent_strong),
+            ramp: mix_colors(&self.ramp, &to.ramp, t),
+            ramp_ink: mix_colors(&self.ramp_ink, &to.ramp_ink, t),
+            bar_track: c(self.bar_track, to.bar_track),
+            info: c(self.info, to.info),
+            success: c(self.success, to.success),
+            warning: c(self.warning, to.warning),
+            danger: c(self.danger, to.danger),
+            purple: c(self.purple, to.purple),
+            violet: c(self.violet, to.violet),
+            blue: c(self.blue, to.blue),
+            diff_add: c(self.diff_add, to.diff_add),
+            diff_del: c(self.diff_del, to.diff_del),
+            warn_bg: c(self.warn_bg, to.warn_bg),
+            danger_bg: c(self.danger_bg, to.danger_bg),
+            fill: mix_colors(&self.fill, &to.fill, t),
+            on_fill: c(self.on_fill, to.on_fill),
+            soft: mix_colors(&self.soft, &to.soft, t),
+            line: c(self.line, to.line),
+            danger_tint: c(self.danger_tint, to.danger_tint),
+            sky: self.sky.lerp(&to.sky, t),
         }
     }
 
@@ -473,6 +522,21 @@ mod tests {
                 assert_eq!(t.dark, base.mode.is_dark(), "{:?}", base.mode);
             }
         }
+    }
+
+    #[test]
+    fn lerp_ends_on_both_palettes() {
+        let (dark, light) = (Theme::load(ThemeMode::Dark), Theme::load(ThemeMode::Light));
+        let a = Tokens::build(&dark, Some(BackendKind::Claude), 0.0, 1.0);
+        let b = Tokens::build(&light, Some(BackendKind::Agy), 0.0, 1.0);
+        assert_eq!(a.lerp(&b, 0.0).bg, a.bg);
+        assert_eq!(a.lerp(&b, 1.0), b);
+        let mid = a.lerp(&b, 0.5);
+        assert_ne!(mid.accent, a.accent);
+        assert_ne!(mid.accent, b.accent);
+        // dark -> light: the sky's detail is gone exactly where its style swaps
+        assert!(mid.sky.detail < 0.01 && mid.sky.nebula < 0.01);
+        assert!(a.lerp(&b, 0.25).sky.dark && !a.lerp(&b, 0.75).sky.dark);
     }
 
     #[test]
