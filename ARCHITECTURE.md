@@ -38,8 +38,9 @@ src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 sp
 src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark
-src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags,
-                    `glass_panel` (docked panel background, ramp edge on the body side)
+src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags
+src/ui/glass.rs     docked panels' surface from Orbit mobile's drawer: glass, ribbons, sheen,
+                    flowing edge (mirrored for the right sidebar); strengths in `Tokens::fx`
 src/ui/stream.rs    the conversation (body placeholder until tab strip/composer land)
 src/sky.rs          the animated background (Acrux's own, no planets; never Orbit's backdrop)
 src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
@@ -76,16 +77,17 @@ with no agents: use it for screenshots; tests use `setup::build_with(.., Shell::
 phone link (normal, unshifted colours).
 
 Themes (Deck's + Orbit mobile's): Orbit (dark), Black Hole, Slate, Starlight (light), Aurora
-Light, Paper (Deck's warm-paper `Laptop`), Custom (`custom-theme.toml`), Chezmoi. The choice is
+Light, Custom (`custom-theme.toml`): Orbit mobile's, plus Paper (Deck's warm-paper `Laptop`).
+Nothing else (a saved `chezmoi` loads as Orbit). The choice is
 `AppConfig::theme_mode` (Deck's `config.toml`); Ctrl+T and the sidebar's sun/moon button cycle it.
 `orbit::theme::Theme::load(mode)` is loaded once into `Acrux::theme`; each frame
 `Tokens::build(&theme, world, hue, sat)` adds the agent (`for_engine` surfaces, the 4-stop ramp,
 the sky mesh from `theme_mesh`, nebula strength). `ThemeMode::agent_colors()` is false for
-Paper, Custom and Chezmoi: they ignore the agent everywhere (tiles too), and the agent-colours
+Paper and Custom: they ignore the agent everywhere (tiles too), and the agent-colours
 button is disabled. A change of theme or engine (incl. the agent-colours switch) doesn't snap:
 `fade::ColorFade` eases the shown `tokens` and the per-agent tile tokens from what is on screen
-to the new ones (`Tokens::lerp`; across dark/light the sky's glows and `detail` dip to zero at
-the midpoint where their style swaps). Text painted in accent/ramp colours goes through `readable` (4.5:1 on every
+to the new ones (`Tokens::lerp`; across dark/light the sky's glows and `detail`, and the text
+colours, dip to zero at the midpoint where their style swaps, so text never passes grey-on-grey). Text painted in accent/ramp colours goes through `readable` (4.5:1 on every
 panel); `ramp_ink` is the ramp for gradient text.
 
 ## Colours (chezmoi)

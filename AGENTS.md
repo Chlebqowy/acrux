@@ -14,8 +14,9 @@ Southern Cross). Each part has one source app to copy from:
   drawer.
 * **Orbit's web UI (`agy-pocket/web`) is no longer supported.** Never use it as a reference,
   even where the egui code comments cite a CSS rule.
-* **Acrux keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop or surface
-  effects (blobs, ribbons, sheens, mesh). Panels are glass over Acrux's sky.
+* **Acrux keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop (nebula,
+  mesh, decor blobs). Panels use Orbit's own surface effects (glass, ribbons, sheen, flowing
+  edge; `src/ui/glass.rs`) over Acrux's sky.
 * **Copy code freely** from those projects. Orbit Deck stops being maintained once Acrux is done,
   so copy the code; don't share a crate. Adapt it cleanly and say in the commit what was
   copied from where.
@@ -524,3 +525,8 @@ Visual check (required for UI work on this machine), headless, no window: `cargo
 
 Debugging layouts: press F12 (`Action::ToggleDebug`) to outline every node with its name and
 size. `cargo run -- --dump-config` prints the complete built-in configuration.
+
+Try to make the architecture and design similar to the mobile app.
+Reuse effects from the mobile app, base the program's design on the app's aesthetic.md file and existing implementations
+
+Close the app if it's needed to recompile unless your system prompt (with the overlay) includes any information that you're running inside the app

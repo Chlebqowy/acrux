@@ -2,6 +2,7 @@
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
 pub mod fade;
+pub mod glass;
 pub mod icons;
 pub mod inspector;
 pub mod markdown;
@@ -511,7 +512,7 @@ impl Acrux {
 
     /// The next (`step` 1) or previous (`step` -1) theme (Ctrl+T, the sidebar's theme button).
     pub fn cycle_theme(&mut self, step: i32) {
-        self.set_theme(self.theme.mode.cycle(step, self.config.enable_chezmoi_theme));
+        self.set_theme(self.theme.mode.cycle(step));
     }
 
     /// Whether the colours follow the active agent right now (the theme allows it and the

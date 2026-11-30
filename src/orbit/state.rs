@@ -728,7 +728,7 @@ impl AppState {
     }
 
     pub fn toggle_theme(&mut self) {
-        let next = self.theme.mode.toggle(self.config.enable_chezmoi_theme);
+        let next = self.theme.mode.toggle();
         self.set_theme(next);
         self.config.theme_mode = next;
         self.config.save();
@@ -1438,7 +1438,7 @@ impl AppState {
             },
             CommandPaletteItem {
                 id: "toggle_theme",
-                label: format!("Theme: {}", self.theme.mode.toggle(self.config.enable_chezmoi_theme).label()),
+                label: format!("Theme: {}", self.theme.mode.toggle().label()),
                 shortcut: "Ctrl+T".to_string(),
                 category: "Appearance",
             },

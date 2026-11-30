@@ -105,7 +105,6 @@ impl Theme {
             ThemeMode::LightColor => Self::light_color(),
             ThemeMode::Slate => Self::slate(),
             ThemeMode::Custom => Self::load_custom(),
-            ThemeMode::Chezmoi => Self::load_chezmoi(),
             ThemeMode::Laptop => Self::laptop(),
         }
     }
@@ -116,15 +115,6 @@ impl Theme {
             ThemeMode::Custom,
             AppConfig::custom_theme_path(),
             "custom (~/.config/acrux-ai/custom-theme.toml)",
-        )
-    }
-
-    /// Config-gated chezmoi palette (`~/.config/acrux-ai/theme.toml`).
-    pub fn load_chezmoi() -> Self {
-        Self::load_toml_theme(
-            ThemeMode::Chezmoi,
-            AppConfig::theme_path(),
-            "built-in blue fallback",
         )
     }
 
@@ -573,10 +563,10 @@ type Rgb = (u8, u8, u8);
 pub fn engine_ramp_stops(kind: BackendKind, mode: ThemeMode) -> (Rgb, Rgb, Rgb) {
     let two = |a: Rgb, b: Rgb| (a, blend(a, b, 0.5), b);
     match (mode, kind) {
-        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Agy) => two((0x36, 0xBD, 0xD8), (0x4F, 0x8D, 0xFF)),
-        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Claude) => two((0xF0, 0xA3, 0x5E), (0xEF, 0x7A, 0x6B)),
-        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Local) => two((0x34, 0xD3, 0x99), (0x22, 0xC1, 0xC3)),
-        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Chezmoi, BackendKind::Codex) => two((0xC0, 0x84, 0xFC), (0xE8, 0x79, 0xC9)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom, BackendKind::Agy) => two((0x36, 0xBD, 0xD8), (0x4F, 0x8D, 0xFF)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom, BackendKind::Claude) => two((0xF0, 0xA3, 0x5E), (0xEF, 0x7A, 0x6B)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom, BackendKind::Local) => two((0x34, 0xD3, 0x99), (0x22, 0xC1, 0xC3)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom, BackendKind::Codex) => two((0xC0, 0x84, 0xFC), (0xE8, 0x79, 0xC9)),
         (ThemeMode::Light, BackendKind::Agy) => two((0x0A, 0x66, 0x7A), (0x1F, 0x4F, 0xC0)),
         (ThemeMode::Light, BackendKind::Claude) => two((0x95, 0x4A, 0x08), (0xA8, 0x3A, 0x2C)),
         (ThemeMode::Light, BackendKind::Local) => two((0x0F, 0x6B, 0x3E), (0x0B, 0x68, 0x6E)),
@@ -630,7 +620,7 @@ pub fn engine_ramp_mid(kind: BackendKind, mode: ThemeMode) -> Color {
 
 impl Theme {
     /// Copy of this theme whose accent family follows the active engine's ramp.
-    /// Themes without agent colours (Paper, Custom, Chezmoi) stay untouched.
+    /// Themes without agent colours (Paper, Custom) stay untouched.
     pub fn for_engine(&self, kind: BackendKind) -> Theme {
         if !self.mode.agent_colors() {
             return self.clone();
@@ -675,7 +665,7 @@ impl Theme {
             ThemeMode::LightColor => (((0xD2, 0xE6, 0xFF), (0xDD, 0xEC, 0xFF), (0xEA, 0xF3, 0xFF), (0xC6, 0xDD, 0xFA)), 0.92),
             ThemeMode::Slate | ThemeMode::BlackHole => return,
             ThemeMode::Laptop => (((0xF3, 0xE6, 0xCA), (0xF3, 0xEA, 0xDA), (0xF8, 0xF1, 0xE3), (0xEA, 0xDB, 0xBC)), 1.0),
-            ThemeMode::Custom | ThemeMode::Chezmoi => return,
+            ThemeMode::Custom => return,
         };
         let dark = self.mode.is_dark();
         let (sidebar, stream, inspector): (Rgb, Rgb, Rgb) = if self.mode == ThemeMode::Laptop {
@@ -724,9 +714,9 @@ impl Theme {
     }
 
     /// Far end of a horizontal background gradient for a known solid tinted background
-    /// (`None` for unknown colours and for flat Slate / Custom / Chezmoi themes).
+    /// (`None` for unknown colours and for flat Slate / Custom themes).
     pub fn end_for(&self, bg: Color) -> Option<Color> {
-        if matches!(self.mode, ThemeMode::Chezmoi | ThemeMode::Custom | ThemeMode::Slate) {
+        if matches!(self.mode, ThemeMode::Custom | ThemeMode::Slate) {
             return None;
         }
         let rgb = |c: Color| Self::color_to_rgb(c, (0, 0, 0));
@@ -755,7 +745,7 @@ impl Theme {
         let cc = Self::color_to_rgb(c, (128, 128, 128));
         let k = if self.mode.is_dark() { 0.11 } else { 0.07 };
         let a = rgb_color(blend(surf, cc, k));
-        if matches!(self.mode, ThemeMode::Chezmoi | ThemeMode::Custom | ThemeMode::Slate) {
+        if matches!(self.mode, ThemeMode::Custom | ThemeMode::Slate) {
             return (a, a);
         }
         (a, rgb_color(blend(surf, shift_hue(cc, 30.0), k)))
@@ -892,7 +882,6 @@ mod tests {
             Theme::light_color(),
             Theme::slate(),
             Theme::load_custom(),
-            Theme::load_chezmoi(),
             Theme::laptop(),
         ]
     }
@@ -909,7 +898,7 @@ mod tests {
                 let bg = Theme::color_to_rgb(t.bg, (0, 0, 0));
                 let surf = Theme::color_to_rgb(t.surface, (0, 0, 0));
                 let alt = Theme::color_to_rgb(t.surface_alt, (0, 0, 0));
-                let is_user_toml = matches!(mode, ThemeMode::Chezmoi | ThemeMode::Custom);
+                let is_user_toml = matches!(mode, ThemeMode::Custom);
                 if !is_user_toml {
                     let (a, m, b) = engine_ramp_stops(kind, mode);
                     for (n, c) in [("start", a), ("mid", m), ("end", b)] {
@@ -938,7 +927,7 @@ mod tests {
                     if r < 4.5 { fails.push(format!("{mode:?} {kind:?} text_on_accent = {r:.2}")); }
                 }
             }
-            if !matches!(mode, ThemeMode::Chezmoi | ThemeMode::Custom) {
+            if !matches!(mode, ThemeMode::Custom) {
                 for (n, c) in [("violet", base.violet), ("blue", base.blue), ("purple", base.purple),
                                ("info", base.info), ("success", base.success), ("warning", base.warning),
                                ("danger", base.danger), ("text_muted", base.text_muted)] {
@@ -978,7 +967,7 @@ mod tests {
                 let (a, b) = t.tint_pair(c);
                 for e in [a, b] {
                     let r = contrast_ratio(rgb(e), rgb(c));
-                    if !matches!(t.mode, ThemeMode::Chezmoi | ThemeMode::Custom) && r < 4.5 {
+                    if !matches!(t.mode, ThemeMode::Custom) && r < 4.5 {
                         fails.push(format!("{:?} segment {n} = {r:.2}", t.mode));
                     }
                 }
@@ -1014,7 +1003,7 @@ mod tests {
                         ("accent", t.accent),
                     ] {
                         let r = contrast_ratio(rgb(sc), rgb(tc));
-                        if !matches!(t.mode, ThemeMode::Chezmoi | ThemeMode::Custom) && r < 4.5 {
+                        if !matches!(t.mode, ThemeMode::Custom) && r < 4.5 {
                             fails.push(format!("{:?} {kind:?} {tn} on {sn} = {r:.2}", t.mode));
                         }
                     }
@@ -1037,7 +1026,7 @@ mod tests {
 
     #[test]
     fn dark_theme_contrast_passes_wcag_aa() {
-        let t = Theme::load_chezmoi();
+        let t = Theme::load_custom();
         let bg = Theme::color_to_rgb(t.bg, (0, 0, 0));
         assert_ne!(bg, (0, 0, 0));
         for (name, c) in [

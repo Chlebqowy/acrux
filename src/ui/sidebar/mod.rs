@@ -21,7 +21,7 @@ use egui::{Key, Modifiers, Rect, Ui, pos2};
 
 use super::Shell;
 use super::style::Tokens;
-use super::widgets::{Edge, glass_panel};
+use super::glass::{self, Edge};
 use crate::orbit::backend::{BackendKind, ResumeMode};
 use crate::orbit::config::ThemeMode;
 use crate::orbit::core::Cmd;
@@ -305,8 +305,7 @@ impl Component for Sidebar {
                 per_agent: acrux.prefs.per_agent_colors,
                 theme: acrux.theme.mode,
             };
-            let strength = if acrux.prefs.show_sidebar { 0.55 } else { 0.35 };
-            glass_panel(ui, rect, view.t, Edge::Right, strength);
+            glass::panel(ui, rect, view.t, Edge::Right, acrux.sky_clock);
             if acrux.prefs.show_sidebar {
                 acts.extend(draw(ui, rect, &view));
             } else {

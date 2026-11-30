@@ -6,6 +6,7 @@
 
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 
+use super::glass::PanelFx;
 use super::paint::{Gradient, fade};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -86,7 +87,7 @@ fn theme_mesh(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb
         }),
         // Paper: the warm sheet itself, no agent hues.
         ThemeMode::Laptop => three([0xf3e6ca, 0xf6ecd8, 0xeadbbc]),
-        ThemeMode::Custom | ThemeMode::Chezmoi => [base.surface.rgb(), base.bg.rgb(), base.surface_alt.rgb()],
+        ThemeMode::Custom => [base.surface.rgb(), base.bg.rgb(), base.surface_alt.rgb()],
     }
 }
 
@@ -94,7 +95,7 @@ fn theme_mesh(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb
 fn theme_ramp(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb; 4] {
     match mode {
         ThemeMode::Laptop => [hex(0xd08a4e), hex(0xb0643a), hex(0x8a4526), hex(0x963838)],
-        ThemeMode::Custom | ThemeMode::Chezmoi => {
+        ThemeMode::Custom => {
             [base.accent_strong.rgb(), base.accent.rgb(), base.ramp_mid.rgb(), base.ramp.1.rgb()]
         }
         _ => ramp_stops(world),
@@ -109,7 +110,20 @@ fn theme_nebula(mode: ThemeMode) -> f32 {
         ThemeMode::Slate => 0.35,
         ThemeMode::Light => 0.7,
         ThemeMode::Laptop => 0.45,
-        ThemeMode::Custom | ThemeMode::Chezmoi => 0.5,
+        ThemeMode::Custom => 0.5,
+    }
+}
+
+/// The panels' effect strengths in `mode` (Orbit mobile's `FxTheme`; Paper, without agent
+/// colours, gets the flat themes' quieter set).
+fn theme_fx(mode: ThemeMode) -> PanelFx {
+    let full = PanelFx { ribbon: [0.22, 0.18, 0.15], sheen: [0.14, 0.12], glow: [0.24, 0.0] };
+    let quiet = PanelFx { ribbon: [0.09, 0.07, 0.06], sheen: [0.07, 0.06], ..full };
+    match mode {
+        ThemeMode::Dark | ThemeMode::LightColor => full,
+        ThemeMode::Light => PanelFx { ribbon: [0.20, 0.16, 0.14], ..full },
+        ThemeMode::BlackHole => PanelFx { ribbon: [0.0; 3], sheen: [0.0; 2], glow: [0.0, 0.14] },
+        ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Laptop => quiet,
     }
 }
 
@@ -219,6 +233,8 @@ pub struct Tokens {
     pub line: Color32,
     pub danger_tint: Color32,
     pub sky: SkyPalette,
+    /// The docked panels' effect strengths (`ui::glass`).
+    pub fx: PanelFx,
 }
 
 impl Tokens {
@@ -306,13 +322,23 @@ impl Tokens {
             line: fade(l(ramp[1]), 0.45),
             danger_tint: fade(l(r(theme.danger)), 0.15),
             sky: sky_pal,
+            fx: theme_fx(mode),
         }
     }
 
     /// `self` faded towards `to` by `t` (0..1): every colour mixes, the light/dark switch
-    /// (egui's base visuals) happens halfway, the engine is `to`'s at once.
+    /// (egui's base visuals) happens halfway, the engine is `to`'s at once. Across dark and
+    /// light, text would pass through the panels' grey on the way, so it dips out instead: the
+    /// old text fades away, then the new one fades in.
     pub fn lerp(&self, to: &Self, t: f32) -> Self {
         let c = |a: Color32, b: Color32| a.lerp_to_gamma(b, t);
+        let flip = self.dark != to.dark;
+        let ink = |a: Color32, b: Color32| match (flip, t < 0.5) {
+            (false, _) => c(a, b),
+            (true, true) => a.gamma_multiply(1.0 - 2.0 * t),
+            (true, false) => b.gamma_multiply(2.0 * t - 1.0),
+        };
+        let inks = |a: &[Color32; 4], b: &[Color32; 4]| [0, 1, 2, 3].map(|i| ink(a[i], b[i]));
         Tokens {
             dark: if t < 0.5 { self.dark } else { to.dark },
             world: to.world,
@@ -328,14 +354,14 @@ impl Tokens {
             hover: c(self.hover, to.hover),
             border: c(self.border, to.border),
             border_strong: c(self.border_strong, to.border_strong),
-            text: c(self.text, to.text),
-            text2: c(self.text2, to.text2),
-            muted: c(self.muted, to.muted),
+            text: ink(self.text, to.text),
+            text2: ink(self.text2, to.text2),
+            muted: ink(self.muted, to.muted),
             on_accent: c(self.on_accent, to.on_accent),
-            accent: c(self.accent, to.accent),
-            accent_strong: c(self.accent_strong, to.accent_strong),
+            accent: ink(self.accent, to.accent),
+            accent_strong: ink(self.accent_strong, to.accent_strong),
             ramp: mix_colors(&self.ramp, &to.ramp, t),
-            ramp_ink: mix_colors(&self.ramp_ink, &to.ramp_ink, t),
+            ramp_ink: inks(&self.ramp_ink, &to.ramp_ink),
             bar_track: c(self.bar_track, to.bar_track),
             info: c(self.info, to.info),
             success: c(self.success, to.success),
@@ -354,6 +380,7 @@ impl Tokens {
             line: c(self.line, to.line),
             danger_tint: c(self.danger_tint, to.danger_tint),
             sky: self.sky.lerp(&to.sky, t),
+            fx: self.fx.lerp(&to.fx, t),
         }
     }
 
@@ -483,11 +510,11 @@ mod tests {
         (c.r(), c.g(), c.b())
     }
 
-    /// Built-in themes only: Custom and Chezmoi depend on the user's files.
+    /// Built-in themes only: Custom depends on the user's file.
     fn themes() -> Vec<Theme> {
         ThemeMode::ALL
             .into_iter()
-            .filter(|m| !matches!(m, ThemeMode::Custom | ThemeMode::Chezmoi))
+            .filter(|m| *m != ThemeMode::Custom)
             .map(Theme::load)
             .collect()
     }

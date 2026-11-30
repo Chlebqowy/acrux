@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-/// The colour themes: Orbit Deck's (PC) and Orbit's mobile app's, merged. Labels are the
-/// mobile app's names; `Laptop` is Deck's warm-paper theme, shown as "Paper".
+/// The colour themes: Orbit's mobile app's, plus `Laptop`, Orbit Deck's warm-paper theme
+/// (shown as "Paper"). Labels are the mobile app's names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[derive(Default)]
 pub enum ThemeMode {
     #[default]
+    #[serde(alias = "chezmoi")]
     Dark,
     #[serde(alias = "black-hole")]
     BlackHole,
@@ -21,12 +22,11 @@ pub enum ThemeMode {
     Laptop,
     Slate,
     Custom,
-    Chezmoi,
 }
 
 impl ThemeMode {
     /// Cycle order (Ctrl+T, the sidebar's theme button): darks, lights, then the user's own.
-    pub const ALL: [ThemeMode; 8] = [
+    pub const ALL: [ThemeMode; 7] = [
         Self::Dark,
         Self::BlackHole,
         Self::Slate,
@@ -34,19 +34,17 @@ impl ThemeMode {
         Self::LightColor,
         Self::Laptop,
         Self::Custom,
-        Self::Chezmoi,
     ];
 
-    /// The next theme (`step` 1) or the previous one (`step` -1); Chezmoi only when enabled.
-    pub fn cycle(self, step: i32, enable_chezmoi: bool) -> Self {
-        let all: Vec<ThemeMode> = Self::ALL.into_iter().filter(|m| enable_chezmoi || *m != Self::Chezmoi).collect();
-        let n = all.len() as i32;
-        let i = all.iter().position(|m| *m == self).unwrap_or(0) as i32;
-        all[(i + step).rem_euclid(n) as usize]
+    /// The next theme (`step` 1) or the previous one (`step` -1).
+    pub fn cycle(self, step: i32) -> Self {
+        let n = Self::ALL.len() as i32;
+        let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32;
+        Self::ALL[(i + step).rem_euclid(n) as usize]
     }
 
-    pub fn toggle(self, enable_chezmoi: bool) -> Self {
-        self.cycle(1, enable_chezmoi)
+    pub fn toggle(self) -> Self {
+        self.cycle(1)
     }
 
     pub fn label(self) -> &'static str {
@@ -58,19 +56,18 @@ impl ThemeMode {
             Self::Laptop => "Paper",
             Self::Slate => "Slate",
             Self::Custom => "Custom",
-            Self::Chezmoi => "Chezmoi",
         }
     }
 
-    /// Built-in dark themes (Custom and Chezmoi depend on the user's file).
+    /// Built-in dark themes (Custom depends on the user's file).
     pub fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::BlackHole | Self::Slate | Self::Custom | Self::Chezmoi)
+        matches!(self, Self::Dark | Self::BlackHole | Self::Slate | Self::Custom)
     }
 
     /// Whether the colours follow the active agent. Paper and the user's own palettes keep
     /// one accent everywhere.
     pub fn agent_colors(self) -> bool {
-        !matches!(self, Self::Laptop | Self::Custom | Self::Chezmoi)
+        !matches!(self, Self::Laptop | Self::Custom)
     }
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -81,7 +78,6 @@ impl ThemeMode {
             "lightcolor" | "light-color" | "aurora-light" | "aurora" | "daybreak" => Some(Self::LightColor),
             "slate" | "gray" | "dark-gray" => Some(Self::Slate),
             "custom" => Some(Self::Custom),
-            "chezmoi" => Some(Self::Chezmoi),
             "laptop" | "paper" => Some(Self::Laptop),
             _ => None,
         }
@@ -136,10 +132,6 @@ pub struct AppConfig {
     /// Automatically maintain stripped portable branches (`main-lite`, `gemini-lite`) for phone/laptop use.
     #[serde(default = "default_true")]
     pub auto_publish_lite_branches: bool,
-    /// Config-gated toggle for the personal Chezmoi theme (`~/.config/agytui/theme.toml`).
-    /// Off by default for general users; Custom (`custom-theme.toml`) is always available.
-    #[serde(default)]
-    pub enable_chezmoi_theme: bool,
 }
 
 fn default_cloud_branch() -> String {
@@ -193,7 +185,6 @@ impl Default for AppConfig {
             claude_branch: default_cloud_branch(),
             gemini_branch: default_gemini_branch(),
             auto_publish_lite_branches: true,
-            enable_chezmoi_theme: true,
         }
     }
 }
@@ -248,10 +239,6 @@ impl AppConfig {
         Self::config_dir().map(|d| d.join("config.toml"))
     }
 
-    pub fn theme_path() -> Option<PathBuf> {
-        Self::config_dir().map(|d| d.join("theme.toml"))
-    }
-
     pub fn custom_theme_path() -> Option<PathBuf> {
         Self::config_dir().map(|d| d.join("custom-theme.toml"))
     }
@@ -265,10 +252,7 @@ impl AppConfig {
             let deck = dirs::home_dir()?.join(".config").join("agytui").join("config.toml");
             fs::read_to_string(deck).ok()
         });
-        let mut cfg: Self = text.and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
-        // Chezmoi is always available in Acrux.
-        cfg.enable_chezmoi_theme = true;
-        cfg
+        text.and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
     }
 
     pub fn save(&self) {
@@ -302,15 +286,14 @@ mod theme_mode_tests {
         let mut seen = vec![ThemeMode::Dark];
         let mut m = ThemeMode::Dark;
         loop {
-            m = m.cycle(1, true);
+            m = m.cycle(1);
             if m == ThemeMode::Dark {
                 break;
             }
             seen.push(m);
         }
         assert_eq!(seen, ThemeMode::ALL.to_vec());
-        assert_eq!(ThemeMode::Dark.cycle(-1, true), ThemeMode::Chezmoi);
-        assert_eq!(ThemeMode::Dark.cycle(-1, false), ThemeMode::Custom);
+        assert_eq!(ThemeMode::Dark.cycle(-1), ThemeMode::Custom);
     }
 
     #[test]
