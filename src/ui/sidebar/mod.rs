@@ -305,7 +305,7 @@ impl Component for Sidebar {
                 per_agent: acrux.prefs.per_agent_colors,
                 theme: acrux.theme.mode,
             };
-            glass::panel(ui, rect, view.t, Edge::Right, acrux.sky_clock);
+            glass::panel(ui, rect, view.t, Edge::Right, acrux.sky_clock, acrux.busy > 0.01);
             if acrux.prefs.show_sidebar {
                 acts.extend(draw(ui, rect, &view));
             } else {

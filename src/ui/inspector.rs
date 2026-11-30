@@ -22,7 +22,7 @@ impl Component for Inspector {
     fn ui(&mut self, ui: &mut Ui, _cx: &mut ComponentCx<'_>) -> Result<()> {
         let rect = ui.max_rect();
         let ctx = ui.ctx().clone();
-        self.shell.with(&ctx, |acrux| glass::panel(ui, rect, &acrux.tokens, Edge::Left, acrux.sky_clock));
+        self.shell.with(&ctx, |acrux| glass::panel(ui, rect, &acrux.tokens, Edge::Left, acrux.sky_clock, acrux.busy > 0.01));
         Ok(())
     }
 }

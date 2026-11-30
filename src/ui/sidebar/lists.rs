@@ -2,6 +2,7 @@
 //! (Orbit's local / cloud split). Sessions are Orbit's rows (avatar, title, folder, agent tag,
 //! time); commands are Deck's `/name description` rows.
 
+use crate::ui::fonts::{Weight::*, display, mono, sans};
 use egui::{Align, Color32, CursorIcon, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::{Act, Section, View, session_option};
@@ -95,7 +96,7 @@ fn scroll_list(ui: &mut Ui, rect: Rect, salt: &str, add: impl FnOnce(&mut Ui)) {
 /// A muted line for an empty list.
 fn note(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.add_space(6.0);
-    let g = ui.painter().layout(text.to_owned(), egui::FontId::monospace(T_SMALL - 0.5), t.muted, ui.available_width() - 8.0);
+    let g = ui.painter().layout(text.to_owned(), sans(W400, 11.5), t.muted, ui.available_width() - 8.0);
     let (rect, _) = ui.allocate_exact_size(g.size() + vec2(8.0, 0.0), Sense::hover());
     ui.painter().galley(rect.min + vec2(4.0, 0.0), g, t.muted);
 }
@@ -152,7 +153,7 @@ fn session_row(ui: &mut Ui, x: &SessionSummary, selected: bool, kb: bool, agent:
     let hue = session_hue(&x.id);
     gradient_rect(p, avatar, 10.0, &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]));
     p.rect_stroke(avatar, 10.0, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
-    let g = galley(ui, &session_initials(title), 12.0, Color32::WHITE);
+    let g = galley(ui, &session_initials(title), display(W700, 12.0), Color32::WHITE);
     p.galley(avatar.center() - g.size() / 2.0, g, Color32::WHITE);
 
     let text_l = avatar.right() + 10.0;
@@ -160,14 +161,14 @@ fn session_row(ui: &mut Ui, x: &SessionSummary, selected: bool, kb: bool, agent:
     let title_c = cy - 9.0;
     let sub_c = cy + 9.0;
     let tag_rect = tag(ui, side_r, title_c, agent, &t.soft_grad(), t.accent_strong);
-    let time = galley(ui, &x.updated_at, 10.5, t.muted);
+    let time = galley(ui, &x.updated_at, sans(W400, 11.0), t.muted);
     let time_l = side_r - time.size().x;
     text_left(p, time, time_l, sub_c, t.muted);
-    let name = one_line(ui, title, T_SMALL + 0.5, t.text, tag_rect.left() - 8.0 - text_l);
+    let name = one_line(ui, title, sans(W500, 13.0), t.text, tag_rect.left() - 8.0 - text_l);
     text_left(p, name, text_l, title_c, t.text);
     if !x.cwd.is_empty() && time_l - 8.0 - text_l > 30.0 {
         paint_icon(p, Icon::Folder, pos2(text_l + 5.0, sub_c), 10.5, t.muted);
-        let path = path_tail(ui, &x.cwd, 10.5, t.muted, time_l - 8.0 - (text_l + 14.0));
+        let path = path_tail(ui, &x.cwd, mono(W400, 10.0), t.muted, time_l - 8.0 - (text_l + 14.0));
         text_left(p, path, text_l + 14.0, sub_c, t.muted);
     }
     if kb {
@@ -197,12 +198,12 @@ fn command_list(ui: &mut Ui, rect: Rect, commands: &[SlashCommandInfo], v: &View
             } else if r.hovered() {
                 p.rect_filled(row, 8.0, t.hover);
             }
-            let name = galley(ui, &format!("/{}", c.name), T_SMALL, t.accent_strong);
+            let name = galley(ui, &format!("/{}", c.name), mono(W400, 12.0), t.accent_strong);
             let name_w = name.size().x;
             text_left(p, name, row.left() + 8.0, row.center().y, t.accent_strong);
             let desc_l = row.left() + 8.0 + name_w + 8.0;
             if row.right() - 8.0 - desc_l > 24.0 {
-                let desc = one_line(ui, &c.description, T_SMALL - 1.0, t.muted, row.right() - 8.0 - desc_l);
+                let desc = one_line(ui, &c.description, sans(W400, 11.0), t.muted, row.right() - 8.0 - desc_l);
                 text_left(p, desc, desc_l, row.center().y, t.muted);
             }
             if lit {

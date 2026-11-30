@@ -2,6 +2,8 @@
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
 pub mod fade;
+pub mod fonts;
+pub mod fx;
 pub mod glass;
 pub mod icons;
 pub mod inspector;

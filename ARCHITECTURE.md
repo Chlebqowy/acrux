@@ -39,8 +39,14 @@ src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark
 src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags
-src/ui/glass.rs     docked panels' surface from Orbit mobile's drawer: glass, ribbons, sheen,
-                    flowing edge (mirrored for the right sidebar); strengths in `Tokens::fx`
+src/ui/fx/          Orbit mobile's effects (`android-egui/src/fx.rs` + selected_line), copied:
+                    glass, ribbons, sheen, edges, rings, glows, pulses, presence, easing;
+                    `fx::Tokens::resolve` = mobile's per-theme glass, kept in `Tokens::fx`
+src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` (no blobs),
+                    mirrored for the right sidebar by flipping the painted shapes
+src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
+                    (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
+                    with their OFL licences
 src/ui/stream.rs    the conversation (body placeholder until tab strip/composer land)
 src/sky.rs          the animated background (Acrux's own, no planets; never Orbit's backdrop)
 src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
@@ -131,7 +137,8 @@ panel); `ramp_ink` is the ramp for gradient text.
 
 * egui 0.37: `Rect` has no `Default`; vsync is `wgpu_options.surface.present_mode`; an
   unhandled `TexturesDelta` debug-asserts when dropped (tests clear it).
-* egui's default fonts lack box-drawing characters such as `│`; keep to the glyphs that
-  render (check the screenshot) or add a font.
+* Text helpers take a `FontId` (`paint::galley/one_line/path_tail`): pick the face like mobile
+  does (`fonts::sans/display/mono`), never `FontId::monospace` for UI text. Glyphs the bundled
+  faces lack fall back to Noto Emoji, then Windows' Segoe UI Symbol.
 * `TextPanel::wrap(false)` lets long lines run out of the box; add `.truncate(true)` for "…".
 * Errors are also printed to stderr (`AppSettings::log_errors`); the screenshot run shows them.

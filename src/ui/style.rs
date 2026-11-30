@@ -4,9 +4,9 @@
 //! the accents and the sky, and the linked-mode hue shift (phone connected) rotates everything
 //! at the end.
 
-use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
+use egui::Color32;
 
-use super::glass::PanelFx;
+use super::fx;
 use super::paint::{Gradient, fade};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -23,10 +23,11 @@ pub const R_SM: u8 = 6;
 pub const R_LG: u8 = 10;
 /// Height of list rows, tabs and chips.
 pub const ROW: f32 = 26.0;
-/// Text sizes: body, small, title.
-pub const T_BODY: f32 = 13.5;
+/// Text sizes (Orbit mobile's `TEXT_*`): body, small, title, code.
+pub const T_BODY: f32 = 14.0;
 pub const T_SMALL: f32 = 12.0;
-pub const T_TITLE: f32 = 15.0;
+pub const T_TITLE: f32 = 16.0;
+pub const T_CODE: f32 = 12.5;
 
 type Rgb = (u8, u8, u8);
 
@@ -114,16 +115,34 @@ fn theme_nebula(mode: ThemeMode) -> f32 {
     }
 }
 
-/// The panels' effect strengths in `mode` (Orbit mobile's `FxTheme`; Paper, without agent
-/// colours, gets the flat themes' quieter set).
-fn theme_fx(mode: ThemeMode) -> PanelFx {
-    let full = PanelFx { ribbon: [0.22, 0.18, 0.15], sheen: [0.14, 0.12], glow: [0.24, 0.0] };
-    let quiet = PanelFx { ribbon: [0.09, 0.07, 0.06], sheen: [0.07, 0.06], ..full };
-    match mode {
-        ThemeMode::Dark | ThemeMode::LightColor => full,
-        ThemeMode::Light => PanelFx { ribbon: [0.20, 0.16, 0.14], ..full },
-        ThemeMode::BlackHole => PanelFx { ribbon: [0.0; 3], sheen: [0.0; 2], glow: [0.0, 0.14] },
-        ThemeMode::Slate | ThemeMode::Custom | ThemeMode::Laptop => quiet,
+/// Mobile's effect tokens faded like the rest: colours mix, strengths blend, flags switch
+/// halfway (`--sheen: none` counts as zero).
+fn fx_lerp(a: &fx::Tokens, b: &fx::Tokens, t: f32) -> fx::Tokens {
+    let c = |x: Color32, y: Color32| x.lerp_to_gamma(y, t);
+    let c2 = |x: [Color32; 2], y: [Color32; 2]| [c(x[0], y[0]), c(x[1], y[1])];
+    let f3 = |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|i| x[i] + (y[i] - x[i]) * t);
+    let (sa, sb) = (a.fx.sheen.unwrap_or([0.0; 2]), b.fx.sheen.unwrap_or([0.0; 2]));
+    let late = if t < 0.5 { a.fx } else { b.fx };
+    fx::Tokens {
+        agent: [0, 1, 2].map(|i| c(a.agent[i], b.agent[i])),
+        glass: c(a.glass, b.glass),
+        glass_strong: c(a.glass_strong, b.glass_strong),
+        glass_grad: c2(a.glass_grad, b.glass_grad),
+        glass_strong_grad: c2(a.glass_strong_grad, b.glass_strong_grad),
+        border: c(a.border, b.border),
+        border_strong: c(a.border_strong, b.border_strong),
+        scrim: c(a.scrim, b.scrim),
+        bg: c(a.bg, b.bg),
+        warning: c(a.warning, b.warning),
+        danger: c(a.danger, b.danger),
+        tone_search: c(a.tone_search, b.tone_search),
+        tone_edit_2: c(a.tone_edit_2, b.tone_edit_2),
+        fx: fx::FxTheme {
+            blob: f3(a.fx.blob, b.fx.blob),
+            ribbon: f3(a.fx.ribbon, b.fx.ribbon),
+            sheen: (a.fx.sheen.is_some() || b.fx.sheen.is_some()).then(|| [0, 1].map(|i| sa[i] + (sb[i] - sa[i]) * t)),
+            ..late
+        },
     }
 }
 
@@ -233,8 +252,9 @@ pub struct Tokens {
     pub line: Color32,
     pub danger_tint: Color32,
     pub sky: SkyPalette,
-    /// The docked panels' effect strengths (`ui::glass`).
-    pub fx: PanelFx,
+    /// Orbit mobile's effect tokens (`ui::fx`: glass, borders, agent colours, per-theme
+    /// ribbon/sheen strengths), for the panels and every mobile surface.
+    pub fx: fx::Tokens,
 }
 
 impl Tokens {
@@ -322,7 +342,12 @@ impl Tokens {
             line: fade(l(ramp[1]), 0.45),
             danger_tint: fade(l(r(theme.danger)), 0.15),
             sky: sky_pal,
-            fx: theme_fx(mode),
+            fx: fx::Tokens::resolve(
+                mode,
+                sky_pal.mesh,
+                [l(ramp[1]), l(ramp[2]), l(ramp[3])],
+                (mode == ThemeMode::Custom).then(|| (c32(r(theme.surface)), c32(r(theme.bg)))),
+            ),
         }
     }
 
@@ -380,7 +405,7 @@ impl Tokens {
             line: c(self.line, to.line),
             danger_tint: c(self.danger_tint, to.danger_tint),
             sky: self.sky.lerp(&to.sky, t),
-            fx: self.fx.lerp(&to.fx, t),
+            fx: fx_lerp(&self.fx, &to.fx, t),
         }
     }
 
@@ -456,44 +481,19 @@ pub fn alpha(c: Color32, a: f32) -> Color32 {
     with_alpha(c, a)
 }
 
-pub fn mono(size: f32) -> FontId {
-    FontId::monospace(size)
-}
-
-/// Fonts: Cascadia Mono (the TTY feel) for everything when installed, with Segoe UI Symbol
-/// and egui's defaults behind it for glyphs it lacks.
+/// Orbit mobile's fonts (`ui::fonts`): egui's text styles map onto Inter (body, buttons,
+/// small), Space Grotesk (headings) and JetBrains Mono (code).
 pub fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
-    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_string());
-    let candidates = [
-        ("cascadia", format!(r"{windir}\Fonts\CascadiaMono.ttf")),
-        ("symbols", format!(r"{windir}\Fonts\seguisym.ttf")),
-    ];
-    let mut loaded = Vec::new();
-    for (name, path) in candidates {
-        if let Ok(bytes) = std::fs::read(&path) {
-            fonts.font_data.insert(name.to_owned(), FontData::from_owned(bytes).into());
-            loaded.push(name);
-        }
-    }
-    for family in [FontFamily::Monospace, FontFamily::Proportional] {
-        let list = fonts.families.entry(family).or_default();
-        if loaded.contains(&"cascadia") {
-            list.insert(0, "cascadia".to_owned());
-        }
-        if loaded.contains(&"symbols") {
-            list.push("symbols".to_owned());
-        }
-    }
-    ctx.set_fonts(fonts);
+    use super::fonts::{Weight::*, display, mono, sans};
+    super::fonts::install(ctx);
     ctx.global_style_mut(|style| {
         use egui::TextStyle;
         style.text_styles = [
-            (TextStyle::Heading, FontId::monospace(T_TITLE)),
-            (TextStyle::Body, FontId::monospace(T_BODY)),
-            (TextStyle::Button, FontId::monospace(T_BODY)),
-            (TextStyle::Small, FontId::monospace(T_SMALL)),
-            (TextStyle::Monospace, FontId::monospace(T_BODY)),
+            (TextStyle::Heading, display(W700, T_TITLE)),
+            (TextStyle::Body, sans(W400, T_BODY)),
+            (TextStyle::Button, sans(W600, T_SMALL)),
+            (TextStyle::Small, sans(W400, T_SMALL)),
+            (TextStyle::Monospace, mono(W400, T_CODE)),
         ]
         .into();
         style.spacing.item_spacing = egui::vec2(S2, S1);

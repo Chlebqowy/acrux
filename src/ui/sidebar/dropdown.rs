@@ -1,6 +1,7 @@
 //! The list a sidebar control opens under itself (workspaces, models, modes, effort): the same
 //! rows for the mouse and the keyboard (Deck's pickers, drawn as an egui area in the window).
 
+use crate::ui::fonts::{Weight::*, mono, sans};
 use egui::{Align, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::{Act, Section, View, options};
@@ -98,16 +99,16 @@ fn paint_row(ui: &Ui, rect: Rect, row: &PickerOption, lit: bool, hovered: bool, 
         paint_icon(p, Icon::Check, pos2(rect.right() - 14.0, cy), 13.0, t.accent_strong);
     }
     let colour = if row.active { t.accent_strong } else { t.text };
-    let name = one_line(ui, &row.label, T_SMALL + 0.5, colour, right - x);
+    let name = one_line(ui, &row.label, sans(W500, 13.0), colour, right - x);
     let name_w = name.size().x;
     text_left(p, name, x, cy, colour);
     // The detail (a path or a description) fills what's left, muted.
     let detail_x = x + name_w + 10.0;
     if !row.description.is_empty() && right - detail_x > 40.0 {
         let g = if folder {
-            path_tail(ui, &row.description, T_SMALL - 1.5, t.muted, right - detail_x)
+            path_tail(ui, &row.description, mono(W400, 10.5), t.muted, right - detail_x)
         } else {
-            one_line(ui, &row.description, T_SMALL - 1.5, t.muted, right - detail_x)
+            one_line(ui, &row.description, sans(W400, 11.0), t.muted, right - detail_x)
         };
         text_left(p, g, detail_x, cy, t.muted);
     }

@@ -268,14 +268,14 @@ pub fn rounded_rect_points(rect: Rect, radius: f32) -> Vec<Pos2> {
 // ---------------------------------------------------------------------------------------------
 // Text
 
-/// A monospace galley (Acrux draws all text in its TTY font, see `style::install_fonts`).
-pub fn galley(ui: &Ui, text: &str, size: f32, colour: Color32) -> Arc<Galley> {
-    ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::monospace(size), colour)
+/// One line of text in `font` (`ui::fonts`: Inter, Space Grotesk or JetBrains Mono).
+pub fn galley(ui: &Ui, text: &str, font: egui::FontId, colour: Color32) -> Arc<Galley> {
+    ui.painter().layout_no_wrap(text.to_owned(), font, colour)
 }
 
 /// One line of text, cut with an ellipsis at `max_w`.
-pub fn one_line(ui: &Ui, text: &str, size: f32, colour: Color32, max_w: f32) -> Arc<Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), egui::FontId::monospace(size), colour);
+pub fn one_line(ui: &Ui, text: &str, font: egui::FontId, colour: Color32, max_w: f32) -> Arc<Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, colour);
     job.wrap.max_width = max_w.max(1.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -284,15 +284,15 @@ pub fn one_line(ui: &Ui, text: &str, size: f32, colour: Color32, max_w: f32) -> 
 }
 
 /// Keeps the end of a path when it runs out of room (`…\Projects\acrux-ai`).
-pub fn path_tail(ui: &Ui, path: &str, size: f32, colour: Color32, width: f32) -> Arc<Galley> {
-    let full = galley(ui, path, size, colour);
+pub fn path_tail(ui: &Ui, path: &str, font: egui::FontId, colour: Color32, width: f32) -> Arc<Galley> {
+    let full = galley(ui, path, font.clone(), colour);
     if full.size().x <= width {
         return full;
     }
     let starts: Vec<_> = path.char_indices().map(|(index, _)| index).collect();
     let suffix = |start| format!("…{}", &path[start..]);
-    let first = starts.partition_point(|&start| galley(ui, &suffix(start), size, colour).size().x > width);
-    one_line(ui, &suffix(starts.get(first).copied().unwrap_or(path.len())), size, colour, width)
+    let first = starts.partition_point(|&start| galley(ui, &suffix(start), font.clone(), colour).size().x > width);
+    one_line(ui, &suffix(starts.get(first).copied().unwrap_or(path.len())), font, colour, width)
 }
 
 /// A galley with its left edge at `x`, centred on `cy`.

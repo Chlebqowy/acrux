@@ -2,6 +2,7 @@
 //! model, mode and effort controls (Orbit's drawer head, agent grid and address row; Deck's
 //! "Agent" section).
 
+use crate::ui::fonts::{Weight::*, display, mono, sans};
 use egui::{Color32, Rect, Response, Ui, pos2, vec2};
 
 use super::{Act, AGENTS, Section, View};
@@ -62,7 +63,7 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
     let l = layout(inner);
     let head = l.head;
     paint_acrux_mark(ui.painter(), pos2(head.left() + 15.0, head.center().y), 30.0, t);
-    let g = galley(ui, "Acrux", 20.0, Color32::WHITE);
+    let g = galley(ui, "Acrux", display(W700, 20.0), Color32::WHITE);
     let at = pos2(head.left() + 30.0 + 12.0, head.center().y - g.size().y / 2.0);
     gradient_text(ui.painter(), at, g, &Gradient::even(120.0, &[t.ramp_ink[0], t.ramp_ink[2]]));
     let hide = Rect::from_center_size(pos2(head.right() - 15.0, head.center().y), vec2(32.0, 32.0));
@@ -148,10 +149,10 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
     if availability == Some(AgentAvailability::NeedsAuth) {
         name_right = badge(ui, inner.right(), top_c, "Setup", selected, v.t) - 4.0;
     }
-    let name = one_line(ui, kind.label(), 12.5, fg, name_right - inner.left() - 19.0);
+    let name = one_line(ui, kind.label(), sans(W600, 12.0), fg, name_right - inner.left() - 19.0);
     text_left(p, name, inner.left() + 19.0, top_c, fg);
     let cap_fg = if selected { wt.on_fill.gamma_multiply(0.86) } else { v.t.muted.gamma_multiply(o) };
-    let cap = one_line(ui, &caption, 10.5, cap_fg, inner.width());
+    let cap = one_line(ui, &caption, sans(W500, 10.5), cap_fg, inner.width());
     text_left(p, cap, inner.left(), cap_c, cap_fg);
     if kb {
         focus_ring(ui, rect, R_CTRL, v.t);
@@ -169,7 +170,7 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
 /// A small warning pill ending at `right`; returns its left edge.
 fn badge(ui: &Ui, right: f32, cy: f32, label: &str, on_fill: bool, t: &Tokens) -> f32 {
     let (bg, ink) = if on_fill { (Color32::from_black_alpha(66), t.on_fill) } else { (t.warn_bg, t.warning) };
-    let g = galley(ui, label, 9.5, ink);
+    let g = galley(ui, label, sans(W600, 9.5), ink);
     let rect = Rect::from_center_size(pos2(right - (g.size().x + 10.0) / 2.0, cy), vec2(g.size().x + 10.0, g.size().y + 2.0));
     ui.painter().rect_filled(rect, rect.height() / 2.0, bg);
     text_left(ui.painter(), g, rect.left() + 5.0, cy, ink);
@@ -202,7 +203,7 @@ fn chip(ui: &Ui, rect: Rect, section: Section, c: Chip<'_>, enabled: bool, v: &V
     let size = if c.path { T_SMALL - 0.5 } else { T_SMALL + 0.5 };
     let colour = if c.path { t.text2 } else { t.text };
     let label = if c.label.is_empty() { "—" } else { c.label };
-    let g = if c.path { path_tail(ui, label, size, colour, width) } else { one_line(ui, label, size, colour, width) };
+    let g = if c.path { path_tail(ui, label, mono(W400, size), colour, width) } else { one_line(ui, label, sans(W600, size), colour, width) };
     text_left(ui.painter(), g, x, cy, colour.gamma_multiply(o));
     if v.kb(section).is_some() && !open {
         focus_ring(ui, rect, R_CTRL, t);

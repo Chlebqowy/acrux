@@ -4,6 +4,7 @@
 //!
 //! Each takes the rect it fills: panels lay themselves out with explicit rects like Orbit does.
 
+use super::fonts::{Family, TextStyle, Weight::*, sans};
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::icons::{Icon, paint_icon};
@@ -120,13 +121,13 @@ pub fn secondary_fill(p: &egui::Painter, rect: Rect, radius: f32, hot: bool, o: 
 
 /// Width a [`button`] needs for `label` (padding 12 each side).
 pub fn button_width(ui: &Ui, icon: Option<f32>, label: &str, text_size: f32) -> f32 {
-    12.0 + icon.map_or(0.0, |s| s + 6.0) + galley(ui, label, text_size, Color32::WHITE).size().x + 12.0
+    12.0 + icon.map_or(0.0, |s| s + 6.0) + galley(ui, label, sans(W600, text_size), Color32::WHITE).size().x + 12.0
 }
 
 /// Icon + label centred in `rect` (clipped to it).
 pub fn icon_label(ui: &Ui, rect: Rect, icon: Option<(Icon, f32)>, label: &str, size: f32, gap: f32, fg: Color32) {
     let icon_w = icon.map_or(0.0, |(_, s)| s + if label.is_empty() { 0.0 } else { gap });
-    let g = one_line(ui, label, size, fg, (rect.width() - 8.0 - icon_w).max(1.0));
+    let g = one_line(ui, label, sans(W600, size), fg, (rect.width() - 8.0 - icon_w).max(1.0));
     let total = icon_w + if label.is_empty() { 0.0 } else { g.size().x };
     let x = rect.center().x - total / 2.0;
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -147,7 +148,7 @@ pub fn section_label(ui: &Ui, left: f32, cy: f32, icon: Option<Icon>, text: &str
         paint_icon(ui.painter(), icon, pos2(x + 6.0, cy), 12.0, colour);
         x += 12.0 + 6.0;
     }
-    let g = galley(ui, &text.to_uppercase(), super::style::T_SMALL - 0.5, colour);
+    let g = TextStyle::new(Family::Display, W700, 11.5).tracking(0.06).galley(ui, &text.to_uppercase(), colour);
     text_left(ui.painter(), g, x, cy, colour);
 }
 
@@ -159,7 +160,7 @@ pub fn hairline(ui: &Ui, x: std::ops::RangeInclusive<f32>, y: f32, t: &Tokens) {
 /// A pill-shaped tag with soft agent tint (`tag_grad`) and `ink` text, centred on `cy`, right
 /// edge at `right`. Returns its rect.
 pub fn tag(ui: &Ui, right: f32, cy: f32, text: &str, grad: &Gradient, ink: Color32) -> Rect {
-    let g = galley(ui, text, 10.5, ink);
+    let g = galley(ui, text, sans(W600, 10.5), ink);
     let size = vec2(g.size().x + 12.0, g.size().y + 2.0);
     let rect = Rect::from_min_size(pos2(right - size.x, cy - size.y / 2.0), size);
     gradient_rect(ui.painter(), rect, size.y / 2.0, grad);
