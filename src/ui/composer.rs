@@ -1,11 +1,14 @@
 //! The composer under a conversation: Orbit mobile's terminal input
-//! (`android-egui/src/composer.rs` `terminal_input`, `input_surface`, `send_button`, copied):
-//! the composer glass with its flowing edge (`fx::composer`), the field surface with a focus
-//! ring, and the round send button (stop while a turn runs and nothing is typed).
+//! (`android-egui/src/composer.rs` `terminal_input`, `input_surface`, copied): the frosted
+//! composer glass with its flowing edge (`fx::composer`), the field surface with a focus ring,
+//! and the round buttons. Send, queue and stop behave as in mobile's chat composer: Stop shows
+//! while a turn runs, and a typed draft puts Send beside it.
 //!
 //! Keys are Orbit Deck's: Enter sends a prompt or `/command`, Shift+Enter breaks the line,
 //! ↑/↓ on the first/last line walk the sent prompts, Alt+Enter resends what the agent never
-//! saw, Esc or Alt+X stops the turn. Unlike mobile's one-line field it grows to `MAX_ROWS`.
+//! saw, Esc or Alt+X stops the turn. The field grows to `MAX_ROWS`.
+//!
+//! Unlike mobile, the decorations only move while an agent works (like the rest of Acrux).
 
 use egui::emath::TSTransform;
 use egui::text::{CCursor, CCursorRange, CharIndex};
@@ -17,15 +20,21 @@ use super::style::{S2, S3, Tokens, alpha};
 use super::typography::INPUT;
 use super::widgets::DISABLED;
 use super::Tab;
+use crate::orbit::backend::BackendKind;
+use crate::orbit::config::ThemeMode;
 use crate::orbit::core::Cmd;
-use crate::orbit::state::AppState;
+use crate::orbit::state::{AppState, ConnectionState};
 
 /// Mobile's `CONTROL_H`: the send button and the one-line field.
 const CONTROL_H: f32 = 44.0;
 /// Mobile's `TEXTAREA_R`.
 const TEXTAREA_R: f32 = 14.0;
 /// The field scrolls past this many lines.
-const MAX_ROWS: f32 = 6.0;
+const MAX_ROWS: f32 = 8.0;
+/// Mobile's field padding around its text, above and below together.
+const FIELD_PAD: f32 = 22.0;
+/// Mobile's `.tui-main` gap, between the conversation and the composer.
+const GAP: f32 = 12.0;
 const MAX_W: f32 = 820.0;
 /// Space under the composer.
 const PAD_B: f32 = 4.0;
@@ -47,12 +56,12 @@ fn field_height(ui: &Ui, draft: &str, composer_w: f32) -> f32 {
     let probe = if draft.is_empty() || draft.ends_with('\n') { format!("{draft} ") } else { draft.to_owned() };
     let row = INPUT.galley(ui, " ", Color32::WHITE).size().y;
     let text = INPUT.galley_wrapped(ui, &probe, Color32::WHITE, text_w.max(40.0)).size().y;
-    CONTROL_H + text.min(row * MAX_ROWS) - row
+    (text.min(row * MAX_ROWS) + FIELD_PAD).max(CONTROL_H)
 }
 
 /// What the composer takes from the bottom of `area` (the conversation gets the rest).
 pub fn space(ui: &Ui, draft: &str, area: Rect) -> f32 {
-    field_height(ui, draft, width(area.width())) + 2.0 * S2 + S2 + PAD_B
+    field_height(ui, draft, width(area.width())) + 2.0 * S2 + GAP + PAD_B
 }
 
 /// Takes `key` from the input if it is pressed with modifiers `want` accepts.
@@ -137,12 +146,35 @@ fn take_focus(ui: &Ui, id: Id) {
     });
 }
 
-/// Draws the composer at the bottom of `area` and returns what the user asked for. `clock` is
-/// the sky's (it only runs while an agent works); `focus` takes the keyboard.
-pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens, clock: f64, focus: bool) -> Vec<Cmd> {
+/// What the composer's surface looks like this frame.
+pub struct Look {
+    pub theme: ThemeMode,
+    /// The blurred sky behind the glass.
+    pub frost: Option<fx::Frost>,
+    /// The sky's clock: it only runs while an agent works.
+    pub clock: f64,
+}
+
+/// Mobile's `agent_short`.
+fn agent_short(backend: BackendKind) -> &'static str {
+    match backend {
+        BackendKind::Agy => "agy",
+        BackendKind::Claude => "Claude",
+        BackendKind::Codex => "Codex",
+        BackendKind::Local => "Local",
+    }
+}
+
+/// Draws the composer at the bottom of `area` and returns what the user asked for. `focus`
+/// takes the keyboard.
+pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens, look: &Look, focus: bool) -> Vec<Cmd> {
     let mut cmds = Vec::new();
     let mut submit = false;
     keys(ui, tab, s, &mut cmds, &mut submit);
+
+    let connected = matches!(s.connection, ConnectionState::Connected | ConnectionState::Demo);
+    // Typing stays possible while a turn runs, even if the connection dropped.
+    let field_enabled = connected || s.turn_active;
 
     let w = width(area.width());
     let field_h = field_height(ui, &tab.draft, w);
@@ -151,29 +183,51 @@ pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens
         vec2(w, field_h + 2.0 * S2),
     );
     let id = field_id(tab);
-    let focused = ui.memory(|m| m.has_focus(id));
-    let busy = s.turn_active || s.local_status.is_some();
-    let line = alpha(t.fx.agent[2], 0.45);
-    let env = Env { t: &t.fx, frost: None, busy, launching: false, fx: Fx::at(clock, Effects::Full) };
+    let focused = field_enabled && ui.memory(|m| m.has_focus(id));
+    // Mobile's `agent_line`.
+    let line = alpha(t.fx.agent[1], 0.45);
+    let env = Env { t: &t.fx, frost: look.frost, busy: s.turn_active, launching: false, fx: Fx::at(look.clock, Effects::Full) };
     fx::composer(ui.painter(), rect, &env, focused.then_some(line));
 
     let inner = rect.shrink(S2);
     let send_rect = Rect::from_min_size(pos2(inner.right() - CONTROL_H, inner.bottom() - CONTROL_H), Vec2::splat(CONTROL_H));
-    let text_rect = Rect::from_min_max(inner.min, pos2(send_rect.left() - S2, inner.bottom()));
-    let field = input_surface(ui, t, text_rect, focused.then_some(line));
-    let placeholder = format!("Message {} or type a /command…", s.backend.short_label());
-    let edited = text_field(ui, field, id, &mut tab.draft, &placeholder, t, focus);
-    if edited {
-        tab.history_pos = None;
+    // While a turn runs a draft can be queued: Stop moves left to make room for Send.
+    let queueing = s.turn_active && !tab.draft.trim().is_empty();
+    let stop_rect = if queueing { send_rect.translate(vec2(-(CONTROL_H + S2), 0.0)) } else { send_rect };
+    let text_rect = Rect::from_min_max(inner.min, pos2(stop_rect.left() - S2, inner.bottom()));
+    let field = input_surface(ui, t, look.theme, text_rect, focused.then_some(line));
+    let placeholder = if connected {
+        format!("Message {}", agent_short(s.backend))
+    } else {
+        "Connect to send a prompt…".to_owned()
+    };
+    if field_enabled {
+        if text_field(ui, field, id, &mut tab.draft, &placeholder, t, focus) {
+            tab.history_pos = None;
+        }
+    } else {
+        // Mobile shows the hint in place of a disabled field's text.
+        let hint = INPUT.galley_ellipsized(ui, &placeholder, t.muted, field.width());
+        ui.painter().galley(pos2(field.left(), field.center().y - hint.size().y / 2.0), hint, t.muted);
     }
 
-    let stop = s.turn_active && tab.draft.trim().is_empty();
-    let label = if stop { "Stop the turn" } else { "Send" };
-    let enabled = stop || !tab.draft.trim().is_empty();
-    let clicked = send_button(ui, t, send_rect, id.with("send"), label, stop, enabled).clicked();
-    if clicked && stop {
-        cmds.push(Cmd::Halt);
-    } else if (clicked || submit) && !tab.draft.trim().is_empty() {
+    let mut send = false;
+    if s.turn_active {
+        let button = send_button(ui, t, stop_rect, id.with("stop"), "Stop generation", true, true);
+        if button.on_hover_text("Cancel current turn").clicked() {
+            cmds.push(Cmd::Halt);
+        }
+        if queueing {
+            let button = send_button(ui, t, send_rect, id.with("send"), "Queue message", false, connected);
+            send = button.on_hover_text("Send when the agent can take it").clicked();
+        }
+    } else {
+        let enabled = connected && !tab.draft.trim().is_empty();
+        let tip = if connected { "Send prompt (Enter)" } else { "Not connected" };
+        send = send_button(ui, t, send_rect, id.with("send"), "Send prompt", false, enabled).on_hover_text(tip).clicked();
+    }
+
+    if (send || submit) && connected && !tab.draft.trim().is_empty() {
         cmds.push(Cmd::Submit(std::mem::take(&mut tab.draft)));
         tab.history_pos = None;
         tab.stash.clear();
@@ -186,7 +240,9 @@ pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens
 /// and finally scrolling. Returns whether the user edited it.
 fn text_field(ui: &mut Ui, rect: Rect, id: Id, draft: &mut String, hint: &str, t: &Tokens, focus: bool) -> bool {
     let row = INPUT.galley(ui, " ", t.text).size().y;
-    let pad = ((CONTROL_H - row) / 2.0).max(0.0);
+    // One line is centred; more fill the field between mobile's paddings (the text's own 1 px
+    // margin included).
+    let pad = ((rect.height() - row).min(FIELD_PAD) / 2.0).max(1.0);
     let view = rect.shrink2(vec2(0.0, pad - 1.0));
     let mut child = ui.new_child(UiBuilder::new().max_rect(view).id_salt(id.with("view")));
     child.set_clip_rect(view.intersect(ui.clip_rect()));
@@ -217,8 +273,17 @@ fn text_field(ui: &mut Ui, rect: Rect, id: Id, draft: &mut String, hint: &str, t
 }
 
 /// Mobile's `input_surface`: the field's rounded surface, ringed when focused.
-fn input_surface(ui: &Ui, t: &Tokens, area: Rect, focus_line: Option<Color32>) -> Rect {
-    let surface = if t.dark { alpha(t.text, 0.055) } else { Color32::from_white_alpha(158) };
+fn input_surface(ui: &Ui, t: &Tokens, theme: ThemeMode, area: Rect, focus_line: Option<Color32>) -> Rect {
+    // Mobile's `--surface` per theme; Paper (no mobile counterpart) takes Starlight's.
+    let rgba = |r, g, b, a: f32| Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8);
+    let surface = match theme {
+        ThemeMode::Dark => rgba(150, 165, 255, 0.055),
+        ThemeMode::BlackHole => rgba(255, 255, 255, 0.045),
+        ThemeMode::Slate => rgba(153, 158, 171, 0.08),
+        ThemeMode::Custom => alpha(t.text, 0.08),
+        ThemeMode::Light | ThemeMode::Laptop => rgba(255, 255, 255, 0.62),
+        ThemeMode::LightColor => rgba(255, 255, 255, 0.56),
+    };
     fx::fill_rrect(ui.painter(), area, TEXTAREA_R, fx::Fill::Solid(surface));
     if let Some(line) = focus_line {
         fx::ring(ui.painter(), area, TEXTAREA_R, 1.0, |_| line);
@@ -264,5 +329,5 @@ fn send_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, label: &str, stop: b
             paint_icon(&painter, Icon::Send, rect.center(), 18.0, t.on_fill);
         }
     });
-    resp.on_hover_text(label)
+    resp
 }

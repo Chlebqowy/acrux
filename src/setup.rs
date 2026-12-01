@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
-use crate::ui::{Shell, TabKind, composer, inspector, sidebar, stream};
+use crate::ui::{Shell, TabKind, composer, fx, inspector, sidebar, stream};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -106,6 +106,8 @@ impl RenderPass for SkyPass {
             _ => acrux_clock,
         };
         sky::paint(ui.painter(), rect, stage, &pal, clock, busy);
+        let texture = sky::frost(&ctx, rect, stage, &pal, clock, busy);
+        self.shell.with(&ctx, |acrux| acrux.frost = Some(fx::Frost { texture, screen: rect, tint: None }));
     }
 }
 
@@ -124,7 +126,12 @@ pub fn components(shell: Shell) -> Components {
                     TabKind::Agent(handle) => {
                         let state = handle.state();
                         let id = egui::Id::unique("acrux-stream").with(tab.id);
-                        let (clock, focus) = (acrux.sky_clock, std::mem::take(&mut acrux.focus_composer));
+                        let look = composer::Look {
+                            theme: acrux.theme.mode,
+                            frost: acrux.frost,
+                            clock: acrux.sky_clock,
+                        };
+                        let focus = std::mem::take(&mut acrux.focus_composer);
                         let Some(tab) = acrux.tabs.get_mut(index) else { return };
                         // The conversation above, the composer at the bottom.
                         let area = ui.max_rect();
@@ -133,7 +140,7 @@ pub fn components(shell: Shell) -> Components {
                         let mut stream_ui = ui.new_child(egui::UiBuilder::new().max_rect(above));
                         stream_ui.set_clip_rect(above.intersect(ui.clip_rect()));
                         let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id);
-                        cmds.extend(composer::composer(ui, area, tab, &state, &t, clock, focus));
+                        cmds.extend(composer::composer(ui, area, tab, &state, &t, &look, focus));
                         for cmd in cmds {
                             tab.send(cmd);
                         }

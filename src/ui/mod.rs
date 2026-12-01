@@ -192,6 +192,8 @@ pub struct Acrux {
     pub inspector: inspector::InspectorState,
     /// Linked-mode saturation boost, with `hue`.
     pub sat: f32,
+    /// The blurred sky for glass surfaces, made by the sky pass each frame.
+    pub frost: Option<fx::Frost>,
 }
 
 impl Acrux {
@@ -254,6 +256,7 @@ impl Acrux {
             sidebar: sidebar::SidebarState::default(),
             inspector: inspector::InspectorState::default(),
             sat: 1.0,
+            frost: None,
         };
         acrux.open_initial_tabs(ctx);
         acrux

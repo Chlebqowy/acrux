@@ -138,20 +138,8 @@ impl Ctx {
 /// * `busy`: 0.0 = idle, 1.0 = working (eased by the caller).
 pub fn paint(painter: &Painter, rect: Rect, stage: Rect, pal: &SkyPalette, clock: f64, busy: f32) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    // Keep the clock small for f32 precision; 4400 is a multiple of the 4.4 s and 8 s periods.
-    let clock = (clock % 4400.0) as f32;
-    let cx = Ctx {
-        dark: pal.dark,
-        ramp: pal.ramp.map(v3),
-        mesh: pal.mesh.map(v3),
-        ink: v3(pal.ink),
-        nebula: pal.nebula.clamp(0.0, 1.5),
-        detail: pal.detail.clamp(0.0, 1.0),
-        clock,
-        busy: busy.clamp(0.0, 1.0),
-    };
-    let r = (0.19 * stage.width().min(stage.height())).clamp(70.0, 230.0);
-    let c = pos2((stage.right() - 1.95 * r - 0.02 * stage.width()).max(rect.left() + r), stage.top() + 1.5 * r + 16.0);
+    let cx = context(pal, clock, busy);
+    let c = focus(rect, stage);
 
     base(&painter, rect, &cx, c);
     ribbons(&painter, rect, &cx);
@@ -160,44 +148,83 @@ pub fn paint(painter: &Painter, rect: Rect, stage: Rect, pal: &SkyPalette, clock
     finish(&painter, rect, &cx);
 }
 
+fn context(pal: &SkyPalette, clock: f64, busy: f32) -> Ctx {
+    Ctx {
+        dark: pal.dark,
+        ramp: pal.ramp.map(v3),
+        mesh: pal.mesh.map(v3),
+        ink: v3(pal.ink),
+        nebula: pal.nebula.clamp(0.0, 1.5),
+        detail: pal.detail.clamp(0.0, 1.0),
+        // Keep the clock small for f32 precision; 4400 is a multiple of the 4.4 s and 8 s periods.
+        clock: (clock % 4400.0) as f32,
+        busy: busy.clamp(0.0, 1.0),
+    }
+}
+
+/// Where the main glow sits: the upper right of the `stage`.
+fn focus(rect: Rect, stage: Rect) -> Pos2 {
+    let r = (0.19 * stage.width().min(stage.height())).clamp(70.0, 230.0);
+    pos2((stage.right() - 1.95 * r - 0.02 * stage.width()).max(rect.left() + r), stage.top() + 1.5 * r + 16.0)
+}
+
 // ---------------------------------------------------------------- base mesh
+
+/// The soft background: the three-hue mesh and its six glows over one window.
+struct Base {
+    rect: Rect,
+    /// Centre, radius, colour, strength.
+    glows: [(Pos2, f32, V3, f32); 6],
+}
+
+impl Base {
+    fn new(rect: Rect, cx: &Ctx, focus: Pos2) -> Self {
+        let (w, h) = (rect.width(), rect.height());
+        let span = w.max(h);
+        // (x, y, radius, ramp index, strength, phase)
+        let glows: [(f32, f32, f32, usize, f32, f32); 6] = [
+            ((focus.x - rect.left()) / w, (focus.y - rect.top()) / h, 0.42, 1, 0.36, 0.0),
+            (0.12, 0.22, 0.40, 2, 0.26, 0.9),
+            (0.5, 0.98, 0.50, 3, 0.24, 1.7),
+            (0.92, 0.88, 0.34, 0, 0.18, 2.4),
+            (0.2, 0.78, 0.30, 1, 0.14, 3.1),
+            (0.55, 0.05, 0.30, 3, 0.12, 4.0),
+        ];
+        let glows = std::array::from_fn(|i| {
+            let g = glows[i];
+            let f = i as f32;
+            let gx = g.0 + cx.busy * 0.05 * (cx.clock * 0.21 * (1.0 + 0.3 * f) + f * 2.1).sin();
+            let gy = g.1 + cx.busy * 0.05 * (cx.clock * 0.17 * (1.0 + 0.2 * f) + f * 1.3).cos();
+            let a = g.4 * cx.nebula * (1.0 + 0.22 * cx.breath(g.5 * 0.15));
+            (pos2(rect.left() + gx * w, rect.top() + gy * h), g.2 * span, cx.ramp[g.3], a)
+        });
+        Self { rect, glows }
+    }
+
+    /// The colour at `(u, v)` (0..1 across the window).
+    fn at(&self, cx: &Ctx, u: f32, v: f32) -> V3 {
+        let p = pos2(self.rect.left() + u * self.rect.width(), self.rect.top() + v * self.rect.height());
+        let t = smooth(0.0, 1.0, (u + 0.18 * (v - 0.5)).clamp(0.0, 1.0));
+        let mut c = if t < 0.5 { mixv(cx.mesh[0], cx.mesh[1], t * 2.0) } else { mixv(cx.mesh[1], cx.mesh[2], t * 2.0 - 1.0) };
+        for &(centre, radius, colour, strength) in &self.glows {
+            let k = (1.0 - p.distance(centre) / radius).max(0.0);
+            let k = k * k * (3.0 - 2.0 * k) * strength;
+            c = if cx.dark { addv(c, scale(colour, k)) } else { mixv(c, colour, (k * 1.3).min(0.85)) };
+        }
+        c
+    }
+}
 
 fn base(painter: &Painter, rect: Rect, cx: &Ctx, focus: Pos2) {
     const NX: usize = 32;
     const NY: usize = 20;
-    let (w, h) = (rect.width(), rect.height());
-    let span = w.max(h);
-    // (x, y, radius, ramp index, strength, phase)
-    let glows: [(f32, f32, f32, usize, f32, f32); 6] = [
-        ((focus.x - rect.left()) / w, (focus.y - rect.top()) / h, 0.42, 1, 0.36, 0.0),
-        (0.12, 0.22, 0.40, 2, 0.26, 0.9),
-        (0.5, 0.98, 0.50, 3, 0.24, 1.7),
-        (0.92, 0.88, 0.34, 0, 0.18, 2.4),
-        (0.2, 0.78, 0.30, 1, 0.14, 3.1),
-        (0.55, 0.05, 0.30, 3, 0.12, 4.0),
-    ];
-    let mut gl = Vec::new();
-    for (i, g) in glows.iter().enumerate() {
-        let f = i as f32;
-        let gx = g.0 + cx.busy * 0.05 * (cx.clock * 0.21 * (1.0 + 0.3 * f) + f * 2.1).sin();
-        let gy = g.1 + cx.busy * 0.05 * (cx.clock * 0.17 * (1.0 + 0.2 * f) + f * 1.3).cos();
-        let a = g.4 * cx.nebula * (1.0 + 0.22 * cx.breath(g.5 * 0.15));
-        gl.push((rect.left() + gx * w, rect.top() + gy * h, g.2 * span, cx.ramp[g.3], a));
-    }
+    let base = Base::new(rect, cx, focus);
     let mut m = Mesh::default();
     for j in 0..=NY {
         for i in 0..=NX {
             let (u, v) = (i as f32 / NX as f32, j as f32 / NY as f32);
-            let p = pos2(rect.left() + u * w, rect.top() + v * h);
-            let t = smooth(0.0, 1.0, (u + 0.18 * (v - 0.5)).clamp(0.0, 1.0));
-            let mut c = if t < 0.5 { mixv(cx.mesh[0], cx.mesh[1], t * 2.0) } else { mixv(cx.mesh[1], cx.mesh[2], t * 2.0 - 1.0) };
-            for g in &gl {
-                let d = ((p.x - g.0).powi(2) + (p.y - g.1).powi(2)).sqrt() / g.2;
-                let k = (1.0 - d).max(0.0);
-                let k = k * k * (3.0 - 2.0 * k) * g.4;
-                c = if cx.dark { addv(c, scale(g.3, k)) } else { mixv(c, g.3, (k * 1.3).min(0.85)) };
-            }
-            m.colored_vertex(p, col(c, 1.0));
+            let p = pos2(rect.left() + u * rect.width(), rect.top() + v * rect.height());
+            m.colored_vertex(p, col(base.at(cx, u, v), 1.0));
         }
     }
     for j in 0..NY as u32 {
@@ -253,31 +280,53 @@ fn soft_disc(m: &mut Mesh, c: Pos2, r: f32, centre: Color32, n: u32) {
 
 type RibbonDef = (f32, f32, f32, f32, f32, f32, usize, f32);
 
+/// (y0, slope, amplitude, waves, speed, half thickness, ramp, alpha)
+const RIBBONS: [RibbonDef; 3] = [
+    (0.30, -0.22, 0.07, 1.3, 0.16, 0.085, 1, 0.20),
+    (0.58, 0.18, 0.06, 1.9, -0.12, 0.07, 3, 0.18),
+    (0.82, -0.10, 0.05, 1.1, 0.10, 0.10, 2, 0.15),
+];
+
+/// Ribbon `i` at `u` across the window: centre and half thickness (0..1 of the height) and
+/// how much of it shows (it fades out at both ends).
+fn ribbon_at(i: usize, u: f32, cx: &Ctx) -> (f32, f32, f32) {
+    let d = RIBBONS[i];
+    let f = i as f32;
+    let ph = f * 2.1 + cx.clock * d.4;
+    let y = d.0 + d.1 * (u - 0.5) + d.2 * (u * d.3 * TAU + ph).sin() + 0.02 * (u * 7.0 + ph * 1.7).sin();
+    let th = d.5 * (0.75 + 0.25 * (u * 4.0 + f * 1.7 + cx.clock * 0.1).sin());
+    (y, th, smooth(0.0, 0.08, u) * smooth(1.0, 0.92, u))
+}
+
+fn ribbon_alpha(i: usize, cx: &Ctx) -> f32 {
+    RIBBONS[i].7 * cx.nebula * (1.0 + 0.15 * cx.breath(i as f32))
+}
+
+/// A ribbon's cross-section: (offset in half thicknesses, strength; painted squared).
+const PROFILE: [(f32, f32); 7] = [(-1.0, 0.0), (-0.65, 0.35), (-0.3, 0.8), (0.0, 1.0), (0.3, 0.8), (0.65, 0.35), (1.0, 0.0)];
+
+fn profile(off: f32) -> f32 {
+    PROFILE.windows(2).find(|w| off >= w[0].0 && off <= w[1].0).map_or(0.0, |w| {
+        let t = (off - w[0].0) / (w[1].0 - w[0].0);
+        let (a, b) = (w[0].1 * w[0].1, w[1].1 * w[1].1);
+        a + (b - a) * t
+    })
+}
+
 fn ribbons(painter: &Painter, rect: Rect, cx: &Ctx) {
     if cx.nebula <= 0.0 {
         return;
     }
     const N: usize = 56;
-    // (y0, slope, amplitude, waves, speed, half thickness, ramp, alpha)
-    let defs: [RibbonDef; 3] = [
-        (0.30, -0.22, 0.07, 1.3, 0.16, 0.085, 1, 0.20),
-        (0.58, 0.18, 0.06, 1.9, -0.12, 0.07, 3, 0.18),
-        (0.82, -0.10, 0.05, 1.1, 0.10, 0.10, 2, 0.15),
-    ];
     let (w, h) = (rect.width(), rect.height());
-    let prof = [(-1.0f32, 0.0f32), (-0.65, 0.35), (-0.3, 0.8), (0.0, 1.0), (0.3, 0.8), (0.65, 0.35), (1.0, 0.0)];
     let mut m = Mesh::default();
-    for (i, d) in defs.iter().enumerate() {
-        let f = i as f32;
-        let alpha = d.7 * cx.nebula * (1.0 + 0.15 * cx.breath(f));
+    for (i, d) in RIBBONS.iter().enumerate() {
+        let alpha = ribbon_alpha(i, cx);
         let base = m.vertices.len() as u32;
         for s in 0..=N {
             let u = s as f32 / N as f32;
-            let ph = f * 2.1 + cx.clock * d.4;
-            let y = d.0 + d.1 * (u - 0.5) + d.2 * (u * d.3 * TAU + ph).sin() + 0.02 * (u * 7.0 + ph * 1.7).sin();
-            let th = d.5 * (0.75 + 0.25 * (u * 4.0 + f * 1.7 + cx.clock * 0.1).sin());
-            let end = smooth(0.0, 0.08, u) * smooth(1.0, 0.92, u);
-            for (off, a) in prof {
+            let (y, th, end) = ribbon_at(i, u, cx);
+            for (off, a) in PROFILE {
                 m.colored_vertex(pos2(rect.left() + u * w, rect.top() + (y + off * th) * h), cx.glow(cx.ramp[d.6], alpha * a * a * end));
             }
         }
@@ -290,6 +339,67 @@ fn ribbons(painter: &Painter, rect: Rect, cx: &Ctx) {
         }
     }
     painter.add(Shape::mesh(m));
+}
+
+// ---------------------------------------------------------------- frost
+
+/// The sky as a blurred backdrop sees it, as a small texture over the window: its soft layers
+/// (mesh, glows, ribbons, vignette) without the stars, meteors and grain. Glass surfaces draw it
+/// under their fill (`ui::fx::Frost`, Orbit mobile's `backdrop-filter` stand-in).
+pub fn frost(ctx: &egui::Context, rect: Rect, stage: Rect, pal: &SkyPalette, clock: f64, busy: f32) -> egui::TextureId {
+    const W: usize = 96;
+    const H: usize = 64;
+    type Key = (Rect, Rect, SkyPalette, f64, f32);
+    let id = egui::Id::unique("acrux-sky-frost");
+    let key: Key = (rect, stage, *pal, clock, busy);
+    let cached = ctx.data(|d| d.get_temp::<(TextureHandle, Key)>(id));
+    if let Some((texture, _)) = cached.as_ref().filter(|(_, k)| *k == key) {
+        return texture.id();
+    }
+    let cx = context(pal, clock, busy);
+    let base = Base::new(rect, &cx, focus(rect, stage));
+    let mut pixels = Vec::with_capacity(W * H);
+    for j in 0..H {
+        for i in 0..W {
+            pixels.push(soft_at(&cx, &base, (i as f32 + 0.5) / W as f32, (j as f32 + 0.5) / H as f32));
+        }
+    }
+    let image = egui::ColorImage { size: [W, H], source_size: vec2(W as f32, H as f32), pixels };
+    let texture = match cached {
+        Some((mut texture, _)) => {
+            texture.set(image, TextureOptions::LINEAR);
+            texture
+        }
+        None => ctx.load_texture("acrux_sky_frost", image, TextureOptions::LINEAR),
+    };
+    let handle = texture.id();
+    ctx.data_mut(|d| d.insert_temp(id, (texture, key)));
+    handle
+}
+
+/// One pixel of the soft layers, composed the way the meshes blend.
+fn soft_at(cx: &Ctx, base: &Base, u: f32, v: f32) -> Color32 {
+    let mut c = base.at(cx, u, v).map(|x| x.min(1.0));
+    if cx.nebula > 0.0 {
+        for (i, d) in RIBBONS.iter().enumerate() {
+            let (y, th, end) = ribbon_at(i, u, cx);
+            let a = ribbon_alpha(i, cx) * profile((v - y) / th) * end;
+            let colour = cx.ramp[d.6];
+            c = if cx.dark { addv(c, scale(colour, a)) } else { mixv(c, colour, a * 0.9) };
+        }
+    }
+    if cx.dark {
+        c = mixv(c.map(|x| x.min(1.0)), VIGNETTE, vignette(cx, u, v));
+    }
+    col(c, 1.0)
+}
+
+const VIGNETTE: V3 = [0.0, 0.0, 0.02];
+
+/// How dark the vignette makes `(u, v)`.
+fn vignette(cx: &Ctx, u: f32, v: f32) -> f32 {
+    let d = (u * 2.0 - 1.0).hypot(v * 2.0 - 1.0) / 1.414;
+    0.55 * cx.detail * smooth(0.45, 1.0, d).powf(1.3)
 }
 
 // ---------------------------------------------------------------- stars
@@ -384,10 +494,9 @@ fn finish(painter: &Painter, rect: Rect, cx: &Ctx) {
         let mut m = Mesh::default();
         for j in 0..=NY {
             for i in 0..=NX {
-                let (u, v) = (i as f32 / NX as f32 * 2.0 - 1.0, j as f32 / NY as f32 * 2.0 - 1.0);
-                let d = (u * u + v * v).sqrt() / 1.414;
-                let a = 0.55 * cx.detail * smooth(0.45, 1.0, d).powf(1.3);
-                m.colored_vertex(pos2(rect.left() + (u + 1.0) * 0.5 * rect.width(), rect.top() + (v + 1.0) * 0.5 * rect.height()), col([0.0, 0.0, 0.02], a));
+                let (u, v) = (i as f32 / NX as f32, j as f32 / NY as f32);
+                let p = pos2(rect.left() + u * rect.width(), rect.top() + v * rect.height());
+                m.colored_vertex(p, col(VIGNETTE, vignette(cx, u, v)));
             }
         }
         for j in 0..NY {
