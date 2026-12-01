@@ -42,10 +42,14 @@ The inspector is hidden below 1100 pt, so portrait shows it only when pinched ou
 ## Directory map
 
 ```
-src/setup.rs        ★ the app: sidebar + body + inspector row, Ctrl+B / Ctrl+T / Ctrl+I / Ctrl+Y, the sky pass (runs Acrux's frame start)
+src/setup.rs        ★ the app: sidebar + body + inspector row, Ctrl+B / Ctrl+T / Ctrl+I / Ctrl+Y, the menu keys, the sky pass (runs Acrux's frame start)
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
                     core.rs runs one tab on tokio and publishes AppState snapshots
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
+src/ui/menus/       floating menus copied from mobile: mod (keys, which is open, placement above
+                    the composer), list (slash / model / mode / effort / agent / session menus),
+                    settings (the sheet), approval (permission card), toast. Choices in the
+                    lists are not wired to the engine yet
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
                     dropdown, lists (sessions | split | commands), foot (footer + folded rail)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,

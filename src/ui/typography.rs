@@ -70,6 +70,8 @@ pub const BADGE: TextStyle = TextStyle::new(Sans, W600, 9.5);
 pub const CODE: TextStyle = TextStyle::new(Mono, W400, 12.0).line_height(1.5);
 /// One line of code-like text in a row (tool titles, commands, a URL field).
 pub const CODE_LINE: TextStyle = TextStyle::new(Mono, W400, 12.0);
+/// The name column of a menu row (slash commands, models).
+pub const COMMAND: TextStyle = TextStyle::new(Mono, W700, 12.0);
 /// `inline code` inside [`BODY`].
 pub const CODE_INLINE: TextStyle = TextStyle::new(Mono, W400, 13.0).line_height(1.5);
 /// Paths in compact rows and chips (the end of the path stays visible).

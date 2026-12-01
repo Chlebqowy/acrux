@@ -9,6 +9,7 @@ pub mod glass;
 pub mod icons;
 pub mod inspector;
 pub mod markdown;
+pub mod menus;
 pub mod paint;
 pub mod prefs;
 pub mod sidebar;
@@ -190,6 +191,7 @@ pub struct Acrux {
     pub focus_composer: bool,
     pub sidebar: sidebar::SidebarState,
     pub inspector: inspector::InspectorState,
+    pub menus: menus::MenuState,
     /// Linked-mode saturation boost, with `hue`.
     pub sat: f32,
     /// The blurred sky for glass surfaces, made by the sky pass each frame.
@@ -255,6 +257,7 @@ impl Acrux {
             focus_composer: true,
             sidebar: sidebar::SidebarState::default(),
             inspector: inspector::InspectorState::default(),
+            menus: menus::MenuState::default(),
             sat: 1.0,
             frost: None,
         };

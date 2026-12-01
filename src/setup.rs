@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
-use crate::ui::{Shell, TabKind, composer, fx, inspector, sidebar, stream};
+use crate::ui::{Shell, TabKind, composer, fx, inspector, menus, sidebar, stream};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -33,7 +33,16 @@ pub fn build(config: Config) -> App {
 /// `build` with a given shell (tests pass a demo one).
 pub fn build_with(config: Config, shell: Shell) -> App {
     let renderer = StandardRenderer::new(Order::default()).with_pass(SkyPass::new(shell.clone()));
-    let mut app = App::new(config).with_components(components(shell)).with_renderer(renderer);
+    let menu_shell = shell.clone();
+    let mut app = App::new(config)
+        .with_components(components(shell))
+        .with_renderer(renderer)
+        .with_action_hook(move |_app, action| {
+            if let Action::Custom { name, .. } = action {
+                menu_shell.with_loaded(|acrux| menus::toggle(acrux, name.as_str()));
+            }
+            Ok(())
+        });
     for (name, root) in layouts() {
         app.layouts.entry(name).or_insert(root);
     }
@@ -47,6 +56,11 @@ pub fn keymap() -> Keymap {
         .bind("ctrl+t", Action::custom(sidebar::CYCLE_THEME).to("sidebar"))
         .bind("ctrl+i", Action::custom(inspector::TOGGLE).to("inspector"))
         .bind("ctrl+y", Action::custom(inspector::REMOTE).to("inspector"))
+        .bind("ctrl+,", Action::custom(menus::SETTINGS).to("body"))
+        .bind("ctrl+m", Action::custom(menus::MODEL).to("body"))
+        .bind("ctrl+o", Action::custom(menus::MODE).to("body"))
+        .bind("ctrl+e", Action::custom(menus::EFFORT).to("body"))
+        .bind("ctrl+g", Action::custom(menus::BACKEND).to("body"))
 }
 
 fn env(name: &str) -> Option<String> {
@@ -131,6 +145,8 @@ pub fn components(shell: Shell) -> Components {
                             frost: acrux.frost,
                             clock: acrux.sky_clock,
                         };
+                        // An open menu reads its keys before the composer does.
+                        menus::keys(ui, acrux);
                         let focus = std::mem::take(&mut acrux.focus_composer);
                         let Some(tab) = acrux.tabs.get_mut(index) else { return };
                         // The conversation above, the composer at the bottom.
@@ -141,8 +157,9 @@ pub fn components(shell: Shell) -> Components {
                         stream_ui.set_clip_rect(above.intersect(ui.clip_rect()));
                         let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id);
                         cmds.extend(composer::composer(ui, area, tab, &state, &t, &look, focus));
+                        cmds.extend(menus::show(ui, acrux, area, above.max.y));
                         for cmd in cmds {
-                            tab.send(cmd);
+                            acrux.send(cmd);
                         }
                     }
                     TabKind::Usage => {

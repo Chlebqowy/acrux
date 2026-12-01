@@ -1,0 +1,382 @@
+//! The floating menus around the composer, copied from Orbit's egui app
+//! (`agy-pocket/android-egui`): the slash menu and the model / mode / effort / agent / session
+//! menus (`composer.rs` `menu`, [`list`]), Settings (`settings_ui.rs`, [`settings`]), the
+//! approval card (`permissions.rs`, [`approval`]) and the toast (`lib.rs`, [`toast`]). They sit
+//! where mobile puts them: lists and the card hang just above the composer, Settings is a sheet
+//! over a scrim.
+//!
+//! The lists are **frontend only** for now: choosing a model, mode, effort, agent, session or
+//! folder says so in a toast and sends nothing to the engine.
+//!
+//! Keys (Orbit Deck's): Ctrl+, Settings, Ctrl+M model, Ctrl+O mode, Ctrl+E effort, Ctrl+G
+//! agent; in a menu ↑/↓ move, Enter chooses, Esc closes. Typing `/` opens the slash menu.
+//! [`keys`] runs before the composer so an open menu gets these first; [`show`] draws after it.
+
+mod approval;
+mod list;
+mod settings;
+mod toast;
+
+use egui::text::{CCursor, CCursorRange, CharIndex};
+use egui::{Key, Modifiers, Rect, Ui};
+
+use super::fx::{Effects, Env, Fx, Motion, presence};
+use super::sidebar::{Section, options, session_option};
+use super::{Acrux, Overlay, Tab};
+use crate::orbit::core::Cmd;
+use crate::orbit::state::{AppState, PickerKind};
+pub use settings::SettingsTab;
+
+/// Custom action names (keymap).
+pub const SETTINGS: &str = "menu-settings";
+pub const MODEL: &str = "menu-model";
+pub const MODE: &str = "menu-mode";
+pub const EFFORT: &str = "menu-effort";
+pub const BACKEND: &str = "menu-backend";
+
+/// Mobile's `.slash-menu` max-width.
+const MENU_MAX_W: f32 = 480.0;
+
+/// What the menus remember between frames. Which modal is open is `Acrux::overlay`.
+#[derive(Debug, Default)]
+pub struct MenuState {
+    pub tab: SettingsTab,
+    /// Keyboard row of the slash menu, and the draft it belongs to.
+    slash_index: usize,
+    slash_draft: String,
+    /// The draft at which Esc closed the slash menu.
+    dismissed: Option<String>,
+    /// The list's content, kept while it sinks out.
+    last_list: Option<list::List>,
+    custom_model: String,
+    /// Scroll the keyboard row into view.
+    reveal: bool,
+    /// Heights measured last frame (the surface is painted before its content).
+    sheet_h: f32,
+    card_h: f32,
+    last_permission: Option<crate::orbit::acp::PermissionRequest>,
+    last_toast: String,
+}
+
+/// Opens (or closes, if already open) the menu a keymap action names.
+pub fn toggle(acrux: &mut Acrux, action: &str) {
+    match action {
+        SETTINGS if acrux.overlay == Overlay::Settings => close(acrux),
+        SETTINGS => acrux.overlay = Overlay::Settings,
+        MODEL => toggle_picker(acrux, PickerKind::Model),
+        MODE => toggle_picker(acrux, PickerKind::Mode),
+        EFFORT => toggle_picker(acrux, PickerKind::Effort),
+        BACKEND => toggle_picker(acrux, PickerKind::Backend),
+        _ => {}
+    }
+}
+
+fn toggle_picker(acrux: &mut Acrux, kind: PickerKind) {
+    if matches!(&acrux.overlay, Overlay::Picker { kind: open, .. } if *open == kind) {
+        close(acrux);
+    } else {
+        open_picker(acrux, kind);
+    }
+}
+
+fn open_picker(acrux: &mut Acrux, kind: PickerKind) {
+    let Some(state) = acrux.active_state() else { return };
+    let index = rows(kind, &state).iter().position(|r| r.selected).unwrap_or(0);
+    acrux.overlay = Overlay::Picker { kind, query: String::new(), index };
+    acrux.menus.reveal = true;
+}
+
+/// Closes the open menu and gives the keyboard back to the composer.
+pub fn close(acrux: &mut Acrux) {
+    acrux.overlay = Overlay::None;
+    acrux.focus_composer = true;
+}
+
+/// A list menu's rows, from the same state the sidebar's lists use.
+fn rows(kind: PickerKind, s: &AppState) -> Vec<list::Row> {
+    let row = |key: &str, name: &str, desc: &str, selected: bool| list::Row {
+        key: key.to_owned(),
+        name: name.to_owned(),
+        desc: desc.to_owned(),
+        selected,
+    };
+    let section = |section| {
+        options(section, s)
+            .into_iter()
+            .map(|o| {
+                let desc = if o.description.is_empty() { o.id.clone() } else { o.description };
+                row(&o.id, &o.label, &desc, o.active)
+            })
+            .collect()
+    };
+    match kind {
+        PickerKind::Model => section(Section::Model),
+        PickerKind::Mode => section(Section::Mode),
+        PickerKind::Effort => section(Section::Effort),
+        PickerKind::Workspace => section(Section::Workspace),
+        PickerKind::Session => s
+            .sessions
+            .iter()
+            .map(|x| {
+                let o = session_option(x);
+                row(&o.id, &o.label, &o.description, s.session_id.as_deref() == Some(x.id.as_str()))
+            })
+            .collect(),
+        PickerKind::Backend => super::sidebar::AGENTS
+            .iter()
+            .map(|&k| {
+                let id = k.short_label().to_ascii_lowercase();
+                let status = s.agent_registry.get(k).map_or("", |a| a.availability.label());
+                row(&id, k.label(), status, s.backend == k)
+            })
+            .collect(),
+    }
+}
+
+/// The commands that open a menu here instead of going to the engine.
+fn menu_command(name: &str) -> Option<Option<PickerKind>> {
+    Some(match name {
+        "settings" | "config" => None,
+        "model" => Some(PickerKind::Model),
+        "mode" => Some(PickerKind::Mode),
+        "effort" => Some(PickerKind::Effort),
+        "backend" => Some(PickerKind::Backend),
+        "resume" => Some(PickerKind::Session),
+        "cd" | "workspace" => Some(PickerKind::Workspace),
+        _ => return None,
+    })
+}
+
+/// The slash menu's rows for `draft` (mobile's `filter_commands`): shown while the draft is one
+/// `/word`.
+fn slash_rows(draft: &str, s: &AppState) -> Vec<list::Row> {
+    if !draft.starts_with('/') || draft.contains(char::is_whitespace) {
+        return Vec::new();
+    }
+    let needle = draft[1..].to_ascii_lowercase();
+    s.slash_commands
+        .iter()
+        .filter_map(|c| {
+            let name = c.name.trim_start_matches('/');
+            (name.starts_with(&needle) || c.description.to_ascii_lowercase().contains(&needle)).then(|| list::Row {
+                key: name.to_owned(),
+                name: format!("/{name}"),
+                desc: c.description.clone(),
+                selected: false,
+            })
+        })
+        .collect()
+}
+
+/// The focused tab's slash menu, unless Esc closed it for this draft.
+fn slash_open(menus: &MenuState, tab: &Tab, s: &AppState) -> Vec<list::Row> {
+    if menus.dismissed.as_deref() == Some(tab.draft.as_str()) {
+        return Vec::new();
+    }
+    slash_rows(&tab.draft, s)
+}
+
+fn take(ui: &Ui, key: Key) -> bool {
+    ui.input_mut(|i| i.consume_key(Modifiers::NONE, key))
+}
+
+/// ↑/↓ over `len` rows, wrapping. Returns whether `index` moved.
+fn arrows(ui: &Ui, index: &mut usize, len: usize) -> bool {
+    let step = if take(ui, Key::ArrowUp) {
+        len.saturating_sub(1)
+    } else if take(ui, Key::ArrowDown) {
+        1
+    } else {
+        return false;
+    };
+    *index = (*index + step) % len.max(1);
+    true
+}
+
+/// A choice in a list menu: nothing is wired to the engine yet.
+fn choose(acrux: &mut Acrux, kind: PickerKind, name: &str) {
+    let what = match kind {
+        PickerKind::Model => "model",
+        PickerKind::Mode => "mode",
+        PickerKind::Effort => "effort",
+        PickerKind::Backend => "agent",
+        PickerKind::Session => "conversation",
+        PickerKind::Workspace => "folder",
+    };
+    acrux.set_toast(format!("{name}: choosing a {what} here isn't connected yet"));
+    close(acrux);
+}
+
+/// A slash menu choice: open its menu, or complete the draft for the composer to send.
+fn run_slash(ui: &Ui, acrux: &mut Acrux, name: &str) {
+    let index = acrux.focused_index();
+    let Some(tab) = acrux.tabs.get_mut(index) else { return };
+    if let Some(menu) = menu_command(name) {
+        tab.draft.clear();
+        match menu {
+            Some(kind) => open_picker(acrux, kind),
+            None => acrux.overlay = Overlay::Settings,
+        }
+        return;
+    }
+    tab.draft = format!("/{name} ");
+    // The cursor stays where it was typed: put it after the completed command.
+    if let Some(id) = ui.memory(|m| m.focused()) {
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let end = CCursor { index: CharIndex(tab.draft.chars().count()), prefer_next_row: false };
+        state.cursor.set_char_range(Some(CCursorRange::one(end)));
+        egui::TextEdit::store_state(ui.ctx(), id, state);
+    }
+    acrux.focus_composer = true;
+}
+
+/// Reads the open menu's keys. Call before the composer draws.
+pub fn keys(ui: &Ui, acrux: &mut Acrux) {
+    if !ui.is_enabled() {
+        return;
+    }
+    let Some(state) = acrux.active_state() else { return };
+    match acrux.overlay.clone() {
+        Overlay::Settings => {
+            if take(ui, Key::Escape) {
+                close(acrux);
+            } else {
+                // Nothing types into the composer under the sheet.
+                acrux.focus_composer = false;
+            }
+        }
+        Overlay::Picker { kind, query, mut index } => {
+            if take(ui, Key::Escape) {
+                close(acrux);
+                return;
+            }
+            // The custom model ID field submits with its own Enter.
+            if ui.memory(|m| m.has_focus(list::custom_id())) {
+                return;
+            }
+            let rows = rows(kind, &state);
+            if arrows(ui, &mut index, rows.len()) {
+                acrux.menus.reveal = true;
+                acrux.overlay = Overlay::Picker { kind, query, index };
+            }
+            if take(ui, Key::Enter)
+                && let Some(row) = rows.get(index)
+            {
+                choose(acrux, kind, &row.name);
+            }
+        }
+        _ => {
+            let focused = acrux.focused_index();
+            let Some(tab) = acrux.tabs.get(focused) else { return };
+            let draft = tab.draft.clone();
+            if acrux.menus.slash_draft != draft {
+                acrux.menus.slash_draft.clone_from(&draft);
+                acrux.menus.slash_index = 0;
+                acrux.menus.dismissed = None;
+            }
+            let rows = slash_open(&acrux.menus, tab, &state);
+            if rows.is_empty() {
+                return;
+            }
+            if take(ui, Key::Escape) {
+                acrux.menus.dismissed = Some(draft);
+                acrux.focus_composer = true;
+                return;
+            }
+            if arrows(ui, &mut acrux.menus.slash_index, rows.len()) {
+                acrux.menus.reveal = true;
+            }
+            let Some(row) = rows.get(acrux.menus.slash_index) else { return };
+            // A fully typed command that opens no menu is the composer's to send.
+            let passes = draft == row.name && menu_command(&row.key).is_none();
+            if !passes && take(ui, Key::Enter) {
+                run_slash(ui, acrux, &row.key);
+            }
+        }
+    }
+}
+
+/// Draws the menus. `area` is the body (conversation and composer); `composer_top` is where the
+/// composer's space begins (mobile hangs its menus there). Returns commands for the focused tab.
+pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Vec<Cmd> {
+    let ctx = ui.ctx().clone();
+    let Some(state) = acrux.active_state() else { return Vec::new() };
+    let t = acrux.tokens.clone();
+    let env = Env {
+        t: &t.fx,
+        frost: acrux.frost,
+        busy: state.turn_active,
+        launching: false,
+        fx: Fx::at(acrux.sky_clock, Effects::Full),
+    };
+    // The composer's width (`composer::width`).
+    let composer_w = (area.width() - 4.0).clamp(120.0, 820.0);
+
+    // The approval card, then the lists over it.
+    let cmds = approval::show(&ctx, &mut acrux.menus, &state, &t, &env, (area.center().x, composer_w, composer_top));
+
+    let menus = &acrux.menus;
+    let requested = match &acrux.overlay {
+        Overlay::Picker { kind, index, .. } => Some(list::List {
+            rows: rows(*kind, &state),
+            lit: Some(*index),
+            custom: *kind == PickerKind::Model,
+            kind: Some(*kind),
+        }),
+        Overlay::None => acrux
+            .tabs
+            .get(acrux.focused_index())
+            .map(|tab| slash_open(menus, tab, &state))
+            .filter(|rows| !rows.is_empty())
+            .map(|rows| list::List { lit: Some(menus.slash_index), rows, custom: false, kind: None }),
+        _ => None,
+    };
+    let open = requested.is_some();
+    if open {
+        acrux.menus.last_list = requested;
+    }
+    let p = presence(&ctx, egui::Id::unique("acrux-menu-presence"), open, Motion::Float);
+    if p.mounted
+        && let Some(menu) = acrux.menus.last_list.clone()
+    {
+        let w = composer_w.min(MENU_MAX_W);
+        let place = (area.center().x - w / 2.0, w, composer_top);
+        let reveal = std::mem::take(&mut acrux.menus.reveal);
+        let out = list::show(&ctx, &t, &env, p, place, &menu, reveal, &mut acrux.menus.custom_model);
+        if open {
+            if let Some(i) = out.clicked
+                && let Some(row) = menu.rows.get(i)
+            {
+                match menu.kind {
+                    Some(kind) => choose(acrux, kind, &row.name),
+                    None => run_slash(ui, acrux, &row.key),
+                }
+            } else if let Some(id) = out.custom {
+                acrux.menus.custom_model.clear();
+                choose(acrux, PickerKind::Model, &id);
+            } else if out.outside && menu.kind.is_some() {
+                close(acrux);
+            }
+        }
+    } else if !p.mounted {
+        acrux.menus.last_list = None;
+    }
+
+    settings::show(&ctx, acrux, &state, &env);
+    toast::show(&ctx, acrux, &env, (area.center().x, composer_top));
+    cmds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slash_rows_filter_one_word_drafts() {
+        let s = AppState::new(".".into(), Default::default());
+        assert!(slash_rows("hello", &s).is_empty());
+        assert!(slash_rows("/model opus", &s).is_empty());
+        assert!(slash_rows("/", &s).len() > 5);
+        assert!(slash_rows("/setti", &s).iter().any(|r| r.name == "/settings"));
+    }
+}

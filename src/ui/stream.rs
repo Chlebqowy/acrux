@@ -1,6 +1,6 @@
 //! The conversation of one agent tab (Orbit Deck's `ui/stream.rs`, drawn with egui): user and
 //! agent messages, collapsible thinking, inline tool cards (`ui::tool`, Orbit mobile's look),
-//! notes, banners, the usage notice and the permission prompt. All text is selectable (copy on
+//! notes, banners and the usage notice. All text is selectable (copy on
 //! select). Text uses the roles in `ui::typography`.
 
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, vec2};
@@ -39,7 +39,7 @@ fn small(s: impl Into<String>, color: Color32) -> RichText {
     rich(META, s, color)
 }
 
-/// A left-accented card (banners, permission prompt, user messages).
+/// A left-accented card (banners, user messages).
 fn card<R>(ui: &mut Ui, fill: Color32, edge: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let inner = egui::Frame::new()
         .fill(fill)
@@ -116,40 +116,6 @@ pub fn usage_notice(ui: &mut Ui, title: &str, detail: &str, limit: bool, t: &Tok
     p.galley(egui::pos2(x, y2), bg, t.text2);
 }
 
-/// The permission prompt; returns the command for the clicked answer.
-pub fn permission(ui: &mut Ui, s: &AppState, t: &Tokens) -> Option<Cmd> {
-    let req = s.pending_permission.as_ref()?;
-    let mut out = None;
-    card(ui, t.warn_bg, t.warning, |ui| {
-        let (c, _) = tool::tone(tool::kind_category(req.kind, &req.title), t);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(strong("Permission", t.warning));
-            ui.label(rich(super::typography::CODE_LINE, req.title.clone(), c));
-            if !s.permission_queue.is_empty() {
-                ui.label(small(format!("+{} queued", s.permission_queue.len()), t.muted));
-            }
-        });
-        if !req.summary.is_empty() {
-            ui.label(text(truncate_ellipsis(&req.summary, 400), t.text2));
-        }
-        ui.add_space(S1);
-        ui.horizontal(|ui| {
-            let allow = egui::Button::new(rich(super::typography::CONTROL, "Allow once  y", t.ink(Ink::OnAccent))).fill(t.accent);
-            if ui.add(allow).clicked() {
-                out = Some(Cmd::Permission(vec!["allow_once", "allow_always"]));
-            }
-            if ui.button(text("Always  a", t.text)).clicked() {
-                out = Some(Cmd::Permission(vec!["allow_always", "allow_once"]));
-            }
-            if ui.button(text("Deny  n", t.danger)).clicked() {
-                out = Some(Cmd::Permission(vec!["reject_once", "reject_always"]));
-            }
-        });
-    });
-    ui.add_space(S2);
-    out
-}
-
 /// Empty conversation: the engine's name in its ramp, the model and folder.
 pub fn empty(ui: &mut Ui, s: &AppState, t: &Tokens) {
     ui.add_space((ui.available_height() * 0.34).max(S5()));
@@ -177,7 +143,7 @@ pub fn conn_color(s: &AppState, t: &Tokens) -> Color32 {
     }
 }
 
-/// Draw the conversation. Returns commands for clicks (thought toggles, tools, permission).
+/// Draw the conversation. Returns commands for clicks (thought toggles, tools).
 pub fn conversation(ui: &mut Ui, s: &AppState, t: &Tokens, follow_id: egui::Id) -> Vec<Cmd> {
     let mut cmds = Vec::new();
     let width = column_width(ui);
@@ -302,9 +268,6 @@ pub fn conversation(ui: &mut Ui, s: &AppState, t: &Tokens, follow_id: egui::Id) 
                                 ui.add_space(S2);
                             }
                         }
-                    }
-                    if let Some(cmd) = permission(ui, s, t) {
-                        cmds.push(cmd);
                     }
                     ui.add_space(S4);
                 });
