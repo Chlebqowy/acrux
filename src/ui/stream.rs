@@ -11,7 +11,8 @@ use super::fx::{self, Effects, Env, Floating, Fx};
 use super::icons::{Icon, paint_icon};
 use super::style::{self, R_SM, S1, S2, S3, S4, Tokens};
 use super::tool;
-use super::typography::{BODY, BODY_STRONG, CODE, HERO, Ink, KICKER, META, TEXT, TEXT_BOLD};
+use super::typography::{BODY, BODY_STRONG, CODE, Ink, KICKER, META, TEXT, TEXT_BOLD};
+use super::home;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, StreamItem, truncate_ellipsis};
 
@@ -116,23 +117,6 @@ pub fn usage_notice(ui: &mut Ui, title: &str, detail: &str, limit: bool, t: &Tok
     p.galley(egui::pos2(x, y2), bg, t.text2);
 }
 
-/// Empty conversation: the engine's name in its ramp, the model and folder.
-pub fn empty(ui: &mut Ui, s: &AppState, t: &Tokens) {
-    ui.add_space((ui.available_height() * 0.34).max(S5()));
-    ui.vertical_centered(|ui| {
-        gradient_label(ui, s.backend.label(), HERO, &t.ramp_ink);
-        ui.add_space(S2);
-        ui.label(text(format!("{} · {}", s.current_model_name(), s.workspace_short_name()), t.text2));
-        ui.add_space(S1);
-        ui.label(small(format!("{} {}", s.connection.symbol(), s.connection.label()), conn_color(s, t)));
-    });
-}
-
-#[allow(non_snake_case)]
-fn S5() -> f32 {
-    style::S5
-}
-
 pub fn conn_color(s: &AppState, t: &Tokens) -> Color32 {
     use crate::orbit::state::ConnectionState as C;
     match s.connection {
@@ -160,7 +144,7 @@ pub fn conversation(ui: &mut Ui, s: &AppState, t: &Tokens, follow_id: egui::Id) 
                     ui.add_space(S4);
                     banners(ui, s, t);
                     if s.items.is_empty() {
-                        empty(ui, s, t);
+                        cmds.extend(home::show(ui, s, t));
                     }
                     let mut prev_tool = false;
                     for (index, item) in s.items.iter().enumerate() {

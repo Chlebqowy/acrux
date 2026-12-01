@@ -41,6 +41,8 @@ pub enum Cmd {
     ToggleRemote,
     /// Settings changed in the UI (shared config file).
     Config(Box<AppConfig>),
+    /// Look for the agent CLIs again (the home screen's "Check again").
+    DetectAgents,
     /// Clear the overlay flags the engine raised (settings, keybinds, setup, palette).
     DismissOverlays,
     ToggleThought(usize),
@@ -404,6 +406,14 @@ impl Core {
             Cmd::ToggleRemote => toggle_remote_server(bins, state, remote_srv, remote_tx.clone()).await,
             Cmd::Config(cfg) => {
                 state.config = *cfg;
+            }
+            Cmd::DetectAgents => {
+                state.agent_registry = AgentRegistry::detect(
+                    &bins.agy,
+                    &bins.claude,
+                    &bins.codex,
+                    &state.config.ollama_url,
+                );
             }
             Cmd::DismissOverlays => {
                 state.show_settings = false;

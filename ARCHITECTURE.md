@@ -75,6 +75,10 @@ src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space
                     with their OFL licences
 src/ui/stream.rs    the conversation: messages, markdown, tool cards (`ui::tool`), usage notice
                     (mobile fx::floating), permission prompt (tab strip still to come)
+src/ui/home/        a fresh agent's home screen (mobile `empty_chat`): mod (name, model pill,
+                    suggestion pills that send their prompt, "needs setup" card with the install
+                    hint and Check again = `Cmd::DetectAgents`), planet (mobile's `planet.rs`;
+                    spins only while the window has focus)
 src/ui/composer.rs  the composer: mobile's terminal input (frosted composer glass, field
                     surface) with the chat composer's send/queue/stop, growing to 8 lines;
                     frost = `sky::frost`, the sky's soft layers as a texture. Deck's keys (Enter, Shift+Enter,

@@ -6,6 +6,7 @@ pub mod fade;
 pub mod fonts;
 pub mod fx;
 pub mod glass;
+pub mod home;
 pub mod icons;
 pub mod inspector;
 pub mod markdown;
