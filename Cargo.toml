@@ -11,13 +11,12 @@ publish = false
 name = "acrux"
 
 [dependencies]
-# Default features: native window (X11 and Wayland on Linux), the wgpu renderer, clipboard,
-# accessibility and egui's fonts. `persistence`: eframe's storage, used by `app.persist`.
-# For the OpenGL renderer instead of wgpu (older GPUs / drivers):
-#   eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard",
-#       "default_fonts", "glow", "links", "persistence", "system_fonts", "wayland",
-#       "winit/default", "x11"] }
-eframe = { version = "0.37", features = ["persistence"] }
+# eframe's default features, spelled out because `accesskit` (accessibility) is added per target
+# below: it does not build with Android's NativeActivity (the preview app in `android/`).
+# `persistence`: eframe's storage, used by `app.persist`.
+# For the OpenGL renderer instead of wgpu (older GPUs / drivers): swap "wgpu" for "glow".
+eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts",
+    "links", "persistence", "system_fonts", "wayland", "web_screen_reader", "wgpu", "x11"] }
 # Same egui version eframe uses. Listed to turn on `serde`, so egui's data types (Rect, Key,
 # Id, ...) inside this crate's types can be (de)serialized. In code, `egui::` is this crate.
 egui = { version = "0.37", features = ["serde"] }
@@ -37,10 +36,21 @@ unicode-width = "0.2"
 egui_extras = { version = "0.37", features = ["datepicker", "serde"] }
 egui_plot = "0.38"
 jiff = "0.2"
-rfd = "0.18"
 # Orbit's SVG icons (copied from agy-pocket/android-egui), rasterised once per size
 resvg = { version = "0.50.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Everything Android can't have: accessibility, winit's X11/Wayland defaults and the folder
+# picker.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["accesskit"] }
+winit = "0.30"
+rfd = "0.18"
+
+[features]
+# Only for building and testing on Android itself (Termux), where winit needs an activity
+# backend: `cargo test --features native-activity`.
+native-activity = ["eframe/android-native-activity"]
 
 [profile.release]
 lto = "thin"
@@ -58,5 +68,8 @@ winresource = "0.1"
 [dev-dependencies]
 # Only for `cargo run --example screenshot` / `icon`: runs the app headless and renders it
 # offscreen with wgpu (no window), the way eframe would show it. `ico`: the app icon file.
-egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+
+# egui_kittest turns `accesskit` on, so no screenshots on Android.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }

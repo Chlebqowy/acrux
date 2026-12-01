@@ -116,6 +116,12 @@ shows the syntax for each kind of value with comments. Layouts in a config file 
 built-in layouts of the same name; the theme is merged over the default one; the keymap
 replaces the default bindings.
 
+## Android preview
+
+`android/build.sh --open`, run in Termux, builds and offers to install two APKs that show the UI
+with demo data: landscape (wide monitors) and portrait (vertical monitors). See
+`ARCHITECTURE.md`.
+
 ## Linux
 
 Nothing in the template is platform-specific (`cmd` in key bindings is Ctrl on Linux and

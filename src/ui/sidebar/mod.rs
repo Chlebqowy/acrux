@@ -374,6 +374,18 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     acts
 }
 
+/// The system's folder dialog.
+#[cfg(not(target_os = "android"))]
+fn pick_folder(start: &str) -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new().set_directory(start).pick_folder()
+}
+
+/// Android has no folder dialog.
+#[cfg(target_os = "android")]
+fn pick_folder(_start: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Runs one sidebar action against Acrux and the focused tab.
 fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context, cx: &mut ComponentCx<'_>) {
     let has_agent = acrux.focused().and_then(super::Tab::agent).is_some();
@@ -398,7 +410,7 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context, cx: &mut Compo
         Act::ChooseFolder => {
             acrux.sidebar.open = None;
             let start = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
-            if let Some(dir) = rfd::FileDialog::new().set_directory(&start).pick_folder() {
+            if let Some(dir) = pick_folder(&start) {
                 let path = dir.to_string_lossy().to_string();
                 if has_agent {
                     let opt = PickerOption { id: path.clone(), label: path, description: String::new(), active: false };

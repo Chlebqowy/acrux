@@ -23,6 +23,22 @@ cargo run --example screenshot -- --out screenshots/main.png [--size 960x640] [-
 cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit them
 ```
 
+## Android preview (`android/`)
+
+Looks at the UI on a phone: the real app with the `populated` demo tabs (no agents), full screen.
+`android/build.sh [--open]` (in Termux; packages at the top of the script) builds two APKs into
+`~/storage/downloads`: `acrux-landscape.apk` (wide monitors) and `acrux-portrait.apk` (vertical
+ones). The aspect ratio is the phone's own; the short side is 720 pt at start, pinch changes it.
+The inspector is hidden below 1100 pt, so portrait shows it only when pinched out that far.
+
+* Its own workspace: `android_main` needs `unsafe` attributes, which the app forbids.
+* NativeActivity, so no Java or Gradle (aapt2 + apksigner). No soft keyboard, folder dialog or
+  accessibility; settings live in the APK's private files.
+* `accesskit` can't be built with NativeActivity: `Cargo.toml` adds it (with `rfd` and winit's
+  desktop defaults) only off Android.
+* Building the app itself in Termux: `cargo test --features native-activity` (and clippy). The
+  screenshot and icon examples are desktop only.
+
 ## Directory map
 
 ```
@@ -68,6 +84,7 @@ examples/icon.rs    renders the app icon: sky::paint + the Acrux mark, rounded, 
 assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.exe, via build.rs)
 build.rs            Windows only: embeds the .ico and "Acrux AI" product name (winresource)
 tests/app.rs        headless end-to-end tests (egui::Context::run_ui)
+android/            the Android preview app (above)
 config/example.ron  annotated config example
 ```
 

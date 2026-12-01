@@ -325,3 +325,27 @@ fn the_window_icon_decodes() {
     let icon = eframe::icon_data::from_png_bytes(acrux::APP_ICON_PNG).expect("assets/icon/acrux-ai.png");
     assert_eq!((icon.width, icon.height), (256, 256));
 }
+
+/// Wide and vertical monitors: the body gets what the sidebars leave, and the inspector only
+/// shows where it fits.
+#[test]
+fn acrux_fits_wide_and_vertical_monitors() {
+    for (size, inspector) in [(vec2(1600.0, 720.0), true), (vec2(2560.0, 1080.0), true), (vec2(720.0, 1600.0), false), (vec2(1080.0, 1920.0), false)] {
+        let mut config = acrux::setup::config();
+        config.app.log_errors = false;
+        let shell = acrux::ui::Shell::with_demo(Some("populated".to_owned()));
+        let mut app = acrux::setup::build_with(config, shell);
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        for _ in 0..3 {
+            let input = RawInput { screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| app.frame_ui(ui)).textures_delta.clear();
+        }
+        assert!(app.shown_errors().is_empty(), "{size}");
+        let area = |name| app.layout().component(Name::new(name)).map(|item| item.area);
+        let body = area("body").unwrap();
+        assert!(screen.contains_rect(body) && body.width() > 300.0, "{size}: {body:?}");
+        assert!(body.height() > size.y - 40.0, "{size}: {body:?}");
+        assert_eq!(area("inspector").is_some_and(|r| r.width() > 0.0), inspector, "{size}");
+    }
+}
