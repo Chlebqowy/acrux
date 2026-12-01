@@ -2,8 +2,8 @@
 //!
 //! The window is a row: the sidebar (`ui::sidebar`, folds to a rail with Ctrl+B), the body and
 //! the inspector (`ui::inspector`, the right sidebar; hidden in narrow windows).
-//! The body shows the focused tab's conversation until the tab strip, composer and inspector
-//! land. Every component shares one `ui::Shell` (Acrux's state, built on the first frame).
+//! The body shows the focused tab's conversation with the composer (`ui::composer`) under it;
+//! the tab strip is still to come. Every component shares one `ui::Shell` (Acrux's state, built on the first frame).
 //!
 //! ```text
 //! ACRUX_DEMO=populated cargo run --example screenshot -- --out screenshots/main.png --size 1440x900
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
-use crate::ui::{Shell, TabKind, inspector, sidebar, stream};
+use crate::ui::{Shell, TabKind, composer, inspector, sidebar, stream};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -124,7 +124,17 @@ pub fn components(shell: Shell) -> Components {
                     TabKind::Agent(handle) => {
                         let state = handle.state();
                         let id = egui::Id::unique("acrux-stream").with(tab.id);
-                        for cmd in stream::conversation(ui, &state, &t, id) {
+                        let (clock, focus) = (acrux.sky_clock, std::mem::take(&mut acrux.focus_composer));
+                        let Some(tab) = acrux.tabs.get_mut(index) else { return };
+                        // The conversation above, the composer at the bottom.
+                        let area = ui.max_rect();
+                        let mut above = area;
+                        above.max.y -= composer::space(ui, &tab.draft, area);
+                        let mut stream_ui = ui.new_child(egui::UiBuilder::new().max_rect(above));
+                        stream_ui.set_clip_rect(above.intersect(ui.clip_rect()));
+                        let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id);
+                        cmds.extend(composer::composer(ui, area, tab, &state, &t, clock, focus));
+                        for cmd in cmds {
                             tab.send(cmd);
                         }
                     }

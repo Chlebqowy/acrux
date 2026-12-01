@@ -38,6 +38,8 @@ pub const INITIALS: TextStyle = TextStyle::new(Display, W700, 12.0);
 
 /// Conversation text (messages, markdown paragraphs).
 pub const BODY: TextStyle = TextStyle::new(Sans, W400, 14.0).line_height(1.5);
+/// What the user types in the composer.
+pub const INPUT: TextStyle = TextStyle::new(Sans, W400, 14.0);
 /// Emphasis inside [`BODY`] (markdown bold, the message author).
 pub const BODY_STRONG: TextStyle = TextStyle::new(Sans, W600, 14.0).line_height(1.5);
 /// The title of a list row (sessions, dropdown options).

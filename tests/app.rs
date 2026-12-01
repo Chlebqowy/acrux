@@ -349,3 +349,41 @@ fn acrux_fits_wide_and_vertical_monitors() {
         assert_eq!(area("inspector").is_some_and(|r| r.width() > 0.0), inspector, "{size}");
     }
 }
+
+/// Orbit Deck's composer keys: typing lands in it, Shift+Enter breaks the line, Enter sends.
+#[test]
+fn the_composer_takes_text_and_sends_it() {
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let shell = acrux::ui::Shell::with_demo(Some("empty".to_owned()));
+    let mut app = acrux::setup::build_with(config, shell.clone());
+    let ctx = egui::Context::default();
+    let draft = |ctx: &egui::Context| shell.with(ctx, |a| a.focused().unwrap().draft.clone());
+    let run = |app: &mut App, events: Vec<Event>| {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+        let input = RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        ctx.run_ui(input, |ui| app.frame_ui(ui)).textures_delta.clear();
+    };
+    for _ in 0..3 {
+        run(&mut app, Vec::new());
+    }
+    run(&mut app, vec![Event::Text("first".to_owned())]);
+    run(&mut app, vec![press(Key::Enter, Modifiers::SHIFT)]);
+    run(&mut app, vec![Event::Text("second".to_owned())]);
+    assert_eq!(draft(&ctx), "first\nsecond");
+    run(&mut app, vec![press(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(draft(&ctx), "");
+
+    // The agent's tab records it, so ↑ brings it back and ↓ returns to the empty draft.
+    let started = std::time::Instant::now();
+    while shell.with(&ctx, |a| a.active_state().unwrap().prompt_history.is_empty()) {
+        assert!(started.elapsed().as_secs() < 10, "the prompt never reached the tab");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    run(&mut app, vec![press(Key::ArrowUp, Modifiers::NONE)]);
+    assert_eq!(draft(&ctx), "first\nsecond");
+    // From the end of the recalled text, ↓ is on the last line.
+    run(&mut app, vec![press(Key::ArrowDown, Modifiers::NONE)]);
+    assert_eq!(draft(&ctx), "");
+    assert!(app.shown_errors().is_empty());
+}

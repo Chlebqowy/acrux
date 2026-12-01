@@ -70,7 +70,11 @@ src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
 src/ui/stream.rs    the conversation: messages, markdown, tool cards (`ui::tool`), usage notice
-                    (mobile fx::floating), permission prompt (tab strip/composer still to come)
+                    (mobile fx::floating), permission prompt (tab strip still to come)
+src/ui/composer.rs  the composer: mobile's terminal input (composer glass, field surface,
+                    round send/stop button), growing to 6 lines; Deck's keys (Enter, Shift+Enter,
+                    ↑/↓ history, Alt+Enter resend, Esc/Alt+X stop). No slash menu yet. Never
+                    re-request focus on a focused field: egui then lets arrows move focus
 src/sky.rs          the animated background (Acrux's own, no planets; never Orbit's backdrop)
 src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
 src/components/     Component trait + TextPanel

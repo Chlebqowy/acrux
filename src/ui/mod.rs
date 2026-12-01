@@ -1,6 +1,7 @@
 //! Acrux's shell: tabs (agent sessions and the usage view), the shared frame state, and the
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
+pub mod composer;
 pub mod fade;
 pub mod fonts;
 pub mod fx;
@@ -95,6 +96,8 @@ pub struct Tab {
     /// Composer text (kept per tab).
     pub draft: String,
     pub history_pos: Option<usize>,
+    /// The unsent draft while browsing the history.
+    pub stash: String,
     /// Items seen while this tab was in front; more arriving in the background = unread.
     pub seen_items: usize,
     pub unread: bool,
@@ -316,6 +319,7 @@ impl Acrux {
             title,
             draft: String::new(),
             history_pos: None,
+            stash: String::new(),
             seen_items: 0,
             unread: false,
         });
@@ -339,6 +343,7 @@ impl Acrux {
             title: None,
             draft: String::new(),
             history_pos: None,
+            stash: String::new(),
             seen_items: 0,
             unread: false,
         });
