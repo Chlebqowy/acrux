@@ -2,8 +2,8 @@
 //!
 //! The window is a row: the sidebar (`ui::sidebar`, folds to a rail with Ctrl+B), the body and
 //! the inspector (`ui::inspector`, the right sidebar; hidden in narrow windows).
-//! The body shows the focused tab's conversation with the composer (`ui::composer`) under it;
-//! the tab strip is still to come. Every component shares one `ui::Shell` (Acrux's state, built on the first frame).
+//! The body shows the focused tab's conversation with the composer (`ui::composer`) under it,
+//! below the tab strip (`ui::tabs`). Every component shares one `ui::Shell` (Acrux's state, built on the first frame).
 //!
 //! ```text
 //! ACRUX_DEMO=populated cargo run --example screenshot -- --out screenshots/main.png --size 1440x900
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
-use crate::ui::{Shell, TabKind, composer, fx, inspector, menus, sidebar, stream};
+use crate::ui::{Shell, TabKind, composer, fx, inspector, menus, sidebar, stream, tabs};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -128,7 +128,8 @@ impl RenderPass for SkyPass {
 pub fn components(shell: Shell) -> Components {
     let body = shell.clone();
     let inspector = inspector::Inspector { shell: shell.clone() };
-    Components::new().with("sidebar", sidebar::Sidebar { shell }).with("inspector", inspector).with(
+    let strip = tabs::TabStrip { shell: shell.clone() };
+    Components::new().with("sidebar", sidebar::Sidebar { shell }).with("inspector", inspector).with("tabs", strip).with(
         "body",
         from_fn(move |ui, _cx| {
             let ctx = ui.ctx().clone();
@@ -183,7 +184,9 @@ pub fn components(shell: Shell) -> Components {
 pub fn layouts() -> BTreeMap<Name, Node> {
     let main = Node::row([
         Node::leaf("sidebar").width(Extent::Auto),
-        Node::leaf("body").margin(Insets::all(12.0)),
+        Node::column([Node::leaf("tabs").height(Extent::Length(tabs::HEIGHT)), Node::leaf("body")])
+            .spacing(8.0)
+            .margin(Insets::all(12.0)),
         Node::leaf("inspector")
             .width(Extent::Auto)
             .when(Condition::ALWAYS.min_width(inspector::MIN_WINDOW)),

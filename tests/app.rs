@@ -345,7 +345,10 @@ fn acrux_fits_wide_and_vertical_monitors() {
         let area = |name| app.layout().component(Name::new(name)).map(|item| item.area);
         let body = area("body").unwrap();
         assert!(screen.contains_rect(body) && body.width() > 300.0, "{size}: {body:?}");
-        assert!(body.height() > size.y - 40.0, "{size}: {body:?}");
+        // The tab strip and its gap sit above the body.
+        let strip = acrux::ui::tabs::HEIGHT + 8.0;
+        assert!(body.height() > size.y - 40.0 - strip, "{size}: {body:?}");
+        assert_eq!(area("tabs").unwrap().height(), acrux::ui::tabs::HEIGHT, "{size}");
         assert_eq!(area("inspector").is_some_and(|r| r.width() > 0.0), inspector, "{size}");
     }
 }

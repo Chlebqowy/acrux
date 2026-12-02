@@ -16,6 +16,7 @@ pub mod prefs;
 pub mod sidebar;
 pub mod stream;
 pub mod style;
+pub mod tabs;
 pub mod tool;
 pub mod typography;
 pub mod widgets;
@@ -708,7 +709,9 @@ impl egui::Plugin for CopyOnSelect {
             .collect();
         for text in settled {
             output.platform_output.commands.push(egui::OutputCommand::CopyText(text));
-            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("acrux.copied_at"), ctx.input(|i| i.time)));
+            // Read the time first: `input` inside `data_mut` locks the context twice (deadlock).
+            let now = ctx.input(|i| i.time);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("acrux.copied_at"), now));
         }
     }
 }

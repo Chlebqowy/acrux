@@ -1,0 +1,139 @@
+//! Agent tabs: what keys, commands and the strip ([`TabStrip`]) can do with them. The tabs
+//! themselves live in [`Acrux`] (`ui::Tab`, `new_tab`, `close_tab`, ...). No tiling yet.
+//!
+//! Everything goes through [`run`]. [`parse`] reads the command form ([`USAGE`]).
+
+mod strip;
+
+pub use strip::{HEIGHT, TabStrip};
+
+use super::{Acrux, Overlay};
+use crate::orbit::backend::BackendKind;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabCmd {
+    /// A tab next to the active one, in the same folder (`None` = the same agent too).
+    New(Option<BackendKind>),
+    Close,
+    CloseOthers,
+    CloseRight,
+    /// Same agent, folder and session.
+    Duplicate,
+    Next,
+    Prev,
+    /// 0-based.
+    Select(usize),
+    Last,
+    /// Move the active tab by this many places.
+    Move(i32),
+    /// `None` opens the editor in the strip; an empty name goes back to the derived one.
+    Rename(Option<String>),
+}
+
+pub const USAGE: &str = "/new-tab [claude|agy|codex|local], /close-tab, /close-other-tabs, /close-tabs-right, \
+                         /duplicate-tab, /next-tab, /prev-tab, /tab <number>, /move-tab left|right, /rename-tab [name]";
+
+/// Applies `cmd` to the active tab. An open menu closes: it belonged to the tab in front.
+pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
+    let len = acrux.tabs.len();
+    if len == 0 {
+        return;
+    }
+    let active = acrux.active.min(len - 1);
+    acrux.overlay = Overlay::None;
+    acrux.focus_composer = true;
+    match cmd {
+        TabCmd::New(backend) => acrux.new_tab(backend),
+        TabCmd::Close => acrux.close_tab(active),
+        TabCmd::CloseOthers => acrux.close_others(active),
+        TabCmd::CloseRight => acrux.close_to_right(active),
+        TabCmd::Duplicate => acrux.duplicate_tab(active),
+        TabCmd::Next => acrux.select((active + 1) % len),
+        TabCmd::Prev => acrux.select((active + len - 1) % len),
+        TabCmd::Select(index) => acrux.select(index),
+        TabCmd::Last => acrux.select(len - 1),
+        TabCmd::Move(by) => {
+            let to = (active as i64 + i64::from(by)).clamp(0, len as i64 - 1) as usize;
+            acrux.move_tab(active, to);
+        }
+        TabCmd::Rename(Some(name)) => rename(acrux, active, &name),
+        TabCmd::Rename(None) => start_rename(acrux, active),
+    }
+}
+
+/// Opens the name editor on tab `index`.
+fn start_rename(acrux: &mut Acrux, index: usize) {
+    let Some(tab) = acrux.tabs.get(index) else { return };
+    acrux.overlay = Overlay::Rename { tab: tab.id, text: tab.label() };
+    acrux.focus_composer = false;
+}
+
+fn rename(acrux: &mut Acrux, index: usize, name: &str) {
+    let Some(tab) = acrux.tabs.get_mut(index) else { return };
+    let name = name.trim();
+    tab.title = (!name.is_empty()).then(|| name.to_owned());
+    acrux.save_tabs();
+}
+
+/// Reads a tab command line. `None`: not a tab command; `Err`: one with a bad argument (the
+/// message says how to write it).
+pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
+    let line = line.trim();
+    let (name, arg) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let arg = arg.trim();
+    let usage = |form: &str| Err(format!("Usage: {form}"));
+    let bare = |cmd: TabCmd| if arg.is_empty() { Ok(cmd) } else { usage(name) };
+    Some(match name {
+        "/new-tab" if arg.is_empty() => Ok(TabCmd::New(None)),
+        "/new-tab" => match BackendKind::parse(arg) {
+            Some(kind) => Ok(TabCmd::New(Some(kind))),
+            None => usage("/new-tab [claude|agy|codex|local]"),
+        },
+        "/close-tab" | "/close" => bare(TabCmd::Close),
+        "/close-other-tabs" => bare(TabCmd::CloseOthers),
+        "/close-tabs-right" => bare(TabCmd::CloseRight),
+        "/duplicate-tab" => bare(TabCmd::Duplicate),
+        "/next-tab" => bare(TabCmd::Next),
+        "/prev-tab" => bare(TabCmd::Prev),
+        "/tab" => match arg.parse::<usize>() {
+            Ok(n) if n > 0 => Ok(TabCmd::Select(n - 1)),
+            _ => usage("/tab <number>"),
+        },
+        "/move-tab" => match arg {
+            "left" => Ok(TabCmd::Move(-1)),
+            "right" => Ok(TabCmd::Move(1)),
+            _ => usage("/move-tab left|right"),
+        },
+        "/rename-tab" => Ok(TabCmd::Rename((!arg.is_empty()).then(|| arg.to_owned()))),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_parse() {
+        let ok = |line| parse(line).unwrap().unwrap();
+        assert_eq!(ok("/new-tab"), TabCmd::New(None));
+        assert_eq!(ok("/new-tab codex "), TabCmd::New(Some(BackendKind::Codex)));
+        assert_eq!(ok("/tab 3"), TabCmd::Select(2));
+        assert_eq!(ok("/move-tab left"), TabCmd::Move(-1));
+        assert_eq!(ok("/rename-tab fix the build"), TabCmd::Rename(Some("fix the build".to_owned())));
+        assert_eq!(ok("/rename-tab"), TabCmd::Rename(None));
+        assert!(parse("/tab 0").unwrap().is_err());
+        assert!(parse("/close-tab now").unwrap().is_err());
+        // The engine's own commands are left to it.
+        assert!(parse("/new").is_none());
+        assert!(parse("/rename x").is_none());
+        assert!(parse("hello").is_none());
+    }
+
+    #[test]
+    fn usage_lists_every_command() {
+        for word in USAGE.split_whitespace().filter(|word| word.starts_with('/')) {
+            assert!(parse(word.trim_end_matches(',')).is_some(), "{word}");
+        }
+    }
+}

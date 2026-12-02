@@ -46,6 +46,13 @@ src/setup.rs        ★ the app: sidebar + body + inspector row, Ctrl+B / Ctrl+T
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
                     core.rs runs one tab on tokio and publishes AppState snapshots
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
+src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys, commands and the strip
+                    change tabs; the tab data and `new_tab`/`close_tab`/... stay in ui/mod.rs), strip
+                    (mobile's `.settings-tab` pills above the body: agent dot that pulses while busy,
+                    warns on a permission prompt and rings when unread, close button, "+", drag to
+                    reorder, middle click closes, right-click menus, inline rename = `Overlay::Rename`).
+                    Keys and `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
+                    No tiling yet (`Acrux::split` is unused by the UI)
 src/ui/menus/       floating menus copied from mobile: mod (keys, which is open, placement above
                     the composer), list (slash / model / mode / effort / agent / session menus),
                     settings (the sheet), approval (permission card), toast. Choices in the

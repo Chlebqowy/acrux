@@ -1,0 +1,123 @@
+//! The agent tab strip and its commands, on demo tabs.
+
+use acrux::prelude::*;
+use acrux::ui::Shell;
+use acrux::ui::tabs::{self, TabCmd};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+struct Window {
+    app: App,
+    shell: Shell,
+    ctx: egui::Context,
+    time: f64,
+}
+
+impl Window {
+    /// The demo's three tabs (Claude, Antigravity, Codex).
+    fn new() -> Self {
+        let mut config = acrux::setup::config();
+        config.app.log_errors = false;
+        let shell = Shell::with_demo(Some("empty".to_owned()));
+        let app = acrux::setup::build_with(config, shell.clone());
+        let mut window = Self { app, shell, ctx: egui::Context::default(), time: 0.0 };
+        for _ in 0..3 {
+            window.run(Vec::new());
+        }
+        window
+    }
+
+    fn run(&mut self, events: Vec<Event>) {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+        // Frames far enough apart that two clicks aren't a double click.
+        self.time += 0.5;
+        let input = RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
+        self.ctx.run_ui(input, |ui| self.app.frame_ui(ui)).textures_delta.clear();
+        assert!(self.app.shown_errors().is_empty());
+    }
+
+    fn tab(&mut self, cmd: TabCmd) {
+        self.shell.with(&self.ctx, |a| tabs::run(a, cmd));
+        self.run(Vec::new());
+    }
+
+    /// (number of tabs, active index)
+    fn count(&self) -> (usize, usize) {
+        self.shell.with(&self.ctx, |a| (a.tabs.len(), a.active))
+    }
+
+    fn title(&self) -> Option<String> {
+        self.shell.with(&self.ctx, |a| a.tabs[a.active].title.clone())
+    }
+
+    /// The middle of the `index`th pill: they are 200 wide with 6 between, at this size.
+    fn pill(&self, index: usize) -> Pos2 {
+        let strip = self.app.layout().component(Name::new("tabs")).unwrap().inner;
+        strip.left_center() + vec2(100.0 + 206.0 * index as f32, 0.0)
+    }
+
+    fn click(&mut self, at: Pos2, button: PointerButton) {
+        let event = |pressed| Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
+        self.run(vec![Event::PointerMoved(at)]);
+        self.run(vec![event(true), event(false)]);
+        self.run(Vec::new());
+    }
+}
+
+fn key(key: Key) -> Event {
+    Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+}
+
+#[test]
+fn commands_open_switch_move_and_close_tabs() {
+    let mut w = Window::new();
+    assert_eq!(w.count(), (3, 0));
+    w.tab(TabCmd::Prev);
+    assert_eq!(w.count(), (3, 2));
+    w.tab(TabCmd::Next);
+    assert_eq!(w.count(), (3, 0));
+    w.tab(TabCmd::New(None));
+    assert_eq!(w.count(), (4, 1));
+    w.tab(TabCmd::Move(5));
+    assert_eq!(w.count(), (4, 3));
+    w.tab(TabCmd::Close);
+    assert_eq!(w.count(), (3, 2));
+    w.tab(TabCmd::Select(0));
+    w.tab(TabCmd::CloseOthers);
+    assert_eq!(w.count(), (1, 0));
+    // The last tab is replaced by a fresh one.
+    w.tab(TabCmd::Close);
+    assert_eq!(w.count(), (1, 0));
+}
+
+#[test]
+fn the_strip_selects_and_closes_with_the_mouse() {
+    let mut w = Window::new();
+    let second = w.pill(1);
+    w.click(second, PointerButton::Primary);
+    assert_eq!(w.count(), (3, 1));
+    let third = w.pill(2);
+    w.click(third, PointerButton::Middle);
+    assert_eq!(w.count(), (2, 1));
+}
+
+#[test]
+fn renaming_keeps_with_enter_and_drops_with_escape() {
+    let mut w = Window::new();
+    let rename = |w: &mut Window, text: &str, end: Key| {
+        w.tab(TabCmd::Rename(None));
+        w.run(Vec::new());
+        // The whole name is selected, so typing replaces it.
+        w.run(vec![Event::Text(text.to_owned())]);
+        w.run(vec![key(end)]);
+        w.run(Vec::new());
+    };
+    rename(&mut w, "build", Key::Enter);
+    assert_eq!(w.title().as_deref(), Some("build"));
+    rename(&mut w, "other", Key::Escape);
+    assert_eq!(w.title().as_deref(), Some("build"));
+    // The composer has the keyboard again.
+    w.run(vec![Event::Text("hi".to_owned())]);
+    assert_eq!(w.shell.with(&w.ctx, |a| a.focused().unwrap().draft.clone()), "hi");
+    w.tab(TabCmd::Rename(Some(String::new())));
+    assert_eq!(w.title(), None);
+}
