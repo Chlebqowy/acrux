@@ -1,0 +1,77 @@
+//! The Settings window, headless: every tab draws at the minimum and default window sizes, and
+//! it opens and closes over an agent tab and the usage view.
+
+use acrux::prelude::*;
+use acrux::ui::menus::SettingsTab;
+use acrux::ui::{Overlay, Shell};
+use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2, vec2};
+
+#[test]
+fn every_tab_draws_and_escape_closes() {
+    for (size, tabs) in [(vec2(720.0, 480.0), "claude"), (vec2(1440.0, 900.0), "claude"), (vec2(1440.0, 900.0), "usage")] {
+        run(size, tabs);
+    }
+}
+
+fn run(size: Vec2, tabs: &str) {
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let shell = Shell::with_demo(Some("empty".to_owned()));
+    let mut app = acrux::setup::build_with(config, shell.clone());
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+    let mut run = |events: Vec<Event>| {
+        let mut clashes = Vec::new();
+        for (i, events) in [events, Vec::new(), Vec::new()].into_iter().enumerate() {
+            time += if i == 0 { 0.05 } else { 0.4 };
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let input = RawInput { screen_rect: Some(screen), events, time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            clashes = output.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text().contains("use of") => Some(t.galley.text().to_owned()),
+                _ => None,
+            }).collect();
+        }
+        assert!(app.shown_errors().is_empty());
+        assert!(clashes.is_empty(), "id clashes: {clashes:?}");
+    };
+    let overlay = || shell.with(&ctx, |a| a.overlay.clone());
+    run(Vec::new());
+    if tabs == "usage" {
+        shell.with(&ctx, |a| a.open_usage(&ctx));
+        run(Vec::new());
+    }
+    run(vec![Event::Key {
+        key: Key::Comma,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers { ctrl: true, command: true, ..Modifiers::NONE },
+    }]);
+    assert_eq!(overlay(), Overlay::Settings, "{tabs}");
+    for tab in SettingsTab::ALL {
+        shell.with(&ctx, |a| a.menus.tab = tab);
+        run(Vec::new());
+    }
+    // Ctrl+Tab and Ctrl+Shift+Tab walk the Settings tabs.
+    shell.with(&ctx, |a| a.menus.tab = SettingsTab::General);
+    run(vec![Event::Key {
+        key: Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers { ctrl: true, command: true, ..Modifiers::NONE },
+    }]);
+    assert_eq!(shell.with(&ctx, |a| a.menus.tab), SettingsTab::Look, "{tabs}");
+    run(vec![Event::Key {
+        key: Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE },
+    }]);
+    assert_eq!(shell.with(&ctx, |a| a.menus.tab), SettingsTab::General, "{tabs}");
+    run(vec![Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    assert_eq!(overlay(), Overlay::None, "{tabs}");
+}

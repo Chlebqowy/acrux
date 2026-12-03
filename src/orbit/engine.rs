@@ -72,7 +72,7 @@ pub(crate) async fn start_backend_session(
             Err(e) => {
                 state.connection = ConnectionState::Error;
                 state.error_banner = Some(format!(
-                    "{e}. Make sure `agy` is on PATH, or press Ctrl+G to switch to Claude Code."
+                    "{e}. Make sure `agy` is on PATH, or press Alt+1…4 to switch to Claude Code."
                 ));
                 None
             }
@@ -85,7 +85,7 @@ pub(crate) async fn start_backend_session(
             Err(e) => {
                 state.connection = ConnectionState::Error;
                 state.error_banner = Some(format!(
-                    "{e}. Make sure `claude` is on PATH, or press Ctrl+G to switch engines."
+                    "{e}. Make sure `claude` is on PATH, or press Alt+1…4 to switch engines."
                 ));
                 None
             }
@@ -1941,10 +1941,9 @@ pub(crate) fn clipboard_get() -> Option<String> {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
+            && out.status.success()
         {
-            if out.status.success() {
-                return Some(String::from_utf8_lossy(&out.stdout).to_string());
-            }
+            return Some(String::from_utf8_lossy(&out.stdout).to_string());
         }
     }
     None

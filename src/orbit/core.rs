@@ -41,6 +41,9 @@ pub enum Cmd {
     ToggleRemote,
     /// Settings changed in the UI (shared config file).
     Config(Box<AppConfig>),
+    /// Settings "Use" on a bridge: drive the agent on another machine. Not a composer command, so
+    /// the token never lands in the prompt history.
+    Connect { url: String, token: String },
     /// Look for the agent CLIs again (the home screen's "Check again").
     DetectAgents,
     /// Clear the overlay flags the engine raised (settings, keybinds, setup, palette).
@@ -56,6 +59,8 @@ pub struct Globals {
     pub bins: BinPaths,
     pub limits: watch::Receiver<LimitsSnapshot>,
     pub sync_trigger: mpsc::UnboundedSender<AppConfig>,
+    /// The usage budgets the limits scanner works with ([`caps_of`]).
+    pub caps: Arc<watch::Sender<[u64; 4]>>,
     pub repaint: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -101,6 +106,7 @@ pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, 
             crate::orbit::demo::apply_demo(&mut state, scenario);
             state.backend = spec.backend;
         }
+    crate::ui::commands::advertise(&mut state.slash_commands);
     let snapshot = Arc::new(Mutex::new(Arc::new(state.clone())));
     let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let (tx, rx) = mpsc::unbounded_channel();
@@ -176,7 +182,7 @@ impl Core {
             } else {
                 self.state.connection = crate::orbit::state::ConnectionState::Error;
                 self.state.error_banner =
-                    Some("No agent CLI found yet. Open Agent setup (Ctrl+U) to install or sign in to one.".to_string());
+                    Some("No agent CLI found yet. Run /check-agents after you install or sign in to one.".to_string());
             }
             if load_paused_state().is_some() {
                 self.state.set_toast("Saved pause checkpoint found: Alt+Z or /unpause resumes it");
@@ -405,7 +411,25 @@ impl Core {
             }
             Cmd::ToggleRemote => toggle_remote_server(bins, state, remote_srv, remote_tx.clone()).await,
             Cmd::Config(cfg) => {
+                let model = state.current_model.clone();
+                let before = state.config.effort_for_model(&model);
                 state.config = *cfg;
+                // A changed default effort applies to this session too (without re-saving it,
+                // as `set_effort` would, over the global default).
+                let after = state.config.effort_for_model(&model);
+                if after != before
+                    && let Some(i) = state.effort_levels.iter().position(|e| e.eq_ignore_ascii_case(&after))
+                {
+                    state.effort_idx = i;
+                }
+            }
+            Cmd::Connect { url, token } => {
+                let line = format!("/connect-phone {url} {token}");
+                execute_slash_command(
+                    &line, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx,
+                    remote_tx,
+                )
+                .await;
             }
             Cmd::DetectAgents => {
                 state.agent_registry = AgentRegistry::detect(
@@ -448,10 +472,10 @@ pub fn start_globals(
 ) -> Globals {
     let bins = BinPaths::defaults(&config.ollama_url);
     let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
-    let (agy_5h, agy_7d, claude_5h, claude_7d) =
-        (config.agy_5h_cap, config.agy_7d_cap, config.claude_5h_cap, config.claude_7d_cap);
+    let (caps_tx, mut caps_rx) = watch::channel(caps_of(config));
     rt.spawn(async move {
         loop {
+            let [agy_5h, agy_7d, claude_5h, claude_7d] = *caps_rx.borrow_and_update();
             let snap = tokio::task::spawn_blocking(move || {
                 crate::orbit::usage::scan_limits(agy_5h, agy_7d, claude_5h, claude_7d)
             })
@@ -460,37 +484,46 @@ pub fn start_globals(
                 && limits_tx.send(s).is_err() {
                     break;
                 }
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            // Every 30 s, or at once when the budgets change.
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(30)) => {}
+                Ok(()) = caps_rx.changed() => {}
+            }
         }
     });
 
+    // Auto-sync: at start, every 5 minutes and after turns. It reads the saved config each time,
+    // so switching it on or off in Settings needs no restart.
     let (sync_trigger_tx, mut sync_trigger_rx) = mpsc::unbounded_channel::<AppConfig>();
-    if config.auto_sync_cloud || config.auto_sync_agent_setup {
-        let startup_cfg = config.clone();
-        rt.spawn(async move {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            let mut active_cfg = startup_cfg;
-            let run = |cfg: AppConfig| tokio::task::spawn_blocking(move || crate::orbit::sync::sync_all(&cfg));
-            if let Ok(rep) = run(active_cfg.clone()).await
-                && !rep.summary.is_empty() {
+    rt.spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut periodic = tokio::time::interval(Duration::from_secs(300));
+        loop {
+            let triggered = tokio::select! {
+                _ = periodic.tick() => None,
+                got = sync_trigger_rx.recv() => match got {
+                    Some(cfg) => Some(cfg),
+                    None => break,
+                },
+            };
+            let cfg = triggered.unwrap_or_else(AppConfig::load);
+            let cloud = cfg.auto_sync_cloud && !cfg.cloud_repo_url.trim().is_empty();
+            if !cloud && !cfg.auto_sync_agent_setup {
+                continue;
+            }
+            if let Ok(rep) = tokio::task::spawn_blocking(move || crate::orbit::sync::sync_all(&cfg)).await
+                && !rep.summary.is_empty()
+                && rep.summary != "Nothing configured to sync" {
                     let _ = toasts.send(rep.summary);
                 }
-            let mut periodic = tokio::time::interval(Duration::from_secs(300));
-            periodic.tick().await;
-            loop {
-                tokio::select! {
-                    _ = periodic.tick() => {}
-                    Some(new_cfg) = sync_trigger_rx.recv() => active_cfg = new_cfg,
-                    else => break,
-                }
-                if let Ok(rep) = run(active_cfg.clone()).await
-                    && !rep.summary.is_empty() {
-                        let _ = toasts.send(rep.summary);
-                    }
-            }
-        });
-    }
-    Globals { bins, limits: limits_rx, sync_trigger: sync_trigger_tx, repaint }
+        }
+    });
+    Globals { bins, limits: limits_rx, sync_trigger: sync_trigger_tx, caps: Arc::new(caps_tx), repaint }
+}
+
+/// The four usage budgets of `config`: agy 5 h and 7 d, Claude 5 h and 7 d.
+pub fn caps_of(config: &AppConfig) -> [u64; 4] {
+    [config.agy_5h_cap, config.agy_7d_cap, config.claude_5h_cap, config.claude_7d_cap]
 }
 
 /// Globals for demo/screenshot runs: no limits scanner, no cloud sync.
@@ -498,5 +531,6 @@ pub fn demo_globals(config: &AppConfig, repaint: Arc<dyn Fn() + Send + Sync>) ->
     let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
     std::mem::forget(limits_tx);
     let (sync_trigger, _rx) = mpsc::unbounded_channel();
-    Globals { bins: BinPaths::defaults(&config.ollama_url), limits: limits_rx, sync_trigger, repaint }
+    let caps = Arc::new(watch::channel(caps_of(config)).0);
+    Globals { bins: BinPaths::defaults(&config.ollama_url), limits: limits_rx, sync_trigger, caps, repaint }
 }

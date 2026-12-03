@@ -117,6 +117,10 @@ impl Fx {
         ctx.data(|d| d.get_temp::<Fx>(egui::Id::unique("orbit-fx-frame")))
             .unwrap_or_else(|| Self::new(ctx, Effects::Full))
     }
+    /// The Full/Fast mode installed for this run (Settings > Look).
+    pub fn mode(ctx: &Context) -> Effects {
+        Self::of(ctx).effects
+    }
     /// Called by the app once per frame; `time` overrides the context clock (demo screenshots).
     pub fn install(ctx: &Context, effects: Effects, time: Option<f64>) {
         let fx = Self { time: time.unwrap_or_else(|| ctx.input(|i| i.time)), effects };

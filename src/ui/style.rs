@@ -483,9 +483,9 @@ pub fn alpha(c: Color32, a: f32) -> Color32 {
 
 /// Orbit mobile's fonts (`ui::fonts`): egui's text styles map onto Inter (body, buttons,
 /// small), Space Grotesk (headings) and JetBrains Mono (code).
-pub fn install_fonts(ctx: &egui::Context) {
+pub fn install_fonts(ctx: &egui::Context, system: Option<Vec<u8>>) {
     use super::fonts::{Weight::*, display, mono, sans};
-    super::fonts::install(ctx);
+    super::fonts::install(ctx, system);
     ctx.global_style_mut(|style| {
         use egui::TextStyle;
         style.text_styles = [

@@ -2,7 +2,7 @@
 //! mobile's look. Deck's structure and order: Steps, Tools, Subagents, Usage, Limits, Remote,
 //! each a mobile `.steps-card`-style card (glass, 44 px header with a gradient badge, title,
 //! meta, chevron). Deck's keys while it has focus: ↑/↓ (j/k) pick a tool, Enter opens it;
-//! Ctrl+I hides it, Ctrl+Y shares to the phone. Spec: `docs/design/renderers.md`.
+//! Ctrl+I hides it (all keys: `ui::commands`). Spec: `docs/design/renderers.md`.
 //!
 //! The panel itself is the left sidebar's surface, mirrored (`glass::panel`). It reads the
 //! focused tab's `AppState` and sends Deck's commands; there is no backend of its own.
@@ -19,7 +19,7 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 
 use super::Shell;
-use super::fx::{Effects, Fx};
+use super::fx::{Fx};
 use super::glass::{self, Edge};
 use super::style::Tokens;
 use super::typography::{HEADING, Ink, META};
@@ -35,11 +35,6 @@ pub const MIN_WINDOW: f32 = 1100.0;
 const PAD: f32 = 14.0;
 /// Header height.
 const HEAD: f32 = 56.0;
-
-/// `Action::custom(TOGGLE)` shows or hides the inspector (Ctrl+I, as in Deck).
-pub const TOGGLE: &str = "toggle-inspector";
-/// `Action::custom(REMOTE)` starts or stops sharing to the phone (Ctrl+Y, as in Deck).
-pub const REMOTE: &str = "toggle-remote";
 
 /// The cards, in Deck's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +126,7 @@ impl Component for Inspector {
                 state,
                 nav: &acrux.inspector,
                 ring: cx.focused && acrux.inspector.keyboard,
-                fx: Fx::at(ui.input(|i| i.time), Effects::Full),
+                fx: Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx())),
                 agent_ink: super::sidebar::AGENTS.map(|k| acrux.agent_tokens(k).accent),
             };
             acts.extend(draw(ui, rect, &view));
@@ -153,22 +148,23 @@ impl Component for Inspector {
             Measure::Height { .. } => None,
         }
     }
+}
 
-    fn on_action(&mut self, action: &Action, cx: &mut ComponentCx<'_>) -> Result<()> {
-        if action.is_custom(TOGGLE) {
-            self.shell.with_loaded(|acrux| {
-                acrux.prefs.show_inspector = !acrux.prefs.show_inspector;
-                if acrux.demo.is_none() {
-                    acrux.prefs.save();
-                }
-            });
-            cx.emit(Action::Redraw);
-        }
-        if action.is_custom(REMOTE) {
-            self.shell.with_loaded(|acrux| acrux.send(Cmd::ToggleRemote));
-            cx.emit(Action::Redraw);
-        }
-        Ok(())
+/// Shows or hides the inspector.
+pub fn toggle(acrux: &mut super::Acrux) {
+    acrux.prefs.show_inspector = !acrux.prefs.show_inspector;
+    if acrux.demo.is_none() {
+        acrux.prefs.save();
+    }
+}
+
+/// Collapses or expands a card.
+pub fn toggle_card(acrux: &mut super::Acrux, section: Section) {
+    let closed = &mut acrux.inspector.closed;
+    if let Some(i) = closed.iter().position(|s| *s == section) {
+        closed.remove(i);
+    } else {
+        closed.push(section);
     }
 }
 
@@ -212,6 +208,7 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let body = Rect::from_min_max(pos2(inner.left(), head.bottom() + 1.0), inner.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt("inspector-body"));
     egui::ScrollArea::vertical().id_salt("inspector-scroll").auto_shrink([false, false]).show(&mut child, |ui| {
+        super::commands::scroll_inspector(ui);
         egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD as i8, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(0.0, 10.0);
@@ -234,14 +231,7 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
 fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
     match act {
         Act::Send(cmd) => acrux.send(cmd),
-        Act::Toggle(section) => {
-            let closed = &mut acrux.inspector.closed;
-            if let Some(i) = closed.iter().position(|s| *s == section) {
-                closed.remove(i);
-            } else {
-                closed.push(section);
-            }
-        }
+        Act::Toggle(section) => toggle_card(acrux, section),
         Act::SelectTool(i) => acrux.inspector.tool = Some(i),
         Act::Copy(text) => ctx.copy_text(text),
     }

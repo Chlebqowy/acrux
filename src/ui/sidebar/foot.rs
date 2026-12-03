@@ -7,7 +7,7 @@ use super::{AGENTS, Act, View};
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, gradient_rect};
 
-use crate::ui::widgets::{Btn, R_CTRL, button, button_width, icon_button, interact};
+use crate::ui::widgets::{Btn, R_CTRL, button, icon_button, interact};
 
 const FOOT_H: f32 = 54.0;
 const BTN_H: f32 = 34.0;
@@ -17,7 +17,7 @@ pub fn top(rect: Rect) -> f32 {
     rect.bottom() - FOOT_H
 }
 
-/// Theme, agent colours, the phone bridge, usage.
+/// Theme, agent colours, the phone bridge, usage, settings.
 pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let cy = rect.top() + (FOOT_H - 1.0) / 2.0;
@@ -33,15 +33,13 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     if icon_button(ui, colours, &label, Icon::Palette, 17.0, allowed, t).clicked() {
         acts.push(Act::ToggleColors);
     }
-    let usage_w = button_width(ui, Some(14.0), "Usage");
-    let usage = Rect::from_min_max(pos2(rect.right() - usage_w, cy - BTN_H / 2.0), pos2(rect.right(), cy + BTN_H / 2.0));
-    if button(ui, usage, Btn::Secondary, R_CTRL, Some((Icon::Chart, 14.0)), "Usage", true, t)
-        .on_hover_text("Tokens and cost of every agent")
-        .clicked()
-    {
+    let settings = Rect::from_center_size(pos2(rect.right() - BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
+    settings_button(ui, settings, v, acts);
+    let usage = settings.translate(vec2(-(BTN_H + 2.0), 0.0));
+    if icon_button(ui, usage, "Usage", Icon::Chart, 17.0, true, t).clicked() {
         acts.push(Act::Usage);
     }
-    // The phone bridge (Deck's Ctrl+Y), hosted by the focused tab.
+    // The phone bridge (Ctrl+Shift+L), hosted by the focused tab.
     let bridge = Rect::from_min_max(pos2(colours.right() + 6.0, usage.top()), pos2(usage.left() - 6.0, usage.bottom()));
     let s = v.state.as_deref();
     let on = s.is_some_and(|s| s.remote_url.is_some());
@@ -49,9 +47,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         Some(s) if on => (
             Btn::Primary,
             format!("Phone · {}", s.remote_clients),
-            format!("Bridge on {} · {} connected. Click to stop (Ctrl+Y)", s.remote_url.as_deref().unwrap_or(""), s.remote_clients),
+            format!("Bridge on {} · {} connected. Click to stop (Ctrl+Shift+L)", s.remote_url.as_deref().unwrap_or(""), s.remote_clients),
         ),
-        Some(_) => (Btn::Secondary, "Link phone".to_owned(), "Host the bridge for Orbit on your phone (Ctrl+Y)".to_owned()),
+        Some(_) => (Btn::Secondary, "Link phone".to_owned(), "Host the bridge for Orbit on your phone (Ctrl+Shift+L)".to_owned()),
         None => (Btn::Secondary, "Link phone".to_owned(), "Open an agent tab first".to_owned()),
     };
     let r = button(ui, bridge, kind, R_CTRL, Some((Icon::Phone, 14.0)), &label, s.is_some(), t);
@@ -97,7 +95,18 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
         acts.push(Act::Usage);
     }
     theme_button(ui, usage.translate(vec2(0.0, -42.0)), v, &mut acts);
+    settings_button(ui, usage.translate(vec2(0.0, -84.0)), v, &mut acts);
+    let keys = usage.translate(vec2(0.0, -126.0));
+    if icon_button(ui, keys, "Commands & keys (F1)", Icon::Slash, 16.0, true, t).clicked() {
+        acts.push(Act::OpenMenu);
+    }
     acts
+}
+
+fn settings_button(ui: &Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
+    if icon_button(ui, rect, "Settings (Ctrl+,)", Icon::Settings, 17.0, true, v.t).clicked() {
+        acts.push(Act::Settings);
+    }
 }
 
 /// Orbit's theme cycle (sun in light themes, moon in dark ones): click for the next theme,

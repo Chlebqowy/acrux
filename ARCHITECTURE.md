@@ -42,7 +42,7 @@ The inspector is hidden below 1100 pt, so portrait shows it only when pinched ou
 ## Directory map
 
 ```
-src/setup.rs        ★ the app: sidebar + body + inspector row, Ctrl+B / Ctrl+T / Ctrl+I / Ctrl+Y, the menu keys, the sky pass (runs Acrux's frame start)
+src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
                     core.rs runs one tab on tokio and publishes AppState snapshots
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
@@ -55,10 +55,24 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
                     No tiling yet (`Acrux::split` is unused by the UI)
 src/ui/menus/       floating menus copied from mobile: mod (keys, which is open, placement above
                     the composer), list (slash / model / mode / effort / agent / session menus),
-                    settings (the sheet), approval (permission card), toast. Choices in the
-                    lists are not wired to the engine yet
+                    approval (permission card), toast. Choices in the lists are not wired to
+                    the engine yet
+src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings): mobile's sheet
+                    with a tab rail. mod (sheet, rail, Save/Cancel), kit (mobile's controls),
+                    form (the draft of AppConfig + Prefs: agents, budgets, bridges, editor,
+                    custom theme colours, sync), one file per tab (general+keys, look,
+                    agents+accounts+editor, bridges, sync, about), actions (save, terminal
+                    install/sign-in, bridge connect, background git sync). General, theme,
+                    agent colours, system font and fast effects apply at once; Save writes the
+                    draft. Shown over the usage view too (`menus::show_without_agent`)
+src/ui/system.rs    platform helpers for Settings: install/sign-in commands in a terminal window
+                    and reading the OS UI font
+src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the keymap, the `/commands`
+                    typed in the composer (`intercept`), the slash menu/sidebar list (`advertise`) and
+                    the menu below all read it. `Run` = what it does. Add a row here for any new action
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
-                    dropdown, lists (sessions | split | commands), foot (footer + folded rail)
+                    dropdown, lists (sessions | split | commands), foot (footer + folded rail),
+                    menu ("Commands & keys": F1, settings-style, takes over the panel)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, tools,
                     agents (subagents), usage (usage + limits), remote; hidden under 1100 px
@@ -80,8 +94,10 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
-src/ui/stream.rs    the conversation: messages, markdown, tool cards (`ui::tool`), usage notice
-                    (mobile fx::floating), permission prompt (tab strip still to come)
+src/ui/stream.rs    the conversation, text only for now: prompts (accent), replies unformatted as
+                    they stream, "Thinking…" while waiting, notes and errors, over the whole
+                    section (no column, cards or markdown); thinking and tool cards are not
+                    shown yet (`ui::tool`, `ui::markdown` stay for later; the inspector lists tools)
 src/ui/home/        a fresh agent's home screen (mobile `empty_chat`): mod (name, model pill,
                     suggestion pills that send their prompt, "needs setup" card with the install
                     hint and Check again = `Cmd::DetectAgents`), planet (mobile's `planet.rs`;
@@ -105,6 +121,7 @@ assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.ex
 build.rs            Windows only: embeds the .ico and "Acrux AI" product name (winresource)
 tests/app.rs        headless end-to-end tests (egui::Context::run_ui)
 android/            the Android preview app (above)
+install.sh, install.ps1, nix/default.nix  user installers for Linux, macOS, Windows and NixOS
 config/example.ron  annotated config example
 ```
 
@@ -175,6 +192,19 @@ panel); `ramp_ink` is the ramp for gradient text.
   layout edits. Its lists open as an `egui::Area` under the chip; keyboard and mouse share rows.
 * Filled controls use `Tokens::fill`: ramp stops scaled down (not blended to grey) until
   `on_fill` text reads at 4.5:1 after the linked hue shift; a test checks every world and hue.
+
+## Commands and keys
+
+Every action the mouse can do has a `/command` and a key, listed in `ui::commands::COMMANDS`
+(F1 or `/keys` shows them; Settings > Keys too). A key press becomes `Action::custom(RUN)` with
+the command line; `commands::hook` runs it (it can move the app's focus). Composer lines the app
+owns are taken in `setup.rs` before they reach the engine; the rest go to the agent.
+
+* Keys avoid text editing: Ctrl+A/C/V/X/Z/Y/H/K/U/W, the Ctrl+arrows (egui's TextEdit), and
+  Ctrl+Alt (AltGr on Windows/Polish layouts). Deck's Ctrl+Y (phone) is Ctrl+Shift+L here. A
+  test checks the table. Alt shortcuts also drop the text event that follows them (`keymap.rs`).
+* Not in the table: keys the composer and menus read themselves (listed as `Info` rows), and the
+  menus' own bindings (`Run::Menu`, bound in `setup::keymap`).
 
 ## Gotchas
 

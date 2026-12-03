@@ -20,7 +20,7 @@ mod toast;
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Key, Modifiers, Rect, Ui};
 
-use super::fx::{Effects, Env, Fx, Motion, presence};
+use super::fx::{Env, Fx, Motion, presence};
 use super::sidebar::{Section, options, session_option};
 use super::{Acrux, Overlay, Tab};
 use crate::orbit::core::Cmd;
@@ -51,8 +51,9 @@ pub struct MenuState {
     custom_model: String,
     /// Scroll the keyboard row into view.
     reveal: bool,
-    /// Heights measured last frame (the surface is painted before its content).
-    sheet_h: f32,
+    /// The Settings form (its tab is `tab`).
+    form: settings::SettingsState,
+    /// Height measured last frame (the surface is painted before its content).
     card_h: f32,
     last_permission: Option<crate::orbit::acp::PermissionRequest>,
     last_toast: String,
@@ -307,7 +308,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
         frost: acrux.frost,
         busy: state.turn_active,
         launching: false,
-        fx: Fx::at(acrux.sky_clock, Effects::Full),
+        fx: Fx::at(acrux.sky_clock, Fx::mode(&ctx)),
     };
     // The composer's width (`composer::width`).
     let composer_w = (area.width() - 4.0).clamp(120.0, 820.0);
@@ -362,9 +363,22 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
         acrux.menus.last_list = None;
     }
 
-    settings::show(&ctx, acrux, &state, &env);
+    settings::show(&ctx, acrux, Some(&state), &env);
     toast::show(&ctx, acrux, &env, (area.center().x, composer_top));
     cmds
+}
+
+/// Settings (and its toasts) over a body without an agent (the usage view), where there is no
+/// composer to hang menus from.
+pub fn show_without_agent(ui: &Ui, acrux: &mut Acrux) {
+    if ui.is_enabled() && acrux.overlay == Overlay::Settings && take(ui, Key::Escape) {
+        close(acrux);
+    }
+    let ctx = ui.ctx().clone();
+    let t = acrux.tokens.clone();
+    let env = Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::at(acrux.sky_clock, Fx::mode(&ctx)) };
+    settings::show(&ctx, acrux, None, &env);
+    toast::show(&ctx, acrux, &env, (ui.max_rect().center().x, ui.max_rect().bottom()));
 }
 
 #[cfg(test)]

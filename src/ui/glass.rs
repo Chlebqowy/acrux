@@ -10,7 +10,7 @@
 
 use egui::{Rect, Shape, Ui, pos2};
 
-use super::fx::{self, Effects, Fill, Fx, Glass};
+use super::fx::{self, Fill, Fx, Glass};
 use super::style::Tokens;
 
 /// The side of a docked panel that faces the body (where its border and edge go).
@@ -25,7 +25,7 @@ pub enum Edge {
 pub fn panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool) {
     let painter = ui.painter_at(rect);
     let start = painter.ctx().graphics(|g| g.get(painter.layer_id()).map_or(0, |l| l.next_idx().0));
-    let fx = Fx::at(clock, Effects::Full);
+    let fx = Fx::at(clock, Fx::mode(ui.ctx()));
     let ft = &t.fx;
     let stops = [(0.0, ft.glass_strong_grad[0]), (1.0, ft.glass_strong_grad[1])];
     fx::glass(&painter, rect, 0.0, &Glass::new(Fill::Linear(150.0, &stops)), fx);

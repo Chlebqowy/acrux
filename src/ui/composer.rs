@@ -14,7 +14,7 @@ use egui::emath::TSTransform;
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Color32, Event, Id, Key, Modifiers, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
-use super::fx::{self, Ease, Effects, Env, Fx};
+use super::fx::{self, Ease, Env, Fx};
 use super::icons::{Icon, paint_icon};
 use super::style::{S2, S3, Tokens, alpha};
 use super::typography::INPUT;
@@ -186,7 +186,7 @@ pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens
     let focused = field_enabled && ui.memory(|m| m.has_focus(id));
     // Mobile's `agent_line`.
     let line = alpha(t.fx.agent[1], 0.45);
-    let env = Env { t: &t.fx, frost: look.frost, busy: s.turn_active, launching: false, fx: Fx::at(look.clock, Effects::Full) };
+    let env = Env { t: &t.fx, frost: look.frost, busy: s.turn_active, launching: false, fx: Fx::at(look.clock, Fx::mode(ui.ctx())) };
     fx::composer(ui.painter(), rect, &env, focused.then_some(line));
 
     let inner = rect.shrink(S2);

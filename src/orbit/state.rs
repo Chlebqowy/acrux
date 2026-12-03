@@ -2035,7 +2035,7 @@ pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
         },
         SlashCommandInfo {
             name: "settings".to_string(),
-            description: "Open visual Settings & Defaults modal (Ctrl+,)".to_string(),
+            description: "Open visual Settings & Defaults (Ctrl+,)".to_string(),
         },
         SlashCommandInfo {
             name: "config".to_string(),
@@ -2055,19 +2055,19 @@ pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
         },
         SlashCommandInfo {
             name: "keys".to_string(),
-            description: "Show all keybindings cheatsheet (F1 / /help)".to_string(),
+            description: "Show all commands and keys (F1 / /help)".to_string(),
         },
         SlashCommandInfo {
             name: "help".to_string(),
-            description: "Show all keybindings cheatsheet (F1)".to_string(),
+            description: "Show all commands and keys (F1)".to_string(),
         },
         SlashCommandInfo {
             name: "setup".to_string(),
-            description: "Open Agent Setup & Auth Manager (Ctrl+U)".to_string(),
+            description: "Open Agent Setup & Auth Manager".to_string(),
         },
         SlashCommandInfo {
             name: "auth".to_string(),
-            description: "Authenticate an agent engine in-TUI (Ctrl+U)".to_string(),
+            description: "Authenticate an agent engine in Acrux".to_string(),
         },
         SlashCommandInfo {
             name: "codex".to_string(),
@@ -2119,7 +2119,7 @@ pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
         },
         SlashCommandInfo {
             name: "rollover".to_string(),
-            description: "Macro: /handoff -> new session -> /pickup (Ctrl+H)".to_string(),
+            description: "Macro: /handoff -> new session -> /pickup".to_string(),
         },
         SlashCommandInfo {
             name: "pause".to_string(),
@@ -2139,7 +2139,7 @@ pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
         },
         SlashCommandInfo {
             name: "remote".to_string(),
-            description: "Host remote control for agy-pocket phone (Ctrl+Y)".to_string(),
+            description: "Host remote control for agy-pocket phone (Ctrl+Shift+L)".to_string(),
         },
         SlashCommandInfo {
             name: "connect-phone".to_string(),

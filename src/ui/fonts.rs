@@ -195,8 +195,9 @@ const MONO_400: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular
 const MONO_700: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf");
 const NOTO_EMOJI: &[u8] = include_bytes!("../../assets/fonts/NotoEmoji.ttf");
 
-/// Builds the font definitions.
-pub fn definitions() -> FontDefinitions {
+/// Builds the font definitions. `system`: the computer's UI font ([`crate::ui::system::font`]),
+/// put in front of the sans and display faces.
+pub fn definitions(system: Option<Vec<u8>>) -> FontDefinitions {
     let mut defs = FontDefinitions::default();
     let tail_prop = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let tail_mono = defs.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
@@ -205,6 +206,7 @@ pub fn definitions() -> FontDefinitions {
         key.to_owned()
     };
     add("noto_emoji", FontData::from_static(NOTO_EMOJI));
+    let system = system.map(|bytes| add("system", FontData::from_owned(bytes)));
     // Acrux: glyphs none of the bundled faces have (arrows, shapes) come from Windows.
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_owned());
     let symbols = std::fs::read(format!(r"{windir}\Fonts\seguisym.ttf")).ok().map(|b| add("symbols", FontData::from_owned(b)));
@@ -221,6 +223,9 @@ pub fn definitions() -> FontDefinitions {
             let mut list: Vec<String> = faces[fi].iter().filter(|(fw, _)| *fw == w).map(|(_, k)| k.clone()).collect();
             let rest: Vec<String> = tail.iter().filter(|k| !list.contains(k)).cloned().collect();
             list.extend(rest);
+            if family != Family::Mono && let Some(system) = &system {
+                list.insert(0, system.clone());
+            }
             list.push("noto_emoji".to_owned());
             list.extend(symbols.clone());
             defs.families.insert(FontFamily::Name(family_name(family, weight).into()), list);
@@ -233,9 +238,9 @@ pub fn definitions() -> FontDefinitions {
     defs
 }
 
-/// Installs the fonts (once, at start).
-pub fn install(ctx: &egui::Context) {
-    ctx.set_fonts(definitions());
+/// Installs the fonts (at start, and when the choice changes).
+pub fn install(ctx: &egui::Context, system: Option<Vec<u8>>) {
+    ctx.set_fonts(definitions(system));
 }
 
 #[cfg(test)]
@@ -253,7 +258,7 @@ mod tests {
 
     #[test]
     fn every_family_and_weight_resolves() {
-        let defs = definitions();
+        let defs = definitions(None);
         for family in [Family::Sans, Family::Display, Family::Mono] {
             for weight in Weight::ALL {
                 let list = &defs.families[&FontFamily::Name(family_name(family, weight).into())];

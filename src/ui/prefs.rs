@@ -16,6 +16,14 @@ pub struct Prefs {
     pub show_inspector: bool,
     /// Share of the sidebar's list area that sessions get (commands get the rest).
     pub sidebar_split: f32,
+    /// The computer's own UI font instead of Acrux's.
+    pub system_font: bool,
+    /// Still sky and decoration, no frost: for slower machines.
+    pub fast_effects: bool,
+    /// The chosen terminal editor (stored for the file cards, which don't exist yet).
+    pub editor: String,
+    /// Other machines running Orbit's bridge (their tokens included).
+    pub peers: Vec<Peer>,
     pub tabs: Vec<SavedTab>,
     pub active: usize,
 }
@@ -29,10 +37,25 @@ impl Default for Prefs {
             show_sidebar: true,
             show_inspector: true,
             sidebar_split: 0.62,
+            system_font: false,
+            fast_effects: false,
+            editor: "auto".to_owned(),
+            peers: Vec::new(),
             tabs: Vec::new(),
             active: 0,
         }
     }
+}
+
+/// A machine running Orbit's bridge (mobile's `BridgeTarget`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Peer {
+    pub name: String,
+    pub url: String,
+    pub token: String,
+    /// "This computer" can be edited but not renamed or removed.
+    pub builtin: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -64,7 +87,13 @@ impl Prefs {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Ok(text) = toml::to_string_pretty(self) {
-            let _ = std::fs::write(path, text);
+            let _ = std::fs::write(&path, text);
+            // It holds bridge tokens: readable by this user only.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
         }
     }
 }

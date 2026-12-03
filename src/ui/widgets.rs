@@ -24,6 +24,8 @@ pub enum Btn {
     Ghost,
     /// The ramp fill with `on_fill` text (one per view).
     Primary,
+    /// Removes something: danger tint, border and text.
+    Danger,
 }
 
 /// A click target with its accessibility label (`selected` for radio-like buttons).
@@ -77,6 +79,23 @@ pub fn button(
     t: &Tokens,
 ) -> Response {
     let r = interact(ui, rect, label, label, enabled, None);
+    paint_button(ui, &r, rect, kind, radius, icon, label, enabled, t);
+    r
+}
+
+/// The look of a [`button`] over a response the caller made (flowing layouts allocate theirs).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_button(
+    ui: &Ui,
+    r: &Response,
+    rect: Rect,
+    kind: Btn,
+    radius: f32,
+    icon: Option<(Icon, f32)>,
+    label: &str,
+    enabled: bool,
+    t: &Tokens,
+) {
     let o = if enabled { 1.0 } else { DISABLED };
     let hovered = r.hovered() && enabled;
     let pressed = r.is_pointer_button_down_on() && enabled && kind != Btn::Ghost;
@@ -101,9 +120,13 @@ pub fn button(
             gradient_rect(p, rect, radius, &g.gamma_multiply(o));
             t.on_fill
         }
+        Btn::Danger => {
+            let tint = t.danger.gamma_multiply(if hovered { 0.26 } else { 0.16 });
+            p.rect(rect, radius, tint.gamma_multiply(o), Stroke::new(1.0, t.danger.gamma_multiply(0.4 * o)), StrokeKind::Inside);
+            t.danger
+        }
     };
     icon_label(ui, rect, icon, label, 6.0, fg.gamma_multiply(o));
-    r
 }
 
 /// The secondary control surface: raised glass swept towards the ramp, with a border

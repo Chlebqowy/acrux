@@ -10,7 +10,7 @@ use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, ConnectionState};
-use crate::ui::fx::{self, Effects, Env, Floating, Fx};
+use crate::ui::fx::{self, Env, Floating, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, fade, gradient_rect};
 use crate::ui::style::{R_SM, Tokens};
@@ -41,6 +41,11 @@ const SUGGESTIONS: [(&str, &str, Category, Icon); 4] = [
     ),
 ];
 
+/// The prompt of the `i`th suggestion (for its command).
+pub fn suggestion(i: usize) -> Option<&'static str> {
+    SUGGESTIONS.get(i).map(|s| s.1)
+}
+
 const CARD_H: f32 = 40.0;
 const GAP: f32 = 8.0;
 
@@ -68,7 +73,7 @@ pub fn show(ui: &mut Ui, s: &AppState, t: &Tokens) -> Vec<Cmd> {
         196.0
     };
     ui.add_space(if compact { 4.0 } else { ((avail_h - size - extra) * 0.36).max(8.0) });
-    let clock = Fx::at(ui.input(|i| i.time), Effects::Full);
+    let clock = Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx()));
 
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = if compact { 6.0 } else { 12.0 };

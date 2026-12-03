@@ -15,7 +15,8 @@ use std::collections::BTreeMap;
 use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
-use crate::ui::{Shell, TabKind, composer, fx, inspector, menus, sidebar, stream, tabs};
+use crate::orbit::core::Cmd;
+use crate::ui::{Shell, TabKind, commands, composer, fx, inspector, menus, sidebar, stream, tabs};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -34,9 +35,11 @@ pub fn build(config: Config) -> App {
 pub fn build_with(config: Config, shell: Shell) -> App {
     let renderer = StandardRenderer::new(Order::default()).with_pass(SkyPass::new(shell.clone()));
     let menu_shell = shell.clone();
+    let command_hook = commands::hook(shell.clone());
     let mut app = App::new(config)
         .with_components(components(shell))
         .with_renderer(renderer)
+        .with_action_hook(command_hook)
         .with_action_hook(move |_app, action| {
             if let Action::Custom { name, .. } = action {
                 menu_shell.with_loaded(|acrux| menus::toggle(acrux, name.as_str()));
@@ -51,11 +54,7 @@ pub fn build_with(config: Config, shell: Shell) -> App {
 }
 
 pub fn keymap() -> Keymap {
-    Keymap::default()
-        .bind("ctrl+b", Action::custom(sidebar::TOGGLE).to("sidebar"))
-        .bind("ctrl+t", Action::custom(sidebar::CYCLE_THEME).to("sidebar"))
-        .bind("ctrl+i", Action::custom(inspector::TOGGLE).to("inspector"))
-        .bind("ctrl+y", Action::custom(inspector::REMOTE).to("inspector"))
+    commands::bind(Keymap::default())
         .bind("ctrl+,", Action::custom(menus::SETTINGS).to("body"))
         .bind("ctrl+m", Action::custom(menus::MODEL).to("body"))
         .bind("ctrl+o", Action::custom(menus::MODE).to("body"))
@@ -104,9 +103,10 @@ impl RenderPass for SkyPass {
             .map(|item| item.inner)
             .unwrap_or(rect);
         let ctx = ui.ctx().clone();
-        let (pal, acrux_clock, acrux_busy) = self.shell.with(&ctx, |acrux| {
+        let (pal, acrux_clock, acrux_busy, fast) = self.shell.with(&ctx, |acrux| {
             acrux.begin_frame(&ctx);
-            (acrux.tokens.sky, acrux.sky_clock, acrux.busy)
+            let fast = acrux.prefs.fast_effects;
+            (acrux.tokens.sky, acrux.sky_clock, if fast { 0.0 } else { acrux.busy }, fast)
         });
         let pal = self.world.map_or(pal, |world| sky::demo_palette(world, true));
         let busy = self.busy.unwrap_or(acrux_busy);
@@ -120,8 +120,9 @@ impl RenderPass for SkyPass {
             _ => acrux_clock,
         };
         sky::paint(ui.painter(), rect, stage, &pal, clock, busy);
-        let texture = sky::frost(&ctx, rect, stage, &pal, clock, busy);
-        self.shell.with(&ctx, |acrux| acrux.frost = Some(fx::Frost { texture, screen: rect, tint: None }));
+        let frost = (!fast)
+            .then(|| fx::Frost { texture: sky::frost(&ctx, rect, stage, &pal, clock, busy), screen: rect, tint: None });
+        self.shell.with(&ctx, |acrux| acrux.frost = frost);
     }
 }
 
@@ -131,7 +132,7 @@ pub fn components(shell: Shell) -> Components {
     let strip = tabs::TabStrip { shell: shell.clone() };
     Components::new().with("sidebar", sidebar::Sidebar { shell }).with("inspector", inspector).with("tabs", strip).with(
         "body",
-        from_fn(move |ui, _cx| {
+        from_fn(move |ui, cx| {
             let ctx = ui.ctx().clone();
             body.with(&ctx, |acrux| {
                 let t = acrux.tokens.clone();
@@ -160,7 +161,14 @@ pub fn components(shell: Shell) -> Components {
                         cmds.extend(composer::composer(ui, area, tab, &state, &t, &look, focus));
                         cmds.extend(menus::show(ui, acrux, area, above.max.y));
                         for cmd in cmds {
-                            acrux.send(cmd);
+                            let app = match &cmd {
+                                Cmd::Submit(line) => commands::intercept(line),
+                                _ => None,
+                            };
+                            match app {
+                                Some(action) => cx.emit(action),
+                                None => acrux.send(cmd),
+                            }
                         }
                     }
                     TabKind::Usage => {
@@ -173,6 +181,7 @@ pub fn components(shell: Shell) -> Components {
                         if let Some(telemetry) = acrux.telemetry.as_mut() {
                             telemetry.ui(ui, &colors);
                         }
+                        menus::show_without_agent(ui, acrux);
                     }
                 }
             });

@@ -1,0 +1,91 @@
+//! The conversation view, headless: plain text only, over the whole section; and, ignored by
+//! default, a real exchange with Claude Code.
+
+use std::time::{Duration, Instant};
+
+use acrux::orbit::backend::{BackendKind, ResumeMode};
+use acrux::orbit::config::AppConfig;
+use acrux::orbit::core::{self, Cmd, TabSpec};
+use acrux::orbit::state::StreamItem;
+use acrux::prelude::*;
+use acrux::ui::Shell;
+use egui::{Pos2, RawInput, Rect, Shape, vec2};
+
+/// Every text painted inside `area`, with its left edge.
+fn texts(shape: &Shape, clip: Rect, area: Rect, out: &mut Vec<(String, f32)>) {
+    match shape {
+        Shape::Text(t) if area.contains(clip.center()) && area.contains(t.pos) => {
+            out.push((t.galley.text().to_owned(), t.pos.x));
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, clip, area, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_conversation_is_plain_text_over_the_whole_section() {
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let mut app = acrux::setup::build_with(config, Shell::with_demo(Some("populated".to_owned())));
+    let ctx = egui::Context::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 3000.0));
+    let mut painted = Vec::new();
+    for i in 0..4 {
+        let input = RawInput { screen_rect: Some(screen), time: Some(f64::from(i) * 0.5), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+        output.textures_delta.clear();
+        let body = app.layout().component(Name::new("body")).unwrap().inner;
+        painted.clear();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, clipped.clip_rect, body, &mut painted);
+        }
+    }
+    assert!(app.shown_errors().is_empty());
+    let body = app.layout().component(Name::new("body")).unwrap().inner;
+    assert!(!painted.iter().any(|(t, _)| t == "You" || t.starts_with('◆')), "{painted:?}");
+    // Conversation text starts at the section's left edge, not in a centred column.
+    assert!(painted.iter().any(|(_, x)| *x - body.left() < 24.0), "{painted:?}");
+}
+
+/// Needs a signed-in `claude` and spends a little of its quota:
+/// `cargo test --test conversation -- --ignored`
+#[test]
+#[ignore = "talks to the real Claude Code"]
+fn a_prompt_gets_a_reply_from_claude() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let config = AppConfig { auto_sync_cloud: false, auto_sync_agent_setup: false, ..AppConfig::default() };
+    let globals = core::demo_globals(&config, std::sync::Arc::new(|| {}));
+    let cwd = std::env::temp_dir().to_string_lossy().to_string();
+    let spec = TabSpec { backend: BackendKind::Claude, cwd, resume: ResumeMode::Fresh, demo: None };
+    let tab = core::spawn_tab(rt.handle(), spec, config, globals);
+    let wait = |what: &str, done: &dyn Fn(&acrux::orbit::state::AppState) -> bool| {
+        let start = Instant::now();
+        while !done(&tab.state()) {
+            if start.elapsed() > Duration::from_secs(60) {
+                let s = tab.state();
+                let log: Vec<_> = s.acp_log.iter().map(|e| format!("{:?} {}", e.direction, e.payload)).collect();
+                panic!("{what}: {:?} items {} {}", s.error_banner, s.items.len(), log.join("\n"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait("session", &|s| s.session_id.is_some());
+    for (turn, word) in ["pineapple", "again"].into_iter().enumerate() {
+        let prompt = if turn == 0 {
+            format!("Reply with only the word {word}.")
+        } else {
+            "Which word did you just reply with? Reply with only that word.".to_owned()
+        };
+        tab.send(Cmd::Submit(prompt));
+        wait("turn start", &|s| s.turn_count as usize > turn);
+        wait("reply", &|s| !s.turn_active);
+        let state = tab.state();
+        let reply = state.items.iter().rev().find_map(|i| match i {
+            StreamItem::Assistant { markdown, .. } => Some(markdown.to_lowercase()),
+            _ => None,
+        });
+        println!("turn {turn}: {reply:?} (error: {:?})", state.error_banner);
+        assert!(reply.is_some_and(|r| r.contains("pineapple")), "{:?}", state.error_banner);
+    }
+    tab.send(Cmd::Shutdown);
+}

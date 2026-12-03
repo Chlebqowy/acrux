@@ -200,7 +200,7 @@ impl Theme {
         let purple_rgb = resolve("purple", (0xD1, 0x79, 0xCA));
 
         // Derived elevation surfaces (lighter than bg, never darker)
-        let surface_rgb = lighten(bg_rgb, 0.035);
+        let surface_rgb = resolve("surface", lighten(bg_rgb, 0.035));
         let surface_raised_rgb = lighten(bg_rgb, 0.068);
         let surface_code_rgb = lighten(bg_rgb, 0.048);
         let surface_active_rgb = blend(bg_rgb, accent_rgb, 0.22);
@@ -1044,5 +1044,62 @@ mod tests {
                 "dark theme {name} contrast {ratio:.2} < 4.5"
             );
         }
+    }
+}
+
+/// The four colours Settings edits in `custom-theme.toml`.
+pub const CUSTOM_ROLES: [&str; 4] = ["bg", "surface", "accent", "text"];
+
+impl Theme {
+    /// This theme's [`CUSTOM_ROLES`] as `#rrggbb`.
+    pub fn custom_colours(&self) -> [String; 4] {
+        [self.bg, self.surface, self.accent, self.text].map(|colour| match colour {
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            #[allow(unreachable_patterns)]
+            _ => "#000000".to_owned(),
+        })
+    }
+}
+
+/// `text` (a custom theme file, possibly empty) with `colours` set for [`CUSTOM_ROLES`]; the
+/// rest of the file is kept.
+pub fn with_custom_colours(text: &str, colours: &[String; 4]) -> Result<String, String> {
+    let mut table: toml::Table = text.parse().map_err(|e| format!("custom-theme.toml: {e}"))?;
+    let roles = table.entry("role").or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let Some(roles) = roles.as_table_mut() else { return Err("custom-theme.toml: `role` is not a table".to_owned()) };
+    for (role, colour) in CUSTOM_ROLES.iter().zip(colours) {
+        if parse_hex(colour).is_none() {
+            return Err(format!("{colour:?} is not a #rrggbb colour"));
+        }
+        roles.insert((*role).to_owned(), toml::Value::String(colour.trim().to_owned()));
+    }
+    // Gradients start from `primary1`.
+    table.insert("primary1".to_owned(), toml::Value::String(colours[2].trim().to_owned()));
+    toml::to_string_pretty(&table).map_err(|e| e.to_string())
+}
+
+pub fn save_custom_colours(colours: &[String; 4]) -> Result<(), String> {
+    let path = AppConfig::custom_theme_path().ok_or("no home folder")?;
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let new = with_custom_colours(&text, colours)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(path, new).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod custom_colour_tests {
+    use super::*;
+
+    #[test]
+    fn colours_are_written_and_the_rest_kept() {
+        let colours = ["#101010", "#202020", "#303030", "#f0f0f0"].map(str::to_owned);
+        let out = with_custom_colours("bg = \"#000000\"\n[role]\ninfo = \"#123456\"\n", &colours).unwrap();
+        let table: toml::Table = out.parse().unwrap();
+        assert_eq!(table["bg"].as_str(), Some("#000000"));
+        assert_eq!(table["role"]["info"].as_str(), Some("#123456"));
+        assert_eq!(table["role"]["surface"].as_str(), Some("#202020"));
+        assert!(with_custom_colours("", &["red"; 4].map(str::to_owned)).is_err());
     }
 }

@@ -268,11 +268,17 @@ impl Keymap {
         typing: bool,
         out: &mut Vec<Action>,
     ) {
+        // An Alt shortcut also arrives as text on some platforms: that must not be typed.
+        let mut swallow_text = false;
         input.events.retain(|event| {
-            let Event::Key { key, pressed: true, modifiers, .. } = event else { return true };
+            let swallow = std::mem::take(&mut swallow_text);
+            let Event::Key { key, pressed: true, modifiers, .. } = event else {
+                return !(swallow && matches!(event, Event::Text(_)));
+            };
             match self.lookup(*key, *modifiers, focus, typing) {
                 Some(action) => {
                     out.push(action.clone());
+                    swallow_text = modifiers.alt && !modifiers.ctrl;
                     false
                 }
                 None => true,

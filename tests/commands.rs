@@ -1,0 +1,142 @@
+//! The commands table end to end, on demo tabs: keys, composer `/commands` and the sidebar's
+//! "Commands & keys" menu.
+
+use acrux::prelude::*;
+use acrux::ui::Shell;
+use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, vec2};
+
+struct Window {
+    app: App,
+    shell: Shell,
+    ctx: egui::Context,
+    time: f64,
+}
+
+impl Window {
+    fn new() -> Self {
+        let mut config = acrux::setup::config();
+        config.app.log_errors = false;
+        let shell = Shell::with_demo(Some("populated".to_owned()));
+        let app = acrux::setup::build_with(config, shell.clone());
+        let mut window = Self { app, shell, ctx: egui::Context::default(), time: 0.0 };
+        for _ in 0..3 {
+            window.run(Vec::new());
+        }
+        window
+    }
+
+    fn run(&mut self, events: Vec<Event>) {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+        self.time += 0.5;
+        let input = RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
+        self.ctx.run_ui(input, |ui| self.app.frame_ui(ui)).textures_delta.clear();
+        assert!(self.app.shown_errors().is_empty(), "{:?}", self.app.shown_errors().first().map(|r| &r.error.message));
+    }
+
+    /// A key press, then frames for its action to land.
+    fn press(&mut self, key: Key, modifiers: Modifiers) {
+        self.run(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        self.run(Vec::new());
+        self.run(Vec::new());
+    }
+
+    fn type_line(&mut self, text: &str) {
+        self.run(vec![Event::Text(text.to_owned())]);
+        self.press(Key::Enter, Modifiers::NONE);
+    }
+
+    fn acrux<R>(&self, f: impl FnOnce(&mut acrux::ui::Acrux) -> R) -> R {
+        self.shell.with(&self.ctx, f)
+    }
+}
+
+const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
+
+#[test]
+fn keys_toggle_panels_and_cycle_themes_even_while_typing() {
+    let mut w = Window::new();
+    let sidebar = |w: &Window| w.acrux(|a| a.prefs.show_sidebar);
+    assert!(sidebar(&w));
+    // The composer has the keyboard (it is typing), and the shortcut still works.
+    w.press(Key::B, CTRL);
+    assert!(!sidebar(&w));
+    w.press(Key::B, CTRL);
+    assert!(sidebar(&w));
+
+    let mode = |w: &Window| w.acrux(|a| a.theme.mode);
+    let first = mode(&w);
+    w.press(Key::T, CTRL);
+    assert_ne!(mode(&w), first);
+    w.press(Key::T, CTRL_SHIFT);
+    assert_eq!(mode(&w), first);
+}
+
+#[test]
+fn composer_commands_run_in_the_app_and_stay_out_of_the_prompt_history() {
+    let mut w = Window::new();
+    w.type_line("/inspector");
+    assert!(!w.acrux(|a| a.prefs.show_inspector));
+    w.type_line("/inspector");
+    assert!(w.acrux(|a| a.prefs.show_inspector));
+    w.type_line("/card tools");
+    assert!(w.acrux(|a| a.inspector.closed.contains(&acrux::ui::inspector::Section::Tools)));
+    w.type_line("/theme slate");
+    assert_eq!(w.acrux(|a| a.theme.mode.label().to_owned()), "Slate");
+    assert_eq!(w.acrux(|a| a.focused().unwrap().draft.clone()), "");
+}
+
+#[test]
+fn the_menu_opens_filters_runs_and_closes() {
+    let mut w = Window::new();
+    w.press(Key::F1, Modifiers::NONE);
+    assert!(w.acrux(|a| a.sidebar.menu.is_some()));
+    // Filter to the inspector toggle and run it with Enter.
+    w.run(vec![Event::Text("show or hide the insp".to_owned())]);
+    assert!(w.acrux(|a| a.sidebar.menu.as_ref().is_some_and(|m| m.query.starts_with("show or hide"))));
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(w.acrux(|a| a.sidebar.menu.is_none() && !a.prefs.show_inspector));
+
+    w.press(Key::F1, Modifiers::NONE);
+    assert!(w.acrux(|a| a.sidebar.menu.is_some()));
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(w.acrux(|a| a.sidebar.menu.is_none()));
+    // F1 again while open closes it.
+    w.press(Key::F1, Modifiers::NONE);
+    w.press(Key::F1, Modifiers::NONE);
+    assert!(w.acrux(|a| a.sidebar.menu.is_none()));
+}
+
+#[test]
+fn the_menu_opens_even_with_the_sidebar_folded() {
+    let mut w = Window::new();
+    w.press(Key::B, CTRL);
+    w.press(Key::F1, Modifiers::NONE);
+    let width = w.app.layout().component(Name::new("sidebar")).unwrap().area.width();
+    assert!(width > 250.0, "{width}");
+}
+
+#[test]
+fn page_keys_scroll_and_the_workspace_list_takes_the_keyboard() {
+    let mut w = Window::new();
+    w.press(Key::PageDown, Modifiers::NONE);
+    w.press(Key::PageUp, Modifiers { shift: true, ..Modifiers::NONE });
+    w.press(Key::D, CTRL);
+    assert_eq!(w.acrux(|a| a.sidebar.open), Some(acrux::ui::sidebar::Section::Workspace));
+    w.press(Key::Escape, Modifiers::NONE);
+    assert_eq!(w.acrux(|a| a.sidebar.open), None);
+}
+
+#[test]
+fn setup_and_bare_menu_commands_open_ui_and_f1_closes_settings() {
+    let mut w = Window::new();
+    w.type_line("/setup");
+    assert_eq!(w.acrux(|a| a.overlay.clone()), acrux::ui::Overlay::Settings);
+    assert_eq!(w.acrux(|a| a.menus.tab), acrux::ui::menus::SettingsTab::Accounts);
+    // F1 while Settings is open closes Settings and opens the sidebar menu.
+    w.press(Key::F1, Modifiers::NONE);
+    assert_eq!(w.acrux(|a| a.overlay.clone()), acrux::ui::Overlay::None);
+    assert!(w.acrux(|a| a.sidebar.menu.is_some()));
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(w.acrux(|a| a.sidebar.menu.is_none()));
+}

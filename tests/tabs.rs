@@ -121,3 +121,40 @@ fn renaming_keeps_with_enter_and_drops_with_escape() {
     w.tab(TabCmd::Rename(Some(String::new())));
     assert_eq!(w.title(), None);
 }
+
+fn chord(key: Key, modifiers: Modifiers) -> Event {
+    Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+}
+
+/// The registry's keys (`ui::commands`), pressed while the composer has the keyboard.
+#[test]
+fn keys_and_typed_commands_drive_the_tabs() {
+    let mut w = Window::new();
+    let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+    let ctrl_shift = ctrl | Modifiers::SHIFT;
+    let press = |w: &mut Window, k: Key, m: Modifiers| {
+        w.run(vec![chord(k, m)]);
+        w.run(Vec::new());
+    };
+    press(&mut w, Key::Tab, ctrl);
+    assert_eq!(w.count(), (3, 1));
+    press(&mut w, Key::Tab, ctrl_shift);
+    assert_eq!(w.count(), (3, 0));
+    press(&mut w, Key::Num3, ctrl);
+    assert_eq!(w.count(), (3, 2));
+    press(&mut w, Key::PageUp, ctrl_shift);
+    assert_eq!(w.count(), (3, 1));
+    press(&mut w, Key::N, ctrl_shift);
+    assert_eq!(w.count(), (4, 2));
+    press(&mut w, Key::F4, ctrl);
+    assert_eq!(w.count(), (3, 2));
+    press(&mut w, Key::Num9, ctrl);
+    assert_eq!(w.count(), (3, 2));
+    // The composer still has the keyboard, and runs the command form.
+    w.run(vec![Event::Text("/rename-tab release notes".to_owned())]);
+    press(&mut w, Key::Enter, Modifiers::NONE);
+    assert_eq!(w.title().as_deref(), Some("release notes"));
+    assert_eq!(w.shell.with(&w.ctx, |a| a.focused().unwrap().draft.clone()), "");
+    press(&mut w, Key::F2, Modifiers::NONE);
+    assert!(w.shell.with(&w.ctx, |a| matches!(a.overlay, acrux::ui::Overlay::Rename { .. })));
+}

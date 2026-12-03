@@ -10,7 +10,7 @@ use egui::{Color32, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKin
 use super::{TabCmd, rename, run, start_rename};
 use crate::orbit::backend::BackendKind;
 use crate::prelude::*;
-use crate::ui::fx::{self, Effects, Fx};
+use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{gradient_rect, one_line, text_left};
 use crate::ui::style::Tokens;
@@ -190,7 +190,7 @@ fn pill(
         p.circle_filled(dot, 4.0, t.warning);
         p.circle_stroke(dot, 6.0, Stroke::new(1.0, t.warning));
     } else if chip.busy {
-        fx::dot_pulse(p, dot, chip.colour, Fx::at(acrux.sky_clock, Effects::Full));
+        fx::dot_pulse(p, dot, chip.colour, Fx::at(acrux.sky_clock, Fx::mode(ui.ctx())));
     } else {
         p.circle_filled(dot, 4.0, chip.colour);
         if chip.unread {

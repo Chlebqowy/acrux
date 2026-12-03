@@ -13,6 +13,7 @@
 mod dropdown;
 mod foot;
 mod lists;
+pub mod menu;
 mod top;
 
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2};
 
 use super::Shell;
+use super::commands;
 use super::style::Tokens;
 use super::glass::{self, Edge};
 use crate::orbit::backend::{BackendKind, ResumeMode};
@@ -98,6 +100,8 @@ pub struct SidebarState {
     pub keyboard: bool,
     /// Scroll the keyboard row into view on the next frame.
     pub reveal: bool,
+    /// The "Commands & keys" menu, while it covers the panel.
+    pub menu: Option<menu::Menu>,
 }
 
 /// What the sidebar asks for; applied after drawing.
@@ -117,7 +121,15 @@ pub enum Act {
     ToggleColors,
     ToggleRemote,
     Usage,
+    Settings,
     Collapse,
+    /// Open the "Commands & keys" menu, or close it.
+    OpenMenu,
+    CloseMenu,
+    /// Run an app command (`ui::commands`).
+    RunApp(String),
+    /// Esc with nothing open: back to the composer.
+    Leave,
 }
 
 /// One frame's inputs for the parts.
@@ -262,8 +274,10 @@ fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>) -> Vec<Act> {
         }
         moved = true;
     }
-    if nav.open.is_some() && pressed(&[Key::Escape]) {
-        nav.open = None;
+    if pressed(&[Key::Escape]) {
+        if nav.open.take().is_none() {
+            acts.push(Act::Leave);
+        }
         moved = true;
     }
     if pressed(&[Key::Enter, Key::Space]) {
@@ -291,7 +305,10 @@ impl Component for Sidebar {
             if !cx.focused {
                 acrux.sidebar.keyboard = false;
             }
-            let mut acts = if cx.focused { keys(ui, &mut acrux.sidebar, state.as_deref()) } else { Vec::new() };
+            let mut menu = acrux.sidebar.menu.take();
+            // An open sheet or menu owns the keys (it reads them after this panel draws).
+            let mine = cx.focused && menu.is_none() && acrux.overlay == crate::ui::Overlay::None;
+            let mut acts = if mine { keys(ui, &mut acrux.sidebar, state.as_deref()) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
                 acrux.sidebar.keyboard = false;
             }
@@ -306,14 +323,32 @@ impl Component for Sidebar {
                 theme: acrux.theme.mode,
             };
             glass::panel(ui, rect, view.t, Edge::Right, acrux.sky_clock, acrux.busy > 0.01);
-            if acrux.prefs.show_sidebar {
+            if let Some(menu) = menu.as_mut() {
+                acts.extend(menu::keys(ui, menu, &view, cx.focused));
+                menu::draw(ui, padded(rect), menu, &view, &mut acts);
+            } else if acrux.prefs.show_sidebar {
                 acts.extend(draw(ui, rect, &view));
             } else {
                 acts.extend(foot::rail(ui, rect, &view));
             }
+            acrux.sidebar.menu = menu;
             acrux.sidebar.reveal = false;
             for act in acts {
-                apply(acrux, act, &ctx, cx);
+                match act {
+                    Act::RunApp(line) => run_app(acrux, &line, cx),
+                    // The app's own commands among the agent's quick commands run here.
+                    Act::Command(i) => {
+                        let line = acrux.active_state().and_then(|s| s.slash_commands.get(i).map(|c| format!("/{}", c.name)));
+                        match line.filter(|line| commands::intercept(line).is_some()) {
+                            Some(line) => run_app(acrux, &line, cx),
+                            None => {
+                                acrux.sidebar.menu = None;
+                                apply(acrux, Act::Command(i), &ctx);
+                            }
+                        }
+                    }
+                    act => apply(acrux, act, &ctx),
+                }
             }
         });
         Ok(())
@@ -329,37 +364,47 @@ impl Component for Sidebar {
             Measure::Height { .. } => None,
         }
     }
-
-    fn on_action(&mut self, action: &Action, cx: &mut ComponentCx<'_>) -> Result<()> {
-        if action.is_custom(TOGGLE) {
-            self.shell.with_loaded(|acrux| toggle(acrux, cx));
-        }
-        if action.is_custom(CYCLE_THEME) {
-            self.shell.with_loaded(|acrux| acrux.cycle_theme(1));
-            cx.emit(Action::Redraw);
-        }
-        Ok(())
-    }
 }
 
-/// `Action::custom(TOGGLE)` shows or hides the sidebar (Ctrl+B).
-pub const TOGGLE: &str = "toggle-sidebar";
-/// `Action::custom(CYCLE_THEME)` switches to the next colour theme (Ctrl+T, as in Deck).
-pub const CYCLE_THEME: &str = "cycle-theme";
+/// Closes the menu and runs an app command.
+fn run_app(acrux: &mut super::Acrux, line: &str, cx: &mut ComponentCx<'_>) {
+    if line != "/keys" && acrux.sidebar.menu.take().is_some() {
+        acrux.focus_composer = true;
+    }
+    cx.emit(commands::action(line));
+}
 
-fn toggle(acrux: &mut super::Acrux, cx: &mut ComponentCx<'_>) {
+/// Expands the sidebar and puts the keyboard on `section` (opening its list with `open`).
+pub fn focus_section(acrux: &mut super::Acrux, section: Section, open: bool) {
+    acrux.sidebar.menu = None;
+    if !acrux.prefs.show_sidebar {
+        toggle(acrux);
+    }
+    let state = acrux.active_state();
+    acrux.sidebar.section = section;
+    acrux.sidebar.index = entry_index(section, state.as_deref());
+    acrux.sidebar.open = (open && state.is_some()).then_some(section);
+    acrux.sidebar.keyboard = true;
+    acrux.sidebar.reveal = true;
+}
+
+fn toggle(acrux: &mut super::Acrux) {
     acrux.prefs.show_sidebar = !acrux.prefs.show_sidebar;
     acrux.sidebar.open = None;
     if acrux.demo.is_none() {
         acrux.prefs.save();
     }
-    cx.emit(Action::Redraw);
+}
+
+/// The panel's area inside its side padding.
+fn padded(rect: Rect) -> Rect {
+    Rect::from_min_max(pos2(rect.left() + PAD, rect.top()), pos2(rect.right() - 1.0 - PAD, rect.bottom()))
 }
 
 /// The expanded sidebar: top block, lists, footer.
 fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let mut acts = Vec::new();
-    let inner = Rect::from_min_max(pos2(rect.left() + PAD, rect.top()), pos2(rect.right() - 1.0 - PAD, rect.bottom()));
+    let inner = padded(rect);
     let foot_top = foot::top(rect);
     let y = top::draw(ui, inner, v, &mut acts);
     super::widgets::hairline(ui, rect.left()..=rect.right() - 1.0, y, v.t);
@@ -387,7 +432,7 @@ fn pick_folder(_start: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Runs one sidebar action against Acrux and the focused tab.
-fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context, cx: &mut ComponentCx<'_>) {
+pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
     let has_agent = acrux.focused().and_then(super::Tab::agent).is_some();
     match act {
         Act::Agent(kind) => {
@@ -405,6 +450,7 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context, cx: &mut Compo
         }
         Act::Pick(kind, opt) => {
             acrux.sidebar.open = None;
+            acrux.focus_composer = true;
             acrux.send(Cmd::Pick(kind, opt));
         }
         Act::ChooseFolder => {
@@ -455,7 +501,24 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context, cx: &mut Compo
         }
         Act::ToggleRemote => acrux.send(Cmd::ToggleRemote),
         Act::Usage => acrux.open_usage(ctx),
-        Act::Collapse => toggle(acrux, cx),
+        Act::Settings => crate::ui::menus::toggle(acrux, crate::ui::menus::SETTINGS),
+        Act::Collapse => {
+            acrux.sidebar.menu = None;
+            toggle(acrux);
+        }
+        Act::OpenMenu => {
+            acrux.overlay = crate::ui::Overlay::None;
+            acrux.focus_composer = false;
+            acrux.sidebar.open = None;
+            acrux.sidebar.menu = Some(menu::Menu::default());
+        }
+        Act::CloseMenu => {
+            acrux.sidebar.menu = None;
+            acrux.focus_composer = true;
+        }
+        Act::Leave => acrux.focus_composer = true,
+        // Handled by the component, which can emit actions.
+        Act::RunApp(_) => {}
     }
     ctx.request_repaint();
 }

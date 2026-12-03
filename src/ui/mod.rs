@@ -1,6 +1,7 @@
 //! Acrux's shell: tabs (agent sessions and the usage view), the shared frame state, and the
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
+pub mod commands;
 pub mod composer;
 pub mod fade;
 pub mod fonts;
@@ -16,6 +17,7 @@ pub mod prefs;
 pub mod sidebar;
 pub mod stream;
 pub mod style;
+pub mod system;
 pub mod tabs;
 pub mod tool;
 pub mod typography;
@@ -80,7 +82,10 @@ impl Shell {
     /// Whether the sidebar is expanded (before the first frame: the saved preference).
     pub fn sidebar_shown(&self) -> bool {
         match self.cell.try_borrow() {
-            Ok(slot) => slot.as_ref().map_or_else(|| Prefs::load().show_sidebar, |acrux| acrux.prefs.show_sidebar),
+            Ok(slot) => slot.as_ref().map_or_else(
+                || Prefs::load().show_sidebar,
+                |acrux| acrux.prefs.show_sidebar || acrux.sidebar.menu.is_some(),
+            ),
             Err(_) => true,
         }
     }
@@ -153,6 +158,8 @@ pub enum Overlay {
 }
 
 pub struct Acrux {
+    /// For actions that run outside a component (`commands`).
+    pub ctx: egui::Context,
     pub rt: tokio::runtime::Runtime,
     pub globals: Globals,
     pub config: AppConfig,
@@ -183,6 +190,8 @@ pub struct Acrux {
     pub busy: f32,
     last_time: Option<f64>,
     toast_rx: mpsc::UnboundedReceiver<String>,
+    /// For background jobs to report back with a toast.
+    pub toast_tx: mpsc::UnboundedSender<String>,
     pub toast: Option<(String, f64)>,
     pub now: f64,
     next_id: u64,
@@ -216,7 +225,7 @@ impl Acrux {
         let globals = if demo.is_some() {
             core::demo_globals(&config, repaint)
         } else {
-            core::start_globals(rt.handle(), &config, repaint, toast_tx)
+            core::start_globals(rt.handle(), &config, repaint, toast_tx.clone())
         };
         let mut config = config;
         // Screenshots pick a theme without touching the user's config.
@@ -226,6 +235,7 @@ impl Acrux {
         let theme = Theme::load(config.theme_mode);
         let tokens = Tokens::build(&theme, None, 0.0, 1.0);
         let mut acrux = Acrux {
+            ctx: ctx.clone(),
             rt,
             globals,
             config,
@@ -249,6 +259,7 @@ impl Acrux {
             busy: 0.0,
             last_time: None,
             toast_rx,
+            toast_tx,
             toast: None,
             now: 0.0,
             next_id: 1,
@@ -530,6 +541,15 @@ impl Acrux {
         self.toast = Some((text.into(), self.now));
     }
 
+    /// Installs Acrux's fonts, or the computer's when chosen and found.
+    pub fn install_fonts(&mut self, ctx: &egui::Context) {
+        let system = self.prefs.system_font.then(system::font).flatten();
+        if self.prefs.system_font && system.is_none() {
+            self.set_toast("No usable system font was found: keeping Acrux's");
+        }
+        style::install_fonts(ctx, system);
+    }
+
     /// Switch the colour theme, save it (Deck's `theme_mode`) and say so.
     pub fn set_theme(&mut self, mode: ThemeMode) {
         self.theme = Theme::load(mode);
@@ -553,10 +573,13 @@ impl Acrux {
     /// sky clock, linked-mode hue, tokens, visuals, background toasts, closed tabs, unread.
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
         if !self.fonts_installed {
-            style::install_fonts(ctx);
+            self.install_fonts(ctx);
             install_copy_on_select(ctx);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("acrux.copy_on_select"), self.prefs.copy_on_select));
             self.fonts_installed = true;
         }
+        let effects = if self.prefs.fast_effects { fx::Effects::Fast } else { fx::Effects::Full };
+        fx::Fx::install(ctx, effects, None);
         let now = ctx.input(|i| i.time);
         let dt = self.last_time.map(|t| (now - t).clamp(0.0, 0.1)).unwrap_or(0.0);
         self.last_time = Some(now);
@@ -590,7 +613,9 @@ impl Acrux {
         // Ease in ~0.6 s, out ~1.2 s, so the sky settles gently into its still frame.
         let rate = if busy_target { 1.7 } else { 0.85 };
         self.busy = (self.busy + (target - self.busy).signum() * rate * dt as f32).clamp(0.0, 1.0);
-        self.sky_clock += dt * self.busy as f64;
+        if !self.prefs.fast_effects {
+            self.sky_clock += dt * self.busy as f64;
+        }
 
         // Linked mode (mobile parity): rotate every hue while a phone is connected.
         let hue_target = self.link_hue_target(state.as_deref());
@@ -615,7 +640,7 @@ impl Acrux {
             ctx.all_styles_mut(|s| s.visuals = v.clone());
             self.visuals_for = Some(self.tokens.clone());
         }
-        if self.busy > 0.0 || t < 1.0 || fading {
+        if (!self.prefs.fast_effects && self.busy > 0.0) || t < 1.0 || fading {
             ctx.request_repaint();
         }
         if let Some((_, at)) = &self.toast {
@@ -660,6 +685,8 @@ impl Acrux {
         for tab in &self.tabs {
             tab.send(Cmd::Config(Box::new(self.config.clone())));
         }
+        let caps = core::caps_of(&self.config);
+        self.globals.caps.send_if_modified(|old| std::mem::replace(old, caps) != caps);
     }
 
     pub fn shutdown(&mut self) {

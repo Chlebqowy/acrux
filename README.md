@@ -116,6 +116,22 @@ shows the syntax for each kind of value with comments. Layouts in a config file 
 built-in layouts of the same name; the theme is merged over the default one; the keymap
 replaces the default bindings.
 
+## Install
+
+From this checkout (desktop only: Linux, macOS, Windows on x86_64 and aarch64; phones use Orbit):
+
+```sh
+./install.sh              # Linux (Arch, Debian/Ubuntu, Fedora, openSUSE, Void, Alpine, Gentoo, NixOS) & macOS
+./install.sh --dry-run    # preview without changing anything
+./install.sh --uninstall  # remove installed files (settings are kept)
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+On NixOS you can also install directly with `nix-env -f nix/default.nix -i`.
+
 ## Android preview
 
 `android/build.sh --open`, run in Termux, builds and offers to install two APKs that show the UI

@@ -1,5 +1,5 @@
 //! Remote: sharing this session to the phone (Orbit's bridge). Deck's ◌ Remote ("● Listening
-//! (N phones)" and the URL, or "○ Off · Ctrl+Y"; Ctrl+Y toggles); look from Orbit mobile (the
+//! (N phones)" and the URL, or "○ Off · Ctrl+Shift+L"; Ctrl+Shift+L toggles); look from Orbit mobile (the
 //! connection chip with a live pulse, a mono URL field, a secondary button with the Phone icon).
 
 use egui::{Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -57,9 +57,9 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         let w = widgets::button_width(ui, Some(14.0), label);
         let btn = egui::Rect::from_min_size(rect.min, vec2(w, rect.height()));
         let kind = if url.is_some() { Btn::Secondary } else { Btn::Primary };
-        if widgets::button(ui, btn, kind, R_CTRL, Some((Icon::Phone, 14.0)), label, s.is_some(), t).on_hover_text("Ctrl+Y").clicked() {
+        if widgets::button(ui, btn, kind, R_CTRL, Some((Icon::Phone, 14.0)), label, s.is_some(), t).on_hover_text("Ctrl+Shift+L").clicked() {
             acts.push(Act::Send(Cmd::ToggleRemote));
         }
-        put_right(ui.painter(), META.galley(ui, "Ctrl+Y", t.ink(Ink::Muted)), rect.right(), rect.center().y);
+        put_right(ui.painter(), META.galley(ui, "Ctrl+Shift+L", t.ink(Ink::Muted)), rect.right(), rect.center().y);
     });
 }
