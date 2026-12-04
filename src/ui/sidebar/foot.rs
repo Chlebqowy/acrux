@@ -1,5 +1,5 @@
 //! The sidebar footer (Orbit's drawer foot: the theme cycle, the bridge button,
-//! usage) and the folded rail shown while the sidebar is hidden.
+//! settings) and the folded rail shown while the sidebar is hidden.
 
 use egui::{Rect, Ui, pos2, vec2};
 
@@ -17,7 +17,7 @@ pub fn top(rect: Rect) -> f32 {
     rect.bottom() - FOOT_H
 }
 
-/// Theme, the phone bridge, usage, settings.
+/// Theme, the phone bridge, settings.
 pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let cy = rect.top() + (FOOT_H - 1.0) / 2.0;
@@ -25,12 +25,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     theme_button(ui, theme, v, acts);
     let settings = Rect::from_center_size(pos2(rect.right() - BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
     settings_button(ui, settings, v, acts);
-    let usage = settings.translate(vec2(-(BTN_H + 2.0), 0.0));
-    if icon_button(ui, usage, "Usage", Icon::Chart, 17.0, true, t).clicked() {
-        acts.push(Act::Usage);
-    }
     // The phone bridge (Ctrl+Shift+L), hosted by the focused tab.
-    let bridge = Rect::from_min_max(pos2(theme.right() + 6.0, usage.top()), pos2(usage.left() - 6.0, usage.bottom()));
+    let bridge = Rect::from_min_max(pos2(theme.right() + 6.0, settings.top()), pos2(settings.left() - 6.0, settings.bottom()));
     let s = v.state.as_deref();
     let on = s.is_some_and(|s| s.remote_url.is_some());
     let (kind, label, hint) = match s {
@@ -49,7 +45,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     }
 }
 
-/// The folded sidebar: mark, show button, the agents, usage.
+/// The folded sidebar: mark, show button, the agents.
 pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let t = v.t;
     let mut acts = Vec::new();
@@ -80,13 +76,10 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
             acts.push(Act::Agent(kind));
         }
     }
-    let usage = Rect::from_center_size(pos2(x, rect.bottom() - 30.0), vec2(36.0, 36.0));
-    if icon_button(ui, usage, "Usage", Icon::Chart, 17.0, true, t).clicked() {
-        acts.push(Act::Usage);
-    }
-    theme_button(ui, usage.translate(vec2(0.0, -42.0)), v, &mut acts);
-    settings_button(ui, usage.translate(vec2(0.0, -84.0)), v, &mut acts);
-    let keys = usage.translate(vec2(0.0, -126.0));
+    let bottom = Rect::from_center_size(pos2(x, rect.bottom() - 30.0), vec2(36.0, 36.0));
+    settings_button(ui, bottom, v, &mut acts);
+    theme_button(ui, bottom.translate(vec2(0.0, -42.0)), v, &mut acts);
+    let keys = bottom.translate(vec2(0.0, -84.0));
     if icon_button(ui, keys, "Commands & keys (F1)", Icon::Slash, 16.0, true, t).clicked() {
         acts.push(Act::OpenMenu);
     }
