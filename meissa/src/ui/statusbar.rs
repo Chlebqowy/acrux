@@ -82,7 +82,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let right_text = if let Some(toast) = state.active_toast() {
         format!("{toast} ")
     } else if state.turn_active {
-        "Esc cancel · Ctrl+L log · Ctrl+P palette ".to_string()
+        "Esc cancel · Ctrl+P palette ".to_string()
     } else if area.width >= 125 {
         "F1 keys · Ctrl+P palette · Ctrl+G engine · Ctrl+U setup · Ctrl+T theme ".to_string()
     } else {
