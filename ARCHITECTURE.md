@@ -112,7 +112,7 @@ src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status 
                     and inspector
 src/ui/typography.rs every text role (face/weight/size/tracking) + `Ink` colour roles; the
                     guide is docs/design/typography.md
-src/ui/mode.rs      the keyboard modes, the conversation's keys, the mode pill and guide cards
+src/ui/mode.rs      the keyboard modes, the mode pill and guide cards
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
@@ -126,10 +126,12 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
-src/ui/stream.rs    the conversation, text only for now: prompts (accent), replies unformatted as
-                    they stream, "Thinking…" while waiting, notes and errors, over the whole
-                    section (no column, cards or markdown); thinking and tool cards are not
-                    shown yet (`ui::tool`, `ui::markdown` stay for later; the inspector lists tools)
+src/ui/stream.rs    the conversation: prompts (accent), thinking (folds), replies unformatted as
+                    they stream, tool and subagent cards (`ui::tool`), notes and errors, over the
+                    whole section (no column or markdown yet; `ui::markdown` stays for later)
+src/ui/conversation/ conversation mode: mod (parts, the cursor `Reading`, folding), keys (move,
+                    fold, copy, select text in a read-only field), panel (skills used and files
+                    changed, per turn / tool call or whole; `/changes`), touched (finds them)
 src/ui/home/        a fresh agent's home screen (mobile `empty_chat`): mod (name, model pill,
                     suggestion pills that send their prompt, "needs setup" card with the install
                     hint and Check again = `Cmd::DetectAgents`), planet (mobile's `planet.rs`;

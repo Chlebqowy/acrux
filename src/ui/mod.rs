@@ -4,6 +4,7 @@
 pub mod cloud;
 pub mod commands;
 pub mod composer;
+pub mod conversation;
 pub mod dotfiles;
 pub mod editor;
 pub mod fade;
@@ -275,6 +276,8 @@ pub struct Acrux {
     pub sidebar: sidebar::SidebarState,
     pub cloud: cloud::CloudState,
     pub inspector: inspector::InspectorState,
+    /// Conversation mode's cursor.
+    pub reading: conversation::Reading,
     pub menus: menus::MenuState,
     /// Linked-mode saturation boost, with `hue`.
     pub sat: f32,
@@ -351,6 +354,7 @@ impl Acrux {
             cloud: Default::default(),
             sidebar: sidebar::SidebarState::default(),
             inspector: inspector::InspectorState::default(),
+            reading: conversation::Reading::default(),
             menus: menus::MenuState::default(),
             sat: 1.0,
             frost: None,

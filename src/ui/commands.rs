@@ -12,7 +12,7 @@ use super::sidebar::{self, Section};
 use super::menus::SettingsTab;
 use super::mode::Mode;
 use super::tabs::{self, TabCmd};
-use super::{Acrux, Overlay, Shell, Tab, cloud, home, menus};
+use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, home, menus};
 use crate::orbit::acp::SlashCommandInfo;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -66,6 +66,8 @@ pub enum Run {
     Tool(isize),
     ToggleTool,
     CopyReply,
+    /// Conversation mode's card of skills used and files changed.
+    Touched,
     /// Answer the approval prompt (option kinds, in order of preference).
     Permission([&'static str; 2]),
     Card(Card),
@@ -229,10 +231,14 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Initialize the cloud repository", "/cloud init", "alt+i", Run::CloudJob(cloud::Job::Init)),
     cmd(CHAT, "Next cloud location", "/cloud next", "alt+l", Run::CloudNext),
     info(CHAT, "Move in a model or skills list (arrows only in the slash menu)", "↑ ↓ or K J"),
-    info(READ, "Scroll / jump to the top or latest", "↑ ↓ or K J / Home End"),
+    info(READ, "Choose a part / first, latest", "↑ ↓ or K J / Home End"),
+    info(READ, "Fold / unfold / toggle the part", "← → or H L / Space, O"),
+    info(READ, "Previous / next tool or subagent", "[ / ]"),
+    info(READ, "Copy the part / the last reply", "C / Shift+C"),
+    info(READ, "Select its text (Shift+arrows, Ctrl+C, Esc)", "V"),
+    info(READ, "Skills and files changed: here / all", "F / Shift+F"),
+    info(READ, "Show or hide latest thinking", "T"),
     info(READ, "Back to the composer", "Enter, I or Esc"),
-    info(READ, "Copy the last reply / show thinking", "C / T"),
-    info(READ, "Previous / next / open tool", "[ / ] / O"),
     info(READ, "Allow once / always / deny", "Y / A / N"),
     cmd(READ, "Scroll up", "/page-up", "pageup", Run::Scroll(-1.0)),
     cmd(READ, "Scroll down", "/page-down", "pagedown", Run::Scroll(1.0)),
@@ -243,6 +249,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(READ, "Next tool", "/next-tool", "alt+j", Run::Tool(1)),
     cmd(READ, "Open or close the tool", "/tool", "alt+o", Run::ToggleTool),
     cmd(READ, "Copy the last reply", "/copy", "", Run::CopyReply),
+    cmd(READ, "Skills used and files changed", "/changes", "", Run::Touched),
     cmd(READ, "Allow once", "/allow", "alt+y", ALLOW),
     cmd(READ, "Always allow", "/always", "alt+a", ALWAYS),
     cmd(READ, "Deny", "/deny", "alt+n", DENY),
@@ -519,6 +526,7 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 Run::FocusInspector => Some("inspector"),
                 Run::FocusComposer
                 | Run::FocusConversation
+                | Run::Touched
                 | Run::ModeFiles
                 | Run::ModeTerminal
                 | Run::ModeEditor
@@ -622,6 +630,13 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::FocusConversation => {
             agent_tab(acrux);
             leave_text(acrux);
+        }
+        Run::Touched => {
+            agent_tab(acrux);
+            leave_text(acrux);
+            if let Some(s) = acrux.active_state() {
+                conversation::panel::open(acrux, &s, true);
+            }
         }
         Run::ModeFiles => {
             go_tab(acrux, |t| t.files().is_some(), |a| a.open_files(None));

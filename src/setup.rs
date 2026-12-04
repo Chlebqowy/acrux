@@ -16,7 +16,7 @@ use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, commands, composer, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, sidebar, stream, tabs, terminal};
+use crate::ui::{Overlay, Shell, TabKind, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -194,7 +194,7 @@ impl Component for Body {
                         };
                         // An open menu reads its keys before the composer does.
                         menus::keys(ui, acrux);
-                        for action in mode::conversation_keys(ui, acrux) {
+                        for action in conversation::keys(ui, acrux) {
                             cx.emit(action);
                         }
                         let focus = std::mem::take(&mut acrux.focus_composer);
@@ -207,10 +207,12 @@ impl Component for Body {
                         above.max.y -= composer::space(ui, draft, area);
                         let mut stream_ui = ui.new_child(egui::UiBuilder::new().max_rect(above));
                         stream_ui.set_clip_rect(above.intersect(ui.clip_rect()));
-                        let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id);
+                        let reading_mode = acrux.mode == Mode::Conversation;
+                        let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id, &mut acrux.reading, reading_mode);
                         cmds.extend(composer::composer(ui, area, tab, &state, &t, &look, focus));
                         let top = area.max.y - composer::space(ui, acrux.tabs.get(index).map_or("", |t| &t.draft), area);
                         cmds.extend(menus::show(ui, acrux, area, top));
+                        conversation::panel::show(ui, acrux, &state, above);
                         for cmd in cmds {
                             let app = match &cmd {
                                 Cmd::Submit(line) => commands::intercept(line),
