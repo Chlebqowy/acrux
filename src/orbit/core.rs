@@ -2,6 +2,7 @@
 //! Deck's event loop (lifted from agytui `run_event_loop`, terminal input replaced by [`Cmd`]s
 //! from the UI) and publishes a cloned snapshot of the state for egui to draw.
 
+use crate::orbit::state::ConnectionState;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -242,6 +243,7 @@ impl Core {
                     if matches!(cmd, Cmd::Shutdown) {
                         break;
                     }
+                    self.preview_switch(&cmd);
                     self.on_cmd(cmd, &mut client, &mut sec_client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &sec_acp_tx, &remote_tx).await;
                     self.publish();
                 }
@@ -357,6 +359,20 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// Publishes the agent being switched to before the (slow) switch itself runs.
+    fn preview_switch(&mut self, cmd: &Cmd) {
+        let Cmd::Pick(PickerKind::Backend, opt) = cmd else { return };
+        let Some(target) = BackendKind::parse(&opt.id).filter(|t| *t != self.state.backend) else { return };
+        let old = self.state.clone();
+        self.state.backend = target;
+        self.state.agent_name = target.label().to_string();
+        self.state.connection = ConnectionState::Connecting;
+        self.state.items.clear();
+        self.state.sessions.clear();
+        self.publish();
+        self.state = old;
     }
 
     #[allow(clippy::too_many_arguments)]
