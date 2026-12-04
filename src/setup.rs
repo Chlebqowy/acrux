@@ -167,6 +167,18 @@ impl Component for Body {
                 let t = acrux.tokens.clone();
                 let index = acrux.focused_index();
                 let Some(tab) = acrux.tabs.get(index) else { return };
+                // A newly shown editor, terminal or file manager takes the keyboard.
+                let tool = (tab.editor().is_some() || tab.terminal().is_some() || tab.files().is_some()).then_some(tab.id);
+                if tool != acrux.tool_focused {
+                    acrux.tool_focused = tool;
+                    if tool.is_some() {
+                        cx.emit(Action::Focus(Name::from_static("body")));
+                        if let Some(ed) = acrux.tabs[index].editor_mut() {
+                            ed.active_mut().focus_editor = true;
+                        }
+                    }
+                }
+                let Some(tab) = acrux.tabs.get(index) else { return };
                 match &tab.kind {
                     TabKind::Agent(handle) => {
                         let state = handle.state();

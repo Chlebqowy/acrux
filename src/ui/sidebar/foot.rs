@@ -1,4 +1,4 @@
-//! The sidebar footer (Orbit's drawer foot: the theme cycle, agent colours, the bridge button,
+//! The sidebar footer (Orbit's drawer foot: the theme cycle, the bridge button,
 //! usage) and the folded rail shown while the sidebar is hidden.
 
 use egui::{Rect, Ui, pos2, vec2};
@@ -17,22 +17,12 @@ pub fn top(rect: Rect) -> f32 {
     rect.bottom() - FOOT_H
 }
 
-/// Theme, agent colours, the phone bridge, usage, settings.
+/// Theme, the phone bridge, usage, settings.
 pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let cy = rect.top() + (FOOT_H - 1.0) / 2.0;
     let theme = Rect::from_center_size(pos2(rect.left() + BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
     theme_button(ui, theme, v, acts);
-    let colours = theme.translate(vec2(BTN_H + 2.0, 0.0));
-    let allowed = v.theme.agent_colors();
-    let label = match (allowed, v.per_agent) {
-        (false, _) => format!("{} keeps one accent colour for every agent", v.theme.label()),
-        (true, true) => "Colours follow the agent (click for Acrux gold)".to_owned(),
-        (true, false) => "Acrux gold everywhere (click to follow the agent)".to_owned(),
-    };
-    if icon_button(ui, colours, &label, Icon::Palette, 17.0, allowed, t).clicked() {
-        acts.push(Act::ToggleColors);
-    }
     let settings = Rect::from_center_size(pos2(rect.right() - BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
     settings_button(ui, settings, v, acts);
     let usage = settings.translate(vec2(-(BTN_H + 2.0), 0.0));
@@ -40,7 +30,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         acts.push(Act::Usage);
     }
     // The phone bridge (Ctrl+Shift+L), hosted by the focused tab.
-    let bridge = Rect::from_min_max(pos2(colours.right() + 6.0, usage.top()), pos2(usage.left() - 6.0, usage.bottom()));
+    let bridge = Rect::from_min_max(pos2(theme.right() + 6.0, usage.top()), pos2(usage.left() - 6.0, usage.bottom()));
     let s = v.state.as_deref();
     let on = s.is_some_and(|s| s.remote_url.is_some());
     let (kind, label, hint) = match s {

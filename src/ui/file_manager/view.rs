@@ -10,13 +10,12 @@ use egui::{
 
 use super::{CreateKind, FileAction, FileManagerState, open_in_editor_by_default};
 use crate::ui::editor::highlight::leaf_name;
-use crate::ui::fonts::{self, TextStyle, Weight};
 use crate::ui::fx::selected_line::paint_selected_line;
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
 use crate::ui::style::Tokens;
-use crate::ui::typography::{CONTROL, META};
+use crate::ui::typography::{CODE_INLINE, CONTROL, META, TEXT};
 use crate::ui::widgets::{self, Btn, R_CTRL};
 
 const GAP: f32 = 8.0;
@@ -377,7 +376,7 @@ pub fn show(
         }
 
         if !fm.dir_error.is_empty() {
-            ui.label(egui::RichText::new(&fm.dir_error).size(12.0).color(t.danger));
+            ui.label(TEXT.rich(&fm.dir_error).color(t.danger));
         }
 
         // Reserve space at the bottom for the keyboard hint strip
@@ -392,7 +391,7 @@ pub fn show(
                 ui.spacing_mut().item_spacing.y = 2.0;
 
                 if fm.dirs.is_empty() && fm.files.is_empty() {
-                    let g = TextStyle::new(fonts::Family::Sans, Weight::W400, 12.0).galley(
+                    let g = TEXT.galley(
                         ui,
                         "Empty folder.",
                         t.muted,
@@ -582,7 +581,7 @@ fn field_input(
         egui::TextEdit::singleline(text)
             .id(id)
             .hint_text(hint)
-            .font(fonts::mono(Weight::W400, 13.0))
+            .font(CODE_INLINE.font_id())
             .text_color(t.text)
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
@@ -648,8 +647,7 @@ fn entry_row(ui: &mut Ui, t: &Tokens, id: &str, name: &str, is_dir: bool, select
         let fg = if selected || is_dir { t.text } else { t.text2 };
         let text_left = rect.left() + 34.0;
         let text_max = (right_edge - text_left).max(24.0);
-        let st = TextStyle::new(fonts::Family::Mono, Weight::W400, 13.0);
-        let ng = st.galley_ellipsized(ui, name, fg, text_max);
+        let ng = CODE_INLINE.galley_ellipsized(ui, name, fg, text_max);
         ui.painter().galley(pos2(text_left, rect.center().y - ng.size().y / 2.0), ng, fg);
         resp
     })

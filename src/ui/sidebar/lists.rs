@@ -1,5 +1,5 @@
 //! Sessions above Orbit's drag handle (its local / cloud split); cloud conversations
-//! (`cloud.rs`) and quick commands below it, in one scroll. Sessions are Orbit's rows (avatar, title, folder, agent tag,
+//! (`cloud.rs`) and quick commands below, each in its own pane with a drag border. Sessions are Orbit's rows (avatar, title, folder, agent tag,
 //! time); commands are Deck's `/name description` rows.
 
 use crate::ui::typography::{CODE_LINE, INITIALS, ITEM, META, PATH, TEXT};
@@ -39,44 +39,67 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         acts.push(Act::NewSession);
     }
 
-    // Split between the two lists.
+    // Three panes (sessions | cloud | commands) with a draggable border between each.
     let list_top = head.bottom() + 6.0;
-    let room = area.bottom() - list_top - HANDLE_H - HEAD_H;
-    if room < SESSION_H {
+    let room = area.bottom() - list_top - HANDLE_H * 2.0 - HEAD_H;
+    if room < SESSION_H * 2.0 {
         let list = Rect::from_min_max(pos2(area.left(), list_top), area.max);
         session_list(ui, list, sessions, v, acts);
         return;
     }
-    let min_sessions = SESSION_H.min(room * 0.4);
-    let max_sessions = room - (SESSION_H + 36.0).min(room * 0.5);
-    let mut height = (room * v.split).clamp(min_sessions, max_sessions);
-    let handle_at = |h: f32| Rect::from_min_size(pos2(area.left(), list_top + h), vec2(area.width(), HANDLE_H));
+    let min = SESSION_H.min(room * 0.25);
+    let (bar, height) = border(ui, area, list_top, v.split, room, (min, room - min * 2.0), "sessions", t, |split| {
+        acts.push(Act::SetSplit(split));
+    });
+    session_list(ui, Rect::from_min_size(pos2(area.left(), list_top), vec2(area.width(), height)), sessions, v, acts);
+
+    let cloud_top = bar.bottom();
+    let rest = room - height;
+    let (second, cloud_h) = border(ui, area, cloud_top, v.cloud_split, rest, (min.min(rest * 0.5), rest - min.min(rest * 0.5)), "cloud", t, |split| {
+        acts.push(Act::SetCloudSplit(split));
+    });
+    let cloud = Rect::from_min_size(pos2(area.left(), cloud_top), vec2(area.width(), cloud_h));
+    scroll_list(ui, cloud, "acrux-sidebar-cloud", |ui| super::cloud::show(ui, v, acts));
+
+    let head = Rect::from_min_size(pos2(area.left(), second.bottom()), vec2(area.width(), HEAD_H));
+    let label = format!("Commands  {}", commands.len());
+    section_label(ui, head.left(), head.center().y, Some(Icon::Slash), &label, v.kb(Section::Commands).is_some(), t);
+    let lower = Rect::from_min_max(pos2(area.left(), head.bottom() + 4.0), area.max);
+    scroll_list(ui, lower, "acrux-sidebar-commands", |ui| command_list(ui, commands, v, acts));
+}
+
+/// A drag handle under a pane of `split * room` points starting at `top` (kept within
+/// `limits`). Returns the handle's box and the pane's height.
+#[allow(clippy::too_many_arguments)]
+fn border(
+    ui: &mut Ui,
+    area: Rect,
+    top: f32,
+    split: f32,
+    room: f32,
+    limits: (f32, f32),
+    salt: &str,
+    t: &Tokens,
+    mut set: impl FnMut(f32),
+) -> (Rect, f32) {
+    let t_height = (room * split).clamp(limits.0, limits.1.max(limits.0));
+    let at = |h: f32| Rect::from_min_size(pos2(area.left(), top + h), vec2(area.width(), HANDLE_H));
     let handle = ui
-        .interact(handle_at(height), ui.scope_id().with("acrux-sidebar-split"), Sense::drag())
+        .interact(at(t_height), ui.scope_id().with(("acrux-sidebar-split", salt)), Sense::drag())
         .on_hover_and_drag_cursor(CursorIcon::ResizeVertical)
-        .on_hover_text("Drag to resize sessions and commands");
+        .on_hover_text(format!("Drag to resize {salt}"));
+    let mut height = t_height;
     if handle.dragged() && handle.drag_delta().y != 0.0 {
-        height = (height + handle.drag_delta().y).clamp(min_sessions, max_sessions);
-        acts.push(Act::SetSplit(height / room));
+        height = (height + handle.drag_delta().y).clamp(limits.0, limits.1.max(limits.0));
+        set(height / room);
     }
-    let bar = handle_at(height);
+    let bar = at(height);
     let hot = handle.hovered() || handle.dragged();
     ui.painter().hline(bar.x_range(), bar.center().y.round() + 0.5, Stroke::new(1.0, t.border));
     let grip = Rect::from_center_size(bar.center(), vec2(32.0, 4.0));
     let grip_fill = if hot { Gradient::even(90.0, &[t.ramp[0], t.ramp[2]]) } else { Gradient::solid(t.muted) };
     gradient_rect(ui.painter(), grip, 2.0, &grip_fill);
-
-    let list = Rect::from_min_size(pos2(area.left(), list_top), vec2(area.width(), height));
-    session_list(ui, list, sessions, v, acts);
-
-    let lower = Rect::from_min_max(pos2(area.left(), bar.bottom()), area.max);
-    scroll_list(ui, lower, "acrux-sidebar-lower", |ui| {
-        super::cloud::show(ui, v, acts);
-        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
-        let label = format!("Commands  {}", commands.len());
-        section_label(ui, head.left(), head.center().y, Some(Icon::Slash), &label, v.kb(Section::Commands).is_some(), t);
-        command_list(ui, commands, v, acts);
-    });
+    (bar, height)
 }
 
 /// A scrolling column of rows inside `rect` (rows may draw their ring 2 pt outside).

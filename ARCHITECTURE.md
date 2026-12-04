@@ -63,7 +63,7 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
-                    backed by `portable-pty` + `vt100` (`pty.rs`, `view.rs`, `mod.rs`)
+                    backed by `portable-pty` + `vt100`; shells = `pty::Shell` (Windows: PowerShell, cmd, Git Bash, WSL via the `+` menu or `/terminal cmd|bash|wsl|ps1`; elsewhere `$SHELL`) (`pty.rs`, `view.rs`, `mod.rs`)
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
                     local directory browsing, inline file/folder creation, `.orbit-trash` move,
@@ -93,7 +93,7 @@ src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the
                     typed in the composer (`intercept`), the slash menu/sidebar list (`advertise`) and
                     the menu below all read it. `Run` = what it does. Add a row here for any new action
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
-                    dropdown, lists (sessions | split | commands), foot (footer + folded rail),
+                    dropdown, lists (sessions | cloud | commands, two drag borders), foot (footer + folded rail),
                     menu ("Commands & keys": F1, settings-style, takes over the panel)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, tools,
@@ -178,7 +178,8 @@ Nothing else (a saved `chezmoi` loads as Orbit). The choice is
 `Tokens::build(&theme, world, hue, sat)` adds the agent (`for_engine` surfaces, the 4-stop ramp,
 the sky mesh from `theme_mesh`, nebula strength). `ThemeMode::agent_colors()` is false for
 Paper and Custom: they ignore the agent everywhere (tiles too), and the agent-colours
-button is disabled. A change of theme or engine (incl. the agent-colours switch) doesn't snap:
+switch lives only in Settings > Look. Editor, terminal and files keep the last agent's colours
+(`Acrux::last_agent`); their code surface is tinted by it. A change of theme or engine (incl. the agent-colours switch) doesn't snap:
 `fade::ColorFade` eases the shown `tokens` and the per-agent tile tokens from what is on screen
 to the new ones (`Tokens::lerp`; across dark/light the sky's glows and `detail`, and the text
 colours, dip to zero at the midpoint where their style swaps, so text never passes grey-on-grey). Text painted in accent/ramp colours goes through `readable` (4.5:1 on every
@@ -236,6 +237,8 @@ owns are taken in `setup.rs` before they reach the engine; the rest go to the ag
 * Every demo with content has a phone linked, so its colours are hue-shifted (+36°); add
   `ACRUX_DEMO_LINKED=0` to see a theme's normal colours.
 
+* A newly shown editor/terminal/files tab takes app focus (`setup::Body`), or arrows go to the
+  sidebar. Editor highlighting is cached (`highlight.rs`): the line aura repaints every frame.
 * egui 0.37: `Rect` has no `Default`; vsync is `wgpu_options.surface.present_mode`; an
   unhandled `TexturesDelta` debug-asserts when dropped (tests clear it).
 * Text helpers take a `FontId` (`paint::galley/one_line/path_tail`): pick the face like mobile

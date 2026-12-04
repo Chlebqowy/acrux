@@ -21,7 +21,7 @@ use crate::ui::fx::{self, BoxShadow, Ease, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
 use crate::ui::style::Tokens;
-use crate::ui::typography::{CONTROL, META};
+use crate::ui::typography::{CODE, CODE_LINE, COMMAND, CONTROL, META, PATH_VALUE, TEXT, TEXT_BOLD};
 
 const GAP: f32 = 8.0;
 const SEG_H: f32 = 30.0;
@@ -220,6 +220,8 @@ pub fn show(
 ) -> Option<String> {
     let mut toast: Option<String> = None;
     let base_id = Id::unique(("acrux-editor", tab_id));
+    // Every gap is an explicit `GAP`; egui's own spacing would push the footer out of the tab.
+    ui.spacing_mut().item_spacing.y = 0.0;
 
     // Handle micro keyboard shortcuts before widgets consume them.
     let mut triggered: Vec<MicroAction> = Vec::new();
@@ -251,8 +253,8 @@ pub fn show(
                 _ => None,
             };
             if let Some(action) = act {
-                // Let egui's TextEdit handle SelectAll natively unless overridden.
-                if action != MicroAction::SelectAll {
+                // Let egui's TextEdit handle SelectAll and other plain text keys natively.
+                if !ed.is_text_key(action) {
                     input.events.remove(i);
                     // Drop any synthetic text event paired with Alt shortcuts.
                     if i < input.events.len() && matches!(input.events[i], egui::Event::Text(_)) {
@@ -265,6 +267,13 @@ pub fn show(
             i += 1;
         }
     });
+
+    // Arrow keys with nothing focused (after a toolbar click) belong to the text.
+    if ui.ctx().memory(|m| m.focused().is_none())
+        && ui.input(|i| [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight].iter().any(|k| i.key_pressed(*k)))
+    {
+        ed.active_mut().focus_editor = true;
+    }
 
     let ctx = ui.ctx().clone();
     for action in triggered {
@@ -437,7 +446,7 @@ pub fn show(
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(&err).size(12.5).color(t.danger));
+                    ui.label(TEXT.rich(&err).color(t.danger));
                     if TuiKey::new("Retry", KeyLook::Tone(t.warning)).show(ui, t).clicked() {
                         retry = true;
                     }
@@ -503,7 +512,7 @@ pub fn show(
                 ui.set_width(ui.available_width());
                 ui.set_height(84.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Shell output").size(11.5).strong().color(t.accent));
+                    ui.label(TEXT_BOLD.rich("Shell output").color(t.accent));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if TuiKey::new("", KeyLook::Tone(t.muted)).icon(Icon::Close, 11.0).show(ui, t).clicked() {
                             close_out = true;
@@ -511,7 +520,7 @@ pub fn show(
                     });
                 });
                 egui::ScrollArea::vertical().id_salt((base_id, "shell-out")).max_height(52.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(out_text).font(fonts::mono(Weight::W400, 11.5)).color(t.text2)).selectable(true));
+                    ui.add(egui::Label::new(CODE.rich(out_text).color(t.text2)).selectable(true));
                 });
             });
         if close_out {
@@ -595,7 +604,7 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
                     egui::TextEdit::singleline(&mut pane.find_query)
                         .id(input_id)
                         .hint_text("Find or :line")
-                        .font(fonts::mono(Weight::W400, 12.5))
+                        .font(CODE_LINE.font_id())
                         .text_color(t.text),
                 );
                 if std::mem::take(&mut pane.focus_find) {
@@ -621,7 +630,7 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
                     }
                 }
                 if !count.is_empty() {
-                    ui.label(egui::RichText::new(count).font(fonts::mono(Weight::W400, 11.0)).color(t.text2));
+                    ui.label(META.rich(count).color(t.text2));
                 }
                 if prev.show(ui, t).on_hover_text("Previous match (Ctrl+P)").clicked() {
                     pane.match_idx = if pane.match_idx == 0 { matches.len() - 1 } else { pane.match_idx - 1 };
@@ -639,8 +648,7 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
             if let Some((ln, col, snippet)) = matches.get(pane.match_idx) {
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(format!("Ln {ln}, Col {col}: {snippet}"))
-                            .font(fonts::mono(Weight::W400, 11.0))
+                        PATH_VALUE.rich(format!("Ln {ln}, Col {col}: {snippet}"))
                             .color(t.accent),
                     )
                     .truncate(),
@@ -709,7 +717,8 @@ fn show_pane(
     };
 
     scroll
-        .id_salt(("acrux-ed-scroll", pane.id))
+        // Per file, so one file's scroll position never carries over to the next.
+        .id_salt(("acrux-ed-scroll", pane.id, &path_str))
         .max_height(inner.height())
         .auto_shrink([false, false])
         .show(&mut inner_ui, |ui| {
@@ -794,7 +803,8 @@ fn show_pane(
                         egui::TextEdit::store_state(ui.ctx(), edit_id, state);
                         let target_y = origin_y + (target_ln.saturating_sub(1) as f32) * row_h;
                         ui.scroll_to_rect(
-                            Rect::from_min_size(pos2(ui.cursor().left(), target_y), vec2(20.0, row_h)),
+                            // The visible width: a line jump must not scroll sideways.
+                            Rect::from_x_y_ranges(ui.clip_rect().x_range(), target_y..=target_y + row_h),
                             Some(Align::Center),
                         );
                     } else if let Some(range) = output.cursor_range {
@@ -951,14 +961,14 @@ fn show_command_bar(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(prompt).font(fonts::mono(Weight::W700, 13.0)).color(t.accent));
+                ui.label(egui::RichText::new(prompt).font(COMMAND.font_id()).color(t.accent));
                 let avail = (ui.available_width() - 40.0).max(80.0);
                 let resp = ui.add_sized(
                     vec2(avail, 24.0),
                     egui::TextEdit::singleline(&mut bar.input)
                         .id(base_id.with("cmd-bar"))
                         .hint_text(hint)
-                        .font(fonts::mono(Weight::W400, 12.5))
+                        .font(CODE_LINE.font_id())
                         .text_color(t.text),
                 );
                 if std::mem::take(&mut bar.focus_requested) {
@@ -997,9 +1007,7 @@ fn show_help_panel(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, height: f32) {
             ui.set_height(height - 16.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("Micro keybindings (★ = from your bindings.json)")
-                        .size(12.0)
-                        .strong()
+                    TEXT_BOLD.rich("Micro keybindings (★ = from your bindings.json)")
                         .color(t.accent),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1017,8 +1025,7 @@ fn show_help_panel(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, height: f32) {
                         let star = if entry.custom { "★ " } else { "" };
                         let col = if entry.custom { t.accent } else { t.text2 };
                         ui.label(
-                            egui::RichText::new(format!("{star}{key}: {}", entry.action.description()))
-                                .font(fonts::mono(Weight::W400, 11.0))
+                            PATH_VALUE.rich(format!("{star}{key}: {}", entry.action.description()))
                                 .color(col),
                         );
                     }
@@ -1181,8 +1188,7 @@ fn show_status_bar(
                 ui.add_space(2.0);
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(&full_path)
-                            .font(fonts::mono(Weight::W400, 11.0))
+                        PATH_VALUE.rich(&full_path)
                             .color(t.muted),
                     )
                     .truncate(),

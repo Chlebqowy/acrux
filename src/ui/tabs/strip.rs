@@ -4,6 +4,7 @@
 //! Mouse: click selects, middle click closes, double click renames, dragging reorders, right
 //! click opens a tab's menu (on "+": pick the agent). The row scrolls when the tabs don't fit.
 
+use crate::ui::terminal;
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Color32, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
@@ -95,7 +96,7 @@ enum Act {
     Move(usize, usize),
     New(Option<BackendKind>),
     NewEditor,
-    NewTerminal,
+    NewTerminal(terminal::Shell),
     NewFiles,
     Rename(usize),
 }
@@ -167,7 +168,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
             }
             Act::New(backend) => run(acrux, TabCmd::New(backend)),
             Act::NewEditor => run(acrux, TabCmd::NewEditor),
-            Act::NewTerminal => run(acrux, TabCmd::NewTerminal),
+            Act::NewTerminal(shell) => run(acrux, TabCmd::NewTerminal(shell)),
             Act::NewFiles => {
                 run(acrux, TabCmd::NewFiles);
                 focus_body = true;
@@ -366,8 +367,10 @@ fn plus_button(ui: &mut Ui, t: &Tokens, rect: Rect, acts: &mut Vec<Act>) {
         if ui.button("Editor").clicked() {
             acts.push(Act::NewEditor);
         }
-        if ui.button("Terminal").clicked() {
-            acts.push(Act::NewTerminal);
+        for shell in terminal::Shell::available() {
+            if ui.button(shell.label()).clicked() {
+                acts.push(Act::NewTerminal(shell));
+            }
         }
         if ui.button("Files").clicked() {
             acts.push(Act::NewFiles);

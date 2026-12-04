@@ -315,7 +315,7 @@ impl Tokens {
             glass_stage: with_alpha(l(stage), 0.62),
             raised: with_alpha(l(raised), 0.92),
             overlay: with_alpha(l(blend(raised, mesh[1], 0.2)), 0.97),
-            code: with_alpha(l(r(theme.surface_code)), 0.9),
+            code: with_alpha(l(blend(r(theme.surface_code), mesh[1], if world.is_some() { 0.3 } else { 0.0 })), 0.9),
             active: l(active),
             active_end: l(blend(active, ramp[3], 0.10)),
             hover: with_alpha(l(blend(r(theme.surface_raised), ramp[1], 0.08)), 0.9),

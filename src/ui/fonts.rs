@@ -1,8 +1,8 @@
 //! Copied from Orbit mobile (`agy-pocket/android-egui/src/fonts.rs`), as `AESTHETIC.md` asks:
 //! Inter for body text and controls, Space Grotesk for headings, JetBrains Mono for paths and
 //! code (bundled static TTFs, SIL OFL 1.1, `assets/fonts/`), Noto Emoji as fallback, then
-//! Windows' Segoe UI Symbol for the odd glyph. Mobile's system-font mode, Android text scale and
-//! Nerd symbols (terminal only) are left out.
+//! Windows' Segoe UI Symbol for the odd glyph; Nerd symbols in the mono faces. Mobile's Android
+//! text scale is left out.
 //!
 //! Usage: `fonts::font(Family::Display, Weight::W700, 16.0)` gives the `FontId` for CSS
 //! `font-family: var(--font-display); font-weight: 700; font-size: 16px`. Letter spacing:
@@ -193,6 +193,8 @@ const GROTESK_500: &[u8] = include_bytes!("../../assets/fonts/SpaceGrotesk-Mediu
 const GROTESK_700: &[u8] = include_bytes!("../../assets/fonts/SpaceGrotesk-Bold.ttf");
 const MONO_400: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 const MONO_700: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf");
+/// Nerd Font symbols (v3.4.0): prompt capsules and icons in the terminal, as in Orbit.
+const NERD_SYMBOLS: &[u8] = include_bytes!("../../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
 const NOTO_EMOJI: &[u8] = include_bytes!("../../assets/fonts/NotoEmoji.ttf");
 
 /// Builds the font definitions. `system`: the computer's UI font ([`crate::ui::system::font`]),
@@ -206,6 +208,7 @@ pub fn definitions(system: Option<Vec<u8>>) -> FontDefinitions {
         key.to_owned()
     };
     add("noto_emoji", FontData::from_static(NOTO_EMOJI));
+    add("nerd_symbols", FontData::from_static(NERD_SYMBOLS));
     let system = system.map(|bytes| add("system", FontData::from_owned(bytes)));
     // Acrux: glyphs none of the bundled faces have (arrows, shapes) come from Windows.
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_owned());
@@ -223,7 +226,9 @@ pub fn definitions(system: Option<Vec<u8>>) -> FontDefinitions {
             let mut list: Vec<String> = faces[fi].iter().filter(|(fw, _)| *fw == w).map(|(_, k)| k.clone()).collect();
             let rest: Vec<String> = tail.iter().filter(|k| !list.contains(k)).cloned().collect();
             list.extend(rest);
-            if family != Family::Mono && let Some(system) = &system {
+            if family == Family::Mono {
+                list.insert(list.len().min(1), "nerd_symbols".to_owned());
+            } else if let Some(system) = &system {
                 list.insert(0, system.clone());
             }
             list.push("noto_emoji".to_owned());

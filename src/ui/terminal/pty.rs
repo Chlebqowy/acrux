@@ -9,25 +9,97 @@ pub enum PtyMsg {
     Exited(Option<i32>),
 }
 
-/// Picks the user's default shell program without any custom rice or profile overrides.
-pub fn default_shell() -> String {
-    #[cfg(windows)]
-    {
-        if command_in_path("pwsh.exe") {
-            return "pwsh.exe".to_owned();
+/// The shells a terminal tab can run. Windows offers four; elsewhere it is the user's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Shell {
+    /// PowerShell on Windows, `$SHELL` elsewhere.
+    #[default]
+    Default,
+    Cmd,
+    GitBash,
+    Wsl,
+}
+
+impl Shell {
+    pub const ALL: [Shell; 4] = [Shell::Default, Shell::Cmd, Shell::GitBash, Shell::Wsl];
+
+    /// The name saved with a tab and typed after `/terminal`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Shell::Default if cfg!(windows) => "ps1",
+            Shell::Default => "shell",
+            Shell::Cmd => "cmd",
+            Shell::GitBash => "bash",
+            Shell::Wsl => "wsl",
         }
-        if command_in_path("powershell.exe") {
-            return "powershell.exe".to_owned();
+    }
+
+    pub fn parse(id: &str) -> Option<Shell> {
+        Shell::ALL.into_iter().find(|s| s.id() == id.trim())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Shell::Default if cfg!(windows) => "PowerShell",
+            Shell::Default => "Terminal",
+            Shell::Cmd => "Command Prompt",
+            Shell::GitBash => "Git Bash",
+            Shell::Wsl => "WSL",
         }
-        std::env::var("COMSPEC").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "cmd.exe".to_owned())
     }
-    #[cfg(not(windows))]
-    {
-        std::env::var("SHELL")
-            .ok()
-            .filter(|s| !s.is_empty() && std::path::Path::new(s).exists())
-            .unwrap_or_else(|| "/bin/sh".to_owned())
+
+    /// The ones this computer has.
+    pub fn available() -> Vec<Shell> {
+        Shell::ALL.into_iter().filter(|s| *s == Shell::Default || (cfg!(windows) && s.program().is_some())).collect()
     }
+
+    /// The program and its arguments, without custom rice or profile overrides.
+    pub fn program(self) -> Option<(String, &'static [&'static str])> {
+        #[cfg(windows)]
+        {
+            let system = |name: &str| {
+                let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+                let path = format!(r"{root}\System32\{name}");
+                std::path::Path::new(&path).is_file().then_some(path)
+            };
+            match self {
+                Shell::Default => ["pwsh.exe", "powershell.exe"]
+                    .into_iter()
+                    .find(|p| command_in_path(p))
+                    .map(|p| (p.to_owned(), &[][..])),
+                Shell::Cmd => system("cmd.exe").map(|p| (p, &[][..])),
+                Shell::GitBash => git_bash().map(|p| (p, &["--login", "-i"][..])),
+                Shell::Wsl => system("wsl.exe").map(|p| (p, &[][..])),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            (self == Shell::Default).then(|| {
+                let shell = std::env::var("SHELL")
+                    .ok()
+                    .filter(|s| !s.is_empty() && std::path::Path::new(s).exists())
+                    .unwrap_or_else(|| "/bin/sh".to_owned());
+                (shell, &[][..])
+            })
+        }
+    }
+}
+
+/// Git for Windows' bash (never `System32\bash.exe`, which is WSL's).
+#[cfg(windows)]
+fn git_bash() -> Option<String> {
+    let installs = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].into_iter().filter_map(std::env::var_os);
+    let mut roots: Vec<std::path::PathBuf> = installs
+        .flat_map(|base| {
+            let base = std::path::PathBuf::from(base);
+            [base.join("Git"), base.join("Programs").join("Git")]
+        })
+        .collect();
+    // `<git>\cmd\git.exe` on the PATH.
+    if let Some(path) = std::env::var_os("PATH") {
+        roots.extend(std::env::split_paths(&path).filter(|d| d.join("git.exe").is_file()).filter_map(|d| d.parent().map(Into::into)));
+    }
+    roots.into_iter().map(|r| r.join("bin").join("bash.exe")).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Short display name for a shell executable path (e.g. `pwsh`, `zsh`, `bash`).
@@ -50,7 +122,7 @@ mod desktop {
 
     use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-    use super::{PtyMsg, default_shell, shell_short_name};
+    use super::{PtyMsg, Shell, shell_short_name};
 
     pub struct LocalPty {
         master: Mutex<Box<dyn MasterPty + Send>>,
@@ -65,15 +137,21 @@ mod desktop {
             cols: u16,
             rows: u16,
             cwd: Option<&str>,
+            which: Shell,
             wake: Arc<dyn Fn() + Send + Sync>,
         ) -> Result<Self, String> {
             let pty_system = native_pty_system();
             let size = PtySize { rows, cols, pixel_width: 0, pixel_height: 0 };
             let pair = pty_system.openpty(size).map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-            let program = default_shell();
+            let (program, args) = which.program().ok_or_else(|| format!("{} is not installed", which.label()))?;
             let shell = shell_short_name(&program);
             let mut cmd = CommandBuilder::new(&program);
+            cmd.args(args);
+            if which == Shell::GitBash {
+                // Start in the tab's folder, not in the home folder.
+                cmd.env("CHERE_INVOKING", "1");
+            }
             if let Some(dir) = cwd.filter(|d| !d.is_empty() && Path::new(d).is_dir()) {
                 cmd.cwd(dir);
             } else if let Some(home) = dirs::home_dir() {
@@ -184,6 +262,7 @@ mod desktop {
             _cols: u16,
             _rows: u16,
             _cwd: Option<&str>,
+            _which: super::Shell,
             _wake: Arc<dyn Fn() + Send + Sync>,
         ) -> Result<Self, String> {
             Err("Local terminal is not available on Android preview.".to_owned())

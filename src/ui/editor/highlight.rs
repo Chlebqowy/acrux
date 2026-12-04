@@ -4,6 +4,8 @@
 //! Acrux's live `TextEdit` layouter, `matchbracestyle: "highlight"`, `showchars: "tab"`, and
 //! `diffgutter: true`.
 
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::OnceLock;
 
 use egui::text::LayoutJob;
@@ -19,6 +21,10 @@ use crate::ui::style::Tokens;
 pub const MAX_HEX_BYTES: usize = 256 * 1024;
 pub const HEX_BYTES_PER_LINE: usize = 8;
 pub const MAX_HIGHLIGHT_LINES: usize = 4000;
+
+thread_local! {
+    static JOBS: RefCell<Vec<(u64, LayoutJob)>> = const { RefCell::new(Vec::new()) };
+}
 
 /// Diff status of a single 1-based line for `diffgutter: true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +229,27 @@ pub struct HighlightOpts<'a> {
 /// Builds a `LayoutJob` whose exact string equals `text` (required by `egui::TextEdit`),
 /// with optional `syntect` syntax highlighting, search-match tinting, and matching-brace highlight.
 pub fn build_editor_layout_job(text: &str, opts: &HighlightOpts<'_>) -> LayoutJob {
+    // Highlighting a whole file is far too slow to repeat every frame (the line aura animates),
+    // so the last few jobs are kept.
+    let mut h = DefaultHasher::new();
+    (text, opts.path, opts.query, opts.match_brace_line, opts.highlight, opts.show_tabs).hash(&mut h);
+    (opts.font_size.to_bits(), opts.wrap_width.to_bits(), opts.tokens.dark).hash(&mut h);
+    (opts.tokens.text, opts.tokens.warning, opts.tokens.ramp[1], opts.tokens.muted).hash(&mut h);
+    let key = h.finish();
+    JOBS.with_borrow_mut(|jobs| {
+        if let Some((_, job)) = jobs.iter().find(|(k, _)| *k == key) {
+            return job.clone();
+        }
+        let job = highlight_job(text, opts);
+        if jobs.len() >= 4 {
+            jobs.remove(0);
+        }
+        jobs.push((key, job.clone()));
+        job
+    })
+}
+
+fn highlight_job(text: &str, opts: &HighlightOpts<'_>) -> LayoutJob {
     let font: FontId = fonts::mono(Weight::W400, opts.font_size);
     let mut job = LayoutJob::default();
     job.wrap.max_width = opts.wrap_width;

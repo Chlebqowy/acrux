@@ -5,6 +5,7 @@
 pub mod pty;
 pub mod view;
 
+pub use pty::Shell;
 pub use view::show;
 
 use std::fmt::Write as _;
@@ -77,6 +78,7 @@ pub struct TerminalState {
     pub cols: u16,
     pub rows: u16,
     pub cwd: String,
+    pub shell: Shell,
     pub(crate) scroll_pixels: f32,
     pub font_size: f32,
     pub has_output: bool,
@@ -88,7 +90,7 @@ pub struct TerminalState {
 }
 
 impl TerminalState {
-    pub fn new(cwd: String, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+    pub fn new(cwd: String, shell: Shell, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let mut state = Self {
             parser: vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default()),
             pty: None,
@@ -96,6 +98,7 @@ impl TerminalState {
             cols: 80,
             rows: 28,
             cwd,
+            shell,
             scroll_pixels: 0.0,
             font_size: FONT_SIZE,
             has_output: false,
@@ -135,6 +138,7 @@ impl TerminalState {
             scroll_pixels: 0.0,
             font_size: FONT_SIZE,
             has_output: true,
+            shell: Shell::Default,
             demo: true,
             focus_requested: true,
             selection: None,
@@ -150,7 +154,7 @@ impl TerminalState {
         self.selection = None;
         self.selecting = false;
         self.focus_requested = true;
-        match LocalPty::spawn(self.cols, self.rows, Some(&self.cwd), wake) {
+        match LocalPty::spawn(self.cols, self.rows, Some(&self.cwd), self.shell, wake) {
             Ok(pty) => {
                 self.pty = Some(pty);
                 self.status = TerminalStatus::Running;

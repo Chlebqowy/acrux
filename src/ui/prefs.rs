@@ -16,6 +16,8 @@ pub struct Prefs {
     pub show_inspector: bool,
     /// Share of the sidebar's list area that sessions get (commands get the rest).
     pub sidebar_split: f32,
+    /// Share of what is below the sessions that cloud gets (commands get the rest).
+    pub cloud_split: f32,
     /// The computer's own UI font instead of Acrux's.
     pub system_font: bool,
     /// Still sky and decoration, no frost: for slower machines.
@@ -38,7 +40,8 @@ impl Default for Prefs {
             restore_tabs: true,
             show_sidebar: true,
             show_inspector: true,
-            sidebar_split: 0.62,
+            sidebar_split: 0.45,
+            cloud_split: 0.5,
             system_font: false,
             fast_effects: false,
             editor: "auto".to_owned(),

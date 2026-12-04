@@ -375,6 +375,11 @@ impl EditorPane {
         self.file_error = None;
         self.unreadable = false;
         self.extra_lines.clear();
+        // A new file starts at its top, not wherever egui's cursor or the old scroll was.
+        self.active_line = 1;
+        self.active_col = 1;
+        self.match_idx = 0;
+        self.pending_cursor_line = Some(1);
         match mode {
             EditorMode::Hex => match std::fs::read(path) {
                 Ok(bytes) if bytes.len() > MAX_HEX_BYTES => {
@@ -475,10 +480,19 @@ impl EditorPane {
     }
 }
 
+/// A child process that doesn't flash a console window over the app on Windows.
+fn hidden_command(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
+    cmd
+}
+
 /// Best-effort `git show HEAD:<rel>` for `diffgutter: true` (fails silently outside git repos).
 fn load_git_head_content(path: &Path) -> Option<String> {
     let dir = path.parent()?;
-    let out = std::process::Command::new("git")
+    let out = hidden_command("git")
         .arg("-C")
         .arg(dir)
         .args(["rev-parse", "--show-toplevel"])
@@ -492,7 +506,7 @@ fn load_git_head_content(path: &Path) -> Option<String> {
     let canonical_file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let rel = canonical_file.strip_prefix(&canonical_root).ok()?;
     let rel_posix = rel.to_string_lossy().replace('\\', "/");
-    let show = std::process::Command::new("git")
+    let show = hidden_command("git")
         .arg("-C")
         .arg(&canonical_root)
         .arg("show")
@@ -595,7 +609,14 @@ impl EditorState {
         if self.cmd_bar.is_some() && matches!(key, Key::Escape | Key::Enter) {
             return true;
         }
-        self.bindings.handles(key, mods)
+        self.bindings.lookup(key, mods).is_some_and(|a| !self.is_text_key(a))
+    }
+
+    /// A split-switching binding with nothing to switch to: the key keeps its usual text
+    /// editing meaning (Ctrl+A selects all).
+    pub fn is_text_key(&self, action: MicroAction) -> bool {
+        action == MicroAction::SelectAll
+            || (self.panes.len() < 2 && matches!(action, MicroAction::PreviousSplit | MicroAction::NextSplit))
     }
 
     pub fn open_file(&mut self, path: &Path, line: Option<usize>) {
@@ -998,7 +1019,7 @@ impl Default for EditorState {
 fn run_shell_command(cmd: &str, cwd: Option<&Path>) -> String {
     #[cfg(windows)]
     let mut proc = {
-        let mut c = std::process::Command::new("powershell");
+        let mut c = hidden_command("powershell");
         c.args(["-NoProfile", "-Command", cmd]);
         c
     };

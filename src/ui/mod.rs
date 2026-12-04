@@ -240,6 +240,10 @@ pub struct Acrux {
     hue_from: f32,
     hue_to: f32,
     hue_started: f64,
+    /// The agent last looked at: its colours stay on the editor, terminal and files.
+    last_agent: Option<BackendKind>,
+    /// The tab whose tool already took the keyboard (`setup::Body`).
+    pub tool_focused: Option<u64>,
     /// Sky animation clock: only advances while an agent works (eased).
     pub sky_clock: f64,
     pub busy: f32,
@@ -311,6 +315,8 @@ impl Acrux {
             hue_from: 0.0,
             hue_to: 0.0,
             hue_started: 0.0,
+            last_agent: None,
+            tool_focused: None,
             sky_clock: 0.0,
             busy: 0.0,
             last_time: None,
@@ -385,7 +391,7 @@ impl Acrux {
                     } else {
                         cwd.clone()
                     };
-                    self.open_terminal(Some(dir));
+                    self.open_terminal(Some(dir), terminal::Shell::parse(&saved.backend).unwrap_or_default());
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
@@ -524,7 +530,7 @@ impl Acrux {
     }
 
     /// Open a new local terminal tab next to the active tab, in `cwd` (or the active tab's folder).
-    pub fn open_terminal(&mut self, cwd: Option<String>) {
+    pub fn open_terminal(&mut self, cwd: Option<String>, shell: terminal::Shell) {
         let dir = cwd
             .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
             .or_else(|| self.active_state().map(|s| s.cwd.clone()))
@@ -539,7 +545,7 @@ impl Acrux {
         } else {
             let wake_ctx = self.ctx.clone();
             let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
-            terminal::TerminalState::new(dir, wake)
+            terminal::TerminalState::new(dir, shell, wake)
         };
         let id = self.take_id();
         let tab = Tab {
@@ -815,6 +821,7 @@ impl Acrux {
                 },
                 TabKind::Terminal(term) => SavedTab {
                     kind: "terminal".into(),
+                    backend: term.shell.id().to_owned(),
                     cwd: term.cwd().to_owned(),
                     title: t.title.clone(),
                     ..Default::default()
@@ -935,7 +942,13 @@ impl Acrux {
         self.hue = self.hue_from + (self.hue_to - self.hue_from) * eased;
         self.sat = 1.0 + 0.14 * (self.hue.abs() / 36.0).min(1.0);
 
-        let world = if self.prefs.per_agent_colors { state.as_ref().map(|s| s.backend) } else { None };
+        // Editor, terminal and files have no agent: they keep the last one's colours.
+        if let Some(s) = &state {
+            self.last_agent = Some(s.backend);
+        }
+        let tool = self.focused().is_some_and(|t| t.editor().is_some() || t.terminal().is_some() || t.files().is_some());
+        let agent = state.as_ref().map(|s| s.backend).or_else(|| tool.then(|| self.last_agent.unwrap_or(self.config.backend)));
+        let world = if self.prefs.per_agent_colors { agent } else { None };
         let target = Tokens::build(&self.theme, world, self.hue, self.sat);
         let agents = sidebar::AGENTS.iter().map(|k| Tokens::build(&self.theme, Some(*k), self.hue, self.sat)).collect();
         self.agent_tokens.resize(sidebar::AGENTS.len(), target.clone());

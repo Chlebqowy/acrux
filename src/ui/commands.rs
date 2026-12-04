@@ -4,6 +4,7 @@
 //! Keys stay clear of text editing (egui takes Ctrl+A/C/V/X/Z/Y/H/K/U/W and the Ctrl/Alt
 //! arrows) and of Ctrl+Alt (AltGr). So Deck's Ctrl+Y (phone bridge) is Ctrl+Shift+L here.
 
+use super::terminal;
 use egui::{Id, vec2};
 
 use super::inspector::{self, Section as Card};
@@ -34,7 +35,6 @@ pub enum Run {
     /// The sidebar's quick commands list, by keyboard.
     QuickCommands,
     Theme(i32),
-    Colors,
     /// Grows the sidebar's session list by this share (negative: the command list).
     Split(f32),
     Usage,
@@ -135,7 +135,6 @@ pub const COMMANDS: &[Command] = &[
     cmd(G::App, "Settings", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
     cmd(G::App, "Next theme", "/theme", "ctrl+t", Run::Theme(1)),
     cmd(G::App, "Previous theme", "/theme prev", "ctrl+shift+t", Run::Theme(-1)),
-    cmd(G::App, "Colours follow the agent", "/colors", "ctrl+shift+f", Run::Colors),
     cmd(G::App, "Usage", "/usage", "f3", Run::Usage),
     info(G::App, "Open a Settings tab", "/settings <tab>"),
     info(G::App, "Next / previous Settings tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
@@ -234,7 +233,6 @@ pub fn find(line: &str) -> Option<&'static Command> {
         "/help" | "/keybinds" => "/keys",
         "/config" => "/settings",
         "/cd" => "/workspace",
-        "/colours" => "/colors",
         "/edit" => "/editor",
         "/shell" | "/term" => "/terminal",
         "/fm" => "/files",
@@ -266,6 +264,12 @@ fn has_argument(line: &str) -> bool {
         || settings_tab(line).is_some()
         || editor_arg(line).is_some()
         || files_arg(line).is_some()
+        || shell_arg(line).is_some()
+}
+
+/// `/terminal cmd|bash|wsl|ps1`.
+fn shell_arg(line: &str) -> Option<terminal::Shell> {
+    line.strip_prefix("/terminal ").and_then(terminal::Shell::parse)
 }
 
 fn editor_arg(line: &str) -> Option<&str> {
@@ -341,6 +345,8 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
         let Some(line) = params.0.get(&Name::from_static("cmd")).and_then(|v| v.as_text()) else { return Ok(()) };
         if let Some(mode) = line.strip_prefix("/theme ").and_then(ThemeMode::parse) {
             shell.with_loaded(|acrux| acrux.set_theme(mode));
+        } else if let Some(which) = shell_arg(line) {
+            shell.with_loaded(|acrux| acrux.open_terminal(None, which));
         } else if let Some(loc) = editor_arg(line) {
             shell.with_loaded(|acrux| {
                 let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
@@ -473,18 +479,13 @@ fn run(acrux: &mut Acrux, run: Run) {
             acrux.inspector.reveal = true;
         }
         Run::Theme(step) => acrux.cycle_theme(step),
-        Run::Colors => {
-            if acrux.theme.mode.agent_colors() {
-                sidebar::apply(acrux, sidebar::Act::ToggleColors, &ctx);
-            }
-        }
         Run::Split(by) => {
             let split = (acrux.prefs.sidebar_split + by).clamp(0.15, 0.85);
             sidebar::apply(acrux, sidebar::Act::SetSplit(split), &ctx);
         }
         Run::Usage => acrux.open_usage(&ctx),
         Run::Editor => acrux.open_editor(None, None),
-        Run::Terminal => acrux.open_terminal(None),
+        Run::Terminal => acrux.open_terminal(None, terminal::Shell::Default),
         Run::Files => {
             acrux.overlay = Overlay::None;
             acrux.sidebar.menu = None;

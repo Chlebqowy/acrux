@@ -10,12 +10,12 @@ use egui::{
 };
 
 use super::{FONT_SIZE, LINE_HEIGHT, TerminalState, TerminalStatus};
-use crate::ui::fonts::{self, TextStyle, Weight};
+use crate::ui::fonts::{self, Weight};
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
 use crate::ui::style::Tokens;
-use crate::ui::typography::CONTROL;
+use crate::ui::typography::{CODE, CODE_LINE, CONTROL};
 
 const GAP: f32 = 8.0;
 const KEY_H: f32 = 30.0;
@@ -515,7 +515,7 @@ fn show_window(
     // Scrollback badge ("↑ N lines"): click to jump back to the bottom.
     if screen.scrollback() > 0 {
         let text = format!("↑ {} lines", screen.scrollback());
-        let g = ui.fonts_mut(|f| f.layout_no_wrap(text, fonts::sans(Weight::W600, 11.0), t.on_fill));
+        let g = ui.fonts_mut(|f| f.layout_no_wrap(text, CONTROL.font_id(), t.on_fill));
         let br = Rect::from_min_size(
             pos2(win.right() - g.size().x - 20.0 - 8.0, win.top() + 8.0),
             vec2(g.size().x + 20.0, 22.0),
@@ -559,7 +559,7 @@ fn show_window(
         let g = ui.fonts_mut(|f| {
             let mut job = LayoutJob::single_section(
                 text,
-                TextFormat { font_id: fonts::mono(Weight::W400, 12.0), color: t.muted, ..Default::default() },
+                TextFormat { font_id: CODE_LINE.font_id(), color: t.muted, ..Default::default() },
             );
             job.wrap = TextWrapping::truncate_at_width(avail.width());
             f.layout_job(job)
@@ -571,7 +571,7 @@ fn show_window(
 }
 
 fn empty_hint(ui: &Ui, rect: Rect, text: &str, color: Color32) {
-    let style = TextStyle::new(fonts::Family::Mono, Weight::W400, 12.0).line_height(1.6);
+    let style = CODE.line_height(1.6);
     let mut job = style.job(text, color, (rect.width() - 48.0).max(40.0));
     job.halign = Align::Center;
     let g = ui.fonts_mut(|f| f.layout_job(job));

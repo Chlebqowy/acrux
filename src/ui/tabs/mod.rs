@@ -17,7 +17,7 @@ pub enum TabCmd {
     /// A new editor tab.
     NewEditor,
     /// A new terminal tab.
-    NewTerminal,
+    NewTerminal(super::terminal::Shell),
     /// A new file manager tab.
     NewFiles,
     Close,
@@ -51,7 +51,7 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
     match cmd {
         TabCmd::New(backend) => acrux.new_tab(backend),
         TabCmd::NewEditor => acrux.open_editor(None, None),
-        TabCmd::NewTerminal => acrux.open_terminal(None),
+        TabCmd::NewTerminal(shell) => acrux.open_terminal(None, shell),
         TabCmd::NewFiles => acrux.open_files(None),
         TabCmd::Close => acrux.close_tab(active),
         TabCmd::CloseOthers => acrux.close_others(active),
@@ -96,7 +96,7 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
         "/new-tab" if arg.is_empty() => Ok(TabCmd::New(None)),
         "/new-tab" if arg.eq_ignore_ascii_case("editor") => Ok(TabCmd::NewEditor),
         "/new-tab" if arg.eq_ignore_ascii_case("terminal") || arg.eq_ignore_ascii_case("shell") => {
-            Ok(TabCmd::NewTerminal)
+            Ok(TabCmd::NewTerminal(super::terminal::Shell::Default))
         }
         "/new-tab" if arg.eq_ignore_ascii_case("files") || arg.eq_ignore_ascii_case("fm") => {
             Ok(TabCmd::NewFiles)

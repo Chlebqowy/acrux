@@ -121,9 +121,9 @@ pub enum Act {
     /// Mouse picked a row: keyboard selection follows it.
     Select(Section, usize),
     SetSplit(f32),
+    SetCloudSplit(f32),
     /// Next (1) or previous (-1) colour theme.
     CycleTheme(i32),
-    ToggleColors,
     ToggleRemote,
     Usage,
     Settings,
@@ -153,8 +153,7 @@ pub struct View<'a> {
     /// The sidebar has keyboard focus and the keyboard is in use.
     pub ring: bool,
     pub split: f32,
-    /// The user's "colours follow the agent" choice (the theme may still not allow it).
-    pub per_agent: bool,
+    pub cloud_split: f32,
     pub theme: ThemeMode,
     pub cloud: &'a CloudState,
     pub locations: &'a [CloudLocation],
@@ -345,7 +344,7 @@ impl Component for Sidebar {
                 nav: &acrux.sidebar,
                 ring: cx.focused && acrux.sidebar.keyboard,
                 split: acrux.prefs.sidebar_split,
-                per_agent: acrux.prefs.per_agent_colors,
+                cloud_split: acrux.prefs.cloud_split,
                 theme: acrux.theme.mode,
                 cloud: &acrux.cloud,
                 locations: &locations,
@@ -515,6 +514,12 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
             acrux.sidebar.section = section;
             acrux.sidebar.index = index;
         }
+        Act::SetCloudSplit(split) => {
+            acrux.prefs.cloud_split = split;
+            if acrux.demo.is_none() {
+                acrux.prefs.save();
+            }
+        }
         Act::SetSplit(split) => {
             acrux.prefs.sidebar_split = split;
             if acrux.demo.is_none() {
@@ -522,12 +527,6 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
             }
         }
         Act::CycleTheme(step) => acrux.cycle_theme(step),
-        Act::ToggleColors => {
-            acrux.prefs.per_agent_colors = !acrux.prefs.per_agent_colors;
-            if acrux.demo.is_none() {
-                acrux.prefs.save();
-            }
-        }
         Act::ToggleRemote => acrux.send(Cmd::ToggleRemote),
         Act::Usage => acrux.open_usage(ctx),
         Act::Settings => crate::ui::menus::toggle(acrux, crate::ui::menus::SETTINGS),
