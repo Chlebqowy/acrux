@@ -152,6 +152,8 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                 ui.disable();
             }
             ui.set_clip_rect(rect.expand(60.0));
+            // The area must cover the sheet, or egui drops the wheel over it.
+            ui.expand_to_include_rect(rect);
             ui.interact(rect, area_id.with("swallow"), Sense::click());
             fx::floating(ui.painter(), rect, Floating::ModalSheet, env);
             let header = Rect::from_min_size(rect.min, vec2(w, HEADER_H));

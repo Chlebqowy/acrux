@@ -75,3 +75,42 @@ fn run(size: Vec2, tabs: &str) {
     run(vec![Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
     assert_eq!(overlay(), Overlay::None, "{tabs}");
 }
+
+#[test]
+fn wheel_scrolls_the_tab_body() {
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let shell = Shell::with_demo(Some("empty".to_owned()));
+    let mut app = acrux::setup::build_with(config, shell.clone());
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+    // Text positions after the frames settle.
+    let mut run = |events: Vec<Event>| {
+        let mut texts = Vec::new();
+        for events in std::iter::once(events).chain(std::iter::repeat_n(Vec::new(), 20)) {
+            time += 0.1;
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(720.0, 480.0));
+            let input = RawInput { screen_rect: Some(screen), events, time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            texts = output.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(format!("{}@{:.0},{:.0}", t.galley.text(), t.pos.x, t.pos.y)),
+                _ => None,
+            }).collect();
+        }
+        texts
+    };
+    run(Vec::new());
+    shell.with(&ctx, |a| a.overlay = Overlay::Settings);
+    shell.with(&ctx, |a| a.menus.tab = SettingsTab::Keys);
+    run(Vec::new());
+    let before = run(vec![Event::PointerMoved(Pos2::new(450.0, 240.0))]);
+    let after = run(vec![Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -200.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert_ne!(before, after, "the wheel did not move anything");
+}
