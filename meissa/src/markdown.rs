@@ -822,9 +822,10 @@ mod tests {
 
     #[test]
     fn table_is_boxed_and_fits() {
-        let t = text("| a | b |\n|---|---|\n| longcell-longcell | 2 |\n", 14);
+        // `render_markdown` never goes below 20 columns.
+        let t = text("| a | b |\n|---|---|\n| longcell-longcell-longcell | 2 |\n", 20);
         assert!(t[0].starts_with('┌'));
-        assert!(t.iter().all(|l| l.width() <= 14));
+        assert!(t.iter().all(|l| l.width() <= 20), "{t:#?}");
         assert!(t.iter().any(|l| l.contains('…')));
     }
 
