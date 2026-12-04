@@ -5,7 +5,7 @@
 use egui::{Id, Ui};
 
 use super::{Act, Section, View, options};
-use crate::orbit::state::PickerOption;
+use crate::orbit::state::{PickerKind, PickerOption};
 use crate::ui::fx::{Env, Fx, Motion, presence};
 use crate::ui::menus::list::{self, List, Place, Row};
 use crate::ui::style::S1;

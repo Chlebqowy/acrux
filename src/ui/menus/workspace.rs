@@ -10,7 +10,7 @@ use crate::ui::file_manager::{CreateKind, FileManagerState};
 use crate::ui::fx::{self, Env, Floating, Motion};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::style::{S2, S3, Tokens};
-use crate::ui::typography::{CONTROL, TEXT, TEXT_BOLD};
+use crate::ui::typography::{TEXT, TEXT_BOLD};
 use crate::ui::widgets::{self, Btn};
 use crate::ui::{Acrux, Overlay};
 
