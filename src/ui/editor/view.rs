@@ -222,6 +222,9 @@ pub fn show(
     let base_id = Id::unique(("acrux-editor", tab_id));
     // Every gap is an explicit `GAP`; egui's own spacing would push the footer out of the tab.
     ui.spacing_mut().item_spacing.y = 0.0;
+    // The tab's own area, read before any content can grow it: the status bar is pinned to it.
+    let area = ui.max_rect();
+    let footer = Rect::from_min_max(pos2(area.left(), area.bottom() - FOOTER_H), area.max);
 
     // Handle micro keyboard shortcuts before widgets consume them.
     let mut triggered: Vec<MicroAction> = Vec::new();
@@ -465,9 +468,9 @@ pub fn show(
 
     // Reserve height for bottom panels (optional help, shell output, command bar, and glass footer).
     let cmd_h = if ed.cmd_bar.is_some() { 36.0 + GAP } else { 0.0 };
-    let out_h = if ed.shell_output.is_some() { 96.0 + GAP } else { 0.0 };
-    let help_h = if ed.help_open { 150.0 + GAP } else { 0.0 };
-    let surface_h = (ui.available_height() - FOOTER_H - GAP - cmd_h - out_h - help_h).max(80.0);
+    let out_h = if ed.shell_output.is_some() { 98.0 + GAP } else { 0.0 };
+    let help_h = if ed.help_open { 152.0 + GAP } else { 0.0 };
+    let surface_h = (footer.top() - GAP - ui.cursor().top() - cmd_h - out_h - help_h).max(40.0);
 
     // 4. Main editor surface(s)
     let surface = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), surface_h));
@@ -537,9 +540,9 @@ pub fn show(
         }
     }
 
-    // 8. Floating glass status bar footer (mobile's `fx::composer` bottom bar)
-    ui.add_space(GAP);
-    show_status_bar(ui, ed, t, frost, base_id);
+    // 8. Floating glass status bar footer (mobile's `fx::composer` bottom bar), drawn last so
+    // panels that don't fit a short window go under it instead of pushing it out.
+    show_status_bar(ui, footer, ed, t, frost, base_id);
 
     toast
 }
@@ -1043,6 +1046,7 @@ fn show_help_panel(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, height: f32) {
 /// Floating glass bottom status bar (reuses Orbit's `fx::composer` glass + ribbons + sheen + edge ring).
 fn show_status_bar(
     ui: &mut Ui,
+    bar_rect: Rect,
     ed: &mut EditorState,
     t: &Tokens,
     frost: Option<fx::Frost>,
@@ -1070,7 +1074,6 @@ fn show_status_bar(
         .settings
         .format_status(&ed.settings.statusformatr, &filename, active_line, active_col, dirty, &filetype);
 
-    let (bar_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), FOOTER_H), Sense::hover());
     let env = fx::Env { t: &t.fx, frost, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
     let painter = ui.painter().with_clip_rect(ui.ctx().content_rect());
     fx::composer(&painter, bar_rect, &env, dirty.then_some(t.line));
