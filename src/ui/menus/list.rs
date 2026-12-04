@@ -1,15 +1,17 @@
 //! Orbit mobile's `.slash-menu` (`android-egui/src/composer.rs` `menu`, `menu_item`,
 //! `custom_row`, copied): floating glass above the composer with scrolling rows (a mono name and
 //! a muted description) and, for models, a custom ID row. Desktop adds the keyboard row's ring.
+//! The sidebar's selectors open the same menu under their pill ([`Place::Below`]).
 
 use std::sync::Arc;
 
 use egui::emath::TSTransform;
-use egui::{Align, Color32, Context, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align, Color32, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
 use super::super::fx::{self, Ease, Env, Floating, Presence};
 use super::super::style::{S1, S2, S3, Tokens, alpha};
-use super::super::typography::{CODE_LINE, COMMAND, CONTROL, TEXT};
+use super::super::paint::path_tail;
+use super::super::typography::{CODE_LINE, COMMAND, CONTROL, PATH, TEXT};
 use super::super::widgets::{DISABLED, focus_ring};
 use crate::orbit::state::PickerKind;
 
@@ -26,6 +28,15 @@ pub struct Row {
     pub name: String,
     pub desc: String,
     pub selected: bool,
+}
+
+/// Where the menu hangs.
+#[derive(Debug, Clone, Copy)]
+pub enum Place {
+    /// Its bottom edge (above the composer).
+    Above(f32),
+    /// Its top edge (under a sidebar pill).
+    Below(f32),
 }
 
 #[derive(Debug, Clone)]
@@ -55,43 +66,63 @@ pub fn custom_id() -> Id {
 type Laid = (Arc<egui::Galley>, Arc<egui::Galley>, f32);
 
 /// Lays out the rows: the description takes at most 48 % of the width.
-fn lay(ctx: &Context, rows: &[Row], text_w: f32) -> Vec<Laid> {
+/// Folder rows keep their path on one line, showing its end.
+fn lay(ui: &Ui, rows: &[Row], text_w: f32, paths: bool) -> Vec<Laid> {
+    let desc_w = (text_w * 0.48).max(10.0);
     rows.iter()
         .map(|row| {
-            ctx.fonts_mut(|f| {
-                let mut job = TEXT.job(&row.desc, Color32::PLACEHOLDER, (text_w * 0.48).max(10.0));
-                job.halign = Align::RIGHT;
-                let desc = f.layout_job(job);
-                let name_w = (text_w - desc.size().x - S3).max(10.0);
-                let name = f.layout_job(COMMAND.job(&row.name, Color32::PLACEHOLDER, name_w));
-                let h = (2.0 * S2 + name.size().y.max(desc.size().y)).max(ITEM_MIN_H);
-                (name, desc, h)
-            })
+            let desc = if paths {
+                path_tail(ui, &row.desc, PATH, Color32::PLACEHOLDER, desc_w)
+            } else {
+                ui.fonts_mut(|f| {
+                    let mut job = TEXT.job(&row.desc, Color32::PLACEHOLDER, desc_w);
+                    job.halign = Align::RIGHT;
+                    f.layout_job(job)
+                })
+            };
+            let name_w = (text_w - desc.size().x - S3).max(10.0);
+            let name = ui.fonts_mut(|f| f.layout_job(COMMAND.job(&row.name, Color32::PLACEHOLDER, name_w)));
+            let h = (2.0 * S2 + name.size().y.max(desc.size().y)).max(ITEM_MIN_H);
+            (name, desc, h)
         })
         .collect()
 }
 
-/// Draws the menu with its bottom edge at `bottom`.
+/// Draws the menu `w` wide from `left`, hung at `place`. `salt` keeps two menus apart;
+/// `tips` shows each row's description on hover (for narrow menus).
 #[allow(clippy::too_many_arguments)]
 pub fn show(
-    ctx: &Context,
+    ui: &Ui,
+    salt: &str,
     t: &Tokens,
     env: &Env<'_>,
     p: Presence,
-    (left, w, bottom): (f32, f32, f32),
+    (left, w, place): (f32, f32, Place),
     list: &List,
     reveal: bool,
+    tips: bool,
     custom: &mut String,
 ) -> Output {
+    let ctx = &ui.ctx().clone();
     // item width = menu - border - padding 4 x 2; text box = item - padding 12 x 2
-    let laid = lay(ctx, &list.rows, w - 2.0 - 2.0 * S1 - 2.0 * S3);
+    let paths = list.kind == Some(PickerKind::Workspace);
+    let laid = lay(ui, &list.rows, w - 2.0 - 2.0 * S1 - 2.0 * S3, paths);
     let footer = if list.custom { CUSTOM_ROW_H } else { 0.0 };
     let content_h = if list.rows.is_empty() { ITEM_MIN_H } else { laid.iter().map(|l| l.2).sum() };
-    let avail = (bottom - (ctx.content_rect().top() + 8.0)).max(96.0);
+    let screen = ctx.content_rect();
+    let avail = match place {
+        Place::Above(bottom) => bottom - (screen.top() + 8.0),
+        Place::Below(top) => screen.bottom() - 8.0 - top,
+    }
+    .max(96.0);
     let h = (content_h + footer + 2.0 * S1 + 2.0).min(MENU_MAX_H).min(avail);
-    let rect = Rect::from_min_max(pos2(left, bottom - h), pos2(left + w, bottom));
+    let top = match place {
+        Place::Above(bottom) => bottom - h,
+        Place::Below(top) => top,
+    };
+    let rect = Rect::from_min_size(pos2(left, top), vec2(w, h));
     let mut out = Output::default();
-    let area_id = Id::unique("acrux-menu");
+    let area_id = Id::unique(("acrux-menu", salt));
     egui::Area::new(area_id)
         .order(egui::Order::Foreground)
         .fade_in(false)
@@ -131,6 +162,7 @@ pub fn show(
                             ui.scroll_to_rect(item, None);
                         }
                         menu_item(ui, t, item, row.selected || lit, name.clone(), desc.clone(), &resp);
+                        let resp = if tips && !row.desc.is_empty() { resp.on_hover_text(&row.desc) } else { resp };
                         if lit {
                             focus_ring(ui, item.shrink(2.0), fx::RADIUS_SM, t);
                         }
@@ -170,7 +202,8 @@ fn menu_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, name: Arc<egui::Ga
     }
     let left = item.left() + S3 + 6.0 * k;
     let cy = item.center().y;
-    painter.galley(pos2(left, cy - name.size().y / 2.0), name, t.text);
+    // `.slash-name` is agent ink
+    painter.galley(pos2(left, cy - name.size().y / 2.0), name, t.accent_strong);
     // the right-aligned galley's own rect starts left of 0
     let dx = item.right() - S3 - desc.size().x - desc.rect.left();
     painter.galley(pos2(dx, cy - desc.size().y / 2.0), desc, t.muted);

@@ -2,21 +2,22 @@
 //! model, mode and effort controls (Orbit's drawer head, agent grid and address row; Deck's
 //! "Agent" section).
 
-use crate::ui::typography::{BADGE, BRAND, CAPTION, CONTROL, Ink, PATH_VALUE};
+use crate::ui::typography::{BADGE, BRAND, CAPTION, CONTROL};
 use egui::{Color32, Rect, Response, Ui, pos2, vec2};
 
-use super::{Act, AGENTS, Section, View};
+use super::pill::{self, Kind, Lead, Pill, Tone};
+use super::{Act, AGENTS, Section, View, options};
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::state::{AppState, ConnectionState};
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
-use crate::ui::paint::{Gradient, fade, galley, gradient_rect, gradient_text, one_line, path_tail, text_left};
-use crate::ui::style::Tokens;
-use crate::ui::widgets::{DISABLED, R_CTRL, focus_ring, icon_button, interact, secondary_fill};
+use crate::ui::paint::{Gradient, fade, galley, gradient_rect, gradient_text, one_line, text_left};
+use crate::ui::style::{S1, Tokens};
+use crate::ui::widgets::{R_CTRL, focus_ring, icon_button, interact};
 
 const HEAD_H: f32 = 44.0;
 const TILE_H: f32 = 46.0;
-const CHIP_H: f32 = 30.0;
+const CHIP_H: f32 = pill::HEIGHT;
 const GAP: f32 = 6.0;
 
 /// Where the parts of the top block go inside `inner` (already padded).
@@ -45,6 +46,18 @@ pub fn layout(inner: Rect) -> Layout {
 }
 
 impl Layout {
+    /// The selectors narrowed to their pills (mobile's pills are as wide as their content).
+    pub fn fit(mut self, ui: &Ui, s: Option<&AppState>) -> Self {
+        let width = |section, max| selector(section, s).width(ui, max);
+        self.workspace.set_width(width(Section::Workspace, self.workspace.width()));
+        self.model.set_width(width(Section::Model, self.model.width()));
+        let row = self.effort.right() - self.mode.left();
+        let effort = width(Section::Effort, row / 2.0);
+        self.mode.set_width(width(Section::Mode, row - S1 - effort));
+        self.effort = Rect::from_min_size(pos2(self.mode.right() + S1, self.mode.top()), vec2(effort, CHIP_H));
+        self
+    }
+
     /// The control a list section opens under.
     pub fn anchor(&self, section: Section) -> Option<Rect> {
         match section {
@@ -92,20 +105,17 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
     }
 
     // Workspace, then model / mode / effort.
+    let l = l.fit(ui, s);
     let cwd = s.map(|s| s.cwd.as_str()).unwrap_or("");
-    let ws = Chip { icon: Icon::Folder, label: cwd, path: true, hint: "Workspace: switch folder" };
-    chip(ui, l.workspace, Section::Workspace, ws, s.is_some(), v, acts);
-    let model = s.map(model_label).unwrap_or_default();
+    let hint = if cwd.is_empty() { "Workspace: switch folder" } else { cwd };
+    chip(ui, l.workspace, Section::Workspace, s.is_some(), hint, v, acts);
     let has_models = s.is_some_and(|s| !s.models.is_empty());
     let hint = if has_models { "Model" } else { "Models appear once the agent connects" };
-    chip(ui, l.model, Section::Model, Chip { icon: Icon::Bolt, label: &model, path: false, hint }, has_models, v, acts);
-    let mode = s.map(|s| s.current_mode_name().to_owned()).unwrap_or_default();
+    chip(ui, l.model, Section::Model, has_models, hint, v, acts);
     let has_modes = s.is_some_and(|s| !s.modes.is_empty());
     let hint = if has_modes { "Mode" } else { "This agent has no modes" };
-    chip(ui, l.mode, Section::Mode, Chip { icon: Icon::Shield, label: &mode, path: false, hint }, has_modes, v, acts);
-    let effort = s.map(|s| s.current_effort()).unwrap_or("");
-    let effort_chip = Chip { icon: Icon::Clock, label: effort, path: false, hint: "Reasoning effort" };
-    chip(ui, l.effort, Section::Effort, effort_chip, s.is_some(), v, acts);
+    chip(ui, l.mode, Section::Mode, has_modes, hint, v, acts);
+    chip(ui, l.effort, Section::Effort, s.is_some(), "Reasoning effort", v, acts);
     l.bottom
 }
 
@@ -181,38 +191,39 @@ fn badge(ui: &Ui, right: f32, cy: f32, label: &str, on_fill: bool, t: &Tokens) -
     rect.left()
 }
 
-struct Chip<'a> {
-    icon: Icon,
-    label: &'a str,
-    /// Show the end of the text (a path) when it doesn't fit.
-    path: bool,
-    hint: &'a str,
+/// What the pill of `section` shows.
+fn selector(section: Section, s: Option<&AppState>) -> Pill {
+    let (kind, lead, text) = match section {
+        Section::Workspace => {
+            let cwd = s.map(|s| s.cwd.clone()).unwrap_or_default();
+            (Kind::Neutral, Lead::Icon(Icon::Folder, 12.0), cwd)
+        }
+        Section::Model => (Kind::Model, Lead::Icon(Icon::Bolt, 11.0), s.map(model_label).unwrap_or_default()),
+        Section::Mode => {
+            let tone = Tone::of_mode(s.map_or("", |s| &s.current_mode));
+            (Kind::Mode(tone), Lead::Dot, s.map(|s| s.current_mode_name().to_owned()).unwrap_or_default())
+        }
+        _ => {
+            let levels = s.map(|s| options(Section::Effort, s)).unwrap_or_default();
+            let on = levels.iter().position(|o| o.active).unwrap_or(0);
+            let text = s.map(|s| s.current_effort().to_owned()).unwrap_or_default();
+            (Kind::Neutral, Lead::Bars { n: levels.len(), on }, text)
+        }
+    };
+    let path = section == Section::Workspace && !text.is_empty();
+    let text = if text.is_empty() { "—".to_owned() } else { text };
+    Pill { kind, lead, text, path }
 }
 
-/// A control that opens its list under it: icon, value, chevron (Orbit's address row and
-/// secondary buttons).
-fn chip(ui: &Ui, rect: Rect, section: Section, c: Chip<'_>, enabled: bool, v: &View<'_>, acts: &mut Vec<Act>) {
-    let t = v.t;
+/// A pill that opens its list under it.
+fn chip(ui: &mut Ui, rect: Rect, section: Section, enabled: bool, hint: &str, v: &View<'_>, acts: &mut Vec<Act>) {
     let open = v.nav.open == Some(section);
-    let r = interact(ui, rect, ("chip", section as u8), c.hint, enabled, Some(open));
-    let o = if enabled { 1.0 } else { DISABLED };
-    secondary_fill(ui.painter(), rect, R_CTRL, (r.hovered() && enabled) || open, o, t);
-    let cy = rect.center().y;
-    let icon_c = if open { t.accent_strong } else { t.text2 };
-    paint_icon(ui.painter(), c.icon, pos2(rect.left() + 15.0, cy), 13.0, icon_c.gamma_multiply(o));
-    let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
-    paint_icon(ui.painter(), chevron, pos2(rect.right() - 13.0, cy), 12.0, t.muted.gamma_multiply(o));
-    let x = rect.left() + 28.0;
-    let width = rect.right() - 24.0 - x;
-    let colour = if c.path { t.ink(Ink::Secondary) } else { t.ink(Ink::Primary) };
-    let label = if c.label.is_empty() { "—" } else { c.label };
-    let g = if c.path { path_tail(ui, label, PATH_VALUE, colour, width) } else { one_line(ui, label, CONTROL, colour, width) };
-    text_left(ui.painter(), g, x, cy, colour.gamma_multiply(o));
+    let r = interact(ui, rect, ("chip", section as u8), hint, enabled, Some(open));
+    selector(section, v.state.as_deref()).paint(ui, v.t, rect, &r, enabled, open);
     if v.kb(section).is_some() && !open {
-        focus_ring(ui, rect, R_CTRL, t);
+        focus_ring(ui, rect, pill::RADIUS, v.t);
     }
-    let hint = if c.path && !c.label.is_empty() { c.label } else { c.hint };
-    let r = if enabled { r.on_hover_text(hint) } else { r.on_disabled_hover_text(c.hint) };
+    let r = if enabled { r.on_hover_text(hint) } else { r.on_disabled_hover_text(hint) };
     if r.clicked() {
         acts.push(Act::Open(if open { None } else { Some(section) }));
     }

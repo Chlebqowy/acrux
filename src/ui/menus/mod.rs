@@ -14,7 +14,7 @@
 //! [`keys`] runs before the composer so an open menu gets these first; [`show`] draws after it.
 
 mod approval;
-mod list;
+pub(super) mod list;
 mod question;
 mod settings;
 mod skills;
@@ -373,9 +373,9 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
         && let Some(menu) = acrux.menus.last_list.clone()
     {
         let w = composer_w.min(MENU_MAX_W);
-        let place = (area.center().x - w / 2.0, w, composer_top);
+        let place = (area.center().x - w / 2.0, w, list::Place::Above(composer_top));
         let reveal = std::mem::take(&mut acrux.menus.reveal);
-        let out = list::show(&ctx, &t, &env, p, place, &menu, reveal, &mut acrux.menus.custom_model);
+        let out = list::show(ui, "composer", &t, &env, p, place, &menu, reveal, false, &mut acrux.menus.custom_model);
         if open {
             if let Some(i) = out.clicked
                 && let Some(row) = menu.rows.get(i)
