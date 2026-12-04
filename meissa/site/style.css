@@ -16,7 +16,10 @@
  * +-------------------------------------------------+
  */
 
-@font-face { font-family: "Space Grotesk"; font-weight: 700; font-display: swap; src: url(fonts/space-grotesk-latin-700-normal.woff2) format("woff2"); }
+/* JetBrains Mono everywhere (bundled, OFL; fonts/JETBRAINS_MONO_OFL.txt): the page always looks like the terminal. */
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-style: normal; font-display: block; src: url(fonts/JetBrainsMono-Regular.woff2) format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 700; font-style: normal; font-display: block; src: url(fonts/JetBrainsMono-Bold.woff2) format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-style: italic; font-display: block; src: url(fonts/JetBrainsMono-Italic.woff2) format("woff2"); }
 
 :root {
   /* Orbit "deep space" theme (src/orbit/theme.rs) */
@@ -61,9 +64,9 @@
   --radius-control: 10px;
   --radius-card: 14px;
   --radius-pill: 999px;
-  --font-display: "Space Grotesk", var(--font);
+  --font-display: var(--font);
 
-  --font: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --font: "JetBrains Mono", monospace;
   --fs-meta: 12px;
   --fs-body: 14px;
   --fs-sub: 16px;
