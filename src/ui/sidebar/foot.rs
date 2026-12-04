@@ -79,10 +79,6 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let bottom = Rect::from_center_size(pos2(x, rect.bottom() - 30.0), vec2(36.0, 36.0));
     settings_button(ui, bottom, v, &mut acts);
     theme_button(ui, bottom.translate(vec2(0.0, -42.0)), v, &mut acts);
-    let keys = bottom.translate(vec2(0.0, -84.0));
-    if icon_button(ui, keys, "Commands & keys (F1)", Icon::Slash, 16.0, true, t).clicked() {
-        acts.push(Act::OpenMenu);
-    }
     acts
 }
 

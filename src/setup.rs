@@ -16,7 +16,7 @@ use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, commands, composer, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, sidebar, stream, tabs, terminal};
+use crate::ui::{Overlay, Shell, TabKind, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -48,7 +48,6 @@ pub fn build_with(config: Config, shell: Shell) -> App {
                 let mut claim = false;
                 shell.with_loaded(|acrux| {
                     if acrux.overlay == Overlay::None
-                        && acrux.sidebar.menu.is_none()
                         && let Some(tab) = acrux.focused()
                     {
                         // The editor's own keys come first, as do the file manager's.
@@ -194,7 +193,7 @@ impl Component for Body {
                         };
                         // An open menu reads its keys before the composer does.
                         menus::keys(ui, acrux);
-                        for action in mode::conversation_keys(ui, acrux) {
+                        for action in conversation::keys(ui, acrux) {
                             cx.emit(action);
                         }
                         let focus = std::mem::take(&mut acrux.focus_composer);
@@ -207,10 +206,12 @@ impl Component for Body {
                         above.max.y -= composer::space(ui, draft, area);
                         let mut stream_ui = ui.new_child(egui::UiBuilder::new().max_rect(above));
                         stream_ui.set_clip_rect(above.intersect(ui.clip_rect()));
-                        let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id);
+                        let reading_mode = acrux.mode == Mode::Conversation;
+                        let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id, &mut acrux.reading, reading_mode);
                         cmds.extend(composer::composer(ui, area, tab, &state, &t, &look, focus));
                         let top = area.max.y - composer::space(ui, acrux.tabs.get(index).map_or("", |t| &t.draft), area);
                         cmds.extend(menus::show(ui, acrux, area, top));
+                        conversation::panel::show(ui, acrux, &state, above);
                         for cmd in cmds {
                             let app = match &cmd {
                                 Cmd::Submit(line) => commands::intercept(line),
@@ -241,7 +242,7 @@ impl Component for Body {
                         let mut close_tab = false;
                         let mut toast = None;
                         if let Some(ed) = acrux.tabs.get_mut(index).and_then(|t| t.editor_mut()) {
-                            ed.keyboard = cx.focused && acrux.overlay == Overlay::None && acrux.sidebar.menu.is_none();
+                            ed.keyboard = cx.focused && acrux.overlay == Overlay::None;
                             toast = editor::show(ui, ed, &t, frost, tab_id, demo);
                             close_tab = ed.want_close_tab;
                         }
@@ -271,7 +272,7 @@ impl Component for Body {
                         let tab_id = tab.id;
                         let recent = acrux.prefs.recent_files.clone();
                         let keyboard_active =
-                            cx.focused && acrux.overlay == Overlay::None && acrux.sidebar.menu.is_none();
+                            cx.focused && acrux.overlay == Overlay::None;
                         let actions = if let Some(fm) = acrux.tabs.get_mut(index).and_then(|t| t.files_mut()) {
                             file_manager::show(ui, fm, &recent, &t, frost, tab_id, keyboard_active)
                         } else {

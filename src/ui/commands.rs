@@ -1,5 +1,5 @@
 //! Every app command and key binding, in one table: the keymap is built from it, the sidebar's
-//! "Commands & keys" menu lists it, and the composer's `/commands` are looked up in it.
+//! keys pane lists it, and the composer's `/commands` are looked up in it.
 //!
 //! Keys stay clear of text editing (egui takes Ctrl+A/C/V/X/Z/Y/H/K/U/W and the Ctrl/Alt
 //! arrows) and of Ctrl+Alt (AltGr). So Deck's Ctrl+Y (phone bridge) is Ctrl+Shift+L here.
@@ -12,7 +12,7 @@ use super::sidebar::{self, Section};
 use super::menus::SettingsTab;
 use super::mode::Mode;
 use super::tabs::{self, TabCmd};
-use super::{Acrux, Overlay, Shell, Tab, cloud, home, menus};
+use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, home, menus};
 use crate::orbit::acp::SlashCommandInfo;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -26,8 +26,12 @@ pub const RUN: &str = "run-command";
 /// What a command does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Run {
-    /// Open or close the "Commands & keys" menu.
+    /// The keys in the sidebar's lower pane, with the keyboard on them.
     Keys,
+    /// `Keys` again while they have the keyboard: back to the commands and the tab.
+    HideKeys,
+    /// Expand or collapse whatever is current (`fold`).
+    Fold,
     Sidebar,
     Inspector,
     FocusComposer,
@@ -66,6 +70,8 @@ pub enum Run {
     Tool(isize),
     ToggleTool,
     CopyReply,
+    /// Conversation mode's card of skills used and files changed.
+    Touched,
     /// Answer the approval prompt (option kinds, in order of preference).
     Permission([&'static str; 2]),
     Card(Card),
@@ -86,7 +92,7 @@ pub enum Run {
     Info,
 }
 
-/// A section of the keys menu, and where the keys listed in it work.
+/// A section of the keys pane, and where the keys listed in it work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     /// The keys that enter a mode: they work everywhere, a terminal included.
@@ -174,7 +180,8 @@ pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Terminal mode", "/terminal-mode", "ctrl+backtick", Run::ModeTerminal),
     cmd(SWITCH, "Editor mode", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
     cmd(SWITCH, "Settings mode", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
-    cmd(GLOBAL, "Commands & keys", "/keys", "f1", Run::Keys),
+    cmd(GLOBAL, "Keys in the sidebar", "/keys", "f1", Run::Keys),
+    cmd(GLOBAL, "Expand or collapse the current item", "/fold", "ctrl+period", Run::Fold),
     cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
     cmd(GLOBAL, "Show or hide the sidebar", "/sidebar", "ctrl+b", Run::Sidebar),
     cmd(GLOBAL, "Show or hide the inspector", "/inspector", "ctrl+i", Run::Inspector),
@@ -229,10 +236,14 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Initialize the cloud repository", "/cloud init", "alt+i", Run::CloudJob(cloud::Job::Init)),
     cmd(CHAT, "Next cloud location", "/cloud next", "alt+l", Run::CloudNext),
     info(CHAT, "Move in a model or skills list (arrows only in the slash menu)", "↑ ↓ or K J"),
-    info(READ, "Scroll / jump to the top or latest", "↑ ↓ or K J / Home End"),
+    info(READ, "Choose a part / first, latest", "↑ ↓ or K J / Home End"),
+    info(READ, "Fold / unfold / toggle the part", "← → or H L / Space, O"),
+    info(READ, "Previous / next tool or subagent", "[ / ]"),
+    info(READ, "Copy the part / the last reply", "C / Shift+C"),
+    info(READ, "Select its text (Shift+arrows, Ctrl+C, Esc)", "V"),
+    info(READ, "Skills and files changed: here / all", "F / Shift+F"),
+    info(READ, "Show or hide latest thinking", "T"),
     info(READ, "Back to the composer", "Enter, I or Esc"),
-    info(READ, "Copy the last reply / show thinking", "C / T"),
-    info(READ, "Previous / next / open tool", "[ / ] / O"),
     info(READ, "Allow once / always / deny", "Y / A / N"),
     cmd(READ, "Scroll up", "/page-up", "pageup", Run::Scroll(-1.0)),
     cmd(READ, "Scroll down", "/page-down", "pagedown", Run::Scroll(1.0)),
@@ -243,6 +254,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(READ, "Next tool", "/next-tool", "alt+j", Run::Tool(1)),
     cmd(READ, "Open or close the tool", "/tool", "alt+o", Run::ToggleTool),
     cmd(READ, "Copy the last reply", "/copy", "", Run::CopyReply),
+    cmd(READ, "Skills used and files changed", "/changes", "", Run::Touched),
     cmd(READ, "Allow once", "/allow", "alt+y", ALLOW),
     cmd(READ, "Always allow", "/always", "alt+a", ALWAYS),
     cmd(READ, "Deny", "/deny", "alt+n", DENY),
@@ -262,9 +274,12 @@ pub const COMMANDS: &[Command] = &[
     cmd(TABS, "Close other tabs", "/close-other-tabs", "", Run::Tab),
     cmd(TABS, "Close tabs to the right", "/close-tabs-right", "", Run::Tab),
     info(SIDE, "Agents, folder, model, mode, effort, sessions, cloud, commands", "1 … 8"),
-    info(SIDE, "Previous / next part", "← → or H L"),
+    info(SIDE, "Previous / next part", "← → or H L, Ctrl+arrows"),
     info(SIDE, "Choose a row", "↑ ↓ or K J"),
     info(SIDE, "Use it (open a conversation)", "Enter"),
+    info(SIDE, "New session", "N"),
+    info(SIDE, "Sync the cloud / save to it", "S / C"),
+    info(SIDE, "Lower pane: commands or keys", "B"),
     info(SIDE, "Resize the pane", "Shift + ↑ ↓ or K J"),
     info(SIDE, "Back to the tab", "Esc"),
     cmd(SIDE, "Taller session list", "/more-sessions", "alt+equals", Run::Split(0.08)),
@@ -453,7 +468,7 @@ pub fn key_label(c: &Command) -> String {
     }
     KeySpec::parse(c.key).map_or_else(
         |_| String::new(),
-        |k| k.to_string().replace("Equals", "=").replace("Minus", "-").replace("Comma", ",").replace("Backtick", "`"),
+        |k| k.to_string().replace("Equals", "=").replace("Minus", "-").replace("Comma", ",").replace("Period", ".").replace("Backtick", "`"),
     )
 }
 
@@ -513,16 +528,22 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             }
         } else if let Some(c) = find(line) {
             let mut chosen = c.run;
-            shell.with_loaded(|acrux| chosen = toggled(acrux.mode, c.run));
+            shell.with_loaded(|acrux| {
+                let nav = &acrux.sidebar;
+                let on_keys = acrux.mode == Mode::Sidebar && nav.show_keys && nav.section == Section::Commands;
+                chosen = if on_keys && c.run == Run::Keys { Run::HideKeys } else { toggled(acrux.mode, c.run) };
+            });
             let focus = match chosen {
                 Run::Keys | Run::FocusSidebar | Run::QuickCommands | Run::Sessions | Run::Workspace => Some("sidebar"),
                 Run::FocusInspector => Some("inspector"),
                 Run::FocusComposer
                 | Run::FocusConversation
+                | Run::Touched
                 | Run::ModeFiles
                 | Run::ModeTerminal
                 | Run::ModeEditor
                 | Run::Leave
+                | Run::HideKeys
                 | Run::Files => Some("body"),
                 _ => None,
             };
@@ -552,7 +573,6 @@ fn toggled(mode: Mode, run: Run) -> Run {
 /// Closes whatever holds the keyboard, before another mode takes it.
 pub fn close_all(acrux: &mut Acrux) {
     acrux.overlay = Overlay::None;
-    acrux.sidebar.menu = None;
     acrux.sidebar.open = None;
     acrux.inspector.keyboard = false;
 }
@@ -599,20 +619,39 @@ fn run_tab(acrux: &mut Acrux, cmd: TabCmd) {
     }
 }
 
+/// Expands or collapses what is current: the inspector's selected tool (or its cards), the
+/// sidebar's list, else the conversation's part (the cursor's in conversation mode, otherwise the
+/// latest tool call or thinking), else the inspector's cards.
+fn fold(acrux: &mut Acrux) {
+    let mode = acrux.mode;
+    match mode {
+        Mode::Inspector => inspector::fold(acrux),
+        Mode::Sidebar if sidebar::fold(acrux) => {}
+        _ => {
+            if !conversation::fold_current(acrux) {
+                inspector::fold_cards(acrux);
+            }
+        }
+    }
+}
+
 fn run(acrux: &mut Acrux, run: Run) {
     let ctx = acrux.ctx.clone();
     let state = acrux.active_state();
     match run {
         Run::Keys => {
-            if acrux.sidebar.menu.take().is_some() {
-                acrux.focus_composer = true;
-            } else {
-                acrux.overlay = Overlay::None;
-                leave_text(acrux);
-                acrux.sidebar.open = None;
-                acrux.sidebar.menu = Some(sidebar::menu::Menu::default());
-            }
+            close_all(acrux);
+            leave_text(acrux);
+            acrux.sidebar.show_keys = true;
+            sidebar::focus_section(acrux, Section::Commands, false);
         }
+        Run::HideKeys => {
+            acrux.sidebar.show_keys = false;
+            close_all(acrux);
+            acrux.focus_composer = acrux.focused().is_some_and(|t| t.agent().is_some());
+            acrux.tool_focused = None;
+        }
+        Run::Fold => fold(acrux),
         Run::Sidebar => sidebar::apply(acrux, sidebar::Act::Collapse, &ctx),
         Run::Inspector => inspector::toggle(acrux),
         Run::FocusComposer => {
@@ -622,6 +661,13 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::FocusConversation => {
             agent_tab(acrux);
             leave_text(acrux);
+        }
+        Run::Touched => {
+            agent_tab(acrux);
+            leave_text(acrux);
+            if let Some(s) = acrux.active_state() {
+                conversation::panel::open(acrux, &s, true);
+            }
         }
         Run::ModeFiles => {
             go_tab(acrux, |t| t.files().is_some(), |a| a.open_files(None));
@@ -647,6 +693,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         }
         Run::QuickCommands => {
             acrux.overlay = Overlay::None;
+            acrux.sidebar.show_keys = false;
             leave_text(acrux);
             sidebar::focus_section(acrux, Section::Commands, false);
         }
@@ -679,7 +726,6 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::Terminal => acrux.open_terminal(None, terminal::Shell::Default),
         Run::Files => {
             acrux.overlay = Overlay::None;
-            acrux.sidebar.menu = None;
             acrux.sidebar.open = None;
             leave_text(acrux);
             acrux.open_files(None);

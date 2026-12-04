@@ -1,5 +1,5 @@
 //! The commands table end to end, on demo tabs: keys, composer `/commands` and the sidebar's
-//! "Commands & keys" menu.
+//! keys pane.
 
 use acrux::prelude::*;
 use acrux::ui::Shell;
@@ -87,24 +87,12 @@ fn composer_commands_run_in_the_app_and_stay_out_of_the_prompt_history() {
 }
 
 #[test]
-fn the_menu_opens_filters_runs_and_closes() {
+fn f1_shows_the_keys_pane_and_f1_again_hides_it() {
     let mut w = Window::new();
     w.press(Key::F1, Modifiers::NONE);
-    assert!(w.acrux(|a| a.sidebar.menu.is_some()));
-    // Filter to the inspector toggle and run it with Enter.
-    w.run(vec![Event::Text("show or hide the insp".to_owned())]);
-    assert!(w.acrux(|a| a.sidebar.menu.as_ref().is_some_and(|m| m.query.starts_with("show or hide"))));
-    w.press(Key::Enter, Modifiers::NONE);
-    assert!(w.acrux(|a| a.sidebar.menu.is_none() && !a.prefs.show_inspector));
-
+    assert!(w.acrux(|a| a.sidebar.show_keys));
     w.press(Key::F1, Modifiers::NONE);
-    assert!(w.acrux(|a| a.sidebar.menu.is_some()));
-    w.press(Key::Escape, Modifiers::NONE);
-    assert!(w.acrux(|a| a.sidebar.menu.is_none()));
-    // F1 again while open closes it.
-    w.press(Key::F1, Modifiers::NONE);
-    w.press(Key::F1, Modifiers::NONE);
-    assert!(w.acrux(|a| a.sidebar.menu.is_none()));
+    assert!(w.acrux(|a| !a.sidebar.show_keys));
 }
 
 #[test]
@@ -133,10 +121,9 @@ fn setup_and_bare_menu_commands_open_ui_and_f1_closes_settings() {
     w.type_line("/setup");
     assert_eq!(w.acrux(|a| a.overlay.clone()), acrux::ui::Overlay::Settings);
     assert_eq!(w.acrux(|a| a.menus.tab), acrux::ui::menus::SettingsTab::Accounts);
-    // F1 while Settings is open closes Settings and opens the sidebar menu.
+    // F1 while Settings is open closes Settings and shows the keys in the sidebar.
     w.press(Key::F1, Modifiers::NONE);
     assert_eq!(w.acrux(|a| a.overlay.clone()), acrux::ui::Overlay::None);
-    assert!(w.acrux(|a| a.sidebar.menu.is_some()));
+    assert!(w.acrux(|a| a.sidebar.show_keys));
     w.press(Key::Escape, Modifiers::NONE);
-    assert!(w.acrux(|a| a.sidebar.menu.is_none()));
 }

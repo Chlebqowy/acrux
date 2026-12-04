@@ -96,10 +96,10 @@ src/ui/system.rs    platform helpers for Settings: install/sign-in commands in a
                     and reading the OS UI font
 src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the keymap, the `/commands`
                     typed in the composer (`intercept`), the slash menu/sidebar list (`advertise`) and
-                    the menu below all read it. `Run` = what it does. Add a row here for any new action
+                    the sidebar's keys pane all read it. `Run` = what it does. Add a row here for any new action
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
-                    pill (mobile's `.meta-pill`), dropdown (`menus::list` hung under a pill), lists (sessions | cloud | commands, two drag borders), foot (footer + folded rail),
-                    menu ("Commands & keys": F1, settings-style, takes over the panel)
+                    pill (mobile's `.meta-pill`), dropdown (`menus::list` hung under a pill), lists (sessions | cloud | commands, two drag borders), keylist (the commands
+                    pane's other face: the key table; F1, `/keys`, B), foot (footer + folded rail)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, tools,
                     agents (subagents), usage (usage + limits), remote; hidden under 1100 px
@@ -112,7 +112,7 @@ src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status 
                     and inspector
 src/ui/typography.rs every text role (face/weight/size/tracking) + `Ink` colour roles; the
                     guide is docs/design/typography.md
-src/ui/mode.rs      the keyboard modes, the conversation's keys, the mode pill and guide cards
+src/ui/mode.rs      the keyboard modes, the mode pill and guide cards
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
@@ -126,10 +126,12 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
-src/ui/stream.rs    the conversation, text only for now: prompts (accent), replies unformatted as
-                    they stream, "Thinking…" while waiting, notes and errors, over the whole
-                    section (no column, cards or markdown); thinking and tool cards are not
-                    shown yet (`ui::tool`, `ui::markdown` stay for later; the inspector lists tools)
+src/ui/stream.rs    the conversation: prompts (accent), thinking (folds), replies unformatted as
+                    they stream, tool and subagent cards (`ui::tool`), notes and errors, over the
+                    whole section (no column or markdown yet; `ui::markdown` stays for later)
+src/ui/conversation/ conversation mode: mod (parts, the cursor `Reading`, folding), keys (move,
+                    fold, copy, select text in a read-only field), panel (skills used and files
+                    changed, per turn / tool call or whole; `/changes`), touched (finds them)
 src/ui/home/        a fresh agent's home screen (mobile `empty_chat`): mod (name, model pill,
                     suggestion pills that send their prompt, "needs setup" card with the install
                     hint and Check again = `Cmd::DetectAgents`), planet (mobile's `planet.rs`;
@@ -242,16 +244,21 @@ Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversati
 tabs, Ctrl+Shift+B sidebar, Ctrl+Shift+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
 Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
 
+Ctrl+. (`/fold`, every mode but a terminal) expands or collapses what is current: the
+inspector's selected tool or its cards, the sidebar's list, the conversation's part.
+
+In sidebar mode N starts a session, S syncs the cloud and C saves to it; 1…8, ←/→ and Ctrl+arrows walk the eight parts.
+
 `mode::vim_keys` turns H J K L into arrow events before anything reads them (not in the composer,
 terminal, editor or a text field), so components only handle arrows.
 
 ## Commands and keys
 
-The keys menu (F1) and Settings > Keys show the table's sections in order: mode switching,
+The sidebar's keys pane (F1) and Settings > Keys show the table's sections in order: mode switching,
 globals, then one per mode (`commands::Group`). Keep the table in that order (a test checks).
 
 Every action the mouse can do has a `/command` and a key, listed in `ui::commands::COMMANDS`
-(F1 or `/keys` shows them; Settings > Keys too). A key press becomes `Action::custom(RUN)` with
+(F1 or `/keys` shows them in the sidebar's lower pane; Settings > Keys too). A key press becomes `Action::custom(RUN)` with
 the command line; `commands::hook` runs it (it can move the app's focus). Composer lines the app
 owns are taken in `setup.rs` before they reach the engine; the rest go to the agent.
 

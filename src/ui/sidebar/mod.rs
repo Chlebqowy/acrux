@@ -13,8 +13,8 @@
 mod cloud;
 mod dropdown;
 mod foot;
+mod keylist;
 mod lists;
-pub mod menu;
 mod pill;
 mod top;
 
@@ -107,8 +107,8 @@ pub struct SidebarState {
     pub keyboard: bool,
     /// Scroll the keyboard row into view on the next frame.
     pub reveal: bool,
-    /// The "Commands & keys" menu, while it covers the panel.
-    pub menu: Option<menu::Menu>,
+    /// The Commands pane lists the keys instead.
+    pub show_keys: bool,
 }
 
 /// What the sidebar asks for; applied after drawing.
@@ -136,9 +136,8 @@ pub enum Act {
     CloudLocation(String),
     /// Conversation id, location id.
     CloudOpen(String, String),
-    /// Open the "Commands & keys" menu, or close it.
-    OpenMenu,
-    CloseMenu,
+    /// Swap the Commands pane between commands and keys.
+    ToggleKeys,
     /// Run an app command (`ui::commands`).
     RunApp(String),
     /// Esc with nothing open: back to the composer.
@@ -204,8 +203,9 @@ pub fn options(section: Section, s: &AppState) -> Vec<PickerOption> {
 }
 
 /// Rows of `section` for keyboard movement.
-fn section_len(section: Section, s: Option<&AppState>, cloud: &[(String, String)]) -> usize {
+fn section_len(section: Section, s: Option<&AppState>, cloud: &[(String, String)], show_keys: bool) -> usize {
     match (section, s) {
+        (Section::Commands, _) if show_keys => commands::COMMANDS.len(),
         (Section::Cloud, _) => cloud.len(),
         (Section::Agents, _) => AGENTS.len(),
         (_, None) => 0,
@@ -232,6 +232,7 @@ fn entry_index(section: Section, s: Option<&AppState>) -> usize {
 fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]) -> Option<Act> {
     let i = nav.index;
     match nav.section {
+        Section::Commands if nav.show_keys => commands::COMMANDS.get(i).and_then(keylist::act),
         Section::Cloud => cloud.get(i).map(|(id, location)| Act::CloudOpen(id.clone(), location.clone())),
         Section::Agents => AGENTS.get(i).map(|k| Act::Agent(*k)),
         Section::Sessions => s?.sessions.get(i).map(|x| Act::Pick(PickerKind::Session, session_option(x))),
@@ -269,6 +270,18 @@ fn keys(
     let pressed = |keys: &[Key]| ui.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::NONE, *k)));
     let mut acts = Vec::new();
     let mut moved = false;
+    // N: new session; S: sync the cloud; C: save the conversation to it.
+    for (key, act) in [(Key::N, Act::NewSession), (Key::S, Act::CloudSync), (Key::C, Act::CloudSave)] {
+        if pressed(&[key]) {
+            acts.push(act);
+            moved = true;
+        }
+    }
+    // B swaps the Commands pane between commands and keys.
+    if pressed(&[Key::B]) {
+        acts.push(Act::ToggleKeys);
+        moved = true;
+    }
     // 1…8 jump to a part.
     let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
     for (key, section) in digits.into_iter().zip(Section::ORDER) {
@@ -278,6 +291,21 @@ fn keys(
             nav.open = None;
             moved = true;
         }
+    }
+    // Ctrl+arrows walk the parts 1…8 (read first: they are not the plain arrows).
+    let ctrl = |keys: &[Key]| ui.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::COMMAND, *k)));
+    let hop = if ctrl(&[Key::ArrowUp, Key::ArrowLeft]) {
+        -1
+    } else if ctrl(&[Key::ArrowDown, Key::ArrowRight]) {
+        1
+    } else {
+        0
+    };
+    if hop != 0 {
+        nav.section = nav.section.step(hop);
+        nav.index = entry_index(nav.section, s);
+        nav.open = None;
+        moved = true;
     }
     // Shift+↑/↓ moves the border of the chosen pane (read first: plain arrows accept Shift).
     let resize = |key| ui.input_mut(|i| i.modifiers.shift && i.consume_key(Modifiers::SHIFT, key));
@@ -312,7 +340,7 @@ fn keys(
         0
     };
     if down != 0 {
-        let len = section_len(nav.section, s, cloud);
+        let len = section_len(nav.section, s, cloud, nav.show_keys);
         // The first ↑/↓ on a closed list opens it at the current row.
         if nav.section.picker().is_some() && nav.open != Some(nav.section) {
             nav.open = Some(nav.section);
@@ -361,9 +389,8 @@ impl Component for Sidebar {
             if !cx.focused {
                 acrux.sidebar.keyboard = false;
             }
-            let mut menu = acrux.sidebar.menu.take();
             // An open sheet or menu owns the keys (it reads them after this panel draws).
-            let mine = cx.focused && menu.is_none() && acrux.overlay == crate::ui::Overlay::None;
+            let mine = cx.focused && acrux.overlay == crate::ui::Overlay::None;
             let locations = acrux.config.locations();
             let location = acrux.config.active_location().id;
             let rows: Vec<(String, String)> = acrux
@@ -390,36 +417,29 @@ impl Component for Sidebar {
                 location: &location,
             };
             glass::panel(ui, rect, view.t, Edge::Right, acrux.sky_clock, acrux.busy > 0.01);
-            if let Some(menu) = menu.as_mut() {
-                acts.extend(menu::keys(ui, menu, &view, cx.focused));
-                menu::draw(ui, padded(rect), menu, &view, &mut acts);
-            } else if acrux.prefs.show_sidebar {
+            if acrux.prefs.show_sidebar {
                 acts.extend(draw(ui, rect, &view));
             } else {
                 acts.extend(foot::rail(ui, rect, &view));
             }
-            if mine && menu.is_none() && acrux.sidebar.keyboard && acrux.prefs.show_sidebar {
+            if mine && acrux.sidebar.keyboard && acrux.prefs.show_sidebar {
                 guide(ui, rect, &acrux.tokens);
             }
-            acrux.sidebar.menu = menu;
             acrux.sidebar.reveal = false;
             for act in acts {
                 match act {
-                    Act::RunApp(line) => run_app(acrux, &line, cx),
+                    Act::RunApp(line) => cx.emit(commands::action(&line)),
                     // The app's own commands among the agent's quick commands run here.
                     Act::Command(i) => {
                         let line = acrux.active_state().and_then(|s| s.slash_commands.get(i).map(|c| format!("/{}", c.name)));
                         match line.filter(|line| commands::intercept(line).is_some()) {
-                            Some(line) => run_app(acrux, &line, cx),
-                            None => {
-                                acrux.sidebar.menu = None;
-                                apply(acrux, Act::Command(i), &ctx);
-                            }
+                            Some(line) => cx.emit(commands::action(&line)),
+                            None => apply(acrux, Act::Command(i), &ctx),
                         }
                     }
                     act => {
                         // Esc hands the keyboard back to the tab, not just the composer.
-                        if matches!(act, Act::Leave | Act::CloseMenu) {
+                        if matches!(act, Act::Leave) {
                             acrux.tool_focused = None;
                             cx.emit(Action::Focus(Name::from_static("body")));
                         }
@@ -443,17 +463,8 @@ impl Component for Sidebar {
     }
 }
 
-/// Closes the menu and runs an app command.
-fn run_app(acrux: &mut super::Acrux, line: &str, cx: &mut ComponentCx<'_>) {
-    if line != "/keys" && acrux.sidebar.menu.take().is_some() {
-        acrux.focus_composer = true;
-    }
-    cx.emit(commands::action(line));
-}
-
 /// Expands the sidebar and puts the keyboard on `section` (opening its list with `open`).
 pub fn focus_section(acrux: &mut super::Acrux, section: Section, open: bool) {
-    acrux.sidebar.menu = None;
     if !acrux.prefs.show_sidebar {
         toggle(acrux);
     }
@@ -471,6 +482,20 @@ fn toggle(acrux: &mut super::Acrux) {
     if acrux.demo.is_none() {
         acrux.prefs.save();
     }
+}
+
+/// The global fold key in sidebar mode: opens or closes the chosen control's list. False when
+/// the chosen part has none.
+pub fn fold(acrux: &mut super::Acrux) -> bool {
+    let section = acrux.sidebar.section;
+    if acrux.sidebar.open.take().is_some() {
+        return true;
+    }
+    if section.picker().is_none() || acrux.active_state().is_none() {
+        return false;
+    }
+    focus_section(acrux, section, true);
+    true
 }
 
 /// The panel's area inside its side padding.
@@ -577,19 +602,13 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         Act::ToggleRemote => acrux.send(Cmd::ToggleRemote),
         Act::Usage => acrux.open_usage(ctx),
         Act::Settings => crate::ui::menus::toggle(acrux, crate::ui::menus::SETTINGS),
-        Act::Collapse => {
-            acrux.sidebar.menu = None;
-            toggle(acrux);
-        }
-        Act::OpenMenu => {
-            acrux.overlay = crate::ui::Overlay::None;
-            acrux.focus_composer = false;
+        Act::Collapse => toggle(acrux),
+        Act::ToggleKeys => {
+            acrux.sidebar.show_keys = !acrux.sidebar.show_keys;
+            acrux.sidebar.section = Section::Commands;
+            acrux.sidebar.index = 0;
             acrux.sidebar.open = None;
-            acrux.sidebar.menu = Some(menu::Menu::default());
-        }
-        Act::CloseMenu => {
-            acrux.sidebar.menu = None;
-            acrux.focus_composer = true;
+            acrux.sidebar.reveal = true;
         }
         Act::Leave => acrux.focus_composer = true,
         Act::CloudSave => super::cloud::save(acrux),

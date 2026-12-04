@@ -1,12 +1,12 @@
 //! The app's modes: where the keyboard is, and therefore what a key means. A mode is read from
 //! the state each frame ([`update`]), so the mouse and the keys can't disagree. Which command
 //! keys work in which mode is decided by `commands::key_active`; each mode's own plain keys are
-//! read where that part is drawn (the conversation's here). The pill at the end of the tab strip
-//! names the mode and shows its guide.
+//! read where that part is drawn (the conversation's in `ui::conversation`). The pill at the end
+//! of the tab strip names the mode and shows its guide.
 
-use egui::{Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use egui::{Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
 
-use super::commands::{self, Run};
+use super::commands;
 use super::paint::{galley, text_left};
 use super::style::Tokens;
 use super::typography::CONTROL;
@@ -63,7 +63,7 @@ fn current(acrux: &Acrux, ctx: &egui::Context, focus: Option<Name>) -> Mode {
         return Mode::Composer;
     }
     let panel = focus.map(|n| n.as_str());
-    if acrux.sidebar.menu.is_some() || panel == Some("sidebar") {
+    if panel == Some("sidebar") {
         return Mode::Sidebar;
     }
     if panel == Some("inspector") && acrux.prefs.show_inspector {
@@ -131,40 +131,6 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
     });
 }
 
-/// The conversation's own keys: ↑/↓ scroll it, one letter answers or acts, Enter or Esc goes
-/// back to the composer. Returns the commands to run.
-pub fn conversation_keys(ui: &Ui, acrux: &mut Acrux) -> Vec<Action> {
-    // Not on the frame the mode was entered: that Esc was the composer's.
-    let settled = acrux.mode == Mode::Conversation && acrux.last_mode == Mode::Conversation;
-    if !settled || acrux.overlay != Overlay::None || ui.memory(|m| m.focused().is_some()) {
-        return Vec::new();
-    }
-    let take = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
-    for (key, pages) in [(Key::ArrowUp, -0.1), (Key::ArrowDown, 0.1), (Key::Home, -1e6), (Key::End, 1e6)] {
-        if take(key) {
-            commands::scroll_by(ui.ctx(), pages);
-        }
-    }
-    // While a turn runs, Esc stops it (the composer reads that).
-    let busy = acrux.active_state().is_some_and(|s| s.turn_active);
-    if take(Key::Enter) || take(Key::I) || (!busy && take(Key::Escape)) {
-        // The `i` must not be typed.
-        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
-        acrux.focus_composer = true;
-    }
-    const KEYS: [(Key, Run); 8] = [
-        (Key::C, Run::CopyReply),
-        (Key::T, Run::Thought),
-        (Key::OpenBracket, Run::Tool(-1)),
-        (Key::CloseBracket, Run::Tool(1)),
-        (Key::O, Run::ToggleTool),
-        (Key::Y, commands::ALLOW),
-        (Key::A, commands::ALWAYS),
-        (Key::N, commands::DENY),
-    ];
-    KEYS.iter().filter(|(key, _)| take(*key)).filter_map(|(_, run)| commands::action_of(*run)).collect()
-}
-
 /// The guide card of `mode` (its rows in `commands::COMMANDS`), and how to change mode: side by
 /// side if both fit beside the docked panels, else stacked. A window too short for the stack
 /// gets them side by side over the panels, narrowed to fit the window.
@@ -208,7 +174,7 @@ const PANEL_W: f32 = 300.0;
 /// Width the mode pill takes at the end of the tab strip.
 pub const PILL_W: f32 = 112.0;
 
-/// The pill naming the mode; hovering it shows the mode's guide, a click opens the keys menu.
+/// The pill naming the mode; hovering it shows the mode's guide, a click shows the keys in the sidebar.
 /// True when it was clicked.
 pub fn pill(ui: &mut Ui, rect: Rect, mode: Mode, t: &Tokens) -> bool {
     let resp = ui.interact(rect, Id::unique("acrux-mode-pill"), Sense::click());
@@ -230,7 +196,8 @@ pub fn pill(ui: &mut Ui, rect: Rect, mode: Mode, t: &Tokens) -> bool {
 
 /// The card under the strip's right end while the keyboard reads the conversation.
 pub fn guide(ui: &Ui, acrux: &Acrux, strip: Rect) {
-    if acrux.mode != Mode::Conversation || !acrux.mode_card || acrux.overlay != Overlay::None {
+    let busy = acrux.reading.panel.is_some() || acrux.reading.select.is_some();
+    if acrux.mode != Mode::Conversation || !acrux.mode_card || acrux.overlay != Overlay::None || busy {
         return;
     }
     egui::Area::new(Id::unique("acrux-mode-card"))
