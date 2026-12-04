@@ -1,18 +1,21 @@
 //! The conversation of one agent tab over the whole section above the composer: prompts
-//! (accent), thinking (folds), replies (as they arrive, unformatted), tool calls and subagents
-//! (`ui::tool`'s cards), notes and errors. Conversation mode's cursor rings one part and can
-//! open its text in a read-only field (`ui::conversation`). All text is selectable.
+//! (mobile's right-aligned user bubble), thinking (folds), replies (formatted markdown via
+//! `ui::markdown`), tool calls and subagents (`ui::tool`'s cards), notes and errors. Conversation
+//! mode's cursor rings one part and can open its text in a read-only field (`ui::conversation`).
+//! All text is selectable.
 
-use egui::{Align, Color32, Sense, Ui, pos2, vec2};
+use egui::text_selection::LabelSelectionState;
+use egui::{Align, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use super::conversation::{self, Kind, Part, Reading, parts, select_id};
-use super::fx::Fx;
+use super::fx::{self, BoxShadow, Corners, Fill, Fx};
 use super::home;
 use super::icons::{Icon, paint_icon};
+use super::markdown;
 use super::paint::{one_line, text_left};
 use super::style::{S1, S2, S3, S4, Tokens};
 use super::tool;
-use super::typography::{BODY, CONTROL, Ink, TEXT};
+use super::typography::{BODY, CONTROL, Ink, META, TEXT};
 use super::widgets::focus_ring;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, StreamItem};
@@ -37,16 +40,33 @@ fn line(ui: &mut Ui, text: impl Into<String>, color: Color32) {
     ui.add_space(S3);
 }
 
+/// Narrow `ui` for a block that overlaps the floating mode-guide card vertically, so text
+/// wraps cleanly to its left instead of running underneath it.
+fn avoid_guide<R>(ui: &mut Ui, guide: Option<Rect>, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let max_w = guide
+        .filter(|g| ui.cursor().top() < g.bottom() + S2)
+        .map(|g| g.left() - S2 - ui.cursor().left())
+        .filter(|&w| w >= 180.0 && w < ui.available_width());
+    if let Some(w) = max_w {
+        ui.allocate_ui(vec2(w, 0.0), |ui| {
+            ui.set_width(w);
+            add(ui)
+        })
+    } else {
+        ui.scope(add)
+    }
+}
+
 /// What is wrong with the session as a whole (paused, out of tokens, errors).
-fn problems(ui: &mut Ui, s: &AppState, t: &Tokens) {
+fn problems(ui: &mut Ui, s: &AppState, t: &Tokens, guide: Option<Rect>) {
     if s.paused {
-        line(ui, "Paused and saved. Alt+Z resumes.", t.warning);
+        avoid_guide(ui, guide, |ui| line(ui, "Paused and saved. Alt+Z resumes.", t.warning));
     }
     if let Some((title, detail)) = s.out_of_tokens_notice() {
-        line(ui, format!("{title}\n{detail}"), t.danger);
+        avoid_guide(ui, guide, |ui| line(ui, format!("{title}\n{detail}"), t.danger));
     }
     if let Some(err) = &s.error_banner {
-        line(ui, err.clone(), t.danger);
+        avoid_guide(ui, guide, |ui| line(ui, err.clone(), t.danger));
     }
 }
 
@@ -106,16 +126,66 @@ fn fold_line(ui: &mut Ui, label: &str, open: bool, ink: Color32) -> bool {
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
+/// `.msg.msg-user` + `.bubble` (copied from Orbit mobile `android-egui/src/chat.rs`):
+/// right-aligned, max 88% width, radius `18 18 6 18`, `--user-grad`, drop shadow + top inset
+/// highlight, white text.
+fn show_user_message(ui: &mut Ui, text: &str, t: &Tokens) {
+    let avail_w = ui.available_width();
+    let max_bubble_w = (avail_w * 0.88).max(120.0);
+    let galley = BODY.galley_wrapped(ui, text, Color32::WHITE, (max_bubble_w - 32.0).max(40.0));
+    let bubble_w = (galley.size().x + 32.0).min(max_bubble_w);
+    let bubble_h = galley.size().y + 24.0;
+    let (row_rect, _) = ui.allocate_exact_size(vec2(avail_w, bubble_h), Sense::hover());
+    let bubble = Rect::from_min_size(pos2(row_rect.right() - bubble_w, row_rect.top()), vec2(bubble_w, bubble_h));
+    let corners = Corners { nw: 18.0, ne: 18.0, se: 6.0, sw: 18.0 };
+    let p = ui.painter();
+
+    fx::box_shadows(p, bubble, corners, &[BoxShadow::new(0.0, 6.0, 20.0, 0.0, Color32::from_rgba_unmultiplied(70, 50, 210, 77))]);
+    let stops: Vec<(f32, Color32)> = t.user_grad.stops().iter().map(|s| (s.pos, s.color)).collect();
+    fx::fill_rrect(p, bubble, corners, Fill::Linear(t.user_grad.angle, &stops));
+    fx::inset_highlight(p, bubble, corners, 1.0, Color32::from_white_alpha(46));
+
+    let text_pos = pos2(bubble.left() + 16.0, bubble.top() + 12.0);
+    let sel_id = ui.make_persistent_id("user-bubble-text");
+    let response = ui.interact(bubble, sel_id, Sense::click_and_drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    ui.scope(|ui| {
+        ui.visuals_mut().selection.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 96);
+        LabelSelectionState::label_text_selection(ui, &response, text_pos, galley, Color32::WHITE, Stroke::NONE);
+    });
+}
+
 /// One part, open or folded. True when a folded paragraph was clicked open.
 fn part_ui(ui: &mut Ui, s: &AppState, part: Part, folded: bool, t: &Tokens, fx: Fx, cmds: &mut Vec<Cmd>) -> bool {
+    if let (Kind::Prompt, StreamItem::User { text, delivered, .. }) = (part.kind, &s.items[part.item]) {
+        if folded {
+            let first = format!("{} …", text.lines().next().unwrap_or_default());
+            let color = if *delivered { t.ink(Ink::Accent) } else { t.ink(Ink::Muted) };
+            return fold_line(ui, &first, false, color);
+        }
+        if *delivered {
+            show_user_message(ui, text, t);
+        } else {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                show_user_message(ui, text, t);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    ui.label(META.rich("(not seen by the agent; Alt+Enter resends)").color(t.ink(Ink::Muted)));
+                });
+            });
+        }
+        return false;
+    }
+    if let (Kind::Reply, StreamItem::Assistant { markdown: md, streaming, .. }) = (part.kind, &s.items[part.item]) {
+        let reply = md.trim_matches('\n');
+        if folded {
+            let first = format!("{} …", reply.lines().next().unwrap_or_default());
+            return fold_line(ui, &first, false, t.ink(Ink::Primary));
+        }
+        markdown::show(ui, reply, !*streaming, t);
+        return false;
+    }
     let paragraph_of = match (part.kind, &s.items[part.item]) {
-        (Kind::Prompt, StreamItem::User { text, delivered: true, .. }) => Some((text.clone(), t.ink(Ink::Accent))),
-        (Kind::Prompt, StreamItem::User { text, .. }) => {
-            Some((format!("{text}\n(not seen by the agent; Alt+Enter resends)"), t.ink(Ink::Muted)))
-        }
-        (Kind::Reply, StreamItem::Assistant { markdown, .. }) => {
-            Some((markdown.trim_matches('\n').to_owned(), t.ink(Ink::Primary)))
-        }
         (Kind::Note, StreamItem::SystemNote { text, is_error }) => {
             Some((text.clone(), if *is_error { t.danger } else { t.ink(Ink::Muted) }))
         }
@@ -150,7 +220,15 @@ fn part_ui(ui: &mut Ui, s: &AppState, part: Part, folded: bool, t: &Tokens, fx: 
 }
 
 /// The parts, with the cursor (`reading_mode`) and the open selection.
-fn stream_parts(ui: &mut Ui, s: &AppState, t: &Tokens, reading: &mut Reading, reading_mode: bool, cmds: &mut Vec<Cmd>) {
+fn stream_parts(
+    ui: &mut Ui,
+    s: &AppState,
+    t: &Tokens,
+    reading: &mut Reading,
+    reading_mode: bool,
+    guide: Option<Rect>,
+    cmds: &mut Vec<Cmd>,
+) {
     let fx = Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx()));
     let list = parts(s);
     let cursor = reading.at(list.len());
@@ -158,12 +236,15 @@ fn stream_parts(ui: &mut Ui, s: &AppState, t: &Tokens, reading: &mut Reading, re
     for (i, part) in list.into_iter().enumerate() {
         let lit = cursor == Some(i);
         let folded = reading.folded.contains(&part.item);
-        let drawn = ui.push_id(("part", i), |ui| match reading.select.as_mut() {
-            Some(grab) if lit => {
-                selectable(ui, conversation::text(s, part), grab, t);
-                false
-            }
-            _ => part_ui(ui, s, part, folded, t, fx, cmds),
+        let drawn = ui.push_id(("part", i), |ui| {
+            avoid_guide(ui, guide, |ui| match reading.select.as_mut() {
+                Some(grab) if lit => {
+                    selectable(ui, conversation::text(s, part), grab, t);
+                    false
+                }
+                _ => part_ui(ui, s, part, folded, t, fx, cmds),
+            })
+            .inner
         });
         if drawn.inner {
             reading.folded.remove(&part.item);
@@ -199,6 +280,7 @@ pub fn conversation(
     reading_mode: bool,
 ) -> Vec<Cmd> {
     let mut cmds = Vec::new();
+    let guide = super::mode::guide_rect(ui.ctx());
     egui::ScrollArea::vertical()
         .id_salt(follow_id)
         .auto_shrink([false, false])
@@ -208,13 +290,13 @@ pub fn conversation(
                 ui.set_width(ui.available_width());
                 super::commands::scroll_conversation(ui);
                 ui.add_space(S4);
-                problems(ui, s, t);
+                problems(ui, s, t, guide);
                 if s.items.is_empty() {
                     cmds.extend(home::show(ui, s, t));
                 }
-                stream_parts(ui, s, t, reading, reading_mode, &mut cmds);
+                stream_parts(ui, s, t, reading, reading_mode, guide, &mut cmds);
                 if waiting(s) {
-                    line(ui, s.thinking_label(), t.ink(Ink::Muted));
+                    avoid_guide(ui, guide, |ui| line(ui, s.thinking_label(), t.ink(Ink::Muted)));
                 }
                 ui.add_space(S2);
             });

@@ -1,5 +1,5 @@
-//! The conversation view, headless: plain text only, over the whole section; and, ignored by
-//! default, a real exchange with Claude Code.
+//! The conversation view, headless: formatted markdown replies over the whole section; and,
+//! ignored by default, a real exchange with Claude Code.
 
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,7 @@ fn texts(shape: &Shape, clip: Rect, area: Rect, out: &mut Vec<(String, f32)>) {
 }
 
 #[test]
-fn the_conversation_is_plain_text_over_the_whole_section() {
+fn the_conversation_renders_markdown_over_the_whole_section() {
     let mut config = acrux::setup::config();
     config.app.log_errors = false;
     let mut app = acrux::setup::build_with(config, Shell::with_demo(Some("populated".to_owned())));
@@ -45,6 +45,11 @@ fn the_conversation_is_plain_text_over_the_whole_section() {
     assert!(!painted.iter().any(|(t, _)| t == "You" || t.starts_with('◆')), "{painted:?}");
     // Conversation text starts at the section's left edge, not in a centred column.
     assert!(painted.iter().any(|(_, x)| *x - body.left() < 24.0), "{painted:?}");
+    // Assistant replies render formatted markdown (bullets, code block header + Copy, no raw syntax).
+    assert!(painted.iter().any(|(t, _)| t.starts_with("• Sidebar & Inspector")), "{painted:?}");
+    assert!(painted.iter().any(|(t, _)| t == "rust"), "{painted:?}");
+    assert!(painted.iter().any(|(t, _)| t == "Copy"), "{painted:?}");
+    assert!(!painted.iter().any(|(t, _)| t.contains("**Sidebar") || t.contains("```rust")), "{painted:?}");
 }
 
 /// Needs a signed-in `claude` and spends a little of its quota:

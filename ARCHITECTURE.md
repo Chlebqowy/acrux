@@ -121,7 +121,8 @@ src/ui/menus/workspace.rs  Android's workspace picker layout with the desktop fo
 src/ui/mode.rs      keyboard modes and a shared guide. General > Keep mode tips visible
                     displays mode-switch shortcuts even in Composer. Guides stack in portrait
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
-src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
+src/ui/style.rs     Tokens from the theme and agent (ramps, sky mesh, glass, fills), fonts.
+                    `style/work.rs` holds Android's editor and terminal palette.
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark
 src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags
@@ -133,9 +134,13 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
-src/ui/stream.rs    the conversation: prompts (accent), thinking (folds), replies unformatted as
-                    they stream, tool and subagent cards (`ui::tool`), notes and errors, over the
-                    whole section (no column or markdown yet; `ui::markdown` stays for later)
+src/ui/stream.rs    the conversation: prompts (mobile's user bubbles), thinking (folds), replies
+                    formatted with `ui::markdown` (syntax highlighting on once streaming finishes),
+                    tool and subagent cards (`ui::tool`), notes and errors, over the whole section
+src/ui/markdown.rs  markdown and fenced code renderer copied 1:1 from Orbit mobile
+                    (`agy-pocket/android-egui/src/markdown.rs`): pulldown-cmark + syntect
+                    highlighting, quote bars, clickable HTTP(S) links, and window-dot code cards
+                    with Copy buttons
 src/ui/conversation/ conversation mode: mod (parts, the cursor `Reading`, folding), keys (move,
                     fold, copy, select text in a read-only field), panel (skills used and files
                     changed, per turn / tool call or whole; `/changes`), touched (finds them)

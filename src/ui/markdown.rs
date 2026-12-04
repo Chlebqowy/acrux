@@ -81,17 +81,21 @@ impl<'a> Document<'a> {
 
     fn text(&mut self, text: &str, code: bool) {
         let role = match self.heading_level {
-            Some(1..=3) => BODY_HEADING,
-            Some(_) => TITLE,
+            Some(1..=3) => BODY_HEADING.line_height(1.35),
+            Some(_) => TITLE.line_height(1.4),
             None if code => CODE_INLINE,
             None if self.bold > 0 => BODY_STRONG,
             None => BODY,
         };
         let t = self.t;
-        let colour = if self.link.is_some() || (!code && self.quote_depth == 0 && self.bold > 0 && self.heading_level.is_none()) {
-            t.ink(Ink::Primary)
-        } else if !code && self.quote_depth > 0 {
+        let colour = if self.link.is_some() {
+            t.ink(Ink::AccentStrong)
+        } else if code {
+            t.text
+        } else if self.quote_depth > 0 {
             t.ink(Ink::Secondary)
+        } else if self.bold > 0 && self.heading_level.is_none() {
+            t.ink(Ink::AccentStrong)
         } else {
             t.text
         };
@@ -211,7 +215,7 @@ fn web_link(url: &str) -> bool {
 }
 
 fn code_job(language: &str, raw: &str, highlight: bool, t: &Tokens) -> LayoutJob {
-    let base = CODE.format(t.text);
+    let base = CODE.line_height(1.6).format(t.text);
     let plain = || LayoutJob::single_section(raw.to_owned(), base.clone());
     if !highlight || language.is_empty() || raw.len() > 64 * 1024 || raw.lines().any(|line| line.len() > 2048) {
         return plain();
@@ -244,7 +248,7 @@ fn code_job(language: &str, raw: &str, highlight: bool, t: &Tokens) -> LayoutJob
 /// (highlighting is too slow for every frame).
 fn cached(ui: &Ui, source: &str, highlight: bool, t: &Tokens) -> Arc<Vec<Block>> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (source, highlight, t.dark, t.text, t.text2, t.ramp_ink, t.fx.tone_search).hash(&mut hasher);
+    (source, highlight, t.dark, t.text, t.text2, t.accent_strong, t.ramp_ink, t.fx.tone_search).hash(&mut hasher);
     let (id, hash) = (ui.scope_id().with("markdown"), hasher.finish());
     if let Some((old, blocks)) = ui.data(|d| d.get_temp::<(u64, Arc<Vec<Block>>)>(id))
         && old == hash
@@ -258,8 +262,7 @@ fn cached(ui: &Ui, source: &str, highlight: bool, t: &Tokens) -> Arc<Vec<Block>>
 
 /// A selectable, wrapped text job; clicking one of its `links` opens it.
 fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens) {
-    let sense = if links.is_empty() { Sense::hover() } else { Sense::click() };
-    let label = egui::Label::new(job.clone()).wrap().selectable(true).sense(sense);
+    let label = egui::Label::new(job.clone()).wrap().selectable(true);
     let (pos, galley, response) = label.layout_in_ui(ui);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &job.text));
     let link = response.hover_pos().and_then(|pointer| {
@@ -267,6 +270,7 @@ fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens) {
         links.iter().find(|link| link.chars.contains(&index))
     });
     LabelSelectionState::label_text_selection(ui, &response, pos, galley, t.text, Stroke::NONE);
+    let link = link.or_else(|| (links.len() == 1 && response.has_focus()).then(|| &links[0]));
     if let Some(link) = link {
         if response.clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(&link.url));
@@ -319,7 +323,7 @@ fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &
         let header_h = 30.0;
         let (hrect, _) = ui.allocate_exact_size(vec2(ui.available_width(), header_h), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(hrect, CornerRadius { nw: R_CARD - 1, ne: R_CARD - 1, sw: 0, se: 0 }, t.raised);
+        p.rect_filled(hrect, CornerRadius { nw: R_CARD - 1, ne: R_CARD - 1, sw: 0, se: 0 }, t.fx.surface);
         p.hline(hrect.x_range(), hrect.bottom() - 0.5, Stroke::new(1.0, t.border));
 
         // Window dots (8px circles, 13px step, left 12px)
@@ -345,7 +349,11 @@ fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &
         let btn_h = 22.0;
         let btn_rect = egui::Rect::from_min_size(pos2(hrect.right() - 8.0 - btn_w, dot_y - btn_h / 2.0), vec2(btn_w, btn_h));
         let copy_resp = ui.interact(btn_rect, copy_id.with("btn"), Sense::click());
-        let bg = if copy_resp.hovered() || copy_resp.is_pointer_button_down_on() { t.hover } else { t.raised };
+        let bg = if copy_resp.hovered() || copy_resp.is_pointer_button_down_on() {
+            t.fx.surface_hover
+        } else {
+            t.fx.surface_raised
+        };
         p.rect(btn_rect, 6.0, bg, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
         p.galley(btn_rect.center() - copy_g.size() / 2.0, copy_g, copy_col);
         if copy_resp.clicked() {
@@ -353,6 +361,7 @@ fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &
             ui.ctx().data_mut(|d| d.insert_temp(copy_id, now + 1.8));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(1800));
         }
+        copy_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         // .md-pre: padding 12px, mono
         egui::Frame::new().inner_margin(egui::Margin::same(S3 as i8)).show(ui, |ui| {
@@ -363,7 +372,16 @@ fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &
 
     let rect = inner.response.rect;
     let radius = CornerRadius::same(R_CARD);
+    let shadow_color = if t.fx.fx.black_hole {
+        Color32::from_rgba_unmultiplied(0, 0, 0, 184)
+    } else if t.dark {
+        Color32::from_rgba_unmultiplied(0, 0, 0, 71)
+    } else {
+        Color32::from_rgba_unmultiplied(40, 50, 110, 26)
+    };
+    let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: shadow_color };
     let shapes = vec![
+        shadow.as_shape(rect, radius).into(),
         Shape::rect_filled(rect, radius, t.code),
         Shape::rect_stroke(rect, radius, Stroke::new(1.0, t.border), egui::StrokeKind::Inside),
     ];
@@ -397,6 +415,20 @@ mod tests {
         assert_eq!(blocks.len(), 2);
         let Block::Text { job, .. } = &blocks[1] else { panic!("expected paragraph") };
         assert_eq!(job.sections[0].format.color, t.text);
-        assert_eq!(job.sections[1].format.color, t.ink(Ink::Primary));
+        assert_eq!(job.sections[1].format.color, t.ink(Ink::AccentStrong));
+    }
+
+    #[test]
+    fn links_quotes_lists_and_rules_parse_like_mobile() {
+        let t = tokens();
+        let src = "> Quoted\n\n- [Docs](https://example.com) and [file](file:///etc/hosts)\n\n---";
+        let blocks = parse(src, false, &t);
+        assert_eq!(blocks.len(), 3);
+        assert!(matches!(&blocks[0], Block::Text { quote: true, .. }));
+        let Block::Text { job, links, quote: false, .. } = &blocks[1] else { panic!("expected list item") };
+        assert!(job.text.starts_with("• "));
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].url, "https://example.com");
+        assert!(matches!(&blocks[2], Block::Rule));
     }
 }
