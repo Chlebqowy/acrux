@@ -29,7 +29,7 @@ use super::style::Tokens;
 use super::glass::{self, Edge};
 use crate::orbit::backend::{BackendKind, ResumeMode};
 use crate::orbit::cloud::CloudLocation;
-use crate::orbit::config::ThemeMode;
+use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind, PickerOption, SidebarSection};
 use crate::prelude::*;
@@ -159,6 +159,7 @@ pub enum Act {
 /// One frame's inputs for the parts.
 pub struct View<'a> {
     pub t: &'a Tokens,
+    pub config: &'a AppConfig,
     pub state: Option<Arc<AppState>>,
     /// Each agent's own tokens (tiles keep their colour whichever agent is active).
     pub worlds: [Tokens; 4],
@@ -425,6 +426,7 @@ impl Component for Sidebar {
             }
             let view = View {
                 t: &acrux.tokens,
+                config: &acrux.config,
                 state,
                 worlds: AGENTS.map(|k| acrux.agent_tokens(k)),
                 nav: &acrux.sidebar,

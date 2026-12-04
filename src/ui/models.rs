@@ -3,10 +3,54 @@
 use std::collections::HashMap;
 
 use crate::orbit::acp::ModelOption;
+use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
+use crate::orbit::config::AppConfig;
 use crate::orbit::state::{AppState, ConnectionState, PickerKind, PickerOption};
 
 const EFFORT_ORDER: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// Android's agent-tile caption uses the chosen model, or a setup state.
+pub(super) fn agent_caption(
+    config: &AppConfig,
+    state: Option<&AppState>,
+    backend: BackendKind,
+) -> String {
+    let availability = state.and_then(|s| s.agent_registry.get(backend)).map(|a| a.availability);
+    if matches!(availability, Some(AgentAvailability::NeedsAuth | AgentAvailability::NotInstalled))
+    {
+        return "Needs setup".to_owned();
+    }
+    if let Some(state) = state.filter(|s| s.backend == backend)
+        && let Some(choice) = model_options(state).into_iter().find(|row| row.active)
+    {
+        return short_label(&choice.label, &choice.id);
+    }
+    let options = fallback(backend);
+    let id = config.default_model_for(backend);
+    let id = id.as_deref().unwrap_or(options[0].0);
+    let label = options
+        .iter()
+        .find(|(model, _)| id.eq_ignore_ascii_case(model))
+        .map_or(id, |(_, label)| *label);
+    short_label(label, id)
+}
+
+fn short_label(label: &str, id: &str) -> String {
+    let lower = label.to_ascii_lowercase();
+    let clean = match lower.find("(latest)") {
+        Some(i) => format!("{}{}", label[..i].trim_end(), label[i + 8..].trim_start()),
+        None => label.to_owned(),
+    };
+    let clean = clean.trim();
+    if clean.chars().count() <= 20 {
+        clean.to_owned()
+    } else if id.chars().count() <= 20 {
+        id.to_owned()
+    } else {
+        clean.chars().take(19).chain(std::iter::once('…')).collect()
+    }
+}
 
 struct Variant<'a> {
     id: &'a str,

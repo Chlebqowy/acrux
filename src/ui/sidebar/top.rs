@@ -9,7 +9,7 @@ use super::pill::{self, Kind, Lead, Pill, Tone};
 use super::{Act, AGENTS, Section, View, options};
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
-use crate::orbit::state::{AppState, ConnectionState};
+use crate::orbit::state::AppState;
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, galley, gradient_rect, gradient_text, one_line, text_left};
 use crate::ui::style::{S1, S2, Tokens};
@@ -143,18 +143,7 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
     let s = v.state.as_deref();
     let availability = s.and_then(|s| s.agent_registry.get(kind)).map(|a| a.availability);
     let missing = availability == Some(AgentAvailability::NotInstalled);
-    let caption = match (selected, s) {
-        (true, Some(s)) if !matches!(s.connection, ConnectionState::Connected | ConnectionState::Demo) => {
-            s.connection.label().to_owned()
-        }
-        (true, Some(s)) => model_label(s),
-        _ => match availability {
-            Some(AgentAvailability::Ready) => "Ready".to_owned(),
-            Some(AgentAvailability::NeedsAuth) => "Needs sign-in".to_owned(),
-            Some(AgentAvailability::NotInstalled) => "Not installed".to_owned(),
-            None => "New tab".to_owned(),
-        },
-    };
+    let caption = crate::ui::models::agent_caption(v.config, s, kind);
     let r = interact(ui, rect, ("agent", kind.short_label()), kind.label(), !missing, Some(selected));
     let p = ui.painter();
     let o = if missing { 0.62 } else { 1.0 };
@@ -243,22 +232,5 @@ fn chip(ui: &mut Ui, rect: Rect, section: Section, enabled: bool, hint: &str, v:
             Section::Mode | Section::Effort => Act::Cycle(section, 1),
             _ => Act::Open(if open { None } else { Some(section) }),
         });
-    }
-}
-
-/// `shortenModelLabel` (Orbit): drop "(latest)", keep at most 20 characters.
-pub fn shorten_model_label(label: &str, id: &str) -> String {
-    let lower = label.to_ascii_lowercase();
-    let clean = match lower.find("(latest)") {
-        Some(i) => format!("{}{}", label[..i].trim_end(), label[i + 8..].trim_start()),
-        None => label.to_owned(),
-    };
-    let clean = clean.trim();
-    if clean.chars().count() <= 20 {
-        clean.to_owned()
-    } else if id.chars().count() <= 20 {
-        id.to_owned()
-    } else {
-        clean.chars().take(19).chain(std::iter::once('…')).collect()
     }
 }
