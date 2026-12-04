@@ -244,6 +244,9 @@ Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/sett
 
 ## Commands and keys
 
+The keys menu (F1) and Settings > Keys show the table's sections in order: mode switching,
+globals, then one per mode (`commands::Group`). Keep the table in that order (a test checks).
+
 Every action the mouse can do has a `/command` and a key, listed in `ui::commands::COMMANDS`
 (F1 or `/keys` shows them; Settings > Keys too). A key press becomes `Action::custom(RUN)` with
 the command line; `commands::hook` runs it (it can move the app's focus). Composer lines the app

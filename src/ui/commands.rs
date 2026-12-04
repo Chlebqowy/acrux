@@ -87,13 +87,16 @@ pub enum Run {
 /// A section of the keys menu, and where the keys listed in it work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
-    /// Everywhere (a terminal keeps all but the mode switches).
+    /// The keys that enter a mode: they work everywhere, a terminal included.
+    Switch,
+    /// Everywhere but a terminal.
     Global,
     In(Mode),
 }
 
 impl Group {
-    pub const ALL: [Group; 10] = [
+    pub const ALL: [Group; 11] = [
+        Group::Switch,
         Group::Global,
         Group::In(Mode::Composer),
         Group::In(Mode::Conversation),
@@ -108,8 +111,18 @@ impl Group {
 
     pub fn label(self) -> &'static str {
         match self {
-            Group::Global => "Global",
-            Group::In(mode) => mode.label(),
+            Group::Switch => "Mode switching",
+            Group::Global => "Globals",
+            Group::In(Mode::Composer) => "Composer mode",
+            Group::In(Mode::Conversation) => "Conversation mode",
+            Group::In(Mode::Tabs) => "Tab mode",
+            Group::In(Mode::Sidebar) => "Sidebar mode",
+            Group::In(Mode::Inspector) => "Inspector mode",
+            Group::In(Mode::Files) => "Files mode",
+            Group::In(Mode::Terminal) => "Terminal mode",
+            Group::In(Mode::Editor) => "Editor mode",
+            Group::In(Mode::Settings) => "Settings mode",
+            Group::In(Mode::Usage) => "Usage",
         }
     }
 }
@@ -133,6 +146,7 @@ const fn info(group: Group, title: &'static str, key: &'static str) -> Command {
     cmd(group, title, "", key, Run::Info)
 }
 
+const SWITCH: Group = Group::Switch;
 const GLOBAL: Group = Group::Global;
 const CHAT: Group = Group::In(Mode::Composer);
 const READ: Group = Group::In(Mode::Conversation);
@@ -149,16 +163,16 @@ pub const ALWAYS: Run = Run::Permission(["allow_always", "allow_once"]);
 pub const DENY: Run = Run::Permission(["reject_once", "reject_always"]);
 
 pub const COMMANDS: &[Command] = &[
+    cmd(SWITCH, "Composer mode (also Ctrl+L)", "/composer-mode", "ctrl+shift+space", Run::FocusComposer),
+    cmd(SWITCH, "Conversation mode", "/conversation-mode", "ctrl+shift+m", Run::FocusConversation),
+    cmd(SWITCH, "Tab mode", "/tab-mode", "ctrl+space", Run::Tab),
+    cmd(SWITCH, "Sidebar mode", "/sidebar-mode", "ctrl+shift+b", Run::FocusSidebar),
+    cmd(SWITCH, "Inspector mode", "/inspector-mode", "ctrl+shift+i", Run::FocusInspector),
+    cmd(SWITCH, "Files mode", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
+    cmd(SWITCH, "Terminal mode", "/terminal-mode", "ctrl+backtick", Run::ModeTerminal),
+    cmd(SWITCH, "Editor mode", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
+    cmd(SWITCH, "Settings mode", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
     cmd(GLOBAL, "Commands & keys", "/keys", "f1", Run::Keys),
-    cmd(GLOBAL, "Settings", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
-    cmd(GLOBAL, "Composer mode (also Ctrl+L)", "/composer-mode", "ctrl+shift+space", Run::FocusComposer),
-    cmd(GLOBAL, "Conversation mode", "/conversation-mode", "ctrl+shift+m", Run::FocusConversation),
-    cmd(GLOBAL, "Tab mode", "/tab-mode", "ctrl+space", Run::Tab),
-    cmd(GLOBAL, "Sidebar mode", "/sidebar-mode", "ctrl+shift+b", Run::FocusSidebar),
-    cmd(GLOBAL, "Inspector mode", "/inspector-mode", "ctrl+shift+i", Run::FocusInspector),
-    cmd(GLOBAL, "Files mode", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
-    cmd(GLOBAL, "Terminal mode", "/terminal-mode", "ctrl+backtick", Run::ModeTerminal),
-    cmd(GLOBAL, "Editor mode", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
     cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
     cmd(GLOBAL, "Show or hide the sidebar", "/sidebar", "ctrl+b", Run::Sidebar),
     cmd(GLOBAL, "Show or hide the inspector", "/inspector", "ctrl+i", Run::Inspector),
@@ -281,28 +295,13 @@ pub const COMMANDS: &[Command] = &[
     info(PREFS, "Close", "Esc"),
 ];
 
-/// Whether `c` only moves the keyboard to another mode.
-fn is_switch(c: &Command) -> bool {
-    matches!(
-        c.run,
-        Run::FocusComposer
-            | Run::FocusConversation
-            | Run::FocusSidebar
-            | Run::FocusInspector
-            | Run::ModeFiles
-            | Run::ModeTerminal
-            | Run::ModeEditor
-            | Run::Menu(menus::SETTINGS)
-    ) || c.slash == "/tab-mode"
-}
-
 /// Whether the key of `c` works in `mode`.
 fn active_in(c: &Command, mode: Mode) -> bool {
     if mode == Mode::Terminal {
-        return is_switch(c);
+        return c.group == Group::Switch;
     }
     match c.group {
-        Group::Global => true,
+        Group::Switch | Group::Global => true,
         // The agent tab's commands, from anywhere that shows or drives it.
         CHAT => matches!(mode, Mode::Composer | Mode::Conversation | Mode::Sidebar),
         READ => matches!(mode, Mode::Composer | Mode::Conversation),
@@ -788,6 +787,13 @@ mod tests {
             let moving = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown, Key::Home, Key::End];
             assert!(!moving.contains(&k.key), "{} moves the cursor", c.key);
         }
+    }
+
+    #[test]
+    fn the_table_is_in_section_order_with_mode_switching_first() {
+        let at = |c: &Command| Group::ALL.iter().position(|g| *g == c.group).unwrap();
+        assert!(COMMANDS.windows(2).all(|w| at(&w[0]) <= at(&w[1])));
+        assert_eq!(COMMANDS[0].group, Group::Switch);
     }
 
     #[test]
