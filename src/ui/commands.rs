@@ -275,6 +275,8 @@ pub const COMMANDS: &[Command] = &[
     info(SIDE, "Previous / next part", "← → or H L, Ctrl+arrows"),
     info(SIDE, "Choose a row", "↑ ↓ or K J"),
     info(SIDE, "Use it (open a conversation)", "Enter"),
+    info(SIDE, "New session", "N"),
+    info(SIDE, "Sync the cloud / save to it", "S / C"),
     info(SIDE, "Resize the pane", "Shift + ↑ ↓ or K J"),
     info(SIDE, "Back to the tab", "Esc"),
     cmd(SIDE, "Taller session list", "/more-sessions", "alt+equals", Run::Split(0.08)),

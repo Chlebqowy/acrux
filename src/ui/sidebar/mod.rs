@@ -269,6 +269,13 @@ fn keys(
     let pressed = |keys: &[Key]| ui.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::NONE, *k)));
     let mut acts = Vec::new();
     let mut moved = false;
+    // N: new session; S: sync the cloud; C: save the conversation to it.
+    for (key, act) in [(Key::N, Act::NewSession), (Key::S, Act::CloudSync), (Key::C, Act::CloudSave)] {
+        if pressed(&[key]) {
+            acts.push(act);
+            moved = true;
+        }
+    }
     // 1…8 jump to a part.
     let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
     for (key, section) in digits.into_iter().zip(Section::ORDER) {
