@@ -10,13 +10,14 @@ use super::{Act, AGENTS, Section, View, options};
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::state::AppState;
+use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, galley, gradient_rect, gradient_text, one_line, text_left};
-use crate::ui::style::{S1, S2, Tokens};
+use crate::ui::style::{S1, S2};
 use crate::ui::widgets::{R_CTRL, focus_ring, icon_button, interact};
 
 const HEAD_H: f32 = 44.0;
-const TILE_H: f32 = 46.0;
+const TILE_H: f32 = 48.0;
 const CHIP_H: f32 = pill::HEIGHT;
 const GAP: f32 = 6.0;
 
@@ -137,38 +138,80 @@ fn cycle_hint(name: &str, section: Section, s: &AppState) -> String {
     format!("{name}: {choices}")
 }
 
-/// An agent tile: its own ramp, filled when selected; caption = model or availability.
+/// An agent tile (copied from Orbit mobile's `drawer.rs` `agent_tile`): its own ramp, filled
+/// with shadow when selected; caption = model or availability.
 fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, v: &View<'_>) -> Response {
     let wt = v.world(kind);
     let s = v.state.as_deref();
     let availability = s.and_then(|s| s.agent_registry.get(kind)).map(|a| a.availability);
     let missing = availability == Some(AgentAvailability::NotInstalled);
+    let needs_setup = availability == Some(AgentAvailability::NeedsAuth);
     let caption = crate::ui::models::agent_caption(v.config, s, kind);
-    let r = interact(ui, rect, ("agent", kind.short_label()), kind.label(), !missing, Some(selected));
+    let label = super::agent_short(kind);
+    let r = interact(ui, rect, ("agent", kind.short_label()), label, !missing, Some(selected));
     let p = ui.painter();
-    let o = if missing { 0.62 } else { 1.0 };
+    let o = if missing { 0.68 } else if needs_setup && !selected { 0.78 } else { 1.0 };
     let hot = r.hovered() && !missing;
     if selected {
-        gradient_rect(p, rect, R_CTRL, &wt.fill_grad());
+        fx::box_shadows(
+            p,
+            rect,
+            R_CTRL,
+            &[fx::BoxShadow::new(0.0, 2.0, 10.0, 0.0, fade(wt.fx.agent[1], 0.35 * o))],
+        );
+        gradient_rect(p, rect, R_CTRL, &wt.fill_grad().gamma_multiply(o));
     } else {
-        let a = if hot { 0.18 } else { 0.10 };
-        gradient_rect(p, rect, R_CTRL, &Gradient::even(120.0, &[fade(wt.ramp[0], a), fade(wt.ramp[1], a * 0.6)]).gamma_multiply(o));
-        let border = if hot { wt.line } else { v.t.border };
+        let (a0, a1) = if hot { (0.16, 0.10) } else { (0.10, 0.06) };
+        gradient_rect(
+            p,
+            rect,
+            R_CTRL,
+            &Gradient::even(120.0, &[fade(wt.fx.agent[0], a0), fade(wt.fx.agent[1], a1)]).gamma_multiply(o),
+        );
+        let border = if hot { wt.line } else { v.t.fx.border };
         p.rect_stroke(rect, R_CTRL, egui::Stroke::new(1.0, border.gamma_multiply(o)), egui::StrokeKind::Inside);
     }
+    // Use the same two line boxes across tile states. Scale the text metrics independently of the tile.
     let inner = rect.shrink2(vec2(10.0, 7.0));
-    let fg = if selected { wt.on_fill } else { wt.accent_strong.gamma_multiply(o) };
-    let top_c = inner.top() + 8.0;
-    let cap_c = inner.bottom() - 7.0;
-    paint_icon(p, Icon::agent(kind), pos2(inner.left() + 7.0, top_c), 14.0, fg);
+    let name_style = CONTROL.line_height(1.5);
+    let caption_style = CAPTION.line_height(1.25);
+    let top_h = (1.5 * name_style.size).max(14.0);
+    let caption_h = 1.25 * caption_style.size;
+    let top_c = rect.center().y - (2.0 + caption_h) / 2.0;
+    let fg = (if selected { wt.on_fill } else { wt.accent_strong }).gamma_multiply(o);
     let mut name_right = inner.right();
-    if availability == Some(AgentAvailability::NeedsAuth) {
-        name_right = badge(ui, inner.right(), top_c, "Setup", selected, v.t) - 4.0;
+    if needs_setup {
+        let st = BADGE.line_height(1.4);
+        let (bg, ink, border) = if selected {
+            (Color32::from_black_alpha(66), wt.on_fill, Color32::from_white_alpha(71))
+        } else {
+            (v.t.warn_bg, v.t.warning, fade(v.t.warning, 0.32))
+        };
+        let g = st.galley(ui, "Setup", ink.gamma_multiply(o));
+        let name_width = name_style.galley(ui, label, fg).size().x;
+        let minimum_width = 18.0 + name_width + 4.0 + 12.0 + g.size().x;
+        let icon = (minimum_width + 12.0 <= inner.width()).then_some(Icon::Alert);
+        let icon_width = icon.map_or(0.0, |_| 12.0);
+        let width = 12.0 + icon_width + g.size().x;
+        let height = g.size().y.max(10.0) + 4.0;
+        let badge = Rect::from_center_size(pos2(inner.right() - width / 2.0, top_c), vec2(width, height));
+        p.rect(badge, height / 2.0, bg.gamma_multiply(o), egui::Stroke::new(1.0, border.gamma_multiply(o)), egui::StrokeKind::Inside);
+        if let Some(icon) = icon {
+            paint_icon(p, icon, pos2(badge.left() + 11.0, top_c), 10.0, ink.gamma_multiply(o));
+        }
+        text_left(p, g, badge.left() + 6.0 + icon_width, top_c, ink.gamma_multiply(o));
+        name_right = badge.left() - 4.0;
     }
-    let name = one_line(ui, kind.label(), CONTROL, fg, name_right - inner.left() - 19.0);
-    text_left(p, name, inner.left() + 19.0, top_c, fg);
-    let cap_fg = if selected { wt.on_fill.gamma_multiply(0.86) } else { v.t.muted.gamma_multiply(o) };
-    let cap = one_line(ui, &caption, CAPTION, cap_fg, inner.width());
+    paint_icon(p, Icon::agent(kind), pos2(inner.left() + 6.5, top_c), 13.0, fg);
+    let name = one_line(ui, label, name_style, fg, name_right - inner.left() - 18.0);
+    text_left(p, name, inner.left() + 18.0, top_c, fg);
+    let cap_c = top_c + top_h / 2.0 + 2.0 + caption_h / 2.0;
+    let cap_fg = if selected {
+        wt.on_fill.gamma_multiply(0.86 * o)
+    } else {
+        v.t.muted.gamma_multiply(o)
+    };
+    let cap = one_line(ui, &caption, caption_style, cap_fg, inner.width());
     text_left(p, cap, inner.left(), cap_c, cap_fg);
     if kb {
         focus_ring(ui, rect, R_CTRL, v.t);
@@ -181,16 +224,6 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
         _ => format!("Switch this tab to {}", kind.label()),
     };
     r.on_hover_text(hover)
-}
-
-/// A small warning pill ending at `right`; returns its left edge.
-fn badge(ui: &Ui, right: f32, cy: f32, label: &str, on_fill: bool, t: &Tokens) -> f32 {
-    let (bg, ink) = if on_fill { (Color32::from_black_alpha(66), t.on_fill) } else { (t.warn_bg, t.warning) };
-    let g = galley(ui, label, BADGE, ink);
-    let rect = Rect::from_center_size(pos2(right - (g.size().x + 10.0) / 2.0, cy), vec2(g.size().x + 10.0, g.size().y + 2.0));
-    ui.painter().rect_filled(rect, rect.height() / 2.0, bg);
-    text_left(ui.painter(), g, rect.left() + 5.0, cy, ink);
-    rect.left()
 }
 
 /// What the pill of `section` shows.
