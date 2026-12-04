@@ -148,7 +148,9 @@ impl BoxShadow {
     }
     /// Paints the shadow of a rounded rect (paint it before the rect).
     pub fn paint(self, painter: &Painter, rect: Rect, radius: impl Into<CornerRadius>) {
-        painter.add(self.to_egui().as_shape(rect, radius));
+        if !super::fx::flat(painter.ctx()) {
+            painter.add(self.to_egui().as_shape(rect, radius));
+        }
     }
 }
 
@@ -204,6 +206,13 @@ pub fn fill_gradient(painter: &Painter, shape: Shape, gradient_box: Rect, g: &Gr
 pub fn gradient_shape(painter: &Painter, shape: Shape, gradient_box: Rect, g: &Gradient) -> Shape {
     let mut mesh = Mesh::default();
     tessellator(painter).tessellate_shape(shape, &mut mesh);
+    if super::fx::flat(painter.ctx()) {
+        let color = g.color_at(gradient_box, gradient_box.center());
+        for vertex in &mut mesh.vertices {
+            vertex.color = color.gamma_multiply(vertex.color.a() as f32 / 255.0);
+        }
+        return Shape::mesh(mesh);
+    }
     let d = g.direction();
     let len = ((gradient_box.width() * d.x).abs() + (gradient_box.height() * d.y).abs()).max(1e-6);
     let c = gradient_box.center();
@@ -306,13 +315,17 @@ pub fn text_left(painter: &Painter, g: Arc<Galley>, x: f32, cy: f32, colour: Col
 /// galley out in white.
 pub fn gradient_text(painter: &Painter, pos: Pos2, galley: Arc<Galley>, g: &Gradient) {
     let size = galley.size();
+    let area = Rect::from_min_size(pos, size);
+    if super::fx::flat(painter.ctx()) {
+        painter.galley_with_override_text_color(pos.round(), galley, g.color_at(area, area.center()));
+        return;
+    }
     let font_tex = painter.fonts(|f| f.font_image_size());
     let opts = painter.ctx().tessellation_options(|o| *o);
     let mut tess = Tessellator::new(painter.pixels_per_point(), opts, font_tex, Vec::new());
     let mut mesh = Mesh::default();
     let pos = pos.round();
     tess.tessellate_text(&TextShape::new(pos, galley, Color32::WHITE), &mut mesh);
-    let area = Rect::from_min_size(pos, size);
     for v in &mut mesh.vertices {
         let coverage = v.color.a() as f32 / 255.0;
         v.color = g.color_at(area, v.pos).gamma_multiply(coverage);

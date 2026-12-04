@@ -81,13 +81,18 @@ pub mod selected_line;
 use super::style::alpha;
 use crate::orbit::config::ThemeMode;
 
-/// Full = decorations move; Fast = everything parked, repaint only on input or while a colour
-/// transition runs (Orbit mobile's `Effects`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Full animates decorations, Fast parks them, and None paints flat surfaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Effects {
     #[default]
     Full,
     Fast,
+    None,
+}
+
+pub fn flat(ctx: &Context) -> bool {
+    Fx::mode(ctx) == Effects::None
 }
 
 /// Mobile's `theme::RADIUS_SM`.
@@ -631,6 +636,10 @@ pub enum Fill<'a> {
 /// Fills a rounded rect with `fill`, anti-aliased (1 physical pixel feather like egui's own).
 pub fn fill_rrect(painter: &Painter, rect: Rect, corners: impl Into<Corners>, fill: Fill<'_>) {
     let corners = corners.into();
+    let fill = match fill {
+        Fill::Linear(angle, stops) if flat(painter.ctx()) => Fill::Solid(Linear { area: rect, angle, stops }.at(0.5)),
+        fill => fill,
+    };
     match fill {
         Fill::Solid(c) => {
             if c.a() == 0 {
@@ -700,6 +709,11 @@ pub fn ring(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f
 /// `background: linear-gradient(fill) padding-box, <gradient> border-box` with a transparent
 /// border of `width`: the gradient shows as the border (`.toast`, `.permission-card`).
 pub fn gradient_border(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, angle: f32, stops: &[(f32, Color32)]) {
+    if flat(painter.ctx()) {
+        let color = Linear { area: rect, angle, stops }.at(0.5);
+        ring(painter, rect, corners, width, |_| color);
+        return;
+    }
     let lin = Linear { area: rect, angle, stops };
     ring(painter, rect, corners, width, |p| lin.at(lin.t(p)));
 }
@@ -759,6 +773,9 @@ impl Cone {
 
 /// Paints `cones` (bottom first) inside convex `clip`.
 pub fn fill_cones(painter: &Painter, clip: &[Pos2], cones: &[Cone]) {
+    if flat(painter.ctx()) {
+        return;
+    }
     if clip.len() < 3 || cones.is_empty() {
         return;
     }
@@ -848,6 +865,9 @@ fn blurred(p: Pos2, rect: Rect, corners: Corners, sigma: f32) -> f32 {
 /// Paints outer box-shadows of a rounded rect (CSS order: the first one is on top). Like CSS,
 /// nothing is drawn inside the box, so translucent glass never shows its shadow.
 pub fn box_shadows(painter: &Painter, rect: Rect, corners: impl Into<Corners>, shadows: &[BoxShadow]) {
+    if flat(painter.ctx()) {
+        return;
+    }
     let corners = corners.into();
     let mut mesh = Mesh::default();
     for s in shadows.iter().rev() {
@@ -900,6 +920,9 @@ fn shadow_mesh(mesh: &mut Mesh, rect: Rect, corners: Corners, s: &BoxShadow, f: 
 /// `box-shadow: inset 0 <y>px 0 colour` (the glass top highlight): a band `y` tall following
 /// the top contour of the (padding) box.
 pub fn inset_highlight(painter: &Painter, rect: Rect, corners: impl Into<Corners>, y: f32, colour: Color32) {
+    if flat(painter.ctx()) {
+        return;
+    }
     if colour.a() == 0 {
         return;
     }
@@ -926,6 +949,9 @@ pub fn inset_highlight(painter: &Painter, rect: Rect, corners: impl Into<Corners
 
 /// A soft round glow (`box-shadow: 0 0 blur colour` on a circle of `radius`), outside only.
 pub fn glow_circle(painter: &Painter, centre: Pos2, radius: f32, blur: f32, colour: Color32) {
+    if flat(painter.ctx()) {
+        return;
+    }
     let mut mesh = Mesh::default();
     glow_circle_mesh(&mut mesh, centre, radius, blur, colour, feather(painter));
     painter.add(Shape::mesh(mesh));
@@ -1125,7 +1151,7 @@ pub fn decor_blobs(painter: &Painter, rect: Rect, corners: impl Into<Corners>, c
 /// 84% of a 220%-wide strip, +-14%) at `--ribbon-a/b/c`, swaying (`fx-sway 7s ease-in-out
 /// infinite alternate`, translate 0 -> -54.545%) while `busy` in Full. Clipped to the padding box.
 pub fn ribbons(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent: [Color32; 3], strength: [f32; 3], busy: bool, fx: Fx) {
-    if strength.iter().all(|s| *s <= 0.0) {
+    if fx.effects == Effects::None || strength.iter().all(|s| *s <= 0.0) {
         return;
     }
     let moving = busy && fx.full();
@@ -1171,6 +1197,9 @@ fn slide(busy: bool, fx: Fx, ctx: &Context) -> f32 {
 /// `FxDecor kind="edge"` as a horizontal hairline (`.fx-edge-bottom`: the top bar's bottom 2 px,
 /// `opacity` .9). Flows left (`fx-slide`, one box width per 2.4 s) while `busy` in Full.
 pub fn edge_h(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity: f32, busy: bool, fx: Fx) {
+    if fx.effects == Effects::None {
+        return;
+    }
     let ph = slide(busy, fx, painter.ctx());
     let stops = edge_stops(agent, ph, opacity);
     let mut mesh = Mesh::default();
@@ -1182,6 +1211,9 @@ pub fn edge_h(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity:
 /// (`fx-slide-v`) while `busy` in Full. At rest it shows the tile's second half (translate -50%),
 /// which is the same period.
 pub fn edge_v(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity: f32, busy: bool, fx: Fx) {
+    if fx.effects == Effects::None {
+        return;
+    }
     let ph = slide(busy, fx, painter.ctx());
     let stops = edge_stops(agent, -ph, opacity);
     let mut mesh = Mesh::default();
@@ -1194,6 +1226,10 @@ pub fn edge_v(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity:
 /// focused). Colour follows x like the tile; flows while `busy` in Full.
 #[allow(clippy::too_many_arguments)]
 pub fn edge_ring(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent: [Color32; 3], opacity: f32, busy: bool, fx: Fx) {
+    if fx.effects == Effects::None {
+        ring(painter, rect, corners, width, |_| agent[0].gamma_multiply(opacity));
+        return;
+    }
     let ph = slide(busy, fx, painter.ctx());
     let stops = edge_stops(agent, ph, opacity);
     let lin = Linear { area: rect, angle: 90.0, stops: &stops };
@@ -1247,6 +1283,9 @@ pub fn sheen(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent: 
 /// agent-3 75%, transparent)` on a 220% image sliding 0% -> 100% (4.5 s ease-in-out alternate;
 /// parked in Fast). `line` is the 2 px rect, `clip` the menu's shape (convex) it sits in.
 pub fn prism_line(painter: &Painter, line: Rect, clip: &[Pos2], agent: [Color32; 3], fx: Fx) {
+    if fx.effects == Effects::None {
+        return;
+    }
     let p = Ease::IN_OUT.y(cycle(fx.deco(), 4.5, 0.0, true));
     let w = line.width() * 2.2;
     let image = Rect::from_min_size(pos2(line.left() - (w - line.width()) * p, line.top()), vec2(w, line.height()));
@@ -1274,6 +1313,9 @@ pub fn pill_glint(painter: &Painter, id: Id, rect: Rect, corners: impl Into<Corn
 
 /// The glint at sweep progress `p` (0 = parked at -120%, 1 = at +120%).
 pub fn pill_glint_at(painter: &Painter, rect: Rect, corners: impl Into<Corners>, p: f32) {
+    if flat(painter.ctx()) {
+        return;
+    }
     if p <= 0.0 || p >= 1.0 {
         return;
     }
@@ -1468,6 +1510,10 @@ struct PresenceMem {
 /// for 220 ms (`PRESENCE_EXIT_MS`). Reopening during the exit snaps back (the entry animation
 /// doesn't replay, like the web). Plays in Fast too.
 pub fn presence(ctx: &Context, id: Id, open: bool, motion: Motion) -> Presence {
+    if flat(ctx) {
+        ctx.data_mut(|data| data.remove::<PresenceMem>(id));
+        return Presence { mounted: open, ..Presence::SHOWN };
+    }
     let now = ctx.input(|i| i.time);
     let mem = ctx.data(|d| d.get_temp::<PresenceMem>(id));
     let mut m = match mem {

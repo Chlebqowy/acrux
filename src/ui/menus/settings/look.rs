@@ -7,6 +7,7 @@ use super::form::Form;
 use super::kit::{checkbox, colour_field, field, hint, pill, row, section, switch};
 use crate::orbit::config::ThemeMode;
 use crate::ui::Acrux;
+use crate::ui::fx::Effects;
 use crate::ui::icons::Icon;
 use crate::ui::style::Tokens;
 use crate::ui::tool::Category;
@@ -14,7 +15,7 @@ use crate::ui::tool::Category;
 pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
     let mut theme = None;
     let mut colours = false;
-    let (mut system_font, mut fast) = (acrux.prefs.system_font, acrux.prefs.fast_effects);
+    let (mut system_font, mut effects) = (acrux.prefs.system_font, acrux.prefs.effects());
     section(ui, Category::Web, Icon::Palette, "Appearance & typography", "", t, |ui| {
         field(ui, "Color theme", t, |ui| {
             row(ui, |ui| {
@@ -39,11 +40,17 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
         });
         field(ui, "Font", t, |ui| switch(ui, ["Orbit (default)", "System font"], &mut system_font, t));
         field(ui, "Effects", t, |ui| {
-            switch(ui, ["Full", "Fast"], &mut fast, t);
-            let text = if fast {
-                "Still sky and decoration and no blur, for slower machines."
-            } else {
-                "Moving sky, flowing edges and glass blur."
+            row(ui, |ui| {
+                for (choice, label) in [(Effects::Full, "Full"), (Effects::Fast, "Fast"), (Effects::None, "None")] {
+                    if pill(ui, None, label, choice == effects, t) {
+                        effects = choice;
+                    }
+                }
+            });
+            let text = match effects {
+                Effects::Full => "Moving sky, flowing edges and glass blur.",
+                Effects::Fast => "Still sky and decoration. No blur.",
+                Effects::None => "Flat colors with no gradients or decorative motion.",
             };
             hint(ui, text, t);
         });
@@ -52,9 +59,10 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
         acrux.set_theme(mode);
     }
     let font_changed = system_font != acrux.prefs.system_font;
-    if font_changed || fast != acrux.prefs.fast_effects {
+    if font_changed || effects != acrux.prefs.effects() {
         acrux.prefs.system_font = system_font;
-        acrux.prefs.fast_effects = fast;
+        acrux.prefs.effects = Some(effects);
+        acrux.prefs.fast_effects = false;
         colours = true;
     }
     if font_changed {

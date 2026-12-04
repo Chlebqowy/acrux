@@ -122,6 +122,10 @@ struct Item {
 /// moons). Colours follow the frame's agent colours (`--agent-*`); the planet keeps its fixed per-agent
 /// hex colours like the web. Always animates (as on the web).
 pub fn paint(painter: &Painter, centre: Pos2, size: f32, small: bool, backend: BackendKind, agent: [Color32; 3], fx: Fx) {
+    if fx.effects == crate::ui::fx::Effects::None {
+        painter.circle_filled(centre, size * 0.24, agent[0]);
+        return;
+    }
     // The web keeps the scene spinning in Fast too (`[data-effects='fast']` doesn't touch
     // `.orbit-carrier*`).
     paint_at(painter, centre, size, small, backend, agent, carrier_angles(fx.time));

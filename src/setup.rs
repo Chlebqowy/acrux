@@ -125,11 +125,17 @@ impl RenderPass for SkyPass {
             .map(|item| item.inner)
             .unwrap_or(rect);
         let ctx = ui.ctx().clone();
-        let (pal, acrux_clock, acrux_busy, fast) = self.shell.with(&ctx, |acrux| {
+        let (pal, background, acrux_clock, acrux_busy, effects) = self.shell.with(&ctx, |acrux| {
             acrux.begin_frame(&ctx);
-            let fast = acrux.prefs.fast_effects;
-            (acrux.tokens.sky, acrux.sky_clock, if fast { 0.0 } else { acrux.busy }, fast)
+            let effects = acrux.prefs.effects();
+            let busy = if effects == fx::Effects::Full { acrux.busy } else { 0.0 };
+            (acrux.tokens.sky, acrux.tokens.bg, acrux.sky_clock, busy, effects)
         });
+        if effects == fx::Effects::None {
+            ui.painter().rect_filled(rect, 0.0, background);
+            self.shell.with(&ctx, |acrux| acrux.frost = None);
+            return;
+        }
         let pal = self.world.map_or(pal, |world| sky::demo_palette(world, true));
         let busy = self.busy.unwrap_or(acrux_busy);
         // A fixed clock (screenshots) wins; an env busy level animates in real time.
@@ -142,7 +148,7 @@ impl RenderPass for SkyPass {
             _ => acrux_clock,
         };
         sky::paint(ui.painter(), rect, stage, &pal, clock, busy);
-        let frost = (!fast)
+        let frost = (effects == fx::Effects::Full)
             .then(|| fx::Frost { texture: sky::frost(&ctx, rect, stage, &pal, clock, busy), screen: rect, tint: None });
         self.shell.with(&ctx, |acrux| acrux.frost = frost);
     }

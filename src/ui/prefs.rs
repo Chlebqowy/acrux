@@ -27,6 +27,9 @@ pub struct Prefs {
     pub config_branch: String,
     /// Still sky and decoration, no frost: for slower machines.
     pub fast_effects: bool,
+    /// Full, Fast, or flat surfaces. Old files only stored `fast_effects`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<super::fx::Effects>,
     /// The chosen terminal editor (stored for the file cards, which don't exist yet).
     pub editor: String,
     /// Other machines running Orbit's bridge (their tokens included).
@@ -52,6 +55,7 @@ impl Default for Prefs {
             config_repo: String::new(),
             config_branch: crate::orbit::config_host::DEFAULT_BRANCH.to_owned(),
             fast_effects: false,
+            effects: None,
             editor: "auto".to_owned(),
             peers: Vec::new(),
             recent_files: Vec::new(),
@@ -86,6 +90,10 @@ pub struct SavedTab {
 }
 
 impl Prefs {
+    pub fn effects(&self) -> super::fx::Effects {
+        self.effects.unwrap_or(if self.fast_effects { super::fx::Effects::Fast } else { super::fx::Effects::Full })
+    }
+
     fn path() -> Option<std::path::PathBuf> {
         crate::config_dir().map(|d| d.join("prefs.toml"))
     }

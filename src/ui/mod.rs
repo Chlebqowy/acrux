@@ -950,7 +950,7 @@ impl Acrux {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("acrux.copy_on_select"), self.prefs.copy_on_select));
             self.fonts_installed = true;
         }
-        let effects = if self.prefs.fast_effects { fx::Effects::Fast } else { fx::Effects::Full };
+        let effects = self.prefs.effects();
         fx::Fx::install(ctx, effects, None);
         let now = ctx.input(|i| i.time);
         let dt = self.last_time.map(|t| (now - t).clamp(0.0, 0.1)).unwrap_or(0.0);
@@ -996,7 +996,7 @@ impl Acrux {
         // advanced the sky clock on every uneven frame (resizing) and made the panels' ribbons jump.
         let step = rate * dt as f32;
         self.busy = if busy_target { (self.busy + step).min(1.0) } else { (self.busy - step).max(0.0) };
-        if !self.prefs.fast_effects {
+        if effects == fx::Effects::Full {
             self.sky_clock += dt * self.busy as f64;
         }
 
@@ -1029,7 +1029,7 @@ impl Acrux {
             ctx.all_styles_mut(|s| s.visuals = v.clone());
             self.visuals_for = Some(self.tokens.clone());
         }
-        if (!self.prefs.fast_effects && self.busy > 0.0) || t < 1.0 || fading {
+        if (effects == fx::Effects::Full && self.busy > 0.0) || t < 1.0 || fading {
             ctx.request_repaint();
         }
         if let Some((_, at)) = &self.toast {
