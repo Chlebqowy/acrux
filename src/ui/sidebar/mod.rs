@@ -279,6 +279,21 @@ fn keys(
             moved = true;
         }
     }
+    // Ctrl+arrows walk the parts 1…8 (read first: they are not the plain arrows).
+    let ctrl = |keys: &[Key]| ui.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::COMMAND, *k)));
+    let hop = if ctrl(&[Key::ArrowUp, Key::ArrowLeft]) {
+        -1
+    } else if ctrl(&[Key::ArrowDown, Key::ArrowRight]) {
+        1
+    } else {
+        0
+    };
+    if hop != 0 {
+        nav.section = nav.section.step(hop);
+        nav.index = entry_index(nav.section, s);
+        nav.open = None;
+        moved = true;
+    }
     // Shift+↑/↓ moves the border of the chosen pane (read first: plain arrows accept Shift).
     let resize = |key| ui.input_mut(|i| i.modifiers.shift && i.consume_key(Modifiers::SHIFT, key));
     let grow = if resize(Key::ArrowDown) { 0.08 } else if resize(Key::ArrowUp) { -0.08 } else { 0.0 };

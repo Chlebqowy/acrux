@@ -262,7 +262,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(TABS, "Close other tabs", "/close-other-tabs", "", Run::Tab),
     cmd(TABS, "Close tabs to the right", "/close-tabs-right", "", Run::Tab),
     info(SIDE, "Agents, folder, model, mode, effort, sessions, cloud, commands", "1 … 8"),
-    info(SIDE, "Previous / next part", "← → or H L"),
+    info(SIDE, "Previous / next part", "← → or H L, Ctrl+arrows"),
     info(SIDE, "Choose a row", "↑ ↓ or K J"),
     info(SIDE, "Use it (open a conversation)", "Enter"),
     info(SIDE, "Resize the pane", "Shift + ↑ ↓ or K J"),

@@ -242,6 +242,8 @@ Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversati
 tabs, Ctrl+Shift+B sidebar, Ctrl+Shift+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
 Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
 
+In sidebar mode 1…8, ←/→ and Ctrl+arrows walk the eight parts.
+
 `mode::vim_keys` turns H J K L into arrow events before anything reads them (not in the composer,
 terminal, editor or a text field), so components only handle arrows.
 
