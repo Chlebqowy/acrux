@@ -1,5 +1,6 @@
 //! Acrux's right sidebar: Orbit Deck's inspector (`agytui/src/ui/inspector.rs`) in Orbit
-//! mobile's look. Deck's structure and order: Steps, Tools, Subagents, Usage, Limits, Remote,
+//! mobile's look. Deck's structure and order: Steps, Tools, Subagents, Usage, Limits, Remote
+//! (plus Acrux's Skills used, after Subagents),
 //! each a mobile `.steps-card`-style card (glass, 44 px header with a gradient badge, title,
 //! meta, chevron). Deck's keys while it has focus: ↑/↓ (j/k) pick a tool, Enter opens it; Acrux
 //! adds C (copy) and O (open the file). Ctrl+I hides the panel (all keys: `ui::commands`). The
@@ -11,6 +12,7 @@
 mod agents;
 mod card;
 mod remote;
+mod skills;
 mod steps;
 mod tools;
 mod usage;
@@ -45,13 +47,14 @@ pub enum Section {
     Steps,
     Tools,
     Subagents,
+    Skills,
     Usage,
     Limits,
     Remote,
 }
 
 impl Section {
-    const ALL: [Section; 6] = [Section::Steps, Section::Tools, Section::Subagents, Section::Usage, Section::Limits, Section::Remote];
+    const ALL: [Section; 7] = [Section::Steps, Section::Tools, Section::Subagents, Section::Skills, Section::Usage, Section::Limits, Section::Remote];
 }
 
 /// What the inspector remembers between frames (UI only, not saved).
@@ -241,6 +244,7 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
                     Section::Steps => steps::card(ui, v, &mut acts),
                     Section::Tools => tools::card(ui, v, &mut acts),
                     Section::Subagents => agents::card(ui, v, &mut acts),
+                    Section::Skills => skills::card(ui, v, &mut acts),
                     Section::Usage => usage::usage_card(ui, v, &mut acts),
                     Section::Limits => usage::limits_card(ui, v, &mut acts),
                     Section::Remote => remote::card(ui, v, &mut acts),

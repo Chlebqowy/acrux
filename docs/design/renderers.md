@@ -17,6 +17,7 @@ snapshot and sends the commands Deck already had (`Cmd::ToggleTool`, `Cmd::Toggl
     .card#steps      Plan / TodoWrite checklist      (Deck: ▤ Steps)
     .card#tools      every tool call of the turn     (Deck: ◈ Tools, j/k + Enter)
     .card#subagents  Task / agent spawns             (Deck: ◇ Subagents)
+    .card#skills     skills used, with counts       (Acrux)
     .card#usage      context window, tokens, cost    (Deck: ◉ Usage)
     .card#limits     5 h / 7 d windows per agent     (Deck: ◎ Limits)
     .card#remote     phone bridge                    (Deck: ◌ Remote, Ctrl+Y)
