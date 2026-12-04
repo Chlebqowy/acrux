@@ -1,6 +1,8 @@
 //! Acrux's shell: tabs (agent sessions and the usage view), the shared frame state, and the
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
+pub mod chat_files;
+pub mod chat_fold;
 pub mod cloud;
 pub mod commands;
 pub mod composer;

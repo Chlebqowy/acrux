@@ -134,9 +134,17 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
-src/ui/stream.rs    the conversation: prompts (mobile's user bubbles), thinking (folds), replies
-                    formatted with `ui::markdown` (syntax highlighting on once streaming finishes),
-                    tool and subagent cards (`ui::tool`), notes and errors, over the whole section
+src/ui/stream.rs    the conversation: prompts (mobile's user bubbles), thinking (folds), collapsible
+                    skills/tools used (`chat_fold::FoldPill` + `ui::tool` cards), replies formatted
+                    with `ui::markdown` (syntax highlighting on once streaming finishes), collapsible
+                    files modified (`chat_files` + mobile `files_block`/`file_row` with `Changed only`
+                    filter and Edit button), notes and errors, over the whole section
+src/ui/chat_files.rs  1:1 port of Orbit mobile's `orbit-core/src/diff.rs` & `files.rs` (exact Myers
+                    diff line counts, Claude/agy/Codex JSON + loose path + file:// link extraction,
+                    plus ACP `locations`/`diff_preview` fallbacks)
+src/ui/chat_fold.rs   1:1 port of Orbit mobile's `android-egui/src/chat_fold.rs` (`FilesFoldMode`,
+                    `FoldPill`, `show_filter_pill`, `show_files_fold_header`, per-section overrides
+                    that reset when `Prefs` defaults change in Settings > Look)
 src/ui/markdown.rs  markdown and fenced code renderer copied 1:1 from Orbit mobile
                     (`agy-pocket/android-egui/src/markdown.rs`): pulldown-cmark + syntect
                     highlighting, quote bars, clickable HTTP(S) links, and window-dot code cards

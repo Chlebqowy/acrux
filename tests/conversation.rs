@@ -50,6 +50,94 @@ fn the_conversation_renders_markdown_over_the_whole_section() {
     assert!(painted.iter().any(|(t, _)| t == "rust"), "{painted:?}");
     assert!(painted.iter().any(|(t, _)| t == "Copy"), "{painted:?}");
     assert!(!painted.iter().any(|(t, _)| t.contains("**Sidebar") || t.contains("```rust")), "{painted:?}");
+    // Collapsible skills/tools and files modified pills render collapsed by default.
+    assert!(painted.iter().any(|(t, _)| t == "2 tools used"), "{painted:?}");
+    assert!(painted.iter().any(|(t, _)| t == "2 files (1 modified)"), "{painted:?}");
+    assert!(painted.iter().any(|(t, _)| t == "+1"), "{painted:?}");
+    assert!(painted.iter().any(|(t, _)| t == "-1"), "{painted:?}");
+    assert!(!painted.iter().any(|(t, _)| t == "Changed only"), "{painted:?}");
+}
+
+/// Every text painted inside `area`, with its centre point.
+fn text_centers(shape: &Shape, clip: Rect, area: Rect, out: &mut Vec<(String, Pos2)>) {
+    match shape {
+        Shape::Text(t) if area.contains(clip.center()) && area.contains(t.pos) => {
+            out.push((t.galley.text().to_owned(), t.pos + t.galley.size() * 0.5));
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|s| text_centers(s, clip, area, out)),
+        _ => {}
+    }
+}
+
+fn click_events(pos: Pos2) -> Vec<egui::Event> {
+    let button = egui::PointerButton::Primary;
+    let modifiers = egui::Modifiers::NONE;
+    vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton { pos, button, pressed: true, modifiers },
+        egui::Event::PointerButton { pos, button, pressed: false, modifiers },
+    ]
+}
+
+#[test]
+fn files_and_tools_pills_expand_filter_and_collapse() {
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let mut app = acrux::setup::build_with(config, Shell::with_demo(Some("populated".to_owned())));
+    let ctx = egui::Context::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 3000.0));
+    let mut time = 0.0;
+    let mut run = |events: Vec<egui::Event>| -> Vec<(String, Pos2)> {
+        let mut out = Vec::new();
+        for ev in [events, Vec::new(), Vec::new()] {
+            time += 0.25;
+            let input = RawInput { screen_rect: Some(screen), time: Some(time), events: ev, ..Default::default() };
+            let mut full = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            full.textures_delta.clear();
+            let body = app.layout().component(Name::new("body")).unwrap().inner;
+            out.clear();
+            for clipped in &full.shapes {
+                text_centers(&clipped.shape, clipped.clip_rect, body, &mut out);
+            }
+        }
+        assert!(app.shown_errors().is_empty());
+        out
+    };
+
+    let items = run(Vec::new());
+    let files_pos = items.iter().find(|(t, _)| t == "2 files (1 modified)").map(|(_, p)| *p).expect("files pill");
+    assert!(!items.iter().any(|(t, _)| t == "client.rs"));
+    assert!(!items.iter().any(|(t, _)| t == "mod.rs"));
+
+    // Click files pill: expands to show Changed only filter pill + both Read and Edited rows.
+    let items = run(click_events(files_pos));
+    assert!(items.iter().any(|(t, _)| t == "Changed only"), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t == "client.rs"), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t == "Read"), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t == "mod.rs"), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t == "Edited"), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t == "Edit"), "{items:?}");
+
+    // Click "Changed only": hides read-only client.rs, keeps edited mod.rs.
+    let filter_pos = items.iter().find(|(t, _)| t == "Changed only").map(|(_, p)| *p).expect("filter pill");
+    let items = run(click_events(filter_pos));
+    assert!(!items.iter().any(|(t, _)| t == "client.rs"), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t == "mod.rs"), "{items:?}");
+
+    // Click main files pill again: collapses completely.
+    let files_pos = items.iter().find(|(t, _)| t == "2 files (1 modified)").map(|(_, p)| *p).expect("files pill");
+    let items = run(click_events(files_pos));
+    assert!(!items.iter().any(|(t, _)| t == "Changed only"), "{items:?}");
+    assert!(!items.iter().any(|(t, _)| t == "mod.rs"), "{items:?}");
+
+    // Click "2 tools used": expands to show the tool cards, then collapses again.
+    let tools_pos = items.iter().find(|(t, _)| t == "2 tools used").map(|(_, p)| *p).expect("tools pill");
+    let items = run(click_events(tools_pos));
+    assert!(items.iter().any(|(t, _)| t.contains("read_file")), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t.contains("edit_file")), "{items:?}");
+    let tools_pos = items.iter().find(|(t, _)| t == "2 tools used").map(|(_, p)| *p).expect("tools pill");
+    let items = run(click_events(tools_pos));
+    assert!(!items.iter().any(|(t, _)| t.contains("read_file")), "{items:?}");
 }
 
 /// Needs a signed-in `claude` and spends a little of its quota:

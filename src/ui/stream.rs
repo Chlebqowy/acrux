@@ -1,24 +1,54 @@
 //! The conversation of one agent tab over the whole section above the composer: prompts
-//! (mobile's right-aligned user bubble), thinking (folds), replies (formatted markdown via
-//! `ui::markdown`), tool calls and subagents (`ui::tool`'s cards), notes and errors. Conversation
-//! mode's cursor rings one part and can open its text in a read-only field (`ui::conversation`).
-//! All text is selectable.
+//! (mobile's right-aligned user bubble), thinking (folds), collapsible skills/tools used
+//! (`chat_fold::FoldPill` + `ui::tool`'s cards), replies (formatted markdown via `ui::markdown`),
+//! collapsible files modified (`chat_files` + mobile's `files_block`/`file_row`), notes and
+//! errors. Conversation mode's cursor rings one part and can open its text in a read-only field
+//! (`ui::conversation`). All text is selectable.
 
 use egui::text_selection::LabelSelectionState;
-use egui::{Align, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align, Color32, CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::chat_files::{self, FileTouch};
+use super::chat_fold::{self, FilesFoldMode, FoldBadge, FoldDefaults, FoldPill};
 use super::conversation::{self, Kind, Part, Reading, parts, select_id};
+use super::fonts::{Family, TextStyle, Weight};
 use super::fx::{self, BoxShadow, Corners, Fill, Fx};
 use super::home;
 use super::icons::{Icon, paint_icon};
 use super::markdown;
-use super::paint::{one_line, text_left};
+use super::paint::{fade, mix, one_line, text_left};
 use super::style::{S1, S2, S3, S4, Tokens};
-use super::tool;
+use super::tool::{self, Category};
 use super::typography::{BODY, CONTROL, Ink, META, TEXT};
 use super::widgets::focus_ring;
 use crate::orbit::core::Cmd;
-use crate::orbit::state::{AppState, StreamItem};
+use crate::orbit::state::{AppState, StreamItem, ToolCallRecord};
+
+const RADIUS_SM: f32 = tool::RADIUS;
+const TEXT_XS: f32 = 12.0;
+
+/// How a file row in the conversation should open when clicked (matches Orbit mobile `chat.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileOpenMode {
+    /// Row body click: open in the system's default app.
+    Default,
+    /// Right-hand `Edit` button: open in an Acrux Editor tab.
+    Visual,
+}
+
+/// Request emitted when the user clicks a file row or its `Edit` button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileOpenRequest {
+    pub path: String,
+    pub mode: FileOpenMode,
+}
+
+/// Output of drawing the conversation stream for one frame.
+#[derive(Debug, Default)]
+pub struct StreamOutput {
+    pub cmds: Vec<Cmd>,
+    pub open_file: Option<FileOpenRequest>,
+}
 
 pub fn conn_color(s: &AppState, t: &Tokens) -> Color32 {
     use crate::orbit::state::ConnectionState as C;
@@ -219,7 +249,247 @@ fn part_ui(ui: &mut Ui, s: &AppState, part: Part, folded: bool, t: &Tokens, fx: 
     }
 }
 
-/// The parts, with the cursor (`reading_mode`) and the open selection.
+/// Renders one conversation part with cursor selection, focus ring, and scroll reveal.
+#[allow(clippy::too_many_arguments)]
+fn draw_part(
+    ui: &mut Ui,
+    s: &AppState,
+    t: &Tokens,
+    fx: Fx,
+    i: usize,
+    part: Part,
+    cursor: Option<usize>,
+    clicked: bool,
+    reading: &mut Reading,
+    reading_mode: bool,
+    guide: Option<Rect>,
+    cmds: &mut Vec<Cmd>,
+) {
+    let lit = cursor == Some(i);
+    let folded = reading.folded.contains(&part.item);
+    let drawn = ui.push_id(("part", i), |ui| {
+        avoid_guide(ui, guide, |ui| match reading.select.as_mut() {
+            Some(grab) if lit => {
+                selectable(ui, conversation::text(s, part), grab, t);
+                false
+            }
+            _ => part_ui(ui, s, part, folded, t, fx, cmds),
+        })
+        .inner
+    });
+    if drawn.inner {
+        reading.folded.remove(&part.item);
+    }
+    let rect = drawn.response.rect;
+    if clicked && ui.rect_contains_pointer(rect) {
+        reading.cursor = Some(i);
+    }
+    if lit && reading_mode {
+        focus_ring(ui, rect.expand(4.0), tool::RADIUS, t);
+    }
+    if lit && std::mem::take(&mut reading.reveal) {
+        let align = (rect.height() > ui.clip_rect().height()).then_some(Align::TOP);
+        ui.scroll_to_rect(rect, align);
+    }
+}
+
+/// Collapsible skills/tools used section for an assistant turn (copied 1:1 from Orbit mobile
+/// `agy-pocket/android-egui/src/chat.rs:tools_block`).
+#[allow(clippy::too_many_arguments)]
+fn tools_block(
+    ui: &mut Ui,
+    s: &AppState,
+    t: &Tokens,
+    fx: Fx,
+    tool_parts: &[(usize, Part, &ToolCallRecord)],
+    cursor: Option<usize>,
+    clicked: bool,
+    reading: &mut Reading,
+    reading_mode: bool,
+    default_open: bool,
+    cmds: &mut Vec<Cmd>,
+) {
+    let records: Vec<&ToolCallRecord> = tool_parts.iter().map(|(_, _, tc)| *tc).collect();
+    let summary = chat_fold::summarize_tools(&records);
+    let running_tag = (summary.running > 0).then(|| format!("{} running", summary.running));
+    let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
+    let mut badges = Vec::with_capacity(2);
+    if let Some(tag) = &running_tag {
+        badges.push(FoldBadge { text: tag, color: t.info });
+    }
+    if let Some(tag) = &failed_tag {
+        badges.push(FoldBadge { text: tag, color: t.danger });
+    }
+    // If conversation-mode keyboard navigation jumps onto a tool inside this collapsed block, open it.
+    if reading_mode
+        && reading.reveal
+        && cursor.is_some_and(|c| tool_parts.iter().any(|(idx, _, _)| *idx == c))
+    {
+        let id = ui.make_persistent_id("tools-open");
+        chat_fold::set_open(ui.ctx(), id, default_open, true);
+    }
+    let open = FoldPill {
+        id_salt: "tools-open",
+        default_open,
+        icon: Icon::Wrench,
+        tone: tool::tone(Category::Other, t).0,
+        label: &summary.label,
+        badges: &badges,
+        pulse: (summary.running > 0).then_some((t.info, fx)),
+    }
+    .show(ui);
+
+    if open {
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for &(part_idx, part, _) in tool_parts {
+                draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, None, cmds);
+            }
+        });
+    }
+}
+
+/// Collapsible files modified/touched section for an assistant turn (copied 1:1 from Orbit mobile
+/// `agy-pocket/android-egui/src/chat.rs:files_block`).
+fn files_block(
+    ui: &mut Ui,
+    t: &Tokens,
+    touched: &[FileTouch],
+    default_mode: FilesFoldMode,
+) -> Option<FileOpenRequest> {
+    let summary = chat_fold::summarize_files(touched);
+    let mode = chat_fold::show_files_fold_header(ui, t, &summary, default_mode);
+
+    let mut open_file = None;
+    if mode.shows_any(&summary) {
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for f in touched.iter().filter(|f| mode.shows_file(f)) {
+                if let Some(req) = file_row(ui, t, f) {
+                    open_file = Some(req);
+                }
+            }
+        });
+    }
+    open_file
+}
+
+/// `.file-row` (copied 1:1 from Orbit mobile `agy-pocket/android-egui/src/chat.rs:file_row`):
+/// badge + name/diff + path on left, Edit button on right.
+/// Scrolls horizontally inside the pill when the filename/path and action exceed available width.
+fn file_row(ui: &mut Ui, t: &Tokens, f: &FileTouch) -> Option<FileOpenRequest> {
+    let mut req = None;
+    let slot = ui.painter().add(Shape::Noop);
+    let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let avail_w = ui.available_width().max(1.0);
+        let row_h = 44.0;
+
+        // Pre-measure text so the row can expand beyond `avail_w` inside a horizontal ScrollArea.
+        let (badge_bg, badge_fg) = match f.action {
+            "Written" => (fade(t.success, 0.14), t.success),
+            "Edited" | "Changed" => (fade(t.warning, 0.14), t.warning),
+            _ => (fade(t.info, 0.14), t.info),
+        };
+        let badge_g = TextStyle::new(Family::Sans, Weight::W600, 11.0).galley(ui, f.action, badge_fg);
+        let bw = badge_g.size().x + 14.0;
+        let bh = badge_g.size().y + 4.0;
+
+        let name_g = TextStyle::new(Family::Mono, Weight::W600, TEXT_XS).galley(ui, &f.name, t.text);
+        let added_g = (f.added > 0).then(|| TextStyle::new(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("+{}", f.added), t.success));
+        let removed_g = (f.removed > 0).then(|| TextStyle::new(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("-{}", f.removed), t.danger));
+        let path_g = TextStyle::new(Family::Mono, Weight::W400, 11.0).galley(ui, &f.path, t.muted);
+
+        let mut top_w = name_g.size().x;
+        if let Some(ag) = &added_g {
+            top_w += 6.0 + ag.size().x;
+        }
+        if let Some(dg) = &removed_g {
+            top_w += if added_g.is_some() { 5.0 } else { 6.0 } + dg.size().x;
+        }
+        let meta_w = top_w.max(path_g.size().x);
+
+        let edit_w = 54.0;
+        let content_w = avail_w.max(10.0 + bw + 8.0 + meta_w + 10.0 + edit_w);
+
+        let (viewport, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(viewport));
+        egui::ScrollArea::horizontal()
+            .id_salt(("file-row-scroll", &f.path))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, true])
+            .show(&mut child, |ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
+
+                let edit_rect = Rect::from_min_max(pos2(rect.right() - edit_w, rect.top()), rect.max);
+                let open_rect = Rect::from_min_max(rect.min, pos2(edit_rect.left(), rect.bottom()));
+
+                let open_resp = ui.interact(open_rect, ui.scope_id().with(("file-open", &f.path)), Sense::click());
+                open_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &f.path));
+                let edit_resp = ui.interact(edit_rect, ui.scope_id().with(("file-vis", &f.path)), Sense::click());
+                edit_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Edit {}", f.name)));
+
+                let p = ui.painter();
+                let inner_r = (RADIUS_SM - 1.0) as u8;
+                if open_resp.hovered() {
+                    p.rect_filled(open_rect, CornerRadius { nw: inner_r, sw: inner_r, ne: 0, se: 0 }, t.fx.surface_raised);
+                }
+
+                // .file-badge
+                let brect = Rect::from_min_size(pos2(open_rect.left() + 10.0, open_rect.center().y - bh / 2.0), vec2(bw, bh));
+                p.rect_filled(brect, bh / 2.0, badge_bg);
+                p.galley(brect.center() - badge_g.size() / 2.0, badge_g, badge_fg);
+
+                // .file-meta: name + diffs on top line, path on bottom line
+                let meta_left = brect.right() + 8.0;
+                let top_y = open_rect.center().y - (name_g.size().y + path_g.size().y + 1.0) / 2.0;
+
+                p.galley(pos2(meta_left, top_y), name_g.clone(), t.text);
+                let mut dx = meta_left + name_g.size().x + 6.0;
+                if let Some(ag) = added_g {
+                    let aw = ag.size().x;
+                    let ah = ag.size().y;
+                    p.galley(pos2(dx, top_y + (name_g.size().y - ah) / 2.0), ag, t.success);
+                    dx += aw + 5.0;
+                }
+                if let Some(dg) = removed_g {
+                    let dh = dg.size().y;
+                    p.galley(pos2(dx, top_y + (name_g.size().y - dh) / 2.0), dg, t.danger);
+                }
+                p.galley(pos2(meta_left, top_y + name_g.size().y + 1.0), path_g, t.muted);
+
+                // Edit button (opens Editor tab)
+                let edit_bg = if edit_resp.hovered() { t.fx.surface_hover } else { mix(t.fx.agent[1], 0.14, t.fx.surface) };
+                p.rect_filled(edit_rect, CornerRadius { nw: 0, sw: 0, ne: inner_r, se: inner_r }, edit_bg);
+                p.vline(edit_rect.left(), edit_rect.y_range(), Stroke::new(1.0, t.line));
+                let eg = TextStyle::new(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Edit", t.accent);
+                p.galley(edit_rect.center() - eg.size() / 2.0, eg, t.accent);
+
+                if open_resp.clicked() {
+                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Default });
+                } else if edit_resp.clicked() {
+                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });
+                }
+            });
+    });
+
+    let rect = inner.response.rect;
+    ui.painter().set(
+        slot,
+        Shape::Vec(vec![
+            Shape::rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), t.fx.surface),
+            Shape::rect_stroke(rect, CornerRadius::same(RADIUS_SM as u8), Stroke::new(1.0, t.fx.border), StrokeKind::Inside),
+        ]),
+    );
+    req
+}
+
+/// The parts grouped into turns, with collapsible skills/tools and files modified sections.
+#[allow(clippy::too_many_arguments)]
 fn stream_parts(
     ui: &mut Ui,
     s: &AppState,
@@ -227,40 +497,98 @@ fn stream_parts(
     reading: &mut Reading,
     reading_mode: bool,
     guide: Option<Rect>,
-    cmds: &mut Vec<Cmd>,
+    fold: FoldDefaults,
+    out: &mut StreamOutput,
 ) {
     let fx = Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx()));
     let list = parts(s);
     let cursor = reading.at(list.len());
     let clicked = ui.input(|i| i.pointer.primary_clicked());
-    for (i, part) in list.into_iter().enumerate() {
-        let lit = cursor == Some(i);
-        let folded = reading.folded.contains(&part.item);
-        let drawn = ui.push_id(("part", i), |ui| {
-            avoid_guide(ui, guide, |ui| match reading.select.as_mut() {
-                Some(grab) if lit => {
-                    selectable(ui, conversation::text(s, part), grab, t);
-                    false
+
+    // Split `list` into turns: every `Kind::Prompt` starts a new turn.
+    let mut turns: Vec<Vec<(usize, Part)>> = Vec::new();
+    for (idx, part) in list.into_iter().enumerate() {
+        if part.kind == Kind::Prompt || turns.is_empty() {
+            turns.push(Vec::new());
+        }
+        turns.last_mut().expect("non-empty").push((idx, part));
+    }
+
+    for (turn_idx, turn) in turns.into_iter().enumerate() {
+        let mut thoughts = Vec::new();
+        let mut tool_parts: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
+        let mut replies_and_notes = Vec::new();
+        let mut turn_markdown = String::new();
+
+        for (part_idx, part) in turn {
+            match part.kind {
+                Kind::Prompt => {
+                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, &mut out.cmds);
+                    ui.add_space(S3);
                 }
-                _ => part_ui(ui, s, part, folded, t, fx, cmds),
-            })
-            .inner
-        });
-        if drawn.inner {
-            reading.folded.remove(&part.item);
+                Kind::Thought => thoughts.push((part_idx, part)),
+                Kind::Tool(ti) => {
+                    if let Some(tc) = s.tools.get(ti) {
+                        tool_parts.push((part_idx, part, tc));
+                    }
+                }
+                Kind::Reply => {
+                    if let Some(StreamItem::Assistant { markdown, .. }) = s.items.get(part.item) {
+                        if !turn_markdown.is_empty() {
+                            turn_markdown.push('\n');
+                        }
+                        turn_markdown.push_str(markdown);
+                    }
+                    replies_and_notes.push((part_idx, part));
+                }
+                Kind::Note => replies_and_notes.push((part_idx, part)),
+            }
         }
-        let rect = drawn.response.rect;
-        if clicked && ui.rect_contains_pointer(rect) {
-            reading.cursor = Some(i);
+
+        for (part_idx, part) in thoughts {
+            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, &mut out.cmds);
+            ui.add_space(S3);
         }
-        if lit && reading_mode {
-            focus_ring(ui, rect.expand(4.0), tool::RADIUS, t);
+
+        if !tool_parts.is_empty() {
+            ui.push_id(("turn-tools", turn_idx), |ui| {
+                avoid_guide(ui, guide, |ui| {
+                    tools_block(
+                        ui,
+                        s,
+                        t,
+                        fx,
+                        &tool_parts,
+                        cursor,
+                        clicked,
+                        reading,
+                        reading_mode,
+                        fold.tools_expanded,
+                        &mut out.cmds,
+                    );
+                });
+            });
+            ui.add_space(S3);
         }
-        if lit && std::mem::take(&mut reading.reveal) {
-            let align = (rect.height() > ui.clip_rect().height()).then_some(Align::TOP);
-            ui.scroll_to_rect(rect, align);
+
+        for (part_idx, part) in replies_and_notes {
+            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, &mut out.cmds);
+            ui.add_space(S3);
         }
-        ui.add_space(S3);
+
+        let all_turn_tools: Vec<&ToolCallRecord> = tool_parts.iter().map(|(_, _, tc)| *tc).collect();
+        let touched = chat_files::extract_from_records(&all_turn_tools, &turn_markdown);
+        if !touched.is_empty() {
+            let req = ui
+                .push_id(("turn-files", turn_idx), |ui| {
+                    avoid_guide(ui, guide, |ui| files_block(ui, t, &touched, fold.files_mode)).inner
+                })
+                .inner;
+            if let Some(req) = req {
+                out.open_file = Some(req);
+            }
+            ui.add_space(S3);
+        }
     }
 }
 
@@ -270,7 +598,7 @@ fn waiting(s: &AppState) -> bool {
         && !matches!(s.items.last(), Some(StreamItem::Assistant { markdown, .. }) if !markdown.trim().is_empty())
 }
 
-/// Draw the conversation over all of `ui`. Returns commands for clicks (folds, the home screen).
+/// Draw the conversation over all of `ui`. Returns commands and any clicked file open request.
 pub fn conversation(
     ui: &mut Ui,
     s: &AppState,
@@ -278,8 +606,9 @@ pub fn conversation(
     follow_id: egui::Id,
     reading: &mut Reading,
     reading_mode: bool,
-) -> Vec<Cmd> {
-    let mut cmds = Vec::new();
+    fold: FoldDefaults,
+) -> StreamOutput {
+    let mut out = StreamOutput::default();
     let guide = super::mode::guide_rect(ui.ctx());
     egui::ScrollArea::vertical()
         .id_salt(follow_id)
@@ -291,30 +620,15 @@ pub fn conversation(
                 super::commands::scroll_conversation(ui);
                 ui.add_space(S4);
                 problems(ui, s, t, guide);
-                if s.items.is_empty() && s.queued_prompts.is_empty() {
-                    cmds.extend(home::show(ui, s, t));
+                if s.items.is_empty() {
+                    out.cmds.extend(home::show(ui, s, t));
                 }
-                stream_parts(ui, s, t, reading, reading_mode, guide, &mut cmds);
+                stream_parts(ui, s, t, reading, reading_mode, guide, fold, &mut out);
                 if waiting(s) {
                     avoid_guide(ui, guide, |ui| line(ui, s.thinking_label(), t.ink(Ink::Muted)));
-                }
-                // Queued prompts (copied from Orbit mobile `android-egui/src/chat.rs`).
-                for (q_idx, queued) in s.queued_prompts.iter().enumerate() {
-                    ui.push_id(("queued", q_idx), |ui| {
-                        avoid_guide(ui, guide, |ui| {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                show_user_message(ui, &queued.text, t);
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    ui.label(META.rich("Queued").color(t.ink(Ink::Muted)));
-                                });
-                            });
-                        });
-                    });
-                    ui.add_space(S3);
                 }
                 ui.add_space(S2);
             });
         });
-    cmds
+    out
 }

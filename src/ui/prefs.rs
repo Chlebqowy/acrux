@@ -32,6 +32,12 @@ pub struct Prefs {
     /// Full, Fast, or flat surfaces. Old files only stored `fast_effects`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effects: Option<super::fx::Effects>,
+    /// Whether skills/tools used lists in chat messages start expanded (`true`) or collapsed (`false`).
+    pub expand_tools_by_default: bool,
+    /// Whether finished sub-agents in chat messages start expanded (`true`) or collapsed (`false`).
+    pub expand_subagents_by_default: bool,
+    /// Default collapse mode for chat message file lists (`collapsed`, `changed-only`, `expanded`).
+    pub files_fold_default: super::chat_fold::FilesFoldMode,
     /// The chosen terminal editor (stored for the file cards, which don't exist yet).
     pub editor: String,
     /// Other machines running Orbit's bridge (their tokens included).
@@ -59,6 +65,9 @@ impl Default for Prefs {
             config_branch: crate::orbit::config_host::DEFAULT_BRANCH.to_owned(),
             fast_effects: false,
             effects: None,
+            expand_tools_by_default: false,
+            expand_subagents_by_default: false,
+            files_fold_default: super::chat_fold::FilesFoldMode::Collapsed,
             editor: "auto".to_owned(),
             peers: Vec::new(),
             recent_files: Vec::new(),

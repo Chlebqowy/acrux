@@ -16,7 +16,7 @@ use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, sidebar, stream, tabs, terminal};
+use crate::ui::{Overlay, Shell, TabKind, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -224,11 +224,42 @@ impl Component for Body {
                         let mut stream_ui = ui.new_child(egui::UiBuilder::new().max_rect(above));
                         stream_ui.set_clip_rect(above.intersect(ui.clip_rect()));
                         let reading_mode = acrux.mode == Mode::Conversation;
-                        let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id, &mut acrux.reading, reading_mode);
+                        let fold = chat_fold::FoldDefaults {
+                            tools_expanded: acrux.prefs.expand_tools_by_default,
+                            subagents_expanded: acrux.prefs.expand_subagents_by_default,
+                            files_mode: acrux.prefs.files_fold_default,
+                        };
+                        let stream_out = stream::conversation(&mut stream_ui, &state, &t, id, &mut acrux.reading, reading_mode, fold);
+                        let mut cmds = stream_out.cmds;
+                        let open_file = stream_out.open_file;
                         cmds.extend(composer::composer(ui, area, tab, &state, &t, &look, focus));
                         let top = area.max.y - composer::space(ui, acrux.tabs.get(index).map_or("", |t| &t.draft), area);
                         cmds.extend(menus::show(ui, acrux, area, top));
                         conversation::panel::show(ui, acrux, &state, above);
+                        if let Some(req) = open_file {
+                            let path = files::resolve(&state.cwd, &req.path);
+                            if acrux.demo.is_some() {
+                                let verb = match req.mode {
+                                    stream::FileOpenMode::Default => "Open",
+                                    stream::FileOpenMode::Visual => "Edit",
+                                };
+                                acrux.set_toast(format!("{verb} {}", path.display()));
+                            } else if !path.exists() {
+                                acrux.set_toast(format!("{} doesn't exist any more", path.display()));
+                            } else {
+                                match req.mode {
+                                    stream::FileOpenMode::Default => {
+                                        acrux.record_recent_file(&path.to_string_lossy());
+                                        if let Err(err) = files::open(&state.cwd, &req.path) {
+                                            acrux.set_toast(err);
+                                        }
+                                    }
+                                    stream::FileOpenMode::Visual => {
+                                        acrux.open_editor(Some(path), None);
+                                    }
+                                }
+                            }
+                        }
                         for cmd in cmds {
                             let app = match &cmd {
                                 Cmd::Submit(line) => commands::intercept(line),

@@ -4,9 +4,10 @@
 use egui::Ui;
 
 use super::form::Form;
-use super::kit::{checkbox, colour_field, field, hint, pill, row, section, switch};
+use super::kit::{checkbox, colour_field, field, hint, pill, row, section, segmented, switch};
 use crate::orbit::config::ThemeMode;
 use crate::ui::Acrux;
+use crate::ui::chat_fold::FilesFoldMode;
 use crate::ui::fx::Effects;
 use crate::ui::icons::Icon;
 use crate::ui::style::Tokens;
@@ -55,6 +56,62 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
             hint(ui, text, t);
         });
     });
+    let mut chat_changed = false;
+    section(
+        ui,
+        Category::Other,
+        Icon::Chat,
+        "Chat messages",
+        "Choose how collapsible message sections start by default",
+        t,
+        |ui| {
+            field(ui, "Skills & tools used", t, |ui| {
+                let mut cur = usize::from(acrux.prefs.expand_tools_by_default);
+                if segmented(ui, &["Collapsed", "Expanded"], &mut cur, t) {
+                    acrux.prefs.expand_tools_by_default = cur == 1;
+                    chat_changed = true;
+                }
+            });
+            field(ui, "Finished sub-agents", t, |ui| {
+                let mut cur = usize::from(acrux.prefs.expand_subagents_by_default);
+                if segmented(ui, &["Collapsed", "Expanded"], &mut cur, t) {
+                    acrux.prefs.expand_subagents_by_default = cur == 1;
+                    chat_changed = true;
+                }
+                hint(ui, "Active sub-agents always stay visible.", t);
+            });
+            field(ui, "File list", t, |ui| {
+                let mut cur = match acrux.prefs.files_fold_default {
+                    FilesFoldMode::Collapsed => 0,
+                    FilesFoldMode::ChangedOnly => 1,
+                    FilesFoldMode::Expanded => 2,
+                };
+                if segmented(ui, &["Collapsed", "Changed", "Expanded"], &mut cur, t) {
+                    acrux.prefs.files_fold_default = match cur {
+                        0 => FilesFoldMode::Collapsed,
+                        1 => FilesFoldMode::ChangedOnly,
+                        _ => FilesFoldMode::Expanded,
+                    };
+                    chat_changed = true;
+                }
+                let text = match acrux.prefs.files_fold_default {
+                    FilesFoldMode::Collapsed => "Hide all files until you tap the pill.",
+                    FilesFoldMode::ChangedOnly => {
+                        "Partially collapse to show only written, edited, or changed files."
+                    }
+                    FilesFoldMode::Expanded => {
+                        "Show every touched file, including read-only references."
+                    }
+                };
+                hint(ui, text, t);
+            });
+            hint(
+                ui,
+                "You can still tap any section pill in chat to expand, filter, or collapse it individually.",
+                t,
+            );
+        },
+    );
     if let Some(mode) = theme {
         acrux.set_theme(mode);
     }
@@ -70,5 +127,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
     }
     if colours {
         acrux.apply_config();
+    } else if chat_changed && acrux.demo.is_none() {
+        acrux.prefs.save();
     }
 }
