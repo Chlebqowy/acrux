@@ -336,12 +336,14 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     let ctx = ui.ctx().clone();
     let Some(state) = acrux.active_state() else { return Vec::new() };
     let t = acrux.tokens.clone();
+    // The real clock, not the sky's (which stands still while idle): open menus drift their
+    // blobs and repaint (Full only); with nothing open nothing asks for frames.
     let env = Env {
         t: &t.fx,
         frost: acrux.frost,
         busy: state.turn_active,
         launching: false,
-        fx: Fx::at(acrux.sky_clock, Fx::mode(&ctx)),
+        fx: Fx::of(&ctx),
     };
     let composer_w = super::composer::width(area.width());
 
@@ -413,7 +415,7 @@ pub fn show_without_agent(ui: &Ui, acrux: &mut Acrux) {
     }
     let ctx = ui.ctx().clone();
     let t = acrux.tokens.clone();
-    let env = Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::at(acrux.sky_clock, Fx::mode(&ctx)) };
+    let env = Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::of(&ctx) };
     settings::show(&ctx, acrux, None, &env);
     toast::show(&ctx, acrux, &env, (ui.max_rect().center().x, ui.max_rect().bottom()));
 }
