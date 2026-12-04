@@ -4,6 +4,7 @@
 pub mod cloud;
 pub mod commands;
 pub mod composer;
+pub mod dotfiles;
 pub mod editor;
 pub mod fade;
 pub mod file_manager;
@@ -279,6 +280,7 @@ impl Acrux {
             .expect("tokio runtime");
         let config = AppConfig::load();
         let prefs = Prefs::load();
+        dotfiles::set(&prefs.dotfiles);
         let repaint_ctx = ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || repaint_ctx.request_repaint());
         let (toast_tx, toast_rx) = mpsc::unbounded_channel();

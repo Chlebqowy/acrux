@@ -114,6 +114,62 @@ fn command_in_path(name: &str) -> bool {
     std::env::split_paths(&path).any(|dir| dir.join(name).is_file())
 }
 
+/// Points the shell at the files in Acrux's own dotfiles folder, where it has them.
+#[cfg(not(target_os = "android"))]
+fn use_dotfiles(cmd: &mut portable_pty::CommandBuilder, which: Shell, shell: &str) {
+    use crate::ui::dotfiles::find;
+
+    if let Some(dir) = find(".config/micro") {
+        cmd.env("MICRO_CONFIG_HOME", dir);
+    }
+    match (which, shell) {
+        (Shell::GitBash, _) | (Shell::Default, "bash") => {
+            if let Some(rc) = find(".bashrc") {
+                // A login shell would skip `--rcfile`.
+                cmd.get_argv_mut().truncate(1);
+                cmd.arg("--rcfile");
+                cmd.arg(rc.to_string_lossy().replace('\\', "/"));
+                cmd.arg("-i");
+            }
+        }
+        (Shell::Wsl, _) => {
+            if let Some(rc) = find(".bashrc") {
+                cmd.args(["--exec", "bash", "--rcfile", &wsl_path(&rc.to_string_lossy()), "-i"]);
+            }
+        }
+        (Shell::Cmd, _) => {
+            if let Some(init) = find("init.cmd") {
+                cmd.arg("/K");
+                cmd.arg(init);
+            }
+        }
+        (Shell::Default, "pwsh" | "powershell") => {
+            if let Some(profile) = find("profile.ps1") {
+                // Instead of the user's profile; the policy change lasts for this shell only.
+                cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-File"]);
+                cmd.arg(profile);
+            }
+        }
+        (Shell::Default, "zsh") => {
+            if let Some(rc) = find(".zshrc")
+                && let Some(dir) = rc.parent()
+            {
+                cmd.env("ZDOTDIR", dir);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `C:\a\b` as WSL sees it: `/mnt/c/a/b`.
+fn wsl_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    match path.split_once(":/") {
+        Some((drive, rest)) if drive.len() == 1 => format!("/mnt/{}/{rest}", drive.to_ascii_lowercase()),
+        _ => path,
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 mod desktop {
     use std::io::{Read, Write};
@@ -148,6 +204,7 @@ mod desktop {
             let shell = shell_short_name(&program);
             let mut cmd = CommandBuilder::new(&program);
             cmd.args(args);
+            super::use_dotfiles(&mut cmd, which, &shell);
             if which == Shell::GitBash {
                 // Start in the tab's folder, not in the home folder.
                 cmd.env("CHERE_INVOKING", "1");

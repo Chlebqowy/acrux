@@ -688,6 +688,7 @@ pub fn parse_micro_key(spec: &str) -> Option<MicroKey> {
 
 fn candidate_paths(filename: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    out.extend(crate::ui::dotfiles::find(".config/micro").map(|d| d.join(filename)));
     if let Ok(dir) = std::env::var("MICRO_CONFIG_HOME")
         && !dir.trim().is_empty()
     {

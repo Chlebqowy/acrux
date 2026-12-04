@@ -3,7 +3,7 @@
 
 use egui::Ui;
 
-use super::kit::{checkbox, hint, pair, section, wip_row};
+use super::kit::{Input, checkbox, hint, input, pair, section, wip_row};
 use crate::ui::Acrux;
 use crate::ui::commands::{self, COMMANDS, Group};
 use crate::ui::icons::Icon;
@@ -27,6 +27,18 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) {
             ui.data_mut(|d| d.insert_temp(egui::Id::unique("acrux.copy_on_select"), on));
             changed = true;
         }
+    });
+    section(ui, Category::Exec, Icon::Folder, "Dotfiles", "A separate set for Acrux only", t, |ui| {
+        if input(ui, "Dotfiles folder", &mut prefs.dotfiles, "Optional, e.g. ~/acrux-dotfiles", Input::Code, t).changed() {
+            crate::ui::dotfiles::set(&prefs.dotfiles);
+            changed = true;
+        }
+        hint(
+            ui,
+            "New terminals and editors read .bashrc, .zshrc, profile.ps1, init.cmd and .config/micro from here. \
+             Your home folder is not touched.",
+            t,
+        );
     });
     if changed && acrux.demo.is_none() {
         acrux.prefs.save();

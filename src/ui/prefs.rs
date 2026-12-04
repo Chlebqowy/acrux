@@ -20,6 +20,8 @@ pub struct Prefs {
     pub cloud_split: f32,
     /// The computer's own UI font instead of Acrux's.
     pub system_font: bool,
+    /// Dotfiles used only inside Acrux (`ui::dotfiles`); empty = the usual ones.
+    pub dotfiles: String,
     /// Still sky and decoration, no frost: for slower machines.
     pub fast_effects: bool,
     /// The chosen terminal editor (stored for the file cards, which don't exist yet).
@@ -43,6 +45,7 @@ impl Default for Prefs {
             sidebar_split: 0.45,
             cloud_split: 0.5,
             system_font: false,
+            dotfiles: String::new(),
             fast_effects: false,
             editor: "auto".to_owned(),
             peers: Vec::new(),

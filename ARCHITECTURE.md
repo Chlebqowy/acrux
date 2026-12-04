@@ -101,7 +101,9 @@ src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/mo
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, tools,
                     agents (subagents), usage (usage + limits), remote; hidden under 1100 px
-src/ui/files.rs     tool-call file locations (`path[:line]`) opened in the system's default app (`open`);
+src/ui/dotfiles.rs  optional Acrux-only dotfiles folder (`Prefs::dotfiles`) for terminals and editor;
+                    program data itself is in `~/.config/acrux-ai` (`config_dir()`)
+src/ui/files.rs         tool-call file locations (`path[:line]`) opened in the system's default app (`open`);
                     the inspector's Open button / O. The Settings editor choice is not used by it yet
 src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status chips, the
                     stream's tool card (mobile show_tool), diff colouring; shared by stream

@@ -1,6 +1,7 @@
 //! Terminal tab UI, ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`)
 //! without custom shell rice and with direct desktop keyboard input (no mobile composer bar).
 
+use super::Shell;
 use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextWrapping};
@@ -417,6 +418,10 @@ fn show_window(
         let mut to_send = Vec::new();
         let mut scroll_delta: isize = 0;
         let mut copy_now = false;
+        // Bash-like shells at their prompt (full-screen programs read the modifiers).
+        let readline = term.shell != Shell::Cmd
+            && (term.shell != Shell::Default || !cfg!(windows))
+            && !term.parser.screen().alternate_screen();
         ui.input(|i| {
             for ev in &i.events {
                 match ev {
@@ -466,7 +471,15 @@ fn show_window(
                             to_send.push(String::from(byte as char));
                             continue;
                         }
-                        if let Some(seq) = special_key_seq(*key, *modifiers) {
+                        let mut mods = *modifiers;
+                        if readline && is_arrow(*key) {
+                            mods.shift = false;
+                            // Only Left/Right have word moves; Up/Down stay history.
+                            if matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                                mods = Modifiers::NONE;
+                            }
+                        }
+                        if let Some(seq) = special_key_seq(*key, mods) {
                             to_send.push(seq);
                         }
                     }
@@ -732,6 +745,10 @@ fn xterm_256(idx: u8, t: &Tokens) -> Color32 {
     }
     let gray = 8 + (idx - 232) * 10;
     Color32::from_rgb(gray, gray, gray)
+}
+
+fn is_arrow(key: Key) -> bool {
+    matches!(key, Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight)
 }
 
 /// The bytes of an editing or navigation key, xterm's way: modified arrows, Home, End and
