@@ -23,8 +23,15 @@ const MENU: [(&str, &str); 9] = [
     ("F", "Files"),
 ];
 
-/// Opens tab mode on the active tab.
+/// Opens tab mode on the active tab; asked again, leaves it.
 pub fn enter(acrux: &mut Acrux) {
+    if matches!(acrux.overlay, Overlay::Tabs { .. }) {
+        acrux.overlay = Overlay::None;
+        acrux.focus_composer = acrux.focused().is_some_and(|t| t.agent().is_some());
+        acrux.tool_focused = None;
+        return;
+    }
+    crate::ui::commands::close_all(acrux);
     acrux.overlay = Overlay::Tabs { cursor: acrux.active, menu: false };
     acrux.focus_composer = false;
     acrux.ctx.memory_mut(|m| {

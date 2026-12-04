@@ -80,6 +80,8 @@ pub enum Run {
     CloudSync,
     CloudJob(cloud::Job),
     CloudNext,
+    /// Back from the sidebar or inspector to the tab.
+    Leave,
     /// Listed only: the key is handled where it is used.
     Info,
 }
@@ -486,6 +488,10 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 }
             });
         } else if let Some(parsed) = tabs::parse(line) {
+            // Tab mode takes over from whichever panel had the keyboard.
+            if line == "/tab-mode" {
+                app.set_focus(Some(Name::from_static("body")));
+            }
             let mut focus_body = false;
             shell.with_loaded(|acrux| match parsed {
                 Ok(cmd) => {
@@ -501,7 +507,9 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 app.set_focus(Some(Name::from_static("body")));
             }
         } else if let Some(c) = find(line) {
-            let focus = match c.run {
+            let mut chosen = c.run;
+            shell.with_loaded(|acrux| chosen = toggled(acrux.mode, c.run));
+            let focus = match chosen {
                 Run::Keys | Run::FocusSidebar | Run::QuickCommands | Run::Sessions | Run::Workspace => Some("sidebar"),
                 Run::FocusInspector => Some("inspector"),
                 Run::FocusComposer
@@ -509,25 +517,45 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 | Run::ModeFiles
                 | Run::ModeTerminal
                 | Run::ModeEditor
+                | Run::Leave
                 | Run::Files => Some("body"),
                 _ => None,
             };
             if let Some(focus) = focus {
                 app.set_focus(Some(Name::from_static(focus)));
             }
-            shell.with_loaded(|acrux| run(acrux, c.run));
+            shell.with_loaded(|acrux| run(acrux, chosen));
         }
         app.request_repaint();
         Ok(())
     }
 }
 
-/// Brings the nearest tab that `is` the kind to the front (the active one first), or opens one,
-/// with any menu closed.
-fn go_tab(acrux: &mut Acrux, is: fn(&Tab) -> bool, open: fn(&mut Acrux)) {
+/// Selecting the mode already in use leaves it.
+fn toggled(mode: Mode, run: Run) -> Run {
+    match (mode, run) {
+        (Mode::Composer, Run::FocusComposer) => Run::FocusConversation,
+        (Mode::Conversation, Run::FocusConversation)
+        | (Mode::Files, Run::ModeFiles)
+        | (Mode::Terminal, Run::ModeTerminal)
+        | (Mode::Editor, Run::ModeEditor) => Run::FocusComposer,
+        (Mode::Sidebar, Run::FocusSidebar) | (Mode::Inspector, Run::FocusInspector) => Run::Leave,
+        _ => run,
+    }
+}
+
+/// Closes whatever holds the keyboard, before another mode takes it.
+pub fn close_all(acrux: &mut Acrux) {
     acrux.overlay = Overlay::None;
     acrux.sidebar.menu = None;
     acrux.sidebar.open = None;
+    acrux.inspector.keyboard = false;
+}
+
+/// Brings the nearest tab that `is` the kind to the front (the active one first), or opens one,
+/// with any menu closed.
+fn go_tab(acrux: &mut Acrux, is: fn(&Tab) -> bool, open: fn(&mut Acrux)) {
+    close_all(acrux);
     let (len, at) = (acrux.tabs.len(), acrux.active);
     match (0..len).map(|i| (at + i) % len).find(|&i| is(&acrux.tabs[i])) {
         Some(i) => acrux.select(i),
@@ -602,8 +630,13 @@ fn run(acrux: &mut Acrux, run: Run) {
             go_tab(acrux, |t| t.editor().is_some(), |a| a.open_editor(None, None));
             acrux.focus_composer = false;
         }
+        Run::Leave => {
+            close_all(acrux);
+            acrux.focus_composer = acrux.focused().is_some_and(|t| t.agent().is_some());
+            acrux.tool_focused = None;
+        }
         Run::FocusSidebar => {
-            acrux.overlay = Overlay::None;
+            close_all(acrux);
             leave_text(acrux);
             sidebar::focus_section(acrux, acrux.sidebar.section, false);
         }
@@ -623,7 +656,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             sidebar::focus_section(acrux, Section::Workspace, true);
         }
         Run::FocusInspector => {
-            acrux.overlay = Overlay::None;
+            close_all(acrux);
             leave_text(acrux);
             if !acrux.prefs.show_inspector {
                 inspector::toggle(acrux);
