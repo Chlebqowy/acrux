@@ -170,9 +170,9 @@ pub fn show(
     let typing = ui.ctx().egui_wants_keyboard_input();
     if keyboard_active && !typing {
         let consume = |key: Key, mods: Modifiers| ui.input_mut(|i| i.consume_key(mods, key));
-        if consume(Key::ArrowDown, Modifiers::NONE) || consume(Key::J, Modifiers::NONE) {
+        if consume(Key::ArrowDown, Modifiers::NONE) {
             fm.move_selection(1);
-        } else if consume(Key::ArrowUp, Modifiers::NONE) || consume(Key::K, Modifiers::NONE) {
+        } else if consume(Key::ArrowUp, Modifiers::NONE) {
             fm.move_selection(-1);
         } else if consume(Key::PageDown, Modifiers::NONE) {
             fm.move_selection(10);
@@ -184,12 +184,10 @@ pub fn show(
             fm.select_last();
         } else if consume(Key::ArrowLeft, Modifiers::NONE)
             || consume(Key::Backspace, Modifiers::NONE)
-            || consume(Key::H, Modifiers::NONE)
         {
             go_up = true;
         } else if consume(Key::ArrowRight, Modifiers::NONE)
             || consume(Key::Enter, Modifiers::NONE)
-            || consume(Key::L, Modifiers::NONE)
         {
             if let Some((entry, is_dir)) = fm.selected_entry() {
                 if is_dir {

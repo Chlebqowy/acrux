@@ -2,7 +2,7 @@
 //!
 //! * **UX from Orbit Deck** (`agytui/src/ui/sidebar.rs` and its keys in `main.rs`): the agent,
 //!   workspace, model / mode / effort, sessions and quick commands of the focused tab; Ctrl+B
-//!   hides it; with the keyboard, ←/→ (h/l) change section, ↑/↓ (j/k) move, Enter uses the row,
+//!   hides it; with the keyboard, ←/→ change section, ↑/↓ move (or h j k l, `ui::mode`), Enter uses the row,
 //!   Esc closes a list. Every action goes to the tab's engine as the same `Cmd` Deck used.
 //! * **UI from Orbit's egui drawer** (`agy-pocket/android-egui/src/drawer.rs`): the head with
 //!   the mark, agent tiles, the address row, session rows with avatars, the split handle and
@@ -25,6 +25,7 @@ use egui::{Key, Modifiers, Rect, Ui, pos2};
 use super::Shell;
 use super::cloud::CloudState;
 use super::commands;
+use super::mode::{Mode, card};
 use super::style::Tokens;
 use super::glass::{self, Edge};
 use crate::orbit::backend::{BackendKind, ResumeMode};
@@ -290,9 +291,9 @@ fn keys(
         }
         moved = true;
     }
-    let across = if pressed(&[Key::ArrowLeft, Key::H]) {
+    let across = if pressed(&[Key::ArrowLeft]) {
         -1
-    } else if pressed(&[Key::ArrowRight, Key::L]) {
+    } else if pressed(&[Key::ArrowRight]) {
         1
     } else {
         0
@@ -303,9 +304,9 @@ fn keys(
         nav.open = None;
         moved = true;
     }
-    let down = if pressed(&[Key::ArrowUp, Key::K]) {
+    let down = if pressed(&[Key::ArrowUp]) {
         -1
-    } else if pressed(&[Key::ArrowDown, Key::J]) {
+    } else if pressed(&[Key::ArrowDown]) {
         1
     } else {
         0
@@ -339,19 +340,11 @@ fn keys(
 
 /// The card beside the sidebar while the keyboard drives it.
 fn guide(ui: &Ui, sidebar: Rect, t: &Tokens) {
-    const KEYS: [(&str, &str); 6] = [
-        ("1 … 8", "Agents, folder, model, mode, effort, sessions, cloud, commands"),
-        ("← →", "Previous / next part"),
-        ("↑ ↓", "Choose a row"),
-        ("Enter", "Use it (open a conversation)"),
-        ("Shift + ↑ ↓", "Resize the pane"),
-        ("Esc", "Back to the tab"),
-    ];
     egui::Area::new(egui::Id::unique("acrux-sidebar-guide"))
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::LEFT_BOTTOM)
         .fixed_pos(pos2(sidebar.right() + 8.0, sidebar.bottom() - 8.0))
-        .show(ui.ctx(), |ui| super::widgets::key_card(ui, "Sidebar mode", &KEYS, t));
+        .show(ui.ctx(), |ui| card(ui, Mode::Sidebar, "Sidebar mode", t));
 }
 
 /// The sidebar component: owns nothing but a handle to Acrux's shared state.
@@ -424,7 +417,14 @@ impl Component for Sidebar {
                             }
                         }
                     }
-                    act => apply(acrux, act, &ctx),
+                    act => {
+                        // Esc hands the keyboard back to the tab, not just the composer.
+                        if matches!(act, Act::Leave | Act::CloseMenu) {
+                            acrux.tool_focused = None;
+                            cx.emit(Action::Focus(Name::from_static("body")));
+                        }
+                        apply(acrux, act, &ctx);
+                    }
                 }
             }
         });

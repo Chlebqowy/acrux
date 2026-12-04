@@ -320,7 +320,7 @@ fn footer_bar(ui: &mut Ui, rect: Rect, close: bool, error: &str, t: &Tokens) -> 
         let g = crate::ui::typography::TEXT.galley_ellipsized(ui, error, t.danger, width);
         text_left(ui.painter(), g, rect.left() + S4, rect.center().y, t.danger);
     } else {
-        let guide = "↑↓ scroll · Tab / Shift+Tab choose · Space use · / search";
+        let guide = "↑↓ or K J scroll · Tab / Shift+Tab choose · Space use · / search";
         let width = (rect.width() - 280.0).max(80.0);
         let g = crate::ui::typography::META.galley_ellipsized(ui, guide, t.muted, width);
         text_left(ui.painter(), g, rect.left() + S4, rect.center().y, t.muted);

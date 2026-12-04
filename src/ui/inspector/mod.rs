@@ -20,6 +20,7 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 
 use super::Shell;
+use super::mode::{Mode, card};
 use super::fx::Fx;
 use super::glass::{self, Edge};
 use super::style::Tokens;
@@ -82,6 +83,8 @@ pub enum Act {
     OpenFile(String),
     /// Hide the inspector (Ctrl+I brings it back).
     Hide,
+    /// Esc: back to the tab.
+    Leave,
 }
 
 /// One frame's inputs for the cards.
@@ -141,6 +144,17 @@ impl Component for Inspector {
             };
             acts.extend(draw(ui, rect, &view));
             acrux.inspector.reveal = false;
+            if acts.iter().any(|act| matches!(act, Act::Leave)) {
+                cx.emit(Action::Focus(Name::from_static("body")));
+            }
+            // The guide card beside the panel while the keyboard drives it.
+            if cx.focused && acrux.inspector.keyboard && acrux.overlay == super::Overlay::None {
+                egui::Area::new(egui::Id::unique("acrux-inspector-guide"))
+                    .order(egui::Order::Foreground)
+                    .pivot(egui::Align2::RIGHT_BOTTOM)
+                    .fixed_pos(pos2(rect.left() - 8.0, rect.bottom() - 8.0))
+                    .show(ui.ctx(), |ui| card(ui, Mode::Inspector, "Inspector mode", &acrux.tokens));
+            }
             acts.into_iter().filter_map(|act| apply(acrux, act, &ctx).err()).collect::<Vec<_>>()
         })
         .into_iter()
@@ -184,14 +198,23 @@ fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>) -> Vec<Act> {
     if ui.ctx().egui_wants_keyboard_input() {
         return Vec::new();
     }
-    let Some(s) = s.filter(|s| !s.tools.is_empty()) else { return Vec::new() };
     let pressed = |keys: &[Key]| ui.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::NONE, *k)));
+    if pressed(&[Key::Escape]) {
+        return vec![Act::Leave];
+    }
+    // 1…6 open or close a card.
+    let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
+    if let Some((_, card)) = digits.into_iter().zip(Section::ALL).find(|(key, _)| pressed(&[*key])) {
+        nav.keyboard = true;
+        return vec![Act::Toggle(card)];
+    }
+    let Some(s) = s.filter(|s| !s.tools.is_empty()) else { return Vec::new() };
     let n = s.tools.len();
     let current = nav.tool.map_or(n - 1, |i| i.min(n - 1));
     let mut acts = Vec::new();
-    if pressed(&[Key::ArrowUp, Key::K]) {
+    if pressed(&[Key::ArrowUp]) {
         acts.push(Act::SelectTool(current.saturating_sub(1)));
-    } else if pressed(&[Key::ArrowDown, Key::J]) {
+    } else if pressed(&[Key::ArrowDown]) {
         acts.push(Act::SelectTool((current + 1).min(n - 1)));
     } else if pressed(&[Key::Enter, Key::Space]) {
         acts.push(Act::Send(Cmd::ToggleTool(s.tools[current].id.clone())));
@@ -297,6 +320,11 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) -> std::result
             }
         }
         Act::Hide => toggle(acrux),
+        Act::Leave => {
+            acrux.inspector.keyboard = false;
+            acrux.focus_composer = true;
+            acrux.tool_focused = None;
+        }
     }
     Ok(())
 }

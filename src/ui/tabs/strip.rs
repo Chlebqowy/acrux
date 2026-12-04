@@ -15,6 +15,8 @@ use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{gradient_rect, one_line, text_left};
 use crate::ui::style::Tokens;
+use crate::ui::commands;
+use crate::ui::mode as mode_pill;
 use crate::ui::typography::CONTROL;
 use crate::ui::{Acrux, Overlay, Shell, sidebar};
 
@@ -36,12 +38,15 @@ pub struct TabStrip {
 impl Component for TabStrip {
     fn ui(&mut self, ui: &mut Ui, cx: &mut ComponentCx<'_>) -> Result<()> {
         let ctx = ui.ctx().clone();
-        let focus_body = self.shell.with(&ctx, |acrux| {
+        let (focus_body, keys) = self.shell.with(&ctx, |acrux| {
             let left = mode::keys(ui, acrux);
             let clicked = strip(ui, acrux);
             mode::guide(ui, acrux, &acrux.tokens);
-            left || clicked
+            (left || clicked, std::mem::take(&mut acrux.open_keys))
         });
+        if keys {
+            cx.emit(commands::action("/keys"));
+        }
         if focus_body {
             cx.emit(Action::Focus(Name::from_static("body")));
         }
@@ -125,7 +130,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
     let t = acrux.tokens.clone();
     let chips = chips(acrux);
     let plus_w = HEIGHT;
-    let room = (area.width() - plus_w - GAP).max(0.0);
+    let room = (area.width() - plus_w - GAP - mode_pill::PILL_W - GAP).max(0.0);
     let count = chips.len().max(1) as f32;
     let width = ((room - GAP * (count - 1.0)) / count).clamp(MIN_W, MAX_W);
     let used = (count * (width + GAP) - GAP).min(room);
@@ -170,6 +175,12 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
 
     let plus = Rect::from_min_size(pos2(view.right() + GAP, area.top()), vec2(plus_w, HEIGHT));
     plus_button(ui, &t, plus, &mut acts);
+    let right = pos2(area.right() - mode_pill::PILL_W, area.top());
+    let pill_rect = Rect::from_min_size(right, vec2(mode_pill::PILL_W, HEIGHT));
+    if mode_pill::pill(ui, pill_rect, acrux.mode, &t) {
+        acrux.open_keys = true;
+    }
+    mode_pill::guide(ui, acrux, area);
 
     let mut focus_body = false;
     for act in acts {

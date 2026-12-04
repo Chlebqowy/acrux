@@ -1,0 +1,158 @@
+//! The app's key modes end to end, on demo tabs: the same key means what its mode says.
+
+use acrux::prelude::*;
+use acrux::ui::mode::Mode;
+use acrux::ui::{Overlay, Shell};
+use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, vec2};
+
+struct Window {
+    app: App,
+    shell: Shell,
+    ctx: egui::Context,
+    time: f64,
+}
+
+impl Window {
+    /// The demo's three agent tabs.
+    fn new() -> Self {
+        let mut config = acrux::setup::config();
+        config.app.log_errors = false;
+        let shell = Shell::with_demo(Some("empty".to_owned()));
+        let app = acrux::setup::build_with(config, shell.clone());
+        let mut window = Self { app, shell, ctx: egui::Context::default(), time: 0.0 };
+        for _ in 0..3 {
+            window.run(Vec::new());
+        }
+        window
+    }
+
+    fn run(&mut self, events: Vec<Event>) {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+        self.time += 0.5;
+        let input = RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
+        self.ctx.run_ui(input, |ui| self.app.frame_ui(ui)).textures_delta.clear();
+        assert!(self.app.shown_errors().is_empty(), "{:?}", self.app.shown_errors().first().map(|r| &r.error.message));
+    }
+
+    /// A key press, then frames for it to land.
+    fn press(&mut self, key: Key, modifiers: Modifiers) {
+        self.run(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        self.run(Vec::new());
+        self.run(Vec::new());
+    }
+
+    fn key(&mut self, key: Key) {
+        self.press(key, Modifiers::NONE);
+    }
+
+    fn acrux<R>(&self, f: impl FnOnce(&mut acrux::ui::Acrux) -> R) -> R {
+        self.shell.with(&self.ctx, f)
+    }
+
+    fn mode(&self) -> Mode {
+        self.acrux(|a| a.mode)
+    }
+
+    fn cursor(&self) -> Option<usize> {
+        self.acrux(|a| match a.overlay {
+            Overlay::Tabs { cursor, .. } => Some(cursor),
+            _ => None,
+        })
+    }
+}
+
+const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
+
+#[test]
+fn an_arrow_means_what_the_mode_says() {
+    let mut w = Window::new();
+    assert_eq!(w.mode(), Mode::Composer);
+    // In the composer it is the text cursor's: no tab moves.
+    w.key(Key::ArrowRight);
+    assert_eq!((w.mode(), w.cursor(), w.acrux(|a| a.active)), (Mode::Composer, None, 0));
+    w.press(Key::Space, CTRL);
+    assert_eq!(w.mode(), Mode::Tabs);
+    w.key(Key::ArrowRight);
+    assert_eq!(w.cursor(), Some(1));
+    w.key(Key::Escape);
+    assert_eq!(w.mode(), Mode::Composer);
+}
+
+#[test]
+fn escape_walks_between_the_composer_and_the_conversation_and_back_from_panels() {
+    let mut w = Window::new();
+    w.key(Key::Escape);
+    assert_eq!(w.mode(), Mode::Conversation);
+    w.key(Key::ArrowUp);
+    assert_eq!(w.mode(), Mode::Conversation);
+    w.key(Key::I);
+    assert_eq!(w.mode(), Mode::Composer);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().draft.clone()), "");
+    for (key, mode) in [(Key::B, Mode::Sidebar), (Key::I, Mode::Inspector)] {
+        w.press(key, CTRL_SHIFT);
+        assert_eq!(w.mode(), mode);
+        w.key(Key::Escape);
+        assert_eq!(w.mode(), Mode::Composer);
+    }
+}
+
+#[test]
+fn cards_toggle_by_number_only_in_the_inspector() {
+    let mut w = Window::new();
+    let closed = |w: &Window| w.acrux(|a| a.inspector.closed.len());
+    w.press(Key::Num5, Modifiers::ALT);
+    assert_eq!(closed(&w), 0);
+    w.press(Key::I, CTRL_SHIFT);
+    w.press(Key::Num5, Modifiers::ALT);
+    assert_eq!(closed(&w), 1);
+    w.key(Key::Num2);
+    assert_eq!(closed(&w), 2);
+}
+
+#[test]
+fn every_mode_has_a_command_and_a_key() {
+    let mut w = Window::new();
+    for (line, mode) in [
+        ("/conversation-mode", Mode::Conversation),
+        ("/files-mode", Mode::Files),
+        ("/terminal-mode", Mode::Terminal),
+    ] {
+        w.shell.with(&w.ctx, |a| a.focus_composer = true);
+        w.press(Key::L, CTRL);
+        assert_eq!(w.mode(), Mode::Composer, "before {line}");
+        w.run(vec![Event::Text(line.to_owned())]);
+        w.key(Key::Enter);
+        assert_eq!(w.mode(), mode, "{line}");
+        // Every mode switch works from every mode, a terminal included.
+        w.press(Key::Space, CTRL_SHIFT);
+        assert_eq!(w.mode(), Mode::Composer, "after {line}");
+    }
+    w.press(Key::Backtick, CTRL);
+    assert_eq!(w.mode(), Mode::Terminal);
+    w.press(Key::M, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Conversation);
+}
+
+#[test]
+fn hjkl_move_everywhere_but_the_composer() {
+    let mut w = Window::new();
+    // In the composer they are letters.
+    w.run(vec![
+        Event::Key { key: Key::L, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE },
+        Event::Text("l".to_owned()),
+    ]);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().draft.clone()), "l");
+    w.press(Key::Space, CTRL);
+    w.key(Key::L);
+    assert_eq!(w.cursor(), Some(1));
+    w.key(Key::H);
+    assert_eq!(w.cursor(), Some(0));
+    w.press(Key::L, Modifiers::SHIFT);
+    assert_eq!(w.cursor(), Some(1), "Shift moves the tab");
+    w.key(Key::Escape);
+    w.press(Key::B, CTRL_SHIFT);
+    let section = w.acrux(|a| a.sidebar.section);
+    w.key(Key::L);
+    assert_ne!(w.acrux(|a| a.sidebar.section), section);
+}

@@ -16,7 +16,7 @@ use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, commands, composer, editor, file_manager, files, fx, inspector, menus, sidebar, stream, tabs, terminal};
+use crate::ui::{Overlay, Shell, TabKind, commands, composer, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -35,28 +35,32 @@ pub fn build(config: Config) -> App {
 pub fn build_with(config: Config, shell: Shell) -> App {
     let renderer = StandardRenderer::new(Order::default()).with_pass(SkyPass::new(shell.clone()));
     let menu_shell = shell.clone();
-    let bypass_shell = shell.clone();
+    let filter_shell = shell.clone();
     let command_hook = commands::hook(shell.clone());
     let mut app = App::new(config)
         .with_components(components(shell))
         .with_renderer(renderer)
-        .with_keymap_bypass(move |key, mods| {
-            let mut claim = false;
-            bypass_shell.with_loaded(|acrux| {
-                if acrux.overlay == Overlay::None
-                    && acrux.sidebar.menu.is_none()
-                    && let Some(tab) = acrux.focused()
-                {
-                    if let Some(ed) = tab.editor() {
-                        claim = ed.handles_key(key, mods);
-                    } else if let Some(term) = tab.terminal() {
-                        claim = term.handles_key(key, mods);
-                    } else if let Some(fm) = tab.files() {
-                        claim = fm.handles_key(key, mods);
+        .with_keymap_filter(move |ui, focus| {
+            let mut mode = Mode::default();
+            filter_shell.with_loaded(|acrux| mode = mode::update(acrux, ui, focus));
+            let shell = filter_shell.clone();
+            Box::new(move |key, mods| {
+                let mut claim = false;
+                shell.with_loaded(|acrux| {
+                    if acrux.overlay == Overlay::None
+                        && acrux.sidebar.menu.is_none()
+                        && let Some(tab) = acrux.focused()
+                    {
+                        // The editor's own keys come first, as do the file manager's.
+                        if let Some(ed) = tab.editor() {
+                            claim = ed.handles_key(key, mods);
+                        } else if let Some(fm) = tab.files() {
+                            claim = fm.handles_key(key, mods);
+                        }
                     }
-                }
-            });
-            claim
+                });
+                claim || !commands::key_active(key, mods, mode)
+            })
         })
         .with_action_hook(command_hook)
         .with_action_hook(move |_app, action| {
@@ -190,15 +194,10 @@ impl Component for Body {
                         };
                         // An open menu reads its keys before the composer does.
                         menus::keys(ui, acrux);
-                        let editing = cx.focused
-                            && acrux.overlay == Overlay::None
-                            && acrux.sidebar.menu.is_none()
-                            && ui.memory(|m| m.focused().is_none())
-                            && ui.input(|i| {
-                                use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Backspace, Delete};
-                                [ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Backspace, Delete].iter().any(|k| i.key_pressed(*k))
-                            });
-                        let focus = std::mem::take(&mut acrux.focus_composer) || editing;
+                        for action in mode::conversation_keys(ui, acrux) {
+                            cx.emit(action);
+                        }
+                        let focus = std::mem::take(&mut acrux.focus_composer);
                         let Some(tab) = acrux.tabs.get_mut(index) else { return };
                         // The conversation above, the composer at the bottom.
                         let area = ui.max_rect();

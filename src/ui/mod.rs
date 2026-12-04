@@ -17,6 +17,7 @@ pub mod icons;
 pub mod inspector;
 pub mod markdown;
 pub mod menus;
+pub mod mode;
 pub mod paint;
 pub mod prefs;
 pub mod sidebar;
@@ -264,6 +265,13 @@ pub struct Acrux {
     pub fonts_installed: bool,
     pub drag_tab: Option<usize>,
     pub focus_composer: bool,
+    /// Where the keyboard is, this pass and the one before (`mode`).
+    pub mode: mode::Mode,
+    pub last_mode: mode::Mode,
+    /// The mode was entered by keyboard: its guide card may show.
+    pub mode_card: bool,
+    /// The mode pill was clicked.
+    pub open_keys: bool,
     pub sidebar: sidebar::SidebarState,
     pub cloud: cloud::CloudState,
     pub inspector: inspector::InspectorState,
@@ -336,6 +344,10 @@ impl Acrux {
             fonts_installed: false,
             drag_tab: None,
             focus_composer: true,
+            mode: mode::Mode::Composer,
+            last_mode: mode::Mode::Composer,
+            mode_card: false,
+            open_keys: false,
             cloud: Default::default(),
             sidebar: sidebar::SidebarState::default(),
             inspector: inspector::InspectorState::default(),
