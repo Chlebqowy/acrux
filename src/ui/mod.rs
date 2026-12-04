@@ -214,6 +214,7 @@ pub enum Overlay {
     /// Tab mode (`tabs::mode`): the strip's cursor.
     Tabs { cursor: usize },
     Settings,
+    Workspace,
     /// The skills menu and its keyboard row.
     Skills { index: usize },
     Keys,

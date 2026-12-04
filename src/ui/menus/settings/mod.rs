@@ -13,7 +13,7 @@ mod agents;
 mod bridges;
 mod form;
 mod general;
-mod kit;
+pub(super) mod kit;
 mod look;
 mod search;
 mod sync;

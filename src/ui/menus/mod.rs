@@ -18,6 +18,7 @@ mod question;
 mod settings;
 mod skills;
 mod toast;
+mod workspace;
 
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Key, Modifiers, Rect, Ui};
@@ -31,6 +32,7 @@ pub use question::Picks;
 pub use settings::Report;
 pub use settings::SettingsTab;
 pub use skills::toggle as toggle_skills;
+pub(super) use workspace::open as open_workspace;
 
 /// Custom action names (keymap).
 pub const SETTINGS: &str = "menu-settings";
@@ -54,6 +56,7 @@ pub struct MenuState {
     /// The list's content, kept while it sinks out.
     last_list: Option<list::List>,
     custom_model: String,
+    workspace: Option<super::file_manager::FileManagerState>,
     skills: skills::Skills,
     /// Scroll the keyboard row into view.
     reveal: bool,
@@ -89,6 +92,10 @@ fn toggle_picker(acrux: &mut Acrux, kind: PickerKind) {
 }
 
 fn open_picker(acrux: &mut Acrux, kind: PickerKind) {
+    if kind == PickerKind::Workspace {
+        open_workspace(acrux);
+        return;
+    }
     let Some(state) = acrux.active_state() else { return };
     let index = rows(kind, &state).iter().position(|r| r.selected).unwrap_or(0);
     acrux.overlay = Overlay::Picker { kind, query: String::new(), index };
@@ -256,6 +263,7 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
     }
     let Some(state) = acrux.active_state() else { return };
     match acrux.overlay.clone() {
+        Overlay::Workspace => {}
         Overlay::Settings => {
             if take(ui, Key::Escape) {
                 close(acrux);
@@ -403,6 +411,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     }
 
     settings::show(&ctx, acrux, Some(&state), &env);
+    workspace::show(ui, acrux, &state.workspaces, &env);
     toast::show(&ctx, acrux, &env, (area.center().x, composer_top));
     cmds
 }

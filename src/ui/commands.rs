@@ -537,11 +537,12 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 chosen = if on_keys && c.run == Run::Keys { Run::HideKeys } else { toggled(acrux.mode, c.run) };
             });
             let focus = match chosen {
-                Run::Keys | Run::FocusSidebar | Run::QuickCommands | Run::Sessions | Run::Workspace => Some("sidebar"),
+                Run::Keys | Run::FocusSidebar | Run::QuickCommands | Run::Sessions => Some("sidebar"),
                 Run::FocusInspector => Some("inspector"),
                 Run::FocusComposer
                 | Run::FocusConversation
                 | Run::Touched
+                | Run::Workspace
                 | Run::ModeFiles
                 | Run::ModeTerminal
                 | Run::ModeEditor
@@ -708,11 +709,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             leave_text(acrux);
             sidebar::focus_section(acrux, Section::Sessions, false);
         }
-        Run::Workspace => {
-            acrux.overlay = Overlay::None;
-            leave_text(acrux);
-            sidebar::focus_section(acrux, Section::Workspace, true);
-        }
+        Run::Workspace => menus::open_workspace(acrux),
         Run::FocusInspector => {
             close_all(acrux);
             leave_text(acrux);

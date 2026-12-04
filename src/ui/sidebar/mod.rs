@@ -86,7 +86,6 @@ impl Section {
     /// Sections whose rows open as a list under their control.
     fn picker(self) -> Option<PickerKind> {
         match self {
-            Section::Workspace => Some(PickerKind::Workspace),
             Section::Model => Some(PickerKind::Model),
             Section::Mode => Some(PickerKind::Mode),
             Section::Effort => Some(PickerKind::Effort),
@@ -174,7 +173,7 @@ impl View<'_> {
     }
 }
 
-/// The rows of a list section (`Workspace` ends with "Open folder…", added by the dropdown).
+/// The rows of a list section.
 pub fn options(section: Section, s: &AppState) -> Vec<PickerOption> {
     let opt = |id: &str, label: &str, description: &str, active: bool| PickerOption {
         id: id.to_owned(),
@@ -205,7 +204,6 @@ fn section_len(section: Section, s: Option<&AppState>, cloud: &[(String, String)
         (Section::Cloud, _) => cloud.len(),
         (Section::Agents, _) => AGENTS.len(),
         (_, None) => 0,
-        (Section::Workspace, Some(s)) => s.workspaces.len() + 1,
         (Section::Sessions, Some(s)) => s.sessions.len(),
         (Section::Commands, Some(s)) => s.slash_commands.len(),
         (other, Some(s)) => options(other, s).len(),
@@ -233,6 +231,7 @@ fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]
         Section::Agents => AGENTS.get(i).map(|k| Act::Agent(*k)),
         Section::Sessions => s?.sessions.get(i).map(|x| Act::Pick(PickerKind::Session, session_option(x))),
         Section::Commands => (i < s?.slash_commands.len()).then_some(Act::Command(i)),
+        Section::Workspace => s.map(|_| Act::RunApp("/workspace".to_owned())),
         section @ (Section::Mode | Section::Effort) => Some(Act::Cycle(section, 1)),
         section => {
             let kind = section.picker()?;
@@ -242,7 +241,6 @@ fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]
             let opts = options(section, s?);
             match opts.get(i) {
                 Some(o) => Some(Act::Pick(kind, o.clone())),
-                None if section == Section::Workspace => Some(Act::ChooseFolder),
                 None => None,
             }
         }
@@ -484,7 +482,11 @@ pub fn fold(acrux: &mut super::Acrux) -> bool {
     if acrux.sidebar.open.take().is_some() {
         return true;
     }
-    if !matches!(section, Section::Workspace | Section::Model) || acrux.active_state().is_none() {
+    if section == Section::Workspace && acrux.active_state().is_some() {
+        crate::ui::menus::open_workspace(acrux);
+        return true;
+    }
+    if section != Section::Model || acrux.active_state().is_none() {
         return false;
     }
     focus_section(acrux, section, true);

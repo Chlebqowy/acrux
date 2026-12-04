@@ -1,4 +1,4 @@
-//! The list a sidebar pill opens under itself (workspaces, models, modes, effort): the same
+//! The model list a sidebar pill opens under itself: the same
 //! rows for the mouse and the keyboard (Deck's pickers), drawn as mobile's menu
 //! (`ui::menus::list`).
 
@@ -9,9 +9,6 @@ use crate::orbit::state::PickerOption;
 use crate::ui::fx::{Env, Fx, Motion, presence};
 use crate::ui::menus::list::{self, List, Place, Row};
 use crate::ui::style::S1;
-
-/// The row that picks another folder.
-const OPEN_FOLDER: &str = "Open folder…";
 
 /// Shows the list of the `open` section under its pill; `inner` is the sidebar's padded area.
 /// Call it every frame: a closed list sinks out first.
@@ -29,11 +26,7 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
     let Some(section) = open.or_else(|| ui.data(|d| d.get_temp::<Section>(kept))) else { return };
     let (Some(s), Some(kind)) = (state, section.picker()) else { return };
     let Some(anchor) = super::top::layout(inner).fit(ui, state).anchor(section) else { return };
-    let mut picks = options(section, s);
-    let folder = section == Section::Workspace;
-    if folder {
-        picks.push(PickerOption { id: String::new(), label: OPEN_FOLDER.to_owned(), description: String::new(), active: false });
-    }
+    let picks = options(section, s);
     // Keyboard highlight: shown whenever this list is the keyboard section.
     let lit = (v.nav.section == section).then_some(v.nav.index);
     let rows = picks
@@ -56,7 +49,7 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
         && let Some(row) = picks.get(i)
     {
         acts.push(Act::Select(section, i));
-        acts.push(if folder && row.id.is_empty() { Act::ChooseFolder } else { Act::Pick(kind, row.clone()) });
+        acts.push(Act::Pick(kind, row.clone()));
     }
     if let Some(id) = out.custom {
         ui.data_mut(|data| data.remove::<String>(custom_field));

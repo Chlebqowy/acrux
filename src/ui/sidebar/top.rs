@@ -234,10 +234,10 @@ fn chip(ui: &mut Ui, rect: Rect, section: Section, enabled: bool, hint: &str, v:
     }
     let r = if enabled { r.on_hover_text(hint) } else { r.on_disabled_hover_text(hint) };
     if r.clicked() {
-        acts.push(if matches!(section, Section::Mode | Section::Effort) {
-            Act::Cycle(section, 1)
-        } else {
-            Act::Open(if open { None } else { Some(section) })
+        acts.push(match section {
+            Section::Workspace => Act::RunApp("/workspace".to_owned()),
+            Section::Mode | Section::Effort => Act::Cycle(section, 1),
+            _ => Act::Open(if open { None } else { Some(section) }),
         });
     }
 }
