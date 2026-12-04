@@ -238,6 +238,10 @@ switches; the editor's and file manager's own keys still come first. Each mode r
 keys where that part is drawn. The pill at the end of the tab strip names the mode (hover: its
 guide, built from the table's `info` rows).
 
+Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversation, Ctrl+Space
+tabs, Ctrl+Shift+B sidebar, Ctrl+Shift+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
+Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
+
 ## Commands and keys
 
 Every action the mouse can do has a `/command` and a key, listed in `ui::commands::COMMANDS`

@@ -109,3 +109,27 @@ fn cards_toggle_by_number_only_in_the_inspector() {
     w.key(Key::Num2);
     assert_eq!(closed(&w), 2);
 }
+
+#[test]
+fn every_mode_has_a_command_and_a_key() {
+    let mut w = Window::new();
+    for (line, mode) in [
+        ("/conversation-mode", Mode::Conversation),
+        ("/files-mode", Mode::Files),
+        ("/terminal-mode", Mode::Terminal),
+    ] {
+        w.shell.with(&w.ctx, |a| a.focus_composer = true);
+        w.press(Key::L, CTRL);
+        assert_eq!(w.mode(), Mode::Composer, "before {line}");
+        w.run(vec![Event::Text(line.to_owned())]);
+        w.key(Key::Enter);
+        assert_eq!(w.mode(), mode, "{line}");
+        // Every mode switch works from every mode, a terminal included.
+        w.press(Key::Space, CTRL_SHIFT);
+        assert_eq!(w.mode(), Mode::Composer, "after {line}");
+    }
+    w.press(Key::Backtick, CTRL);
+    assert_eq!(w.mode(), Mode::Terminal);
+    w.press(Key::M, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Conversation);
+}

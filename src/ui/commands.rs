@@ -12,7 +12,7 @@ use super::sidebar::{self, Section};
 use super::menus::SettingsTab;
 use super::mode::Mode;
 use super::tabs::{self, TabCmd};
-use super::{Acrux, Overlay, Shell, cloud, home, menus};
+use super::{Acrux, Overlay, Shell, Tab, cloud, home, menus};
 use crate::orbit::acp::SlashCommandInfo;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -31,8 +31,13 @@ pub enum Run {
     Sidebar,
     Inspector,
     FocusComposer,
+    FocusConversation,
     FocusSidebar,
     FocusInspector,
+    /// Go to the nearest files, terminal or editor tab, or open one.
+    ModeFiles,
+    ModeTerminal,
+    ModeEditor,
     /// The sidebar's quick commands list, by keyboard.
     QuickCommands,
     Theme(i32),
@@ -146,10 +151,14 @@ pub const DENY: Run = Run::Permission(["reject_once", "reject_always"]);
 pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Commands & keys", "/keys", "f1", Run::Keys),
     cmd(GLOBAL, "Settings", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
-    cmd(GLOBAL, "Type in the composer", "/compose", "ctrl+l", Run::FocusComposer),
+    cmd(GLOBAL, "Composer mode (also Ctrl+L)", "/composer-mode", "ctrl+shift+space", Run::FocusComposer),
+    cmd(GLOBAL, "Conversation mode", "/conversation-mode", "ctrl+shift+m", Run::FocusConversation),
     cmd(GLOBAL, "Tab mode", "/tab-mode", "ctrl+space", Run::Tab),
-    cmd(GLOBAL, "Move to the sidebar", "/focus-sidebar", "ctrl+shift+b", Run::FocusSidebar),
-    cmd(GLOBAL, "Move to the inspector", "/focus-inspector", "ctrl+shift+i", Run::FocusInspector),
+    cmd(GLOBAL, "Sidebar mode", "/sidebar-mode", "ctrl+shift+b", Run::FocusSidebar),
+    cmd(GLOBAL, "Inspector mode", "/inspector-mode", "ctrl+shift+i", Run::FocusInspector),
+    cmd(GLOBAL, "Files mode", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
+    cmd(GLOBAL, "Terminal mode", "/terminal-mode", "ctrl+backtick", Run::ModeTerminal),
+    cmd(GLOBAL, "Editor mode", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
     cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
     cmd(GLOBAL, "Show or hide the sidebar", "/sidebar", "ctrl+b", Run::Sidebar),
     cmd(GLOBAL, "Show or hide the inspector", "/inspector", "ctrl+i", Run::Inspector),
@@ -217,7 +226,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(READ, "Previous tool", "/prev-tool", "alt+k", Run::Tool(-1)),
     cmd(READ, "Next tool", "/next-tool", "alt+j", Run::Tool(1)),
     cmd(READ, "Open or close the tool", "/tool", "alt+o", Run::ToggleTool),
-    cmd(READ, "Copy the last reply", "/copy", "ctrl+shift+m", Run::CopyReply),
+    cmd(READ, "Copy the last reply", "/copy", "", Run::CopyReply),
     cmd(READ, "Allow once", "/allow", "alt+y", ALLOW),
     cmd(READ, "Always allow", "/always", "alt+a", ALWAYS),
     cmd(READ, "Deny", "/deny", "alt+n", DENY),
@@ -274,15 +283,23 @@ pub const COMMANDS: &[Command] = &[
 
 /// Whether `c` only moves the keyboard to another mode.
 fn is_switch(c: &Command) -> bool {
-    matches!(c.run, Run::FocusComposer | Run::FocusSidebar | Run::FocusInspector | Run::Menu(menus::SETTINGS))
-        || c.slash == "/tab-mode"
+    matches!(
+        c.run,
+        Run::FocusComposer
+            | Run::FocusConversation
+            | Run::FocusSidebar
+            | Run::FocusInspector
+            | Run::ModeFiles
+            | Run::ModeTerminal
+            | Run::ModeEditor
+            | Run::Menu(menus::SETTINGS)
+    ) || c.slash == "/tab-mode"
 }
 
 /// Whether the key of `c` works in `mode`.
 fn active_in(c: &Command, mode: Mode) -> bool {
     if mode == Mode::Terminal {
-        // The shell keeps Ctrl+L (clear).
-        return is_switch(c) && c.key != "ctrl+l";
+        return is_switch(c);
     }
     match c.group {
         Group::Global => true,
@@ -322,7 +339,10 @@ pub fn scroll_by(ctx: &egui::Context, pages: f32) {
 pub fn find(line: &str) -> Option<&'static Command> {
     let line = match line.trim() {
         "/help" | "/keybinds" => "/keys",
-        "/config" => "/settings",
+        "/config" | "/settings-mode" => "/settings",
+        "/compose" => "/composer-mode",
+        "/focus-sidebar" => "/sidebar-mode",
+        "/focus-inspector" => "/inspector-mode",
         "/cd" => "/workspace",
         "/edit" => "/editor",
         "/shell" | "/term" => "/terminal",
@@ -408,6 +428,11 @@ pub fn bind(mut keymap: Keymap) -> Keymap {
             binding.while_typing = Some(true);
         }
     }
+    // The older composer key; a terminal keeps it (clear).
+    keymap = keymap.bind("ctrl+l", action("/composer-mode"));
+    if let Some(binding) = keymap.bindings.last_mut() {
+        binding.while_typing = Some(true);
+    }
     // Listed as one row.
     for n in 1..=8 {
         keymap = keymap.bind(&format!("ctrl+{n}"), action(&format!("/tab {n}")));
@@ -422,7 +447,7 @@ pub fn key_label(c: &Command) -> String {
     }
     KeySpec::parse(c.key).map_or_else(
         |_| String::new(),
-        |k| k.to_string().replace("Equals", "=").replace("Minus", "-").replace("Comma", ","),
+        |k| k.to_string().replace("Equals", "=").replace("Minus", "-").replace("Comma", ",").replace("Backtick", "`"),
     )
 }
 
@@ -480,7 +505,12 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             let focus = match c.run {
                 Run::Keys | Run::FocusSidebar | Run::QuickCommands | Run::Sessions | Run::Workspace => Some("sidebar"),
                 Run::FocusInspector => Some("inspector"),
-                Run::FocusComposer | Run::Files => Some("body"),
+                Run::FocusComposer
+                | Run::FocusConversation
+                | Run::ModeFiles
+                | Run::ModeTerminal
+                | Run::ModeEditor
+                | Run::Files => Some("body"),
                 _ => None,
             };
             if let Some(focus) = focus {
@@ -491,6 +521,25 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
         app.request_repaint();
         Ok(())
     }
+}
+
+/// Brings the nearest tab that `is` the kind to the front (the active one first), or opens one,
+/// with any menu closed.
+fn go_tab(acrux: &mut Acrux, is: fn(&Tab) -> bool, open: fn(&mut Acrux)) {
+    acrux.overlay = Overlay::None;
+    acrux.sidebar.menu = None;
+    acrux.sidebar.open = None;
+    let (len, at) = (acrux.tabs.len(), acrux.active);
+    match (0..len).map(|i| (at + i) % len).find(|&i| is(&acrux.tabs[i])) {
+        Some(i) => acrux.select(i),
+        None => open(acrux),
+    }
+    // A tool tab takes the keyboard again, even one that was already in front.
+    acrux.tool_focused = None;
+}
+
+fn agent_tab(acrux: &mut Acrux) {
+    go_tab(acrux, |t| t.agent().is_some(), |a| a.new_tab(None));
 }
 
 /// Takes egui's keyboard focus away from a text field, so list keys reach the panel.
@@ -535,10 +584,24 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::Sidebar => sidebar::apply(acrux, sidebar::Act::Collapse, &ctx),
         Run::Inspector => inspector::toggle(acrux),
         Run::FocusComposer => {
-            acrux.overlay = Overlay::None;
-            acrux.sidebar.menu = None;
-            acrux.sidebar.open = None;
+            agent_tab(acrux);
             acrux.focus_composer = true;
+        }
+        Run::FocusConversation => {
+            agent_tab(acrux);
+            leave_text(acrux);
+        }
+        Run::ModeFiles => {
+            go_tab(acrux, |t| t.files().is_some(), |a| a.open_files(None));
+            leave_text(acrux);
+        }
+        Run::ModeTerminal => {
+            go_tab(acrux, |t| t.terminal().is_some(), |a| a.open_terminal(None, terminal::Shell::Default));
+            leave_text(acrux);
+        }
+        Run::ModeEditor => {
+            go_tab(acrux, |t| t.editor().is_some(), |a| a.open_editor(None, None));
+            acrux.focus_composer = false;
         }
         Run::FocusSidebar => {
             acrux.overlay = Overlay::None;
