@@ -62,8 +62,8 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
         TabCmd::CloseOthers => acrux.close_others(active),
         TabCmd::CloseRight => acrux.close_to_right(active),
         TabCmd::Duplicate => acrux.duplicate_tab(active),
-        TabCmd::Next => acrux.select((active + 1) % len),
-        TabCmd::Prev => acrux.select((active + len - 1) % len),
+        TabCmd::Next => acrux.select((active + 1).min(len - 1)),
+        TabCmd::Prev => acrux.select(active.saturating_sub(1)),
         TabCmd::Select(index) => acrux.select(index),
         TabCmd::Last => acrux.select(len - 1),
         TabCmd::Move(by) => {

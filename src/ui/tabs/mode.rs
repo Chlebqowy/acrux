@@ -100,7 +100,8 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
                         stay(acrux, to);
                     }
                 } else {
-                    stay(acrux, (cursor as isize + by).rem_euclid(len as isize) as usize);
+                    // The ends stop: the cursor does not wrap round.
+                    stay(acrux, cursor.saturating_add_signed(by).min(len - 1));
                 }
             }
             Key::Enter => {
