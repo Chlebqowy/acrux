@@ -14,7 +14,7 @@ cargo run -p meissa                       # from the acrux repo root
 cargo run -p meissa -- --backend claude --cwd <dir> [-c | -r <id>] [--theme slate]
 cargo build -p meissa && target/debug/meissa --demo populated --screenshot meissa/screenshots/x.png --size 140x44
     [--palette | --picker model | --settings | --keys | --setup | --focus sidebar]
-    [--markdown meissa/screenshots/sample.md]   # append a reply (markdown checks)
+    [--markdown meissa/assets/sample.md]   # append a reply (markdown checks)
 cargo test -p meissa                      # deliberately tiny (one frame, one size)
 cargo run --example icon -- --meissa      # (Acrux crate) re-render assets/meissa.png
 ```

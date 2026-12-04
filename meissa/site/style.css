@@ -195,8 +195,6 @@ figure img {
   background: var(--code);
 }
 figcaption { margin-top: var(--s2); font-size: var(--fs-meta); color: var(--muted); }
-.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
-.pair figure { margin: 0; }
 
 .features { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s4); }
 .features li { padding-left: var(--s4); border-left: 3px solid var(--accent); }
@@ -268,8 +266,7 @@ pre .p { color: var(--success); user-select: none; }
   .hero { flex-direction: column; align-items: flex-start; gap: var(--s3); }
   .hero img { width: 72px; height: 72px; }
   h1 { font-family: var(--font-display); font-size: 32px; }
-  .pair { grid-template-columns: 1fr; }
-  td:last-child { white-space: normal; }
+    td:last-child { white-space: normal; }
   .status .hide-narrow { display: none; }
   .status .hints { margin-left: 0; }
 }
