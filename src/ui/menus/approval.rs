@@ -1,18 +1,20 @@
 //! Orbit mobile's `.permission-card` (`android-egui/src/permissions.rs`, copied): the pending
 //! approval, floating directly above the composer. Its buttons send the same commands the
-//! earlier inline prompt did.
+//! earlier inline prompt did. Agent questions use the same card ([`super::question`]).
 
 use egui::emath::TSTransform;
-use egui::{Context, CornerRadius, Id, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Context, CornerRadius, Id, Response, Sense, Stroke, Ui, pos2, vec2};
 
-use super::MenuState;
+use super::{MenuState, question};
 use super::super::fx::{self, Env, Floating, Motion};
 use super::super::fonts::TextStyle;
 use super::super::icons::{Icon, paint_icon};
 use super::super::style::{S2, S3, S4, Tokens, alpha};
 use super::super::typography::{CODE, CONTROL, ITEM, LABEL, META};
 use super::super::widgets::{Btn, R_CTRL, button};
+use crate::orbit::acp::PermissionRequest;
 use crate::orbit::core::Cmd;
+use crate::orbit::question::{is_choice, questions};
 use crate::orbit::state::AppState;
 
 pub fn show(
@@ -56,13 +58,22 @@ pub fn show(
             ui.set_width(inner.width());
             ui.spacing_mut().item_spacing = vec2(S2, S3);
 
-            head(&mut ui, s, t, env);
+            let asked = questions(&req);
+            let choice = is_choice(&req);
+            head(&mut ui, s, !asked.is_empty() || choice, t, env);
+            if !asked.is_empty() {
+                // Room above the composer, less the head and the buttons.
+                let room = bottom - ctx.content_rect().top() - 32.0 - 32.0 - 2.0 * S4 - 3.0 * S3;
+                cmds.extend(question::show(&mut ui, &mut menus.picks, &req, &asked, room, t));
+                measure(&ui, ctx, menus);
+                return;
+            }
             let title = if req.title.trim().is_empty() { "Run tool action" } else { &req.title };
             paragraph(&mut ui, ITEM, title, t.text);
             if !req.summary.is_empty() && req.summary != req.raw_input {
                 paragraph(&mut ui, META, &req.summary, t.text2);
             }
-            if !req.raw_input.trim().is_empty() {
+            if !choice && !req.raw_input.trim().is_empty() {
                 egui::Frame::new()
                     .fill(t.code)
                     .stroke(Stroke::new(1.0, t.border))
@@ -77,13 +88,12 @@ pub fn show(
                             .show(ui, |ui| paragraph(ui, CODE, &req.raw_input, t.text2));
                     });
             }
-            cmds.extend(buttons(&mut ui, t));
-
-            let used = ui.min_rect().height() + 2.0 * S4;
-            if (used - menus.card_h).abs() > 0.5 {
-                menus.card_h = used;
-                ctx.request_repaint();
+            if choice {
+                cmds.extend(choice_buttons(&mut ui, &req, t));
+            } else {
+                cmds.extend(buttons(&mut ui, t));
             }
+            measure(&ui, ctx, menus);
         });
     if !p.animating {
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Middle, area_id), TSTransform::IDENTITY);
@@ -91,14 +101,24 @@ pub fn show(
     cmds
 }
 
+/// The surface is painted before its content: remember the height for the next frame.
+fn measure(ui: &Ui, ctx: &Context, menus: &mut MenuState) {
+    let used = ui.min_rect().height() + 2.0 * S4;
+    if (used - menus.card_h).abs() > 0.5 {
+        menus.card_h = used;
+        ctx.request_repaint();
+    }
+}
+
 /// `.permission-head`: a warning-tinted icon box and the uppercase title (plus the queue).
-fn head(ui: &mut Ui, s: &AppState, t: &Tokens, env: &Env<'_>) {
+fn head(ui: &mut Ui, s: &AppState, question: bool, t: &Tokens, env: &Env<'_>) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     let icon = egui::Rect::from_min_size(row.min, vec2(32.0, 32.0));
     fx::glow_warn(ui.painter(), icon, fx::RADIUS_SM, t.warning, env.fx);
     ui.painter().rect_filled(icon, fx::RADIUS_SM, alpha(t.warning, 0.16));
-    paint_icon(ui.painter(), Icon::Shield, icon.center(), 18.0, t.warning);
-    let g = LABEL.galley(ui, "APPROVAL REQUIRED", t.warning);
+    let (shape, title) = if question { (Icon::Spark, "QUESTION") } else { (Icon::Shield, "APPROVAL REQUIRED") };
+    paint_icon(ui.painter(), shape, icon.center(), 18.0, t.warning);
+    let g = LABEL.galley(ui, title, t.warning);
     let x = icon.right() + S2;
     ui.painter().galley(pos2(x, row.center().y - g.size().y / 2.0), g, t.warning);
     if !s.permission_queue.is_empty() {
@@ -107,7 +127,7 @@ fn head(ui: &mut Ui, s: &AppState, t: &Tokens, env: &Env<'_>) {
     }
 }
 
-fn paragraph(ui: &mut Ui, role: TextStyle, text: &str, colour: egui::Color32) {
+pub(super) fn paragraph(ui: &mut Ui, role: TextStyle, text: &str, colour: egui::Color32) {
     let g = role.galley_wrapped(ui, text, colour, ui.available_width());
     let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
     ui.painter().galley(r.min, g, colour);
@@ -123,11 +143,9 @@ fn buttons(ui: &mut Ui, t: &Tokens) -> Option<Cmd> {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(S2, S2);
         for (label, kind, options) in choices {
-            let w = CONTROL.galley(ui, label, t.text).size().x + 2.0 * S4;
-            let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-            let resp = button(ui, r, kind, 16.0, None, label, true, t);
+            let resp = action_button(ui, kind, label, true, t);
             if label == "Deny" {
-                fx::ring(ui.painter(), r, 16.0, 1.0, |_| alpha(t.danger, 0.6));
+                fx::ring(ui.painter(), resp.rect, 16.0, 1.0, |_| alpha(t.danger, 0.6));
             }
             if resp.clicked() {
                 out = Some(Cmd::Permission(options.to_vec()));
@@ -135,4 +153,25 @@ fn buttons(ui: &mut Ui, t: &Tokens) -> Option<Cmd> {
         }
     });
     out
+}
+
+/// Antigravity's `ask_question`: its options are the answers.
+fn choice_buttons(ui: &mut Ui, req: &PermissionRequest, t: &Tokens) -> Option<Cmd> {
+    let mut out = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(S2, S2);
+        for option in &req.options {
+            if action_button(ui, Btn::Secondary, &option.name, true, t).clicked() {
+                out = Some(Cmd::Choose(option.option_id.clone()));
+            }
+        }
+    });
+    out
+}
+
+/// One of the card's buttons, as wide as its label.
+pub(super) fn action_button(ui: &mut Ui, kind: Btn, label: &str, enabled: bool, t: &Tokens) -> Response {
+    let w = CONTROL.galley(ui, label, t.text).size().x + 2.0 * S4;
+    let (r, _) = ui.allocate_exact_size(vec2(w.min(ui.max_rect().width()), 32.0), Sense::hover());
+    button(ui, r, kind, 16.0, None, label, enabled, t)
 }
