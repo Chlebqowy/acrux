@@ -61,11 +61,12 @@ pub struct Peer {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedTab {
-    /// `agent` or `usage`.
+    /// `agent`, `usage`, or `editor`.
     pub kind: String,
     pub backend: String,
     pub cwd: String,
     pub session_id: Option<String>,
+    pub path: Option<String>,
     pub title: Option<String>,
 }
 

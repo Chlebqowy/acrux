@@ -4,6 +4,7 @@
 pub mod cloud;
 pub mod commands;
 pub mod composer;
+pub mod editor;
 pub mod fade;
 pub mod files;
 pub mod fonts;
@@ -96,6 +97,7 @@ impl Shell {
 pub enum TabKind {
     Agent(TabHandle),
     Usage,
+    Editor(Box<editor::EditorState>),
 }
 
 pub struct Tab {
@@ -117,7 +119,21 @@ impl Tab {
     pub fn agent(&self) -> Option<&TabHandle> {
         match &self.kind {
             TabKind::Agent(h) => Some(h),
-            TabKind::Usage => None,
+            TabKind::Usage | TabKind::Editor(_) => None,
+        }
+    }
+
+    pub fn editor(&self) -> Option<&editor::EditorState> {
+        match &self.kind {
+            TabKind::Editor(ed) => Some(ed),
+            _ => None,
+        }
+    }
+
+    pub fn editor_mut(&mut self) -> Option<&mut editor::EditorState> {
+        match &mut self.kind {
+            TabKind::Editor(ed) => Some(ed),
+            _ => None,
         }
     }
 
@@ -138,6 +154,7 @@ impl Tab {
         }
         match &self.kind {
             TabKind::Usage => "Usage".to_string(),
+            TabKind::Editor(ed) => ed.tab_label(),
             TabKind::Agent(h) => {
                 let s = h.state();
                 format!("{} · {}", s.backend.short_label(), s.workspace_short_name())
@@ -296,6 +313,10 @@ impl Acrux {
                     self.open_usage(ctx);
                     continue;
                 }
+                if name == "editor" {
+                    self.open_editor_demo();
+                    continue;
+                }
                 let backend = BackendKind::parse(name).unwrap_or(BackendKind::Claude);
                 self.open_agent(backend, cwd.clone(), ResumeMode::Fresh, Some(demo.clone()), None);
             }
@@ -307,6 +328,12 @@ impl Acrux {
             for saved in self.prefs.tabs.clone() {
                 if saved.kind == "usage" {
                     self.open_usage(ctx);
+                    self.tabs.last_mut().unwrap().title = saved.title;
+                    continue;
+                }
+                if saved.kind == "editor" {
+                    let path = saved.path.as_deref().map(std::path::PathBuf::from).filter(|p| p.is_file());
+                    self.open_editor(path, None);
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
@@ -373,6 +400,64 @@ impl Acrux {
             unread: false,
         });
         self.active = self.tabs.len() - 1;
+    }
+
+    /// Open a new editor tab (or focus an existing one already showing `path`).
+    pub fn open_editor(&mut self, path: Option<std::path::PathBuf>, line: Option<usize>) {
+        if let Some(target) = &path {
+            let target_str = target.to_string_lossy();
+            if let Some(i) = self
+                .tabs
+                .iter()
+                .position(|t| t.editor().is_some_and(|ed| ed.open_path() == Some(target_str.as_ref())))
+            {
+                self.active = i;
+                if let Some(ln) = line
+                    && let Some(ed) = self.tabs[i].editor_mut()
+                {
+                    ed.active_mut().goto_line(ln);
+                }
+                return;
+            }
+        }
+        let mut ed = if self.demo.is_some() && path.is_none() {
+            editor::EditorState::demo()
+        } else {
+            editor::EditorState::new()
+        };
+        if let Some(p) = &path {
+            ed.open_file(p, line);
+        }
+        let id = self.take_id();
+        let tab = Tab {
+            id,
+            kind: TabKind::Editor(Box::new(ed)),
+            title: None,
+            draft: String::new(),
+            history_pos: None,
+            stash: String::new(),
+            seen_items: 0,
+            unread: false,
+        };
+        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        self.tabs.insert(at, tab);
+        self.active = at;
+        self.focus_composer = false;
+        self.save_tabs();
+    }
+
+    fn open_editor_demo(&mut self) {
+        let id = self.take_id();
+        self.tabs.push(Tab {
+            id,
+            kind: TabKind::Editor(Box::new(editor::EditorState::demo())),
+            title: None,
+            draft: String::new(),
+            history_pos: None,
+            stash: String::new(),
+            seen_items: 0,
+            unread: false,
+        });
     }
 
     /// New agent tab next to the active one: same engine and folder unless given.
@@ -527,6 +612,12 @@ impl Acrux {
             .iter()
             .map(|t| match &t.kind {
                 TabKind::Usage => SavedTab { kind: "usage".into(), title: t.title.clone(), ..Default::default() },
+                TabKind::Editor(ed) => SavedTab {
+                    kind: "editor".into(),
+                    path: ed.open_path().map(str::to_owned),
+                    title: t.title.clone(),
+                    ..Default::default()
+                },
                 TabKind::Agent(h) => {
                     let s = h.state();
                     SavedTab {
@@ -534,6 +625,7 @@ impl Acrux {
                         backend: s.backend.short_label().to_ascii_lowercase(),
                         cwd: s.cwd.clone(),
                         session_id: s.session_id.clone(),
+                        path: None,
                         title: t.title.clone(),
                     }
                 }

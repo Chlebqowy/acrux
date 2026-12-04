@@ -50,6 +50,8 @@ struct Chip {
     /// Waiting for the user's permission.
     waiting: bool,
     unread: bool,
+    editor: bool,
+    dirty: bool,
 }
 
 fn chips(acrux: &Acrux) -> Vec<Chip> {
@@ -61,6 +63,7 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
             let state = tab.state();
             let s = state.as_deref();
             let own = s.map(|s| acrux.agent_tokens(s.backend).ramp[1]);
+            let editor = tab.editor();
             Chip {
                 id: tab.id,
                 label: tab.label(),
@@ -68,6 +71,8 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
                 busy: s.is_some_and(|s| s.turn_active || s.local_status.is_some()),
                 waiting: s.is_some_and(|s| s.pending_permission.is_some()),
                 unread: tab.unread,
+                editor: editor.is_some(),
+                dirty: editor.is_some_and(|ed| ed.is_dirty()),
             }
         })
         .collect()
@@ -80,6 +85,7 @@ enum Act {
     Select(usize),
     Move(usize, usize),
     New(Option<BackendKind>),
+    NewEditor,
     Rename(usize),
 }
 
@@ -145,6 +151,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) {
                 run(acrux, cmd);
             }
             Act::New(backend) => run(acrux, TabCmd::New(backend)),
+            Act::NewEditor => run(acrux, TabCmd::NewEditor),
             Act::Move(from, to) => {
                 acrux.move_tab(from, to);
                 acrux.drag_tab = Some(to);
@@ -186,7 +193,10 @@ fn pill(
     }
 
     let dot = pos2(rect.left() + DOT_X, rect.center().y);
-    if chip.waiting {
+    if chip.editor {
+        let col = if chip.dirty { t.warning } else { chip.colour };
+        paint_icon(p, Icon::Code, dot, 13.0, col);
+    } else if chip.waiting {
         p.circle_filled(dot, 4.0, t.warning);
         p.circle_stroke(dot, 6.0, Stroke::new(1.0, t.warning));
     } else if chip.busy {
@@ -326,6 +336,10 @@ fn plus_button(ui: &mut Ui, t: &Tokens, rect: Rect, acts: &mut Vec<Act>) {
             if ui.button(kind.label()).clicked() {
                 acts.push(Act::New(Some(kind)));
             }
+        }
+        ui.separator();
+        if ui.button("Editor").clicked() {
+            acts.push(Act::NewEditor);
         }
     });
     if resp.on_hover_text("New tab (right click: pick the agent)").clicked() {

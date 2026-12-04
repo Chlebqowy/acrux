@@ -1,0 +1,561 @@
+//! Virtualized hex + ASCII byte editor for [`super::EditorMode::Hex`].
+//!
+//! Ported from Orbit mobile (`agy-pocket/android-egui/src/hex_editor.rs`) and adapted to Acrux's
+//! [`Tokens`] and desktop input: offset gutter, 16-col (or 8-col on narrow panes) hex byte grid,
+//! synchronized ASCII column (`0x00` and non-printable bytes render as `.`), direct keyboard
+//! navigation/typing, and a compact selected-byte edit bar.
+
+use egui::{CornerRadius, Id, Key, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+
+use crate::ui::fonts::{self, Family, TextStyle, Weight};
+use crate::ui::fx;
+use crate::ui::paint::fade;
+use crate::ui::style::Tokens;
+use crate::ui::widgets::{self, Btn, R_CTRL};
+
+const MAX_HEX_HISTORY: usize = 100;
+/// 2 MB virtualized limit (matches Orbit mobile).
+pub const MAX_HEX_BYTES: usize = 2 * 1024 * 1024;
+
+/// Printable ASCII byte -> character; `0x00` and all non-printable bytes render as `.`.
+pub fn byte_to_ascii(byte: u8) -> char {
+    if (0x20..=0x7E).contains(&byte) {
+        byte as char
+    } else {
+        '.'
+    }
+}
+
+fn parse_hex_nibble(ch: char) -> Option<u8> {
+    ch.to_digit(16).map(|v| v as u8)
+}
+
+/// Parse a 2-digit hex string (ignoring surrounding whitespace) into a byte.
+pub fn parse_hex_byte(text: &str) -> Option<u8> {
+    let trimmed = text.trim();
+    if trimmed.len() == 2 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        u8::from_str_radix(trimmed, 16).ok()
+    } else {
+        None
+    }
+}
+
+/// Pure-byte state for the hex editor (undo/redo, selection, inline edit inputs).
+#[derive(Debug, Clone, Default)]
+pub struct HexEditorState {
+    pub saved: Vec<u8>,
+    pub bytes: Vec<u8>,
+    history: Vec<Vec<u8>>,
+    history_idx: usize,
+    /// Selected byte index (`0..bytes.len()`).
+    pub cursor: usize,
+    /// Pending high nibble when typing a hex byte directly on the grid.
+    pending_nibble: Option<u8>,
+    /// Whether the ASCII side (right column) currently owns focus; both sides still highlight.
+    pub focus_ascii: bool,
+    hex_input: String,
+    ascii_input: String,
+    synced_cursor: Option<(usize, u8)>,
+}
+
+impl HexEditorState {
+    pub fn load(&mut self, bytes: Vec<u8>) {
+        self.saved = bytes.clone();
+        self.bytes = bytes.clone();
+        self.history = vec![bytes];
+        self.history_idx = 0;
+        self.cursor = 0;
+        self.pending_nibble = None;
+        self.focus_ascii = false;
+        self.synced_cursor = None;
+        self.sync_inputs();
+    }
+
+    pub fn clear(&mut self) {
+        self.saved.clear();
+        self.bytes.clear();
+        self.history.clear();
+        self.history_idx = 0;
+        self.cursor = 0;
+        self.pending_nibble = None;
+        self.focus_ascii = false;
+        self.hex_input.clear();
+        self.ascii_input.clear();
+        self.synced_cursor = None;
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved = self.bytes.clone();
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.bytes != self.saved
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history_idx > 0
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history_idx + 1 < self.history.len()
+    }
+
+    pub fn undo(&mut self) {
+        if self.can_undo() {
+            self.history_idx -= 1;
+            self.bytes = self.history[self.history_idx].clone();
+            self.clamp_cursor();
+            self.pending_nibble = None;
+            self.synced_cursor = None;
+            self.sync_inputs();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.can_redo() {
+            self.history_idx += 1;
+            self.bytes = self.history[self.history_idx].clone();
+            self.clamp_cursor();
+            self.pending_nibble = None;
+            self.synced_cursor = None;
+            self.sync_inputs();
+        }
+    }
+
+    fn record_history(&mut self) {
+        if self.history.get(self.history_idx) == Some(&self.bytes) {
+            return;
+        }
+        self.history.truncate(self.history_idx + 1);
+        self.history.push(self.bytes.clone());
+        if self.history.len() > MAX_HEX_HISTORY {
+            self.history.remove(0);
+        }
+        self.history_idx = self.history.len().saturating_sub(1);
+    }
+
+    fn clamp_cursor(&mut self) {
+        if self.bytes.is_empty() {
+            self.cursor = 0;
+        } else {
+            self.cursor = self.cursor.min(self.bytes.len() - 1);
+        }
+    }
+
+    pub fn set_byte(&mut self, index: usize, value: u8) {
+        if index < self.bytes.len() && self.bytes[index] != value {
+            self.bytes[index] = value;
+            self.record_history();
+            self.synced_cursor = None;
+            self.sync_inputs();
+        }
+    }
+
+    pub fn append_byte(&mut self, value: u8) {
+        self.bytes.push(value);
+        self.cursor = self.bytes.len() - 1;
+        self.pending_nibble = None;
+        self.record_history();
+        self.synced_cursor = None;
+        self.sync_inputs();
+    }
+
+    pub fn delete_selected(&mut self) {
+        if self.cursor < self.bytes.len() {
+            self.bytes.remove(self.cursor);
+            self.clamp_cursor();
+            self.pending_nibble = None;
+            self.record_history();
+            self.synced_cursor = None;
+            self.sync_inputs();
+        }
+    }
+
+    fn select(&mut self, index: usize, ascii_side: bool) {
+        if self.bytes.is_empty() {
+            self.cursor = 0;
+        } else {
+            self.cursor = index.min(self.bytes.len() - 1);
+        }
+        self.focus_ascii = ascii_side;
+        self.pending_nibble = None;
+        self.sync_inputs();
+    }
+
+    fn sync_inputs(&mut self) {
+        if let Some(&b) = self.bytes.get(self.cursor) {
+            if self.synced_cursor != Some((self.cursor, b)) {
+                self.hex_input = format!("{b:02X}");
+                self.ascii_input = if (0x20..=0x7E).contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    String::new()
+                };
+                self.synced_cursor = Some((self.cursor, b));
+            }
+        } else {
+            self.hex_input.clear();
+            self.ascii_input.clear();
+            self.synced_cursor = None;
+        }
+    }
+
+    /// Renders the virtualized hex + ASCII table and the compact selected-byte edit bar.
+    /// Returns `true` if the user interacted with this pane.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        t: &Tokens,
+        inner_h: f32,
+        font_size: f32,
+        pane_id: u64,
+        locked: bool,
+    ) -> bool {
+        self.clamp_cursor();
+        self.sync_inputs();
+
+        let edit_bar_h = 38.0;
+        let bar_gap = 6.0;
+        let grid_h = (inner_h - edit_bar_h - bar_gap).max(40.0);
+
+        let avail_w = ui.available_width().max(120.0);
+        let hex_font = font_size.clamp(9.0, 20.0);
+        let char_w = TextStyle::new(Family::Mono, Weight::W400, hex_font)
+            .galley(ui, "0", t.text)
+            .size()
+            .x
+            .max(5.0);
+        let row_h = (hex_font * 1.65).max(20.0);
+
+        // Choose 16 bytes/row on wide screens, 8 bytes/row on narrow panes.
+        let offset_chars = if self.bytes.len() > 0xFFFF { 8 } else { 6 };
+        let offset_w = (offset_chars as f32 * char_w) + 12.0;
+        let byte_cell_w = (char_w * 2.0 + 7.0).ceil();
+        let ascii_cell_w = (char_w + 4.0).ceil();
+        let needed_16 = offset_w + 16.0 * byte_cell_w + 10.0 + 14.0 + 16.0 * ascii_cell_w + 20.0;
+        let cols: usize = if avail_w >= needed_16 { 16 } else { 8 };
+        let mid_col = cols / 2;
+
+        // Keyboard navigation & direct typing when the grid has focus.
+        let grid_id = Id::unique(("acrux-hex-grid", pane_id));
+        let grid_focused = ui.memory(|m| m.has_focus(grid_id));
+        if !locked && grid_focused && !self.bytes.is_empty() {
+            let events = ui.input(|i| i.events.clone());
+            for ev in events {
+                match ev {
+                    egui::Event::Key { key, pressed: true, modifiers, .. }
+                        if !modifiers.command && !modifiers.ctrl && !modifiers.alt =>
+                    {
+                        match key {
+                            Key::ArrowLeft => self.select(self.cursor.saturating_sub(1), self.focus_ascii),
+                            Key::ArrowRight => {
+                                self.select((self.cursor + 1).min(self.bytes.len() - 1), self.focus_ascii);
+                            }
+                            Key::ArrowUp => self.select(self.cursor.saturating_sub(cols), self.focus_ascii),
+                            Key::ArrowDown => {
+                                self.select((self.cursor + cols).min(self.bytes.len() - 1), self.focus_ascii);
+                            }
+                            Key::Tab => {
+                                self.focus_ascii = !self.focus_ascii;
+                                self.pending_nibble = None;
+                            }
+                            Key::Backspace if self.pending_nibble.take().is_none() => {
+                                self.select(self.cursor.saturating_sub(1), self.focus_ascii);
+                            }
+                            _ => {}
+                        }
+                    }
+                    egui::Event::Text(text) => {
+                        for ch in text.chars() {
+                            if self.focus_ascii {
+                                if ch.is_ascii() && (0x20..=0x7E).contains(&(ch as u8)) {
+                                    let idx = self.cursor;
+                                    self.set_byte(idx, ch as u8);
+                                    if self.cursor + 1 < self.bytes.len() {
+                                        self.select(self.cursor + 1, true);
+                                    }
+                                }
+                            } else if let Some(nib) = parse_hex_nibble(ch) {
+                                if let Some(hi) = self.pending_nibble.take() {
+                                    let idx = self.cursor;
+                                    self.set_byte(idx, (hi << 4) | nib);
+                                    if self.cursor + 1 < self.bytes.len() {
+                                        self.select(self.cursor + 1, false);
+                                    }
+                                } else {
+                                    self.pending_nibble = Some(nib);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Virtualized row table (no syntax highlighting).
+        let total_rows = if self.bytes.is_empty() { 1 } else { self.bytes.len().div_ceil(cols) };
+        let hex_pad_l = 8.0;
+        let mid_gap = 6.0;
+        let div_gap = 10.0;
+        let hex_block_w = cols as f32 * byte_cell_w + mid_gap;
+        let ascii_block_w = cols as f32 * ascii_cell_w;
+        let content_w = (hex_pad_l + offset_w + hex_block_w + div_gap + ascii_block_w + 10.0).max(avail_w);
+
+        let mut clicked: Option<(usize, bool)> = None;
+
+        egui::ScrollArea::both()
+            .id_salt(("acrux-hex-scroll", pane_id))
+            .max_height(grid_h)
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, total_rows, |ui, row_range| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                if self.bytes.is_empty() {
+                    let (r, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
+                    let g = TextStyle::new(Family::Mono, Weight::W400, hex_font)
+                        .galley(ui, "Empty file (0 bytes) — click +00 below to add a byte", t.muted);
+                    ui.painter().galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, t.muted);
+                    return;
+                }
+
+                let selected_row = self.cursor / cols;
+                for row in row_range {
+                    let base = row * cols;
+                    let (rect, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
+                    let p = ui.painter();
+
+                    // Active-row highlight (orbital selected-line tint)
+                    if row == selected_row {
+                        let fx_now = fx::Fx::of(ui.ctx());
+                        fx::selected_line::paint_selected_line(p, rect, t.fx.agent, fx_now, None);
+                        fx_now.animate(ui.ctx());
+                    }
+
+                    // Offset column (e.g. 000010)
+                    let off_str = if offset_chars == 8 {
+                        format!("{base:08X}")
+                    } else {
+                        format!("{base:06X}")
+                    };
+                    let off_col = if row == selected_row { t.accent } else { t.muted };
+                    let off_g = TextStyle::new(Family::Mono, Weight::W400, hex_font).galley(ui, &off_str, off_col);
+                    p.galley(pos2(rect.left() + hex_pad_l, rect.center().y - off_g.size().y / 2.0), off_g, off_col);
+
+                    let hex_x0 = rect.left() + hex_pad_l + offset_w;
+                    let div_x = hex_x0 + hex_block_w + div_gap * 0.5;
+                    let ascii_x0 = hex_x0 + hex_block_w + div_gap;
+
+                    // Vertical separator between hex bytes and ASCII letters.
+                    p.vline(div_x, rect.y_range(), Stroke::new(1.0, fade(t.border, 0.7)));
+
+                    for col in 0..cols {
+                        let idx = base + col;
+                        if idx >= self.bytes.len() {
+                            break;
+                        }
+                        let byte = self.bytes[idx];
+                        let is_selected = idx == self.cursor;
+                        let extra_mid = if col >= mid_col { mid_gap } else { 0.0 };
+
+                        let hx = hex_x0 + col as f32 * byte_cell_w + extra_mid;
+                        let hrect = egui::Rect::from_min_size(pos2(hx, rect.top() + 1.0), vec2(byte_cell_w - 1.0, row_h - 2.0));
+                        let hresp = ui.interact(hrect, grid_id.with(("h", idx)), Sense::click());
+                        if hresp.clicked() {
+                            clicked = Some((idx, false));
+                        }
+
+                        let ax = ascii_x0 + col as f32 * ascii_cell_w;
+                        let arect = egui::Rect::from_min_size(pos2(ax, rect.top() + 1.0), vec2(ascii_cell_w, row_h - 2.0));
+                        let aresp = ui.interact(arect, grid_id.with(("a", idx)), Sense::click());
+                        if aresp.clicked() {
+                            clicked = Some((idx, true));
+                        }
+
+                        // Synchronized highlight on BOTH the hex cell and the ASCII letter cell.
+                        if is_selected {
+                            let (h_fill, h_stroke) = if !self.focus_ascii {
+                                (fade(t.ramp[1], 0.28), t.ramp[0])
+                            } else {
+                                (fade(t.ramp[1], 0.16), t.line)
+                            };
+                            let (a_fill, a_stroke) = if self.focus_ascii {
+                                (fade(t.ramp[1], 0.28), t.ramp[0])
+                            } else {
+                                (fade(t.ramp[1], 0.16), t.line)
+                            };
+                            p.rect_filled(hrect, CornerRadius::same(4), h_fill);
+                            p.rect_stroke(hrect, CornerRadius::same(4), Stroke::new(1.0, h_stroke), StrokeKind::Inside);
+                            p.rect_filled(arect, CornerRadius::same(4), a_fill);
+                            p.rect_stroke(arect, CornerRadius::same(4), Stroke::new(1.0, a_stroke), StrokeKind::Inside);
+                        } else if hresp.hovered() || aresp.hovered() {
+                            p.rect_filled(hrect, CornerRadius::same(4), fade(t.hover, 0.7));
+                            p.rect_filled(arect, CornerRadius::same(4), fade(t.hover, 0.7));
+                        }
+
+                        let hex_str = if is_selected && let Some(hi) = self.pending_nibble {
+                            format!("{hi:X}_")
+                        } else {
+                            format!("{byte:02X}")
+                        };
+                        let (h_weight, h_col) = if is_selected {
+                            (Weight::W700, t.accent)
+                        } else if byte == 0 {
+                            (Weight::W400, t.muted)
+                        } else {
+                            (Weight::W400, t.text)
+                        };
+                        let hg = TextStyle::new(Family::Mono, h_weight, hex_font).galley(ui, &hex_str, h_col);
+                        p.galley(hrect.center() - hg.size() / 2.0, hg, h_col);
+
+                        let ch = byte_to_ascii(byte);
+                        let is_printable = (0x20..=0x7E).contains(&byte);
+                        let (a_weight, a_col) = if is_selected {
+                            (Weight::W700, t.accent)
+                        } else if is_printable {
+                            (Weight::W400, t.text)
+                        } else {
+                            (Weight::W400, t.muted)
+                        };
+                        let mut buf = [0u8; 4];
+                        let s = ch.encode_utf8(&mut buf);
+                        let ag = TextStyle::new(Family::Mono, a_weight, hex_font).galley(ui, s, a_col);
+                        p.galley(arect.center() - ag.size() / 2.0, ag, a_col);
+                    }
+                }
+            });
+
+        let mut interacted = false;
+        if let Some((idx, ascii_side)) = clicked {
+            self.select(idx, ascii_side);
+            ui.memory_mut(|m| m.request_focus(grid_id));
+            interacted = true;
+        }
+
+        // Compact selected-byte edit bar
+        ui.add_space(bar_gap);
+        egui::Frame::new()
+            .fill(fade(t.bg, 0.85))
+            .stroke(Stroke::new(1.0, t.border))
+            .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.set_width((avail_w - 2.0).max(120.0));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                    if let Some(&b) = self.bytes.get(self.cursor) {
+                        let off_label = format!("0x{:04X}", self.cursor);
+                        ui.label(egui::RichText::new(off_label).font(fonts::mono(Weight::W700, 11.5)).color(t.accent));
+
+                        if !locked {
+                            let hex_resp = ui.add_sized(
+                                vec2(42.0, 24.0),
+                                egui::TextEdit::singleline(&mut self.hex_input)
+                                    .id(Id::unique(("acrux-hex-byte", pane_id)))
+                                    .hint_text("00")
+                                    .font(fonts::mono(Weight::W400, 12.0))
+                                    .text_color(t.text),
+                            );
+                            if hex_resp.changed() {
+                                self.focus_ascii = false;
+                                if let Some(val) = parse_hex_byte(&self.hex_input) {
+                                    let idx = self.cursor;
+                                    self.set_byte(idx, val);
+                                }
+                            }
+                            if hex_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && self.cursor + 1 < self.bytes.len() {
+                                self.select(self.cursor + 1, false);
+                            }
+
+                            let asc_resp = ui.add_sized(
+                                vec2(32.0, 24.0),
+                                egui::TextEdit::singleline(&mut self.ascii_input)
+                                    .id(Id::unique(("acrux-hex-ascii", pane_id)))
+                                    .hint_text(".")
+                                    .font(fonts::mono(Weight::W400, 12.0))
+                                    .text_color(t.text),
+                            );
+                            if asc_resp.changed() {
+                                self.focus_ascii = true;
+                                if let Some(ch) = self.ascii_input.chars().last()
+                                    && ch.is_ascii()
+                                {
+                                    let idx = self.cursor;
+                                    self.set_byte(idx, ch as u8);
+                                    self.ascii_input = ch.to_string();
+                                }
+                            }
+                            if asc_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && self.cursor + 1 < self.bytes.len() {
+                                self.select(self.cursor + 1, true);
+                            }
+                        }
+
+                        ui.label(
+                            egui::RichText::new(format!("dec {b} · {} B", self.bytes.len()))
+                                .font(fonts::mono(Weight::W400, 11.0))
+                                .color(t.muted),
+                        );
+                    } else {
+                        ui.label(egui::RichText::new("0 bytes").font(fonts::mono(Weight::W400, 11.0)).color(t.muted));
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                        if !locked && !self.bytes.is_empty() {
+                            let (r, _) = ui.allocate_exact_size(vec2(46.0, 24.0), Sense::hover());
+                            if widgets::button(ui, r, Btn::Ghost, R_CTRL, None, "Del", true, t).clicked() {
+                                self.delete_selected();
+                                interacted = true;
+                            }
+                        }
+                        if !locked {
+                            let (r, _) = ui.allocate_exact_size(vec2(52.0, 24.0), Sense::hover());
+                            if widgets::button(ui, r, Btn::Secondary, R_CTRL, None, "+00", true, t).clicked() {
+                                self.append_byte(0);
+                                interacted = true;
+                            }
+                        }
+                    });
+                });
+            });
+
+        interacted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_to_ascii_renders_nul_and_non_printable_as_dot() {
+        assert_eq!(byte_to_ascii(0x00), '.');
+        assert_eq!(byte_to_ascii(0x0A), '.');
+        assert_eq!(byte_to_ascii(0x1F), '.');
+        assert_eq!(byte_to_ascii(0x7F), '.');
+        assert_eq!(byte_to_ascii(0xFF), '.');
+        assert_eq!(byte_to_ascii(b' '), ' ');
+        assert_eq!(byte_to_ascii(b'A'), 'A');
+        assert_eq!(byte_to_ascii(b'~'), '~');
+    }
+
+    #[test]
+    fn hex_editor_state_edits_and_undoes_bytes() {
+        let mut h = HexEditorState::default();
+        h.load(vec![0x48, 0x00, 0x69]);
+        assert!(!h.is_dirty());
+        h.set_byte(1, b'!');
+        assert!(h.is_dirty());
+        assert_eq!(h.bytes, vec![0x48, b'!', 0x69]);
+        h.undo();
+        assert!(!h.is_dirty());
+        assert_eq!(h.bytes, vec![0x48, 0x00, 0x69]);
+        h.redo();
+        assert_eq!(h.bytes, vec![0x48, b'!', 0x69]);
+        h.append_byte(0x00);
+        assert_eq!(h.bytes.len(), 4);
+        assert_eq!(h.cursor, 3);
+        h.delete_selected();
+        assert_eq!(h.bytes.len(), 3);
+        assert_eq!(h.cursor, 2);
+    }
+}

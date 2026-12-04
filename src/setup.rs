@@ -16,7 +16,7 @@ use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
-use crate::ui::{Shell, TabKind, commands, composer, fx, inspector, menus, sidebar, stream, tabs};
+use crate::ui::{Overlay, Shell, TabKind, commands, composer, editor, fx, inspector, menus, sidebar, stream, tabs};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -35,10 +35,23 @@ pub fn build(config: Config) -> App {
 pub fn build_with(config: Config, shell: Shell) -> App {
     let renderer = StandardRenderer::new(Order::default()).with_pass(SkyPass::new(shell.clone()));
     let menu_shell = shell.clone();
+    let bypass_shell = shell.clone();
     let command_hook = commands::hook(shell.clone());
     let mut app = App::new(config)
         .with_components(components(shell))
         .with_renderer(renderer)
+        .with_keymap_bypass(move |key, mods| {
+            let mut claim = false;
+            bypass_shell.with_loaded(|acrux| {
+                if acrux.overlay == Overlay::None
+                    && acrux.sidebar.menu.is_none()
+                    && let Some(ed) = acrux.focused().and_then(|t| t.editor())
+                {
+                    claim = ed.handles_key(key, mods);
+                }
+            });
+            claim
+        })
         .with_action_hook(command_hook)
         .with_action_hook(move |_app, action| {
             if let Action::Custom { name, .. } = action {
@@ -180,6 +193,24 @@ pub fn components(shell: Shell) -> Components {
                         };
                         if let Some(telemetry) = acrux.telemetry.as_mut() {
                             telemetry.ui(ui, &colors);
+                        }
+                        menus::show_without_agent(ui, acrux);
+                    }
+                    TabKind::Editor(_) => {
+                        let frost = acrux.frost;
+                        let demo = acrux.demo.is_some();
+                        let tab_id = tab.id;
+                        let mut close_tab = false;
+                        let mut toast = None;
+                        if let Some(ed) = acrux.tabs.get_mut(index).and_then(|t| t.editor_mut()) {
+                            toast = editor::show(ui, ed, &t, frost, tab_id, demo);
+                            close_tab = ed.want_close_tab;
+                        }
+                        if let Some(msg) = toast {
+                            acrux.set_toast(msg);
+                        }
+                        if close_tab {
+                            acrux.close_tab(index);
                         }
                         menus::show_without_agent(ui, acrux);
                     }

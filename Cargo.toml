@@ -1,6 +1,6 @@
 [package]
 name = "acrux-ai"
-version = "1.0.0-b"
+version = "1.1.0-b"
 edition = "2024"
 rust-version = "1.95"
 description = "Acrux AI: desktop home for Antigravity, Claude Code, Codex and local LLM agents, with tabs and usage tracking"
@@ -41,6 +41,8 @@ resvg = { version = "0.50.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Opens tool-call files in the system's default app (inspector, later the conversation)
 open = "5"
+# Syntax highlighting for the editor tab (copied from agy-pocket/android-egui)
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 
 # Everything Android can't have: accessibility, winit's X11/Wayland defaults and the folder
 # picker.

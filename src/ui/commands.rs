@@ -38,6 +38,7 @@ pub enum Run {
     /// Grows the sidebar's session list by this share (negative: the command list).
     Split(f32),
     Usage,
+    Editor,
     /// A menu of `ui::menus` (which binds its own key).
     Menu(&'static str),
     Agent(BackendKind),
@@ -149,6 +150,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(G::Panels, "Taller command list", "/more-commands", "alt+minus", Run::Split(-0.08)),
     info(G::Panels, "Next / previous panel", "F6 / Shift+F6"),
     cmd(G::Tabs, "New tab", "/new-tab", "ctrl+shift+n", Run::Tab),
+    cmd(G::Tabs, "New editor tab", "/editor", "f4", Run::Editor),
     cmd(G::Tabs, "New Antigravity tab", "/new-tab agy", "f7", Run::Tab),
     cmd(G::Tabs, "New Claude Code tab", "/new-tab claude", "f8", Run::Tab),
     cmd(G::Tabs, "New Codex tab", "/new-tab codex", "f9", Run::Tab),
@@ -229,6 +231,7 @@ pub fn find(line: &str) -> Option<&'static Command> {
         "/config" => "/settings",
         "/cd" => "/workspace",
         "/colours" => "/colors",
+        "/edit" => "/editor",
         other => other,
     };
     COMMANDS.iter().find(|c| !c.slash.is_empty() && c.slash == line)
@@ -253,7 +256,16 @@ pub fn intercept(line: &str) -> Option<Action> {
 
 /// Commands with a free argument, which the table can't list one by one.
 fn has_argument(line: &str) -> bool {
-    line.strip_prefix("/theme ").and_then(ThemeMode::parse).is_some() || settings_tab(line).is_some()
+    line.strip_prefix("/theme ").and_then(ThemeMode::parse).is_some()
+        || settings_tab(line).is_some()
+        || editor_arg(line).is_some()
+}
+
+fn editor_arg(line: &str) -> Option<&str> {
+    line.strip_prefix("/editor ")
+        .or_else(|| line.strip_prefix("/edit "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 /// `/settings <tab>`, plus `/setup` and `/auth` (the Accounts tab).
@@ -315,6 +327,13 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
         let Some(line) = params.0.get(&Name::from_static("cmd")).and_then(|v| v.as_text()) else { return Ok(()) };
         if let Some(mode) = line.strip_prefix("/theme ").and_then(ThemeMode::parse) {
             shell.with_loaded(|acrux| acrux.set_theme(mode));
+        } else if let Some(loc) = editor_arg(line) {
+            shell.with_loaded(|acrux| {
+                let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
+                let (_, ln) = super::files::split_location(loc);
+                let path = super::files::resolve(&cwd, loc);
+                acrux.open_editor(Some(path), ln.map(|n| n as usize));
+            });
         } else if let Some(tab) = settings_tab(line) {
             shell.with_loaded(|acrux| {
                 acrux.menus.tab = tab;
@@ -432,6 +451,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             sidebar::apply(acrux, sidebar::Act::SetSplit(split), &ctx);
         }
         Run::Usage => acrux.open_usage(&ctx),
+        Run::Editor => acrux.open_editor(None, None),
         Run::Menu(name) => menus::toggle(acrux, name),
         Run::Agent(kind) => {
             if state.as_ref().is_none_or(|s| s.backend != kind) {

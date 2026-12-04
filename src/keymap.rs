@@ -268,6 +268,18 @@ impl Keymap {
         typing: bool,
         out: &mut Vec<Action>,
     ) {
+        self.take_actions_filtered(input, focus, typing, out, |_, _| false);
+    }
+
+    /// Like [`Self::take_actions`], leaving keys alone when `bypass(key, modifiers)` returns true.
+    pub fn take_actions_filtered(
+        &self,
+        input: &mut InputState,
+        focus: Option<Name>,
+        typing: bool,
+        out: &mut Vec<Action>,
+        mut bypass: impl FnMut(Key, Modifiers) -> bool,
+    ) {
         // An Alt shortcut also arrives as text on some platforms: that must not be typed.
         let mut swallow_text = false;
         input.events.retain(|event| {
@@ -275,6 +287,9 @@ impl Keymap {
             let Event::Key { key, pressed: true, modifiers, .. } = event else {
                 return !(swallow && matches!(event, Event::Text(_)));
             };
+            if bypass(*key, *modifiers) {
+                return true;
+            }
             match self.lookup(*key, *modifiers, focus, typing) {
                 Some(action) => {
                     out.push(action.clone());

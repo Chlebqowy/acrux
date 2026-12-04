@@ -66,6 +66,7 @@ pub struct App {
     renderer: Box<dyn Renderer>,
     error_view: Box<dyn ErrorView>,
     hooks: Vec<ActionHook>,
+    keymap_bypass: Option<Box<dyn FnMut(egui::Key, egui::Modifiers) -> bool>>,
     events: EventQueue,
     sender: EventSender,
     actions: VecDeque<Action>,
@@ -118,6 +119,7 @@ impl App {
             keymap: config.keymap,
             engine: Box::new(Solver::new()),
             hooks: Vec::new(),
+            keymap_bypass: None,
             events,
             sender,
             actions: VecDeque::new(),
@@ -159,6 +161,15 @@ impl App {
     pub fn with_components(mut self, components: Components) -> Self {
         self.components = components;
         self.initialized.clear();
+        self
+    }
+
+    /// Skip the global keymap for keys where `bypass(key, modifiers)` returns true.
+    pub fn with_keymap_bypass(
+        mut self,
+        bypass: impl FnMut(egui::Key, egui::Modifiers) -> bool + 'static,
+    ) -> Self {
+        self.keymap_bypass = Some(Box::new(bypass));
         self
     }
 
@@ -335,9 +346,11 @@ impl App {
 
         let typing = ui.ctx().egui_wants_keyboard_input();
         let mut actions = Vec::new();
-        let (keymap, focus) = (&self.keymap, self.focus);
+        let (keymap, focus, bypass) = (&self.keymap, self.focus, &mut self.keymap_bypass);
         ui.input_mut(|input| {
-            keymap.take_actions(input, focus, typing, &mut actions);
+            keymap.take_actions_filtered(input, focus, typing, &mut actions, |k, m| {
+                bypass.as_mut().is_some_and(|f| f(k, m))
+            });
             if modal {
                 input.events.retain(|event| {
                     !matches!(

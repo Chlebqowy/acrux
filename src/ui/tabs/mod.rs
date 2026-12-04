@@ -14,6 +14,8 @@ use crate::orbit::backend::BackendKind;
 pub enum TabCmd {
     /// A tab next to the active one, in the same folder (`None` = the same agent too).
     New(Option<BackendKind>),
+    /// A new editor tab.
+    NewEditor,
     Close,
     CloseOthers,
     CloseRight,
@@ -44,6 +46,7 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
     acrux.focus_composer = true;
     match cmd {
         TabCmd::New(backend) => acrux.new_tab(backend),
+        TabCmd::NewEditor => acrux.open_editor(None, None),
         TabCmd::Close => acrux.close_tab(active),
         TabCmd::CloseOthers => acrux.close_others(active),
         TabCmd::CloseRight => acrux.close_to_right(active),
@@ -85,9 +88,10 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
     let bare = |cmd: TabCmd| if arg.is_empty() { Ok(cmd) } else { usage(name) };
     Some(match name {
         "/new-tab" if arg.is_empty() => Ok(TabCmd::New(None)),
+        "/new-tab" if arg.eq_ignore_ascii_case("editor") => Ok(TabCmd::NewEditor),
         "/new-tab" => match BackendKind::parse(arg) {
             Some(kind) => Ok(TabCmd::New(Some(kind))),
-            None => usage("/new-tab [claude|agy|codex|local]"),
+            None => usage("/new-tab [claude|agy|codex|local|editor]"),
         },
         "/close-tab" | "/close" => bare(TabCmd::Close),
         "/close-other-tabs" => bare(TabCmd::CloseOthers),
