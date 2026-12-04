@@ -39,10 +39,11 @@ jiff = "0.2"
 # Orbit's SVG icons (copied from agy-pocket/android-egui), rasterised once per size
 resvg = { version = "0.50.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Conversation markdown, and code highlighting there and in the editor tab (as in agy-pocket/android-egui)
+pulldown-cmark = { version = "0.13", default-features = false }
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 # Opens tool-call files in the system's default app (inspector, later the conversation)
 open = "5"
-# Syntax highlighting for the editor tab (copied from agy-pocket/android-egui)
-syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 # VT100 terminal emulator for the terminal tab (copied from agy-pocket/android-egui)
 vt100 = "0.16.2"
 

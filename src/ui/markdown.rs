@@ -1,176 +1,402 @@
-//! Streaming markdown -> egui text, following Orbit Deck's `markdown.rs` rules (headings, lists,
-//! quotes, inline code, bold/italic, fenced blocks). Code blocks are shown as plain monospace
-//! text for now: the code viewer (highlighting, copy, collapse) comes later.
+//! Markdown and fenced code for the conversation, copied from Orbit mobile
+//! (`agy-pocket/android-egui/src/markdown.rs`) onto Acrux's tokens and egui's own label
+//! selection. Raw HTML, images and local file links are shown as text; only a click on an
+//! HTTP(S) link opens a browser.
+
+use std::hash::{Hash, Hasher};
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, Stroke};
+use egui::text_selection::LabelSelectionState;
+use egui::{Color32, CornerRadius, Sense, Shape, Stroke, Ui, pos2, vec2};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 
-use super::fonts::TextStyle;
-use super::style::{self, Tokens};
-use super::typography::{BODY, BODY_HEADING, BODY_STRONG, CODE_INLINE, Ink};
+use super::style::{self, R_CARD, S2, S3, Tokens};
+use super::tool::{self, Category};
+use super::typography::{BODY, BODY_HEADING, BODY_STRONG, CODE, CODE_INLINE, COMMAND, CONTROL, Ink, TITLE};
 
-/// One rendered block: a paragraph-like text job, or a code block.
 pub enum Block {
-    Text(LayoutJob),
-    Code { lang: String, text: String },
+    Text { job: LayoutJob, links: Vec<Link>, top_gap: f32, quote: bool },
+    Code { language: String, raw: String, job: LayoutJob },
     Rule,
 }
 
-/// A text format in a typography role.
-fn fmt(role: TextStyle, color: Color32) -> TextFormat {
-    role.format(color)
+pub struct Link {
+    chars: Range<usize>,
+    url: String,
 }
 
-/// Inline spans: `**bold**`, `*italic*`/`_italic_`, `` `code` ``.
-fn inline(job: &mut LayoutJob, text: &str, base: &TextFormat, t: &Tokens) {
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    let mut buf = String::new();
-    let flush = |job: &mut LayoutJob, buf: &mut String, f: &TextFormat| {
-        if !buf.is_empty() {
-            job.append(buf, 0.0, f.clone());
-            buf.clear();
+struct Document<'a> {
+    t: &'a Tokens,
+    blocks: Vec<Block>,
+    job: LayoutJob,
+    links: Vec<Link>,
+    link: Option<(usize, String)>,
+    lists: Vec<Option<u64>>,
+    quote_depth: usize,
+    heading_level: Option<u8>,
+    bold: usize,
+    italic: usize,
+    strike: usize,
+}
+
+impl<'a> Document<'a> {
+    fn new(t: &'a Tokens) -> Self {
+        Self {
+            t,
+            blocks: Vec::new(),
+            job: LayoutJob::default(),
+            links: Vec::new(),
+            link: None,
+            lists: Vec::new(),
+            quote_depth: 0,
+            heading_level: None,
+            bold: 0,
+            italic: 0,
+            strike: 0,
         }
-    };
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '`'
-            && let Some(end) = chars[i + 1..].iter().position(|&x| x == '`') {
-                flush(job, &mut buf, base);
-                let code: String = chars[i + 1..i + 1 + end].iter().collect();
-                let mut f = CODE_INLINE.format(t.ink(Ink::AccentStrong));
-                f.background = style::alpha(t.code, 0.9);
-                job.append(&code, 0.0, f);
-                i += end + 2;
-                continue;
-            }
-        if c == '*' && chars.get(i + 1) == Some(&'*')
-            && let Some(end) = find(&chars, i + 2, "**") {
-                flush(job, &mut buf, base);
-                let inner: String = chars[i + 2..end].iter().collect();
-                // Bold: Inter 600 in the surrounding colour.
-                let mut f = base.clone();
-                f.font_id = BODY_STRONG.font_id();
-                job.append(&inner, 0.0, f);
-                i = end + 2;
-                continue;
-            }
-        if (c == '*' || c == '_') && chars.get(i + 1).is_some_and(|n| !n.is_whitespace()) {
-            let prev_ok = i == 0 || !chars[i - 1].is_alphanumeric();
-            if prev_ok
-                && let Some(end) = chars[i + 1..].iter().position(|&x| x == c) {
-                    let end = i + 1 + end;
-                    if end > i + 1 {
-                        flush(job, &mut buf, base);
-                        let inner: String = chars[i + 1..end].iter().collect();
-                        let mut f = base.clone();
-                        f.italics = true;
-                        job.append(&inner, 0.0, f);
-                        i = end + 1;
-                        continue;
+    }
+
+    fn flush(&mut self) {
+        if !self.job.text.is_empty() {
+            let top_gap = match self.heading_level {
+                Some(1..=3) => 8.0,
+                Some(_) => 4.0,
+                None => 0.0,
+            };
+            self.blocks.push(Block::Text {
+                job: std::mem::take(&mut self.job),
+                links: std::mem::take(&mut self.links),
+                top_gap,
+                quote: self.quote_depth > 0,
+            });
+        }
+    }
+
+    fn marker(&mut self, text: &str) {
+        self.job.append(text, 0.0, BODY_STRONG.format(self.t.ramp_ink[1]));
+    }
+
+    fn text(&mut self, text: &str, code: bool) {
+        let role = match self.heading_level {
+            Some(1..=3) => BODY_HEADING,
+            Some(_) => TITLE,
+            None if code => CODE_INLINE,
+            None if self.bold > 0 => BODY_STRONG,
+            None => BODY,
+        };
+        let t = self.t;
+        let colour = if self.link.is_some() || (!code && self.quote_depth == 0 && self.bold > 0 && self.heading_level.is_none()) {
+            t.ink(Ink::Primary)
+        } else if !code && self.quote_depth > 0 {
+            t.ink(Ink::Secondary)
+        } else {
+            t.text
+        };
+
+        let mut fmt = role.format(colour);
+        if code {
+            fmt.background = style::alpha(t.fx.tone_search, 0.14);
+        }
+        fmt.italics = self.italic > 0;
+        if self.link.is_some() {
+            fmt.underline = Stroke::new(1.0, colour);
+        }
+        if self.strike > 0 {
+            fmt.strikethrough = Stroke::new(1.0, colour);
+        }
+        self.job.append(text, 0.0, fmt);
+    }
+}
+
+pub fn parse(source: &str, highlight: bool, t: &Tokens) -> Vec<Block> {
+    let mut doc = Document::new(t);
+    let mut code: Option<(String, String)> = None;
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
+    for event in Parser::new_ext(source, options) {
+        if let Some((_, raw)) = &mut code {
+            match event {
+                Event::End(TagEnd::CodeBlock) => {
+                    if let Some((language, raw)) = code.take() {
+                        let job = code_job(&language, &raw, highlight, t);
+                        doc.blocks.push(Block::Code { language, raw, job });
                     }
                 }
+                Event::Text(text) => raw.push_str(&text),
+                _ => {}
+            }
+            continue;
         }
-        buf.push(c);
-        i += 1;
-    }
-    flush(job, &mut buf, base);
-}
-
-fn find(chars: &[char], from: usize, pat: &str) -> Option<usize> {
-    let p: Vec<char> = pat.chars().collect();
-    (from..chars.len().saturating_sub(p.len() - 1)).find(|&k| chars[k..k + p.len()] == p[..])
-}
-
-/// Parse markdown into blocks. `wrap` is the column width in points.
-pub fn render(md: &str, t: &Tokens, wrap: f32) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    let mut job = LayoutJob { wrap: egui::text::TextWrapping { max_width: wrap, ..Default::default() }, ..Default::default() };
-    let mut in_code: Option<(String, String)> = None;
-    let body = fmt(BODY, t.text);
-    let push_job = |blocks: &mut Vec<Block>, job: &mut LayoutJob| {
-        if !job.text.is_empty() {
-            let done = std::mem::replace(
-                job,
-                LayoutJob { wrap: egui::text::TextWrapping { max_width: wrap, ..Default::default() }, ..Default::default() },
-            );
-            blocks.push(Block::Text(done));
-        }
-    };
-    for raw in md.lines() {
-        let line = raw.trim_end();
-        if let Some((lang, code)) = &mut in_code {
-            if line.trim_start().starts_with("```") {
-                blocks.push(Block::Code { lang: std::mem::take(lang), text: std::mem::take(code) });
-                in_code = None;
-            } else {
-                if !code.is_empty() {
-                    code.push('\n');
+        match event {
+            Event::Start(Tag::Heading { level, .. }) => {
+                doc.flush();
+                doc.heading_level = Some(level as u8);
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                doc.flush();
+                doc.heading_level = None;
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                doc.flush();
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or_default().to_ascii_lowercase(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                code = Some((language, String::new()));
+            }
+            Event::Start(Tag::List(start)) => {
+                doc.flush();
+                doc.lists.push(start);
+            }
+            Event::End(TagEnd::List(_)) => {
+                doc.flush();
+                doc.lists.pop();
+            }
+            Event::Start(Tag::Item) => {
+                doc.flush();
+                let mut prefix = "  ".repeat(doc.lists.len().saturating_sub(1).min(6));
+                if let Some(Some(number)) = doc.lists.last_mut() {
+                    prefix.push_str(&format!("{number}. "));
+                    *number = number.saturating_add(1);
+                } else {
+                    prefix.push_str("• ");
                 }
-                code.push_str(line);
+                doc.marker(&prefix);
             }
-            continue;
-        }
-        let trimmed = line.trim_start();
-        if let Some(lang) = trimmed.strip_prefix("```") {
-            push_job(&mut blocks, &mut job);
-            in_code = Some((lang.trim().to_string(), String::new()));
-            continue;
-        }
-        if trimmed == "---" || trimmed == "***" {
-            push_job(&mut blocks, &mut job);
-            blocks.push(Block::Rule);
-            continue;
-        }
-        let nl = |job: &mut LayoutJob| {
-            if !job.text.is_empty() {
-                job.append("\n", 0.0, fmt(BODY, t.text));
+            Event::Start(Tag::BlockQuote(_)) => {
+                doc.flush();
+                doc.quote_depth += 1;
             }
-        };
-        if trimmed.is_empty() {
-            push_job(&mut blocks, &mut job);
-            continue;
-        }
-        let level = trimmed.chars().take_while(|&c| c == '#').count();
-        if (1..=6).contains(&level) && trimmed.chars().nth(level) == Some(' ') {
-            push_job(&mut blocks, &mut job);
-            let text = &trimmed[level + 1..];
-            let color = t.ink(Ink::Primary);
-            let mut f = fmt(if level <= 2 { BODY_HEADING } else { BODY_STRONG }, color);
-            f.underline = if level == 1 { Stroke::new(1.0, style::alpha(color, 0.5)) } else { Stroke::NONE };
-            inline(&mut job, text, &f, t);
-            push_job(&mut blocks, &mut job);
-            continue;
-        }
-        nl(&mut job);
-        let indent = (line.len() - trimmed.len()) as f32 * 4.0;
-        if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")).or_else(|| trimmed.strip_prefix("+ ")) {
-            let mut bullet = fmt(BODY, t.ramp_ink[1]);
-            bullet.line_height = None;
-            job.append("• ", indent, bullet);
-            inline(&mut job, rest, &body, t);
-        } else if let Some(pos) = trimmed.find(". ").filter(|&p| p <= 3 && trimmed[..p].chars().all(|c| c.is_ascii_digit())) {
-            job.append(&trimmed[..pos + 2], indent, fmt(BODY, t.ramp_ink[1]));
-            inline(&mut job, &trimmed[pos + 2..], &body, t);
-        } else if let Some(rest) = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>').filter(|r| r.is_empty())) {
-            job.append("▍ ", indent, fmt(BODY, t.violet));
-            let mut q = body.clone();
-            q.color = t.text2;
-            q.italics = true;
-            inline(&mut job, rest, &q, t);
-        } else if trimmed.starts_with('|') {
-            let mut f = fmt(BODY, t.text2);
-            if trimmed.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
-                f.color = t.border_strong;
+            Event::End(TagEnd::BlockQuote(_)) => {
+                doc.flush();
+                doc.quote_depth -= 1;
             }
-            job.append(trimmed, indent, f);
-        } else {
-            inline(&mut job, trimmed, &body, t);
+            Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::TableHead | TagEnd::TableRow | TagEnd::HtmlBlock) => doc.flush(),
+            Event::Start(Tag::TableCell) if !doc.job.text.is_empty() => doc.text("   │   ", false),
+            Event::Start(Tag::Strong) => doc.bold += 1,
+            Event::End(TagEnd::Strong) => doc.bold -= 1,
+            Event::Start(Tag::Emphasis) => doc.italic += 1,
+            Event::End(TagEnd::Emphasis) => doc.italic -= 1,
+            Event::Start(Tag::Strikethrough) => doc.strike += 1,
+            Event::End(TagEnd::Strikethrough) => doc.strike -= 1,
+            Event::Start(Tag::Link { dest_url, .. }) if web_link(&dest_url) => {
+                doc.link = Some((doc.job.text.chars().count(), dest_url.into_string()));
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some((start, url)) = doc.link.take() {
+                    doc.links.push(Link { chars: start..doc.job.text.chars().count(), url });
+                }
+            }
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => doc.text(&text, false),
+            Event::Code(text) => doc.text(&text, true),
+            Event::SoftBreak => doc.text(" ", false),
+            Event::HardBreak => doc.text("\n", false),
+            Event::TaskListMarker(done) => doc.marker(if done { "[x] " } else { "[ ] " }),
+            Event::Rule => {
+                doc.flush();
+                doc.blocks.push(Block::Rule);
+            }
+            _ => {}
         }
     }
-    if let Some((lang, text)) = in_code {
-        blocks.push(Block::Code { lang, text });
+    doc.flush();
+    doc.blocks
+}
+
+fn web_link(url: &str) -> bool {
+    url.split_once("://")
+        .is_some_and(|(scheme, rest)| (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")) && !rest.is_empty())
+}
+
+fn code_job(language: &str, raw: &str, highlight: bool, t: &Tokens) -> LayoutJob {
+    let base = CODE.format(t.text);
+    let plain = || LayoutJob::single_section(raw.to_owned(), base.clone());
+    if !highlight || language.is_empty() || raw.len() > 64 * 1024 || raw.lines().any(|line| line.len() > 2048) {
+        return plain();
     }
-    push_job(&mut blocks, &mut job);
+    static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
+    static THEMES: OnceLock<ThemeSet> = OnceLock::new();
+    let syntaxes = SYNTAXES.get_or_init(SyntaxSet::load_defaults_newlines);
+    let token = match language {
+        "ps1" | "pwsh" => "PowerShell",
+        "sh" | "bash" | "zsh" => "Shell-Unix-Generic",
+        "ts" | "tsx" => "js",
+        other => other,
+    };
+    let Some(syntax) = syntaxes.find_syntax_by_token(token) else { return plain() };
+    let theme_name = if t.dark { "base16-ocean.dark" } else { "InspiredGitHub" };
+    let Some(theme) = THEMES.get_or_init(ThemeSet::load_defaults).themes.get(theme_name) else { return plain() };
+    let mut highlighter = HighlightLines::new(syntax, theme);
+    let mut job = LayoutJob::default();
+    for line in LinesWithEndings::from(raw) {
+        let Ok(parts) = highlighter.highlight_line(line, syntaxes) else { return plain() };
+        for (style, text) in parts {
+            let c = style.foreground;
+            job.append(text, 0.0, TextFormat { color: Color32::from_rgb(c.r, c.g, c.b), ..base.clone() });
+        }
+    }
+    job
+}
+
+/// The blocks of one message, parsed again only when its text, highlighting or colours change
+/// (highlighting is too slow for every frame).
+fn cached(ui: &Ui, source: &str, highlight: bool, t: &Tokens) -> Arc<Vec<Block>> {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (source, highlight, t.dark, t.text, t.text2, t.ramp_ink, t.fx.tone_search).hash(&mut hasher);
+    let (id, hash) = (ui.scope_id().with("markdown"), hasher.finish());
+    if let Some((old, blocks)) = ui.data(|d| d.get_temp::<(u64, Arc<Vec<Block>>)>(id))
+        && old == hash
+    {
+        return blocks;
+    }
+    let blocks = Arc::new(parse(source, highlight, t));
+    ui.data_mut(|d| d.insert_temp(id, (hash, blocks.clone())));
     blocks
+}
+
+/// A selectable, wrapped text job; clicking one of its `links` opens it.
+fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens) {
+    let sense = if links.is_empty() { Sense::hover() } else { Sense::click() };
+    let label = egui::Label::new(job.clone()).wrap().selectable(true).sense(sense);
+    let (pos, galley, response) = label.layout_in_ui(ui);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &job.text));
+    let link = response.hover_pos().and_then(|pointer| {
+        let index = galley.cursor_from_pos(pointer - pos).index.0;
+        links.iter().find(|link| link.chars.contains(&index))
+    });
+    LabelSelectionState::label_text_selection(ui, &response, pos, galley, t.text, Stroke::NONE);
+    if let Some(link) = link {
+        if response.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(&link.url));
+        }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&link.url);
+    }
+}
+
+/// Draw one message. `highlight` colours fenced code (off while it still streams).
+pub fn show(ui: &mut Ui, source: &str, highlight: bool, t: &Tokens) {
+    let blocks = cached(ui, source, highlight, t);
+    ui.spacing_mut().item_spacing.y = S2;
+    for (index, block) in blocks.iter().enumerate() {
+        ui.push_id(index, |ui| match block {
+            Block::Text { job, links, top_gap, quote } => {
+                if *top_gap > 0.0 && index > 0 {
+                    ui.add_space(*top_gap);
+                }
+                if *quote {
+                    let slot = ui.painter().add(Shape::Noop);
+                    let inner = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 2 }).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        text(ui, job, links, t);
+                    });
+                    let r = inner.response.rect;
+                    let bar = egui::Rect::from_min_max(r.min, pos2(r.left() + 2.0, r.bottom()));
+                    ui.painter().set(slot, Shape::rect_filled(bar, CornerRadius::same(1), t.border_strong));
+                } else {
+                    text(ui, job, links, t);
+                }
+            }
+            Block::Code { language, raw, job } => show_code_block(ui, language, raw, job, t),
+            Block::Rule => {
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+                ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, t.border));
+            }
+        });
+    }
+}
+
+/// `.md-code-block`: `--code-bg`, 1px `--border`, radius 14, `--shadow-card`, header with 3 window
+/// dots + lowercase `--tone-edit` language + right-aligned Copy button, 12px mono body.
+fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &Tokens) {
+    let slot = ui.painter().add(Shape::Noop);
+    let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+        // .md-code-header: padding 4px 8px 4px 58px, --surface bg, bottom --border
+        let header_h = 30.0;
+        let (hrect, _) = ui.allocate_exact_size(vec2(ui.available_width(), header_h), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(hrect, CornerRadius { nw: R_CARD - 1, ne: R_CARD - 1, sw: 0, se: 0 }, t.raised);
+        p.hline(hrect.x_range(), hrect.bottom() - 0.5, Stroke::new(1.0, t.border));
+
+        // Window dots (8px circles, 13px step, left 12px)
+        let dot_y = hrect.center().y;
+        for (i, c) in style::WINDOW_DOTS.into_iter().enumerate() {
+            p.circle_filled(pos2(hrect.left() + 16.0 + i as f32 * 13.0, dot_y), 4.0, c);
+        }
+
+        // .md-code-lang: mono 11px 700, --tone-edit, lowercase, starting at left + 58px
+        let lang = if language.is_empty() { "text" } else { language };
+        let tone = tool::tone(Category::Edit, t).0;
+        let lang_g = COMMAND.galley(ui, lang, tone);
+        p.galley(pos2(hrect.left() + 58.0, dot_y - lang_g.size().y / 2.0), lang_g, tone);
+
+        // Copy button on the right
+        let copy_id = ui.make_persistent_id("copied");
+        let now = ui.input(|i| i.time);
+        let copied = ui.ctx().data(|d| d.get_temp::<f64>(copy_id)).is_some_and(|until| now < until);
+        let copy_label = if copied { "Copied" } else { "Copy" };
+        let copy_col = t.ink(if copied { Ink::Success } else { Ink::Secondary });
+        let copy_g = CONTROL.galley(ui, copy_label, copy_col);
+        let btn_w = copy_g.size().x + 16.0;
+        let btn_h = 22.0;
+        let btn_rect = egui::Rect::from_min_size(pos2(hrect.right() - 8.0 - btn_w, dot_y - btn_h / 2.0), vec2(btn_w, btn_h));
+        let copy_resp = ui.interact(btn_rect, copy_id.with("btn"), Sense::click());
+        let bg = if copy_resp.hovered() || copy_resp.is_pointer_button_down_on() { t.hover } else { t.raised };
+        p.rect(btn_rect, 6.0, bg, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+        p.galley(btn_rect.center() - copy_g.size() / 2.0, copy_g, copy_col);
+        if copy_resp.clicked() {
+            ui.ctx().copy_text(raw.to_owned());
+            ui.ctx().data_mut(|d| d.insert_temp(copy_id, now + 1.8));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(1800));
+        }
+
+        // .md-pre: padding 12px, mono
+        egui::Frame::new().inner_margin(egui::Margin::same(S3 as i8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            text(ui, job, &[], t);
+        });
+    });
+
+    let rect = inner.response.rect;
+    let radius = CornerRadius::same(R_CARD);
+    let shapes = vec![
+        Shape::rect_filled(rect, radius, t.code),
+        Shape::rect_stroke(rect, radius, Stroke::new(1.0, t.border), egui::StrokeKind::Inside),
+    ];
+    // The header is already painted over `slot`.
+    ui.painter().set(slot, Shape::Vec(shapes));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbit::config::ThemeMode;
+    use crate::orbit::theme::Theme;
+
+    fn tokens() -> Tokens {
+        Tokens::build(&Theme::load(ThemeMode::Dark), None, 0.0, 1.0)
+    }
+
+    #[test]
+    fn fenced_rust_keeps_copy_text_and_adds_syntax_colours() {
+        let blocks = parse("```rust\nfn main() { let count = 3; }\n```", true, &tokens());
+        let [Block::Code { raw, job, .. }] = blocks.as_slice() else { panic!("expected one code block") };
+        assert_eq!(raw, "fn main() { let count = 3; }\n");
+        assert_eq!(job.text, *raw);
+        assert!(job.sections.windows(2).any(|pair| pair[0].format.color != pair[1].format.color));
+    }
+
+    #[test]
+    fn headings_and_bold_follow_the_theme() {
+        let t = tokens();
+        let blocks = parse("### Heading\n\nNormal **bold** `code`", true, &t);
+        assert_eq!(blocks.len(), 2);
+        let Block::Text { job, .. } = &blocks[1] else { panic!("expected paragraph") };
+        assert_eq!(job.sections[0].format.color, t.text);
+        assert_eq!(job.sections[1].format.color, t.ink(Ink::Primary));
+    }
 }
