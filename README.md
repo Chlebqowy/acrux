@@ -1,5 +1,10 @@
 # Acrux AI
 
+> [!IMPORTANT]
+> **On a phone or tablet? Don't install this. Get [Orbit](https://chlebqowy.github.io/orbit/)**, the
+> mobile app (Android only; there is no iOS version). Acrux is for desktops: Linux, macOS and
+> Windows. It can still be controlled *from* Orbit (Settings > Bridges).
+
 The desktop home for coding agents (Antigravity, Claude Code, Codex and local LLMs), with tabs,
 an animated sky and usage tracking. Named after Acrux (α Crucis), the brightest star of the
 Southern Cross. Settings live in `~/.config/acrux-ai/`.
@@ -118,19 +123,31 @@ replaces the default bindings.
 
 ## Install
 
-From this checkout (desktop only: Linux, macOS, Windows on x86_64 and aarch64; phones use Orbit):
+From this checkout, on x86_64 or aarch64. Phones: see the note at the top.
 
 ```sh
-./install.sh              # Linux (Arch, Debian/Ubuntu, Fedora, openSUSE, Void, Alpine, Gentoo, NixOS) & macOS
-./install.sh --dry-run    # preview without changing anything
-./install.sh --uninstall  # remove installed files (settings are kept)
+./install.sh              # Linux and macOS
+./install.sh --dry-run    # only print what it would do
+./install.sh --skip-deps  # you installed the packages yourself
+./install.sh --uninstall  # settings are kept
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1              # Windows 10/11 (-DryRun, -Uninstall)
 ```
 
-On NixOS you can also install directly with `nix-env -f nix/default.nix -i`.
+| System | Notes |
+|---|---|
+| Arch, Debian, Fedora, openSUSE, Void and their forks; Alpine, Gentoo | packages are installed for you (asks first) |
+| NixOS | built with `nix/default.nix` (needs rustc 1.95+) |
+| macOS | needs `xcode-select --install`; installs `~/Applications/Acrux AI.app` |
+| Windows | offers the MSVC build tools and Rust through winget |
+
+**Unsupported distribution:** install a C compiler, pkg-config, git, Rust 1.95+ and the
+development files of libxkbcommon, wayland, libX11, libXcursor, libXi, libXrandr and fontconfig,
+then run `./install.sh --skip-deps`. **Immutable distributions** (Silverblue, SteamOS, MicroOS, …)
+are not supported: use a Distrobox container, e.g.
+`distrobox create -n acrux -i archlinux && distrobox enter acrux && ./install.sh`.
 
 ## Android preview
 
