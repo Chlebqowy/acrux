@@ -348,12 +348,12 @@ fn command_list(ui: &mut Ui, commands: &[SlashCommandInfo], v: &View<'_>, acts: 
 }
 
 /// A stable hue per id (Orbit's `sessionHue`).
-fn session_hue(id: &str) -> f32 {
+pub(crate) fn session_hue(id: &str) -> f32 {
     id.encode_utf16().fold(0u32, |h, c| (h * 31 + u32::from(c)) % 360) as f32
 }
 
 /// First letters of the first two words (Orbit's `sessionInitials`).
-fn session_initials(title: &str) -> String {
+pub(crate) fn session_initials(title: &str) -> String {
     let mut words = title.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty());
     let mut s = String::new();
     s.push(words.next().and_then(|w| w.chars().next()).unwrap_or('?').to_ascii_uppercase());

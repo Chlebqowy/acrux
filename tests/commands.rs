@@ -79,8 +79,8 @@ fn composer_commands_run_in_the_app_and_stay_out_of_the_prompt_history() {
     assert!(!w.acrux(|a| a.prefs.show_inspector));
     w.type_line("/inspector");
     assert!(w.acrux(|a| a.prefs.show_inspector));
-    w.type_line("/card tools");
-    assert!(w.acrux(|a| a.inspector.closed.contains(&acrux::ui::inspector::Section::Tools)));
+    w.type_line("/card sessions");
+    assert!(w.acrux(|a| a.inspector.closed.contains(&acrux::ui::inspector::Section::Sessions)));
     w.type_line("/theme slate");
     assert_eq!(w.acrux(|a| a.theme.mode.label().to_owned()), "Slate");
     assert_eq!(w.acrux(|a| a.focused().unwrap().draft.clone()), "");

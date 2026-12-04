@@ -293,17 +293,14 @@ pub const COMMANDS: &[Command] = &[
     info(SIDE, "Back to the tab", "Esc"),
     cmd(SIDE, "Taller session list", "/more-sessions", "alt+equals", Run::Split(0.08)),
     cmd(SIDE, "Taller command list", "/more-commands", "alt+minus", Run::Split(-0.08)),
-    info(LOOK, "Choose a tool", "↑ ↓ or K J"),
-    info(LOOK, "Open or close it", "Enter / Space"),
-    info(LOOK, "Copy it / open its file", "C / O"),
-    info(LOOK, "Open or close a card", "1 … 6"),
+    info(LOOK, "Choose a session", "↑ ↓ or K J"),
+    info(LOOK, "Switch to it", "Enter / Space"),
+    info(LOOK, "Open or close a card", "1 … 4"),
     info(LOOK, "Back to the tab", "Esc"),
     cmd(LOOK, "Steps card", "/card steps", "alt+5", Run::Card(Card::Steps)),
-    cmd(LOOK, "Tools card", "/card tools", "alt+6", Run::Card(Card::Tools)),
-    cmd(LOOK, "Subagents card", "/card subagents", "alt+7", Run::Card(Card::Subagents)),
-    cmd(LOOK, "Usage card", "/card usage", "alt+8", Run::Card(Card::Usage)),
-    cmd(LOOK, "Limits card", "/card limits", "alt+9", Run::Card(Card::Limits)),
-    cmd(LOOK, "Remote card", "/card remote", "alt+0", Run::Card(Card::Remote)),
+    cmd(LOOK, "Active sessions card", "/card sessions", "alt+6", Run::Card(Card::Sessions)),
+    cmd(LOOK, "Limits card", "/card limits", "alt+7", Run::Card(Card::Limits)),
+    cmd(LOOK, "Remote card", "/card remote", "alt+8", Run::Card(Card::Remote)),
     cmd(LOOK, "Scroll inspector up", "/inspector-up", "shift+pageup", Run::ScrollInspector(-1.0)),
     cmd(LOOK, "Scroll inspector down", "/inspector-down", "shift+pagedown", Run::ScrollInspector(1.0)),
     info(FILES, "Choose a file", "↑ ↓, K J, Tab / Shift+Tab"),
@@ -935,7 +932,7 @@ mod tests {
     #[test]
     fn app_commands_are_taken_from_the_composer() {
         assert_eq!(intercept("/help"), Some(action("/help")));
-        assert!(intercept("/card tools").is_some());
+        assert!(intercept("/card sessions").is_some());
         assert!(intercept("/theme slate").is_some());
         assert!(intercept("/model opus").is_none());
         assert!(intercept("/tab 2").is_some() && intercept("/settings keys").is_some());

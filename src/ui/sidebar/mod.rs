@@ -14,7 +14,7 @@ mod cloud;
 mod dropdown;
 mod foot;
 mod keylist;
-mod lists;
+pub(crate) mod lists;
 mod pill;
 mod top;
 
