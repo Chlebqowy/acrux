@@ -1,11 +1,10 @@
 //! Look (mobile's tab): theme, agent colours, font and effects apply at once; the custom
-//! colours are written on "Save settings". Mobile's Termux appearance has no desktop
-//! equivalent.
+//! colours are written on "Save settings".
 
 use egui::Ui;
 
 use super::form::Form;
-use super::kit::{checkbox, colour_field, field, hint, pill, row, section, switch, wip_row};
+use super::kit::{checkbox, colour_field, field, hint, pill, row, section, switch};
 use crate::orbit::config::ThemeMode;
 use crate::ui::Acrux;
 use crate::ui::icons::Icon;
@@ -48,8 +47,6 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
             };
             hint(ui, text, t);
         });
-        let why = "Orbit styles its Termux shell on a phone. Acrux has no terminal of its own.";
-        wip_row(ui, "Terminal appearance", why, t);
     });
     if let Some(mode) = theme {
         acrux.set_theme(mode);

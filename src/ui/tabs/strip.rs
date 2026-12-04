@@ -33,9 +33,12 @@ pub struct TabStrip {
 }
 
 impl Component for TabStrip {
-    fn ui(&mut self, ui: &mut Ui, _cx: &mut ComponentCx<'_>) -> Result<()> {
+    fn ui(&mut self, ui: &mut Ui, cx: &mut ComponentCx<'_>) -> Result<()> {
         let ctx = ui.ctx().clone();
-        self.shell.with(&ctx, |acrux| strip(ui, acrux));
+        let focus_body = self.shell.with(&ctx, |acrux| strip(ui, acrux));
+        if focus_body {
+            cx.emit(Action::Focus(Name::from_static("body")));
+        }
         Ok(())
     }
 }
@@ -51,6 +54,8 @@ struct Chip {
     waiting: bool,
     unread: bool,
     editor: bool,
+    terminal: bool,
+    files: bool,
     dirty: bool,
 }
 
@@ -64,6 +69,8 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
             let s = state.as_deref();
             let own = s.map(|s| acrux.agent_tokens(s.backend).ramp[1]);
             let editor = tab.editor();
+            let terminal = tab.terminal().is_some();
+            let files = tab.files().is_some();
             Chip {
                 id: tab.id,
                 label: tab.label(),
@@ -72,6 +79,8 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
                 waiting: s.is_some_and(|s| s.pending_permission.is_some()),
                 unread: tab.unread,
                 editor: editor.is_some(),
+                terminal,
+                files,
                 dirty: editor.is_some_and(|ed| ed.is_dirty()),
             }
         })
@@ -86,10 +95,12 @@ enum Act {
     Move(usize, usize),
     New(Option<BackendKind>),
     NewEditor,
+    NewTerminal,
+    NewFiles,
     Rename(usize),
 }
 
-fn strip(ui: &mut Ui, acrux: &mut Acrux) {
+fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
     // A tab closed under the editor takes it along.
     if let Overlay::Rename { tab, .. } = acrux.overlay
         && !acrux.tabs.iter().any(|t| t.id == tab)
@@ -143,15 +154,24 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) {
     let plus = Rect::from_min_size(pos2(view.right() + GAP, area.top()), vec2(plus_w, HEIGHT));
     plus_button(ui, &t, plus, &mut acts);
 
+    let mut focus_body = false;
     for act in acts {
         match act {
-            Act::Select(index) => run(acrux, TabCmd::Select(index)),
+            Act::Select(index) => {
+                run(acrux, TabCmd::Select(index));
+                focus_body = acrux.focused().is_some_and(|t| t.files().is_some());
+            }
             Act::On(index, cmd) => {
                 acrux.select(index);
                 run(acrux, cmd);
             }
             Act::New(backend) => run(acrux, TabCmd::New(backend)),
             Act::NewEditor => run(acrux, TabCmd::NewEditor),
+            Act::NewTerminal => run(acrux, TabCmd::NewTerminal),
+            Act::NewFiles => {
+                run(acrux, TabCmd::NewFiles);
+                focus_body = true;
+            }
             Act::Move(from, to) => {
                 acrux.move_tab(from, to);
                 acrux.drag_tab = Some(to);
@@ -162,6 +182,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) {
             }
         }
     }
+    focus_body
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -196,6 +217,10 @@ fn pill(
     if chip.editor {
         let col = if chip.dirty { t.warning } else { chip.colour };
         paint_icon(p, Icon::Code, dot, 13.0, col);
+    } else if chip.terminal {
+        paint_icon(p, Icon::Terminal, dot, 13.0, chip.colour);
+    } else if chip.files {
+        paint_icon(p, Icon::Folder, dot, 13.0, chip.colour);
     } else if chip.waiting {
         p.circle_filled(dot, 4.0, t.warning);
         p.circle_stroke(dot, 6.0, Stroke::new(1.0, t.warning));
@@ -340,6 +365,12 @@ fn plus_button(ui: &mut Ui, t: &Tokens, rect: Rect, acts: &mut Vec<Act>) {
         ui.separator();
         if ui.button("Editor").clicked() {
             acts.push(Act::NewEditor);
+        }
+        if ui.button("Terminal").clicked() {
+            acts.push(Act::NewTerminal);
+        }
+        if ui.button("Files").clicked() {
+            acts.push(Act::NewFiles);
         }
     });
     if resp.on_hover_text("New tab (right click: pick the agent)").clicked() {

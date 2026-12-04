@@ -24,6 +24,8 @@ pub struct Prefs {
     pub editor: String,
     /// Other machines running Orbit's bridge (their tokens included).
     pub peers: Vec<Peer>,
+    /// Recently opened files shown in the file manager toolbar.
+    pub recent_files: Vec<String>,
     pub tabs: Vec<SavedTab>,
     pub active: usize,
 }
@@ -41,6 +43,7 @@ impl Default for Prefs {
             fast_effects: false,
             editor: "auto".to_owned(),
             peers: Vec::new(),
+            recent_files: Vec::new(),
             tabs: Vec::new(),
             active: 0,
         }
@@ -61,7 +64,7 @@ pub struct Peer {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedTab {
-    /// `agent`, `usage`, or `editor`.
+    /// `agent`, `usage`, `editor`, `terminal`, or `files`.
     pub kind: String,
     pub backend: String,
     pub cwd: String,

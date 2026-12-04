@@ -3,7 +3,7 @@
 use egui::Ui;
 
 use super::Ask;
-use super::kit::{button, hint, pair, pre, row, section, wip, wip_row};
+use super::kit::{button, hint, pair, pre, row, section, wip};
 use crate::orbit::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::sidebar::AGENTS;
@@ -16,7 +16,6 @@ pub fn show(ui: &mut Ui, state: Option<&AppState>, t: &Tokens) -> Option<Ask> {
     section(ui, Category::Search, Icon::Terminal, "Diagnostics", "", t, |ui| {
         hint(ui, "The crash log keeps Acrux's crashes.", t);
         crash_log(ui, t);
-        wip_row(ui, "Terminal log", "Acrux has no terminal of its own to record.", t);
     });
     section(ui, Category::Read, Icon::Orbit, "System & versions", "", t, |ui| {
         pair(ui, crate::APP_TITLE, &format!("v{} · P{}", env!("CARGO_PKG_VERSION"), crate::PEER_COMPAT), t);

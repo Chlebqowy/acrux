@@ -16,6 +16,10 @@ pub enum TabCmd {
     New(Option<BackendKind>),
     /// A new editor tab.
     NewEditor,
+    /// A new terminal tab.
+    NewTerminal,
+    /// A new file manager tab.
+    NewFiles,
     Close,
     CloseOthers,
     CloseRight,
@@ -47,6 +51,8 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
     match cmd {
         TabCmd::New(backend) => acrux.new_tab(backend),
         TabCmd::NewEditor => acrux.open_editor(None, None),
+        TabCmd::NewTerminal => acrux.open_terminal(None),
+        TabCmd::NewFiles => acrux.open_files(None),
         TabCmd::Close => acrux.close_tab(active),
         TabCmd::CloseOthers => acrux.close_others(active),
         TabCmd::CloseRight => acrux.close_to_right(active),
@@ -89,9 +95,15 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
     Some(match name {
         "/new-tab" if arg.is_empty() => Ok(TabCmd::New(None)),
         "/new-tab" if arg.eq_ignore_ascii_case("editor") => Ok(TabCmd::NewEditor),
+        "/new-tab" if arg.eq_ignore_ascii_case("terminal") || arg.eq_ignore_ascii_case("shell") => {
+            Ok(TabCmd::NewTerminal)
+        }
+        "/new-tab" if arg.eq_ignore_ascii_case("files") || arg.eq_ignore_ascii_case("fm") => {
+            Ok(TabCmd::NewFiles)
+        }
         "/new-tab" => match BackendKind::parse(arg) {
             Some(kind) => Ok(TabCmd::New(Some(kind))),
-            None => usage("/new-tab [claude|agy|codex|local|editor]"),
+            None => usage("/new-tab [claude|agy|codex|local|editor|terminal|files]"),
         },
         "/close-tab" | "/close" => bare(TabCmd::Close),
         "/close-other-tabs" => bare(TabCmd::CloseOthers),

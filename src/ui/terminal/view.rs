@@ -1,0 +1,781 @@
+//! Terminal tab UI, ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`)
+//! without custom shell rice and with direct desktop keyboard input (no mobile composer bar).
+
+use std::sync::Arc;
+
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{
+    Align, Color32, CornerRadius, FontId, Id, Key, Layout, Modifiers, Pos2, Rect, Response, Sense,
+    Stroke, StrokeKind, TextFormat, Ui, UiBuilder, pos2, vec2,
+};
+
+use super::{FONT_SIZE, LINE_HEIGHT, TerminalState, TerminalStatus};
+use crate::ui::fonts::{self, TextStyle, Weight};
+use crate::ui::fx::{self, Fx};
+use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
+use crate::ui::style::Tokens;
+use crate::ui::typography::CONTROL;
+
+const GAP: f32 = 8.0;
+const KEY_H: f32 = 30.0;
+
+#[derive(Debug, Clone, Copy)]
+enum KeyGroup {
+    Ctrl,
+    Nav,
+}
+
+impl KeyGroup {
+    fn tone(self, t: &Tokens) -> Color32 {
+        match self {
+            KeyGroup::Ctrl => t.danger,
+            KeyGroup::Nav => t.info,
+        }
+    }
+}
+
+struct QuickKey {
+    label: &'static str,
+    seq: &'static str,
+    title: &'static str,
+    group: KeyGroup,
+}
+
+const fn qk(label: &'static str, seq: &'static str, title: &'static str, group: KeyGroup) -> QuickKey {
+    QuickKey { label, seq, title, group }
+}
+
+/// Same shell shortcut keys as Orbit mobile's `SHELL_KEYS`.
+const SHELL_KEYS: &[QuickKey] = &[
+    qk("Ctrl+C", "\x03", "Interrupt", KeyGroup::Ctrl),
+    qk("Tab", "\t", "Complete", KeyGroup::Nav),
+    qk("Esc", "\x1b", "Escape", KeyGroup::Nav),
+    qk("↑", "\x1b[A", "Previous command", KeyGroup::Nav),
+    qk("↓", "\x1b[B", "Next command", KeyGroup::Nav),
+    qk("←", "\x1b[D", "Left", KeyGroup::Nav),
+    qk("→", "\x1b[C", "Right", KeyGroup::Nav),
+    qk("Enter", "\r", "Enter", KeyGroup::Nav),
+];
+
+#[derive(Debug, Clone, Copy)]
+enum KeyLook {
+    Agent,
+    Tone(Color32),
+}
+
+struct TuiKey<'a> {
+    label: &'a str,
+    look: KeyLook,
+    icon: Option<(Icon, f32)>,
+    enabled: bool,
+    clickable: bool,
+}
+
+impl<'a> TuiKey<'a> {
+    fn new(label: &'a str, look: KeyLook) -> Self {
+        Self { label, look, icon: None, enabled: true, clickable: true }
+    }
+
+    fn icon(mut self, icon: Icon, size: f32) -> Self {
+        self.icon = Some((icon, size));
+        self
+    }
+
+    fn enabled(mut self, yes: bool) -> Self {
+        self.enabled = yes;
+        self
+    }
+
+    fn static_label(mut self) -> Self {
+        self.clickable = false;
+        self
+    }
+
+    fn lead(&self) -> f32 {
+        match self.icon {
+            Some((_, s)) if !self.label.is_empty() => s + 4.0,
+            Some((_, s)) => s,
+            None => 0.0,
+        }
+    }
+
+    fn width(&self, ui: &Ui) -> f32 {
+        let g = CONTROL.galley(ui, self.label, Color32::WHITE);
+        (22.0 + self.lead() + g.size().x).max(KEY_H).ceil()
+    }
+
+    fn show(self, ui: &mut Ui, t: &Tokens) -> Response {
+        let w = self.width(ui);
+        let sense = if self.enabled && self.clickable { Sense::click() } else { Sense::hover() };
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, KEY_H), sense);
+        let role = if self.clickable { egui::Role::Button } else { egui::Role::Label };
+        resp.widget_info(|| egui::WidgetInfo::labeled(role, self.enabled, self.label));
+        if resp.hovered() && self.enabled && self.clickable {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let o = if self.enabled { 1.0 } else { 0.42 };
+        let hover = if self.enabled && self.clickable && resp.hovered() { 1.0 } else { 0.0 };
+        let p = ui.painter();
+        let radius = fx::RADIUS_SM;
+        let fg = match self.look {
+            KeyLook::Agent => {
+                let g = Gradient::even(120.0, &[t.fill[0], t.fill[1]]).gamma_multiply(o);
+                gradient_rect(p, rect, radius, &g);
+                p.rect_stroke(rect, radius, Stroke::new(1.0, fade(t.ramp[0], 0.45 * o)), StrokeKind::Inside);
+                t.on_fill
+            }
+            KeyLook::Tone(tone) => {
+                p.rect_filled(rect, radius, t.raised.gamma_multiply(o));
+                let tint = Gradient::new(
+                    135.0,
+                    &[
+                        (0.0, fade(tone, (0.14 + 0.10 * hover) * o)),
+                        (1.0, fade(tone, (0.06 + 0.08 * hover) * o)),
+                    ],
+                );
+                gradient_rect(p, rect, radius, &tint);
+                p.rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.0, mix(tone, 0.34, t.border).gamma_multiply(o)),
+                    StrokeKind::Inside,
+                );
+                mix(tone, 0.65, t.text)
+            }
+        };
+        let fg = fg.gamma_multiply(o);
+        let max_text = (w - 20.0 - self.lead()).max(8.0);
+        let g = CONTROL.galley_ellipsized(ui, self.label, fg, max_text);
+        let content = self.lead() + g.size().x;
+        let mut x = rect.center().x - content / 2.0;
+        if let Some((icon, size)) = self.icon {
+            paint_icon(p, icon, pos2(x + size / 2.0, rect.center().y), size, fg);
+            x += size + 4.0;
+        }
+        if !self.label.is_empty() {
+            p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
+        }
+        resp
+    }
+}
+
+/// `.tui-toolbar`: horizontal scroll on the left with a pinned right-aligned action.
+fn toolbar<R>(
+    ui: &mut Ui,
+    id: Id,
+    right_w: f32,
+    left: impl FnOnce(&mut Ui),
+    right: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let vw = ui.available_width();
+    let (outer, _) = ui.allocate_exact_size(vec2(vw, KEY_H), Sense::hover());
+    let right_rect = Rect::from_min_size(
+        pos2((outer.right() - right_w).max(outer.left()), outer.top()),
+        vec2(right_w.min(vw), KEY_H),
+    );
+    let left_rect = Rect::from_min_max(outer.min, pos2((right_rect.left() - 6.0).max(outer.left()), outer.bottom()));
+
+    let mut left_ui = ui.new_child(UiBuilder::new().max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
+    left_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+    left_ui.style_mut().always_scroll_the_only_direction = true;
+    egui::ScrollArea::horizontal()
+        .id_salt((id, "term-toolbar"))
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(&mut left_ui, |ui| {
+            ui.set_min_height(KEY_H);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                left(ui);
+            });
+        });
+
+    let mut right_ui = ui.new_child(UiBuilder::new().max_rect(right_rect).layout(Layout::left_to_right(Align::Center)));
+    right_ui.set_clip_rect(right_rect.intersect(ui.clip_rect()));
+    right(&mut right_ui)
+}
+
+/// Draws the Terminal tab inside the body area.
+pub fn show(
+    ui: &mut Ui,
+    term: &mut TerminalState,
+    t: &Tokens,
+    frost: Option<fx::Frost>,
+    tab_id: u64,
+    copy_on_select: bool,
+) -> Option<String> {
+    let mut toast: Option<String> = None;
+    term.poll(t.code, t.text);
+
+    let area = ui.available_rect_before_wrap();
+    let base_id = Id::unique(("acrux-terminal", tab_id));
+    let window_id = base_id.with("tui-window");
+    let running = matches!(term.status, TerminalStatus::Running);
+    let shell_label = term.shell_name().to_owned();
+
+    // 1. `.tui-toolbar` (same layout and controls as mobile, minus Kbd/Ctrl touch toggles)
+    let restart_key = TuiKey::new("Restart", KeyLook::Tone(t.warning)).enabled(!term.demo);
+    let restart_w = restart_key.width(ui);
+    let mut send_seq: Option<&'static str> = None;
+    let restart_clicked = toolbar(
+        ui,
+        base_id,
+        restart_w,
+        |ui| {
+            TuiKey::new(&shell_label, KeyLook::Agent)
+                .icon(Icon::Terminal, 13.0)
+                .static_label()
+                .show(ui, t)
+                .on_hover_text(term.cwd());
+            for k in SHELL_KEYS {
+                if TuiKey::new(k.label, KeyLook::Tone(k.group.tone(t)))
+                    .enabled(running)
+                    .show(ui, t)
+                    .on_hover_text(k.title)
+                    .clicked()
+                {
+                    send_seq = Some(k.seq);
+                    term.focus_requested = true;
+                }
+            }
+            if TuiKey::new("A−", KeyLook::Tone(t.accent))
+                .show(ui, t)
+                .on_hover_text("Zoom out terminal text")
+                .clicked()
+            {
+                term.zoom_by(-1.0);
+                term.focus_requested = true;
+            }
+            if (term.font_size - FONT_SIZE).abs() > 0.25 {
+                let pct = format!("{}%", ((term.font_size / FONT_SIZE) * 100.0).round() as i32);
+                if TuiKey::new(&pct, KeyLook::Agent)
+                    .show(ui, t)
+                    .on_hover_text("Reset terminal zoom to 100%")
+                    .clicked()
+                {
+                    term.reset_zoom();
+                    term.focus_requested = true;
+                }
+            }
+            if TuiKey::new("A+", KeyLook::Tone(t.accent))
+                .show(ui, t)
+                .on_hover_text("Zoom in terminal text")
+                .clicked()
+            {
+                term.zoom_by(1.0);
+                term.focus_requested = true;
+            }
+        },
+        |ui| restart_key.show(ui, t).on_hover_text("Restart the shell").clicked(),
+    );
+
+    if let Some(seq) = send_seq {
+        term.send(seq);
+    }
+    if restart_clicked {
+        let ctx = ui.ctx().clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
+        term.restart(wake);
+        toast = Some("Shell restarted".to_owned());
+    }
+
+    // 2. `.tui-window` (fills the rest of the tab; direct keyboard input, no mobile composer)
+    let top = area.top() + KEY_H + GAP;
+    let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), area.bottom().max(top)));
+    if let Some(msg) = show_window(ui, term, t, frost, win, window_id, running, copy_on_select) {
+        toast = Some(msg);
+    }
+    toast
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_window(
+    ui: &mut Ui,
+    term: &mut TerminalState,
+    t: &Tokens,
+    frost: Option<fx::Frost>,
+    win: Rect,
+    window_id: Id,
+    running: bool,
+    copy_on_select: bool,
+) -> Option<String> {
+    let mut toast: Option<String> = None;
+    if win.height() <= 18.0 {
+        return None;
+    }
+    let fx_now = Fx::of(ui.ctx());
+    let resp = ui.interact(win, window_id, Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Terminal"));
+
+    if term.focus_requested || resp.clicked() || resp.drag_started() {
+        term.focus_requested = false;
+        resp.request_focus();
+    }
+    let focused = resp.has_focus();
+
+    let border = if focused { fade(t.ramp[0], 0.55) } else { t.border };
+    fx::work_surface(ui.painter(), win, t.code, border, frost, fx_now);
+    let host = win.shrink(1.0 + 8.0);
+
+    let font = fonts::mono(Weight::W400, term.font_size);
+    let bold = fonts::mono(Weight::W700, term.font_size);
+    let (cell_w, cell_h) = ui.fonts_mut(|f| {
+        let w = f.glyph_width(&font, 'W').max(5.0);
+        let h = (f.row_height(&font).ceil() * LINE_HEIGHT).floor().max(11.0);
+        (w, h)
+    });
+    let cols = (host.width() / cell_w).floor().max(1.0) as u16;
+    let rows = (host.height() / cell_h).floor().max(1.0) as u16;
+    term.update_size(cols, rows);
+
+    // Zoom with Ctrl+scroll / pinch while hovering.
+    if resp.hovered() || resp.is_pointer_button_down_on() {
+        let z = ui.input(|i| i.zoom_delta());
+        if (z - 1.0).abs() > 0.01 {
+            term.font_size = (term.font_size * z).clamp(8.0, 24.0);
+        }
+    }
+
+    // Mouse wheel scrollback.
+    if resp.hovered() {
+        let dy = ui.input(|i| i.smooth_scroll_delta.y);
+        if dy != 0.0 {
+            term.scroll_pixels += dy;
+            let lines = (term.scroll_pixels / cell_h).trunc() as isize;
+            term.scroll_pixels -= lines as f32 * cell_h;
+            term.adjust_scrollback(lines);
+        }
+    }
+
+    // Mouse drag selection on desktop.
+    let cell_at = |pos: Pos2| -> (u16, u16) {
+        let c = ((pos.x - host.left()) / cell_w).floor().clamp(0.0, f32::from(term.cols.saturating_sub(1))) as u16;
+        let r = ((pos.y - host.top()) / cell_h).floor().clamp(0.0, f32::from(term.rows.saturating_sub(1))) as u16;
+        (r, c)
+    };
+    if resp.drag_started_by(egui::PointerButton::Primary)
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let p = cell_at(pos);
+        term.selection = Some((p, p));
+        term.selecting = true;
+    } else if term.selecting && resp.dragged_by(egui::PointerButton::Primary)
+        && let Some(pos) = resp.interact_pointer_pos()
+        && let Some((start, _)) = term.selection
+    {
+        term.selection = Some((start, cell_at(pos)));
+    } else if term.selecting && resp.drag_stopped() {
+        term.selecting = false;
+        if copy_on_select && let Some(text) = term.selected_text() {
+            ui.ctx().copy_text(text);
+        }
+    } else if resp.clicked() {
+        term.selection = None;
+    }
+
+    // Right-click context menu (Copy / Paste / Clear / Restart).
+    let mut want_paste = false;
+    let mut want_clear = false;
+    let mut want_restart = false;
+    let has_sel = term.selected_text().is_some();
+    resp.context_menu(|ui| {
+        if ui.add_enabled(has_sel, egui::Button::new("Copy")).clicked() {
+            if let Some(text) = term.selected_text() {
+                ui.ctx().copy_text(text);
+                term.selection = None;
+            }
+            ui.close();
+        }
+        if ui.add_enabled(running, egui::Button::new("Paste")).clicked() {
+            want_paste = true;
+            ui.close();
+        }
+        if ui.add_enabled(running, egui::Button::new("Clear")).clicked() {
+            want_clear = true;
+            ui.close();
+        }
+        if !term.demo && ui.button("Restart").clicked() {
+            want_restart = true;
+            ui.close();
+        }
+    });
+    if want_clear {
+        term.send("\x0c");
+    }
+    if want_restart {
+        let ctx = ui.ctx().clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
+        term.restart(wake);
+        toast = Some("Shell restarted".to_owned());
+    }
+    if want_paste {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    }
+
+    // Direct desktop keyboard input into the PTY whenever focused.
+    if focused {
+        let mut to_send = Vec::new();
+        let mut scroll_delta: isize = 0;
+        let mut copy_now = false;
+        ui.input(|i| {
+            for ev in &i.events {
+                match ev {
+                    egui::Event::Paste(text) if !text.is_empty() => {
+                        let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+                        to_send.push(normalized);
+                    }
+                    egui::Event::Text(text) if !text.is_empty() => {
+                        to_send.push(text.clone());
+                    }
+                    egui::Event::Copy => {
+                        if has_sel {
+                            copy_now = true;
+                        }
+                    }
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                        if modifiers.ctrl && modifiers.shift && *key == Key::C {
+                            copy_now = true;
+                            continue;
+                        }
+                        if modifiers.ctrl && !modifiers.shift && *key == Key::C && has_sel {
+                            copy_now = true;
+                            continue;
+                        }
+                        if modifiers.shift && !modifiers.ctrl && !modifiers.alt {
+                            match key {
+                                Key::PageUp => {
+                                    scroll_delta += term.rows.saturating_sub(1).max(1) as isize;
+                                    continue;
+                                }
+                                Key::PageDown => {
+                                    scroll_delta -= term.rows.saturating_sub(1).max(1) as isize;
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                        }
+                        if modifiers.ctrl
+                            && !modifiers.alt
+                            && let Some(byte) = ctrl_key_byte(*key)
+                        {
+                            to_send.push(String::from(byte as char));
+                            continue;
+                        }
+                        if let Some(seq) = special_key_seq(*key, *modifiers) {
+                            to_send.push(seq.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        if copy_now && let Some(text) = term.selected_text() {
+            ui.ctx().copy_text(text);
+            term.selection = None;
+        }
+        if scroll_delta != 0 {
+            term.adjust_scrollback(scroll_delta);
+        }
+        if running {
+            for chunk in to_send {
+                term.send(&chunk);
+            }
+        }
+    }
+
+    // Paint the VT100 grid (no custom prompt rice).
+    let painter = ui.painter().clone();
+    let clip = painter.with_clip_rect(win.shrink(1.0));
+    let screen = term.parser.screen();
+    let (s_rows, s_cols) = screen.size();
+    let (cur_r, cur_c) = screen.cursor_position();
+    let sel = term.selection.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
+
+    for r in 0..s_rows {
+        let y = host.top() + f32::from(r) * cell_h;
+        if y + cell_h > win.bottom() {
+            break;
+        }
+        paint_row(ui, &clip, screen, r, s_cols, pos2(host.left(), y), (cell_w, cell_h), (&font, &bold), t, sel);
+    }
+
+    // Blinking 1 px bar cursor when focused and at scrollback 0 (same as Orbit mobile).
+    if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
+        let blink_on = !fx_now.full() || (fx_now.time % 1.2) < 0.6;
+        if fx_now.full() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let x = host.left() + f32::from(cur_c) * cell_w;
+        let y = host.top() + f32::from(cur_r) * cell_h;
+        if blink_on {
+            clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.5, cell_h)), 0.0, t.ramp[0]);
+        }
+    }
+
+    // Scrollback badge ("↑ N lines"): click to jump back to the bottom.
+    if screen.scrollback() > 0 {
+        let text = format!("↑ {} lines", screen.scrollback());
+        let g = ui.fonts_mut(|f| f.layout_no_wrap(text, fonts::sans(Weight::W600, 11.0), t.on_fill));
+        let br = Rect::from_min_size(
+            pos2(win.right() - g.size().x - 20.0 - 8.0, win.top() + 8.0),
+            vec2(g.size().x + 20.0, 22.0),
+        );
+        gradient_rect(&clip, br, 11.0, &t.fill_grad());
+        clip.galley(br.center() - g.size() / 2.0, g, t.on_fill);
+        let tap = ui.interact(br.expand2(vec2(6.0, 6.0)), window_id.with("to-bottom"), Sense::click());
+        tap.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Jump to bottom"));
+        if tap.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if tap.clicked() {
+            term.scroll_pixels = 0.0;
+            term.parser.screen_mut().set_scrollback(0);
+        }
+    }
+
+    // Empty hint before the first output arrives.
+    if !term.has_output {
+        let hint = match &term.status {
+            TerminalStatus::Error(err) => format!("Terminal error: {err}"),
+            _ => "Starting shell…".to_owned(),
+        };
+        empty_hint(ui, win, &hint, t.muted);
+    }
+
+    // Session exited / failed notice strip at the bottom of the window.
+    let notice = match &term.status {
+        TerminalStatus::Exited(code) => Some(format!("Session ended (exit {}). Press Restart to start a new shell.", code.unwrap_or(0))),
+        TerminalStatus::Error(err) if term.has_output => Some(format!("Terminal error: {err}")),
+        _ => None,
+    };
+    if let Some(text) = notice {
+        let strip = Rect::from_min_max(
+            pos2(win.left() + 1.0, win.bottom() - 1.0 - 38.0),
+            pos2(win.right() - 1.0, win.bottom() - 1.0),
+        );
+        clip.rect_filled(strip, CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 }, fade(t.code, 0.92));
+        clip.rect_filled(Rect::from_min_size(strip.min, vec2(strip.width(), 1.0)), 0.0, t.border);
+        let avail = strip.shrink2(vec2(10.0, 6.0));
+        let g = ui.fonts_mut(|f| {
+            let mut job = LayoutJob::single_section(
+                text,
+                TextFormat { font_id: fonts::mono(Weight::W400, 12.0), color: t.muted, ..Default::default() },
+            );
+            job.wrap = TextWrapping::truncate_at_width(avail.width());
+            f.layout_job(job)
+        });
+        clip.galley(pos2(avail.left(), avail.center().y - g.size().y / 2.0), g, t.muted);
+    }
+
+    toast
+}
+
+fn empty_hint(ui: &Ui, rect: Rect, text: &str, color: Color32) {
+    let style = TextStyle::new(fonts::Family::Mono, Weight::W400, 12.0).line_height(1.6);
+    let mut job = style.job(text, color, (rect.width() - 48.0).max(40.0));
+    job.halign = Align::Center;
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    let pos = pos2(rect.center().x, rect.center().y - g.size().y / 2.0);
+    ui.painter().with_clip_rect(rect).galley(pos, g, color);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct CellStyle {
+    fg: Color32,
+    bg: Color32,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_row(
+    ui: &Ui,
+    painter: &egui::Painter,
+    screen: &vt100::Screen,
+    row: u16,
+    cols: u16,
+    origin: Pos2,
+    cell: (f32, f32),
+    fonts: (&FontId, &FontId),
+    t: &Tokens,
+    sel: Option<((u16, u16), (u16, u16))>,
+) {
+    let (cell_w, cell_h) = cell;
+    let default_bg = t.code;
+    let default_fg = t.text;
+    let sel_bg = fade(t.ramp[1], 0.32);
+
+    let mut run = String::new();
+    let mut run_start = 0u16;
+    let mut run_style: Option<CellStyle> = None;
+
+    let flush = |run: &mut String, start: u16, style: Option<CellStyle>| {
+        let Some(st) = style else { return };
+        if run.is_empty() {
+            return;
+        }
+        let x = origin.x + f32::from(start) * cell_w;
+        let n = run.chars().count() as f32;
+        if st.bg != Color32::TRANSPARENT {
+            painter.rect_filled(Rect::from_min_size(pos2(x, origin.y), vec2(n * cell_w, cell_h)), 0.0, st.bg);
+        }
+        if run.trim().is_empty() {
+            run.clear();
+            return;
+        }
+        let fmt = TextFormat {
+            font_id: if st.bold { fonts.1.clone() } else { fonts.0.clone() },
+            color: st.fg,
+            italics: st.italic,
+            underline: if st.underline { Stroke::new(1.0, st.fg) } else { Stroke::NONE },
+            ..Default::default()
+        };
+        let g = ui.fonts_mut(|f| f.layout_job(LayoutJob::single_section(std::mem::take(run), fmt)));
+        painter.galley(pos2(x, origin.y + (cell_h - g.size().y) / 2.0), g, st.fg);
+    };
+
+    for c in 0..cols {
+        let Some(cell_ref) = screen.cell(row, c) else { continue };
+        if cell_ref.is_wide_continuation() {
+            continue;
+        }
+        let mut fg_c = cell_ref.fgcolor();
+        // Bold + ANSI 0..7 -> bright 8..15 (matches Orbit mobile / xterm).
+        if cell_ref.bold()
+            && let vt100::Color::Idx(i) = fg_c
+            && i < 8
+        {
+            fg_c = vt100::Color::Idx(i + 8);
+        }
+        let mut fg = ansi_color(fg_c, default_fg, t);
+        let mut bg = ansi_color(cell_ref.bgcolor(), Color32::TRANSPARENT, t);
+        if cell_ref.inverse() {
+            let real_bg = if bg == Color32::TRANSPARENT { default_bg } else { bg };
+            (fg, bg) = (real_bg, fg);
+        }
+        if let Some((start, end)) = sel
+            && start != end
+            && (row, c) >= start
+            && (row, c) <= end
+        {
+            bg = sel_bg;
+        }
+        let style = CellStyle {
+            fg,
+            bg,
+            bold: cell_ref.bold(),
+            italic: cell_ref.italic(),
+            underline: cell_ref.underline(),
+        };
+        let contents = cell_ref.contents();
+        let ascii = contents.is_empty() || contents.is_ascii();
+        if run_style != Some(style) || !ascii {
+            flush(&mut run, run_start, run_style);
+            run_start = c;
+            run_style = Some(style);
+        }
+        if contents.is_empty() {
+            run.push(' ');
+        } else {
+            run.push_str(contents);
+        }
+        if !ascii {
+            flush(&mut run, run_start, run_style);
+            run_start = c + if cell_ref.is_wide() { 2 } else { 1 };
+        }
+    }
+    flush(&mut run, run_start, run_style);
+}
+
+fn ansi_color(c: vt100::Color, fallback: Color32, t: &Tokens) -> Color32 {
+    match c {
+        vt100::Color::Default => fallback,
+        vt100::Color::Rgb(r, g, b) => Color32::from_rgb(r, g, b),
+        vt100::Color::Idx(idx) => xterm_256(idx, t),
+    }
+}
+
+fn hex_color(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// Theme/agent-synced ANSI 0–15 palette (from Orbit mobile) + standard xterm 256-color palette.
+fn xterm_256(idx: u8, t: &Tokens) -> Color32 {
+    const DARK: [u32; 16] = [
+        0x16192c, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xbcc4e4,
+        0x5a6282, 0xf6a98f, 0x6ee7b7, 0xf8c684, 0, 0, 0, 0xffffff,
+    ];
+    const LIGHT: [u32; 16] = [
+        0x161a33, 0xbd382b, 0x1c7a45, 0x8f6000, 0, 0, 0, 0xd9e0f5,
+        0x5a6185, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xffffff,
+    ];
+    match idx {
+        4 | 12 => return t.ramp[0],
+        5 | 13 => return t.ramp[1],
+        6 | 14 => return t.ramp[2],
+        _ => {}
+    }
+    if idx < 16 {
+        let colors = if t.fx.fx.light { LIGHT } else { DARK };
+        return hex_color(colors[usize::from(idx)]);
+    }
+    if idx < 232 {
+        let n = idx - 16;
+        let to_c = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+        return Color32::from_rgb(to_c(n / 36), to_c((n / 6) % 6), to_c(n % 6));
+    }
+    let gray = 8 + (idx - 232) * 10;
+    Color32::from_rgb(gray, gray, gray)
+}
+
+fn special_key_seq(key: Key, mods: Modifiers) -> Option<&'static str> {
+    if mods.ctrl || mods.alt {
+        return None;
+    }
+    Some(match key {
+        Key::Enter => "\r",
+        Key::Backspace => "\x7f",
+        Key::Tab => "\t",
+        Key::Escape => "\x1b",
+        Key::ArrowUp => "\x1b[A",
+        Key::ArrowDown => "\x1b[B",
+        Key::ArrowRight => "\x1b[C",
+        Key::ArrowLeft => "\x1b[D",
+        Key::Home => "\x1b[H",
+        Key::End => "\x1b[F",
+        Key::Delete => "\x1b[3~",
+        Key::PageUp => "\x1b[5~",
+        Key::PageDown => "\x1b[6~",
+        _ => return None,
+    })
+}
+
+fn ctrl_key_byte(key: Key) -> Option<u8> {
+    Some(match key {
+        Key::A => 1,
+        Key::B => 2,
+        Key::C => 3,
+        Key::D => 4,
+        Key::E => 5,
+        Key::F => 6,
+        Key::G => 7,
+        Key::H => 8,
+        Key::J => 10,
+        Key::K => 11,
+        Key::L => 12,
+        Key::M => 13,
+        Key::N => 14,
+        Key::O => 15,
+        Key::P => 16,
+        Key::Q => 17,
+        Key::R => 18,
+        Key::S => 19,
+        Key::U => 21,
+        Key::W => 23,
+        Key::X => 24,
+        Key::Y => 25,
+        Key::Z => 26,
+        _ => return None,
+    })
+}

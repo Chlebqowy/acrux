@@ -60,6 +60,16 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     (`vsplit`/`hsplit`), multi-cursors, command (`>`) and shell (`$`) bars, and
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
                     `view.rs`, `mod.rs`)
+src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
+                    ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
+                    custom shell rice and with direct desktop keyboard input (no mobile composer),
+                    backed by `portable-pty` + `vt100` (`pty.rs`, `view.rs`, `mod.rs`)
+src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
+                    ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
+                    local directory browsing, inline file/folder creation, `.orbit-trash` move,
+                    recent-file pills, link-to-chat, open in Editor/default app, and full arrow-key
+                    navigation (`↑`/`↓`/`←`/`→`/Enter/Bksp/Home/End/PgUp/PgDn + E/O/C/Del/N/R)
+                    (`mod.rs`, `view.rs`)
 src/ui/cloud.rs     cloud conversations (mobile's Cloud section): the list, save / sync / init / open as
                     background jobs; one or more private Git repos (`orbit/cloud.rs`, `AppConfig::locations`,
                     folders as Orbit's bridge lays them out). Drawn by `ui/sidebar/cloud.rs` under the sessions

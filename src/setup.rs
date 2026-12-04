@@ -16,7 +16,7 @@ use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, commands, composer, editor, fx, inspector, menus, sidebar, stream, tabs};
+use crate::ui::{Overlay, Shell, TabKind, commands, composer, editor, file_manager, files, fx, inspector, menus, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -45,9 +45,15 @@ pub fn build_with(config: Config, shell: Shell) -> App {
             bypass_shell.with_loaded(|acrux| {
                 if acrux.overlay == Overlay::None
                     && acrux.sidebar.menu.is_none()
-                    && let Some(ed) = acrux.focused().and_then(|t| t.editor())
+                    && let Some(tab) = acrux.focused()
                 {
-                    claim = ed.handles_key(key, mods);
+                    if let Some(ed) = tab.editor() {
+                        claim = ed.handles_key(key, mods);
+                    } else if let Some(term) = tab.terminal() {
+                        claim = term.handles_key(key, mods);
+                    } else if let Some(fm) = tab.files() {
+                        claim = fm.handles_key(key, mods);
+                    }
                 }
             });
             claim
@@ -140,14 +146,24 @@ impl RenderPass for SkyPass {
 }
 
 pub fn components(shell: Shell) -> Components {
-    let body = shell.clone();
+    let body = Body { shell: shell.clone() };
     let inspector = inspector::Inspector { shell: shell.clone() };
     let strip = tabs::TabStrip { shell: shell.clone() };
-    Components::new().with("sidebar", sidebar::Sidebar { shell }).with("inspector", inspector).with("tabs", strip).with(
-        "body",
-        from_fn(move |ui, cx| {
-            let ctx = ui.ctx().clone();
-            body.with(&ctx, |acrux| {
+    Components::new().with("sidebar", sidebar::Sidebar { shell }).with("inspector", inspector).with("tabs", strip).with("body", body)
+}
+
+struct Body {
+    shell: Shell,
+}
+
+impl Component for Body {
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut ComponentCx<'_>) -> Result<()> {
+        let ctx = ui.ctx().clone();
+        self.shell.with(&ctx, |acrux| {
                 let t = acrux.tokens.clone();
                 let index = acrux.focused_index();
                 let Some(tab) = acrux.tabs.get(index) else { return };
@@ -214,11 +230,58 @@ pub fn components(shell: Shell) -> Components {
                         }
                         menus::show_without_agent(ui, acrux);
                     }
+                    TabKind::Terminal(_) => {
+                        let frost = acrux.frost;
+                        let copy_on_select = acrux.prefs.copy_on_select;
+                        let tab_id = tab.id;
+                        let mut toast = None;
+                        if let Some(term) = acrux.tabs.get_mut(index).and_then(|t| t.terminal_mut()) {
+                            toast = terminal::show(ui, term, &t, frost, tab_id, copy_on_select);
+                        }
+                        if let Some(msg) = toast {
+                            acrux.set_toast(msg);
+                        }
+                        menus::show_without_agent(ui, acrux);
+                    }
+                    TabKind::Files(_) => {
+                        let frost = acrux.frost;
+                        let tab_id = tab.id;
+                        let recent = acrux.prefs.recent_files.clone();
+                        let keyboard_active =
+                            cx.focused && acrux.overlay == Overlay::None && acrux.sidebar.menu.is_none();
+                        let actions = if let Some(fm) = acrux.tabs.get_mut(index).and_then(|t| t.files_mut()) {
+                            file_manager::show(ui, fm, &recent, &t, frost, tab_id, keyboard_active)
+                        } else {
+                            Vec::new()
+                        };
+                        for act in actions {
+                            match act {
+                                file_manager::FileAction::OpenEditor(path) => {
+                                    acrux.open_editor(Some(path), None);
+                                }
+                                file_manager::FileAction::OpenExternal(path) => {
+                                    let p = path.to_string_lossy().into_owned();
+                                    acrux.record_recent_file(&p);
+                                    if acrux.demo.is_some() {
+                                        acrux.set_toast(format!("Opened {p} in default app"));
+                                    } else if let Err(err) = files::open("", &p) {
+                                        acrux.set_toast(err);
+                                    }
+                                }
+                                file_manager::FileAction::LinkToChat(path) => {
+                                    acrux.link_file_to_chat(&path);
+                                }
+                                file_manager::FileAction::Toast(msg) => {
+                                    acrux.set_toast(msg);
+                                }
+                            }
+                        }
+                        menus::show_without_agent(ui, acrux);
+                    }
                 }
             });
             Ok(())
-        }),
-    )
+    }
 }
 
 pub fn layouts() -> BTreeMap<Name, Node> {

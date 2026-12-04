@@ -43,6 +43,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 open = "5"
 # Syntax highlighting for the editor tab (copied from agy-pocket/android-egui)
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
+# VT100 terminal emulator for the terminal tab (copied from agy-pocket/android-egui)
+vt100 = "0.16.2"
 
 # Everything Android can't have: accessibility, winit's X11/Wayland defaults and the folder
 # picker.
@@ -50,6 +52,7 @@ syntect = { version = "5.3", default-features = false, features = ["default-synt
 eframe = { version = "0.37", default-features = false, features = ["accesskit"] }
 winit = "0.30"
 rfd = "0.18"
+portable-pty = "0.9"
 
 [features]
 # Only for building and testing on Android itself (Termux), where winit needs an activity

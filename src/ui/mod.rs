@@ -6,6 +6,7 @@ pub mod commands;
 pub mod composer;
 pub mod editor;
 pub mod fade;
+pub mod file_manager;
 pub mod files;
 pub mod fonts;
 pub mod fx;
@@ -22,6 +23,7 @@ pub mod stream;
 pub mod style;
 pub mod system;
 pub mod tabs;
+pub mod terminal;
 pub mod tool;
 pub mod typography;
 pub mod widgets;
@@ -98,6 +100,8 @@ pub enum TabKind {
     Agent(TabHandle),
     Usage,
     Editor(Box<editor::EditorState>),
+    Terminal(Box<terminal::TerminalState>),
+    Files(Box<file_manager::FileManagerState>),
 }
 
 pub struct Tab {
@@ -119,7 +123,7 @@ impl Tab {
     pub fn agent(&self) -> Option<&TabHandle> {
         match &self.kind {
             TabKind::Agent(h) => Some(h),
-            TabKind::Usage | TabKind::Editor(_) => None,
+            TabKind::Usage | TabKind::Editor(_) | TabKind::Terminal(_) | TabKind::Files(_) => None,
         }
     }
 
@@ -133,6 +137,34 @@ impl Tab {
     pub fn editor_mut(&mut self) -> Option<&mut editor::EditorState> {
         match &mut self.kind {
             TabKind::Editor(ed) => Some(ed),
+            _ => None,
+        }
+    }
+
+    pub fn terminal(&self) -> Option<&terminal::TerminalState> {
+        match &self.kind {
+            TabKind::Terminal(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn terminal_mut(&mut self) -> Option<&mut terminal::TerminalState> {
+        match &mut self.kind {
+            TabKind::Terminal(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn files(&self) -> Option<&file_manager::FileManagerState> {
+        match &self.kind {
+            TabKind::Files(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    pub fn files_mut(&mut self) -> Option<&mut file_manager::FileManagerState> {
+        match &mut self.kind {
+            TabKind::Files(f) => Some(f),
             _ => None,
         }
     }
@@ -155,6 +187,8 @@ impl Tab {
         match &self.kind {
             TabKind::Usage => "Usage".to_string(),
             TabKind::Editor(ed) => ed.tab_label(),
+            TabKind::Terminal(term) => term.tab_label(),
+            TabKind::Files(fm) => fm.tab_label(),
             TabKind::Agent(h) => {
                 let s = h.state();
                 format!("{} · {}", s.backend.short_label(), s.workspace_short_name())
@@ -317,6 +351,14 @@ impl Acrux {
                     self.open_editor_demo();
                     continue;
                 }
+                if name == "terminal" {
+                    self.open_terminal_demo();
+                    continue;
+                }
+                if name == "files" {
+                    self.open_files_demo();
+                    continue;
+                }
                 let backend = BackendKind::parse(name).unwrap_or(BackendKind::Claude);
                 self.open_agent(backend, cwd.clone(), ResumeMode::Fresh, Some(demo.clone()), None);
             }
@@ -334,6 +376,26 @@ impl Acrux {
                 if saved.kind == "editor" {
                     let path = saved.path.as_deref().map(std::path::PathBuf::from).filter(|p| p.is_file());
                     self.open_editor(path, None);
+                    self.tabs.last_mut().unwrap().title = saved.title;
+                    continue;
+                }
+                if saved.kind == "terminal" {
+                    let dir = if std::path::Path::new(&saved.cwd).is_dir() {
+                        saved.cwd.clone()
+                    } else {
+                        cwd.clone()
+                    };
+                    self.open_terminal(Some(dir));
+                    self.tabs.last_mut().unwrap().title = saved.title;
+                    continue;
+                }
+                if saved.kind == "files" {
+                    let dir = if std::path::Path::new(&saved.cwd).is_dir() {
+                        Some(std::path::PathBuf::from(&saved.cwd))
+                    } else {
+                        None
+                    };
+                    self.open_files(dir);
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
@@ -427,6 +489,7 @@ impl Acrux {
         };
         if let Some(p) = &path {
             ed.open_file(p, line);
+            self.record_recent_file(&p.to_string_lossy());
         }
         let id = self.take_id();
         let tab = Tab {
@@ -458,6 +521,133 @@ impl Acrux {
             seen_items: 0,
             unread: false,
         });
+    }
+
+    /// Open a new local terminal tab next to the active tab, in `cwd` (or the active tab's folder).
+    pub fn open_terminal(&mut self, cwd: Option<String>) {
+        let dir = cwd
+            .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
+            .or_else(|| self.active_state().map(|s| s.cwd.clone()))
+            .or_else(|| self.focused().and_then(Tab::terminal).map(|t| t.cwd().to_owned()))
+            .unwrap_or_else(|| {
+                std::env::current_dir()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| ".".to_owned())
+            });
+        let term = if self.demo.is_some() {
+            terminal::TerminalState::demo()
+        } else {
+            let wake_ctx = self.ctx.clone();
+            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
+            terminal::TerminalState::new(dir, wake)
+        };
+        let id = self.take_id();
+        let tab = Tab {
+            id,
+            kind: TabKind::Terminal(Box::new(term)),
+            title: None,
+            draft: String::new(),
+            history_pos: None,
+            stash: String::new(),
+            seen_items: 0,
+            unread: false,
+        };
+        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        self.tabs.insert(at, tab);
+        self.active = at;
+        self.focus_composer = false;
+        self.save_tabs();
+    }
+
+    fn open_terminal_demo(&mut self) {
+        let id = self.take_id();
+        self.tabs.push(Tab {
+            id,
+            kind: TabKind::Terminal(Box::new(terminal::TerminalState::demo())),
+            title: None,
+            draft: String::new(),
+            history_pos: None,
+            stash: String::new(),
+            seen_items: 0,
+            unread: false,
+        });
+    }
+
+    /// Open a new file manager tab next to the active tab, starting in `dir` (or the active tab's folder).
+    pub fn open_files(&mut self, dir: Option<std::path::PathBuf>) {
+        let start = dir
+            .filter(|p| p.is_dir())
+            .or_else(|| self.active_state().map(|s| std::path::PathBuf::from(&s.cwd)).filter(|p| p.is_dir()))
+            .or_else(|| self.focused().and_then(Tab::terminal).map(|t| std::path::PathBuf::from(t.cwd())).filter(|p| p.is_dir()))
+            .or_else(|| self.focused().and_then(Tab::files).map(|f| f.cwd.clone()));
+        let fm = if self.demo.is_some() {
+            file_manager::FileManagerState::demo()
+        } else {
+            file_manager::FileManagerState::new(start)
+        };
+        let id = self.take_id();
+        let tab = Tab {
+            id,
+            kind: TabKind::Files(Box::new(fm)),
+            title: None,
+            draft: String::new(),
+            history_pos: None,
+            stash: String::new(),
+            seen_items: 0,
+            unread: false,
+        };
+        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        self.tabs.insert(at, tab);
+        self.active = at;
+        self.focus_composer = false;
+        self.save_tabs();
+    }
+
+    fn open_files_demo(&mut self) {
+        let id = self.take_id();
+        self.tabs.push(Tab {
+            id,
+            kind: TabKind::Files(Box::new(file_manager::FileManagerState::demo())),
+            title: None,
+            draft: String::new(),
+            history_pos: None,
+            stash: String::new(),
+            seen_items: 0,
+            unread: false,
+        });
+    }
+
+    /// Records a recently opened file (newest first, up to 10 entries) for the file manager toolbar.
+    pub fn record_recent_file(&mut self, path: &str) {
+        let path = path.trim();
+        if path.is_empty() {
+            return;
+        }
+        self.prefs.recent_files.retain(|p| p != path);
+        self.prefs.recent_files.insert(0, path.to_owned());
+        self.prefs.recent_files.truncate(10);
+        if self.demo.is_none() {
+            self.prefs.save();
+        }
+    }
+
+    /// Appends a `File: "<path>"` reference to the nearest agent tab's composer draft and switches to it.
+    pub fn link_file_to_chat(&mut self, path: &str) {
+        let Some(agent_idx) = self.tabs.iter().position(|t| t.agent().is_some()) else {
+            self.set_toast("Open an agent tab first to link files");
+            return;
+        };
+        let reference = format!("File: {}", serde_json::Value::String(path.to_owned()));
+        let draft = &mut self.tabs[agent_idx].draft;
+        if !draft.lines().any(|line| line == reference) {
+            if !draft.is_empty() && !draft.ends_with('\n') {
+                draft.push('\n');
+            }
+            draft.push_str(&reference);
+            draft.push('\n');
+        }
+        self.select(agent_idx);
+        self.set_toast("Linked file to chat");
     }
 
     /// New agent tab next to the active one: same engine and folder unless given.
@@ -549,7 +739,12 @@ impl Acrux {
             if self.split == Some(self.tabs[index].id) {
                 self.split = None;
             }
-            self.focus_composer = true;
+            if let Some(term) = self.tabs[index].terminal_mut() {
+                term.focus_requested = true;
+                self.focus_composer = false;
+            } else {
+                self.focus_composer = self.tabs[index].files().is_none() && self.tabs[index].editor().is_none();
+            }
             self.save_tabs();
         }
     }
@@ -615,6 +810,18 @@ impl Acrux {
                 TabKind::Editor(ed) => SavedTab {
                     kind: "editor".into(),
                     path: ed.open_path().map(str::to_owned),
+                    title: t.title.clone(),
+                    ..Default::default()
+                },
+                TabKind::Terminal(term) => SavedTab {
+                    kind: "terminal".into(),
+                    cwd: term.cwd().to_owned(),
+                    title: t.title.clone(),
+                    ..Default::default()
+                },
+                TabKind::Files(fm) => SavedTab {
+                    kind: "files".into(),
+                    cwd: fm.cwd.to_string_lossy().into_owned(),
                     title: t.title.clone(),
                     ..Default::default()
                 },

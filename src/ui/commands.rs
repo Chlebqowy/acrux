@@ -39,6 +39,8 @@ pub enum Run {
     Split(f32),
     Usage,
     Editor,
+    Terminal,
+    Files,
     /// A menu of `ui::menus` (which binds its own key).
     Menu(&'static str),
     Agent(BackendKind),
@@ -151,6 +153,8 @@ pub const COMMANDS: &[Command] = &[
     info(G::Panels, "Next / previous panel", "F6 / Shift+F6"),
     cmd(G::Tabs, "New tab", "/new-tab", "ctrl+shift+n", Run::Tab),
     cmd(G::Tabs, "New editor tab", "/editor", "f4", Run::Editor),
+    cmd(G::Tabs, "New terminal tab", "/terminal", "f5", Run::Terminal),
+    cmd(G::Tabs, "New files tab", "/files", "alt+f", Run::Files),
     cmd(G::Tabs, "New Antigravity tab", "/new-tab agy", "f7", Run::Tab),
     cmd(G::Tabs, "New Claude Code tab", "/new-tab claude", "f8", Run::Tab),
     cmd(G::Tabs, "New Codex tab", "/new-tab codex", "f9", Run::Tab),
@@ -232,6 +236,8 @@ pub fn find(line: &str) -> Option<&'static Command> {
         "/cd" => "/workspace",
         "/colours" => "/colors",
         "/edit" => "/editor",
+        "/shell" | "/term" => "/terminal",
+        "/fm" => "/files",
         other => other,
     };
     COMMANDS.iter().find(|c| !c.slash.is_empty() && c.slash == line)
@@ -259,11 +265,19 @@ fn has_argument(line: &str) -> bool {
     line.strip_prefix("/theme ").and_then(ThemeMode::parse).is_some()
         || settings_tab(line).is_some()
         || editor_arg(line).is_some()
+        || files_arg(line).is_some()
 }
 
 fn editor_arg(line: &str) -> Option<&str> {
     line.strip_prefix("/editor ")
         .or_else(|| line.strip_prefix("/edit "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn files_arg(line: &str) -> Option<&str> {
+    line.strip_prefix("/files ")
+        .or_else(|| line.strip_prefix("/fm "))
         .map(str::trim)
         .filter(|s| !s.is_empty())
 }
@@ -334,6 +348,14 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 let path = super::files::resolve(&cwd, loc);
                 acrux.open_editor(Some(path), ln.map(|n| n as usize));
             });
+        } else if let Some(dir) = files_arg(line) {
+            app.set_focus(Some(Name::from_static("body")));
+            shell.with_loaded(|acrux| {
+                leave_text(acrux);
+                let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
+                let path = super::files::resolve(&cwd, dir);
+                acrux.open_files(Some(path));
+            });
         } else if let Some(tab) = settings_tab(line) {
             shell.with_loaded(|acrux| {
                 acrux.menus.tab = tab;
@@ -343,15 +365,25 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 }
             });
         } else if let Some(parsed) = tabs::parse(line) {
+            let mut focus_body = false;
             shell.with_loaded(|acrux| match parsed {
-                Ok(cmd) => run_tab(acrux, cmd),
+                Ok(cmd) => {
+                    run_tab(acrux, cmd);
+                    if acrux.focused().is_some_and(|t| t.files().is_some()) {
+                        leave_text(acrux);
+                        focus_body = true;
+                    }
+                }
                 Err(usage) => acrux.set_toast(usage),
             });
+            if focus_body {
+                app.set_focus(Some(Name::from_static("body")));
+            }
         } else if let Some(c) = find(line) {
             let focus = match c.run {
                 Run::Keys | Run::FocusSidebar | Run::QuickCommands | Run::Sessions | Run::Workspace => Some("sidebar"),
                 Run::FocusInspector => Some("inspector"),
-                Run::FocusComposer => Some("body"),
+                Run::FocusComposer | Run::Files => Some("body"),
                 _ => None,
             };
             if let Some(focus) = focus {
@@ -452,6 +484,14 @@ fn run(acrux: &mut Acrux, run: Run) {
         }
         Run::Usage => acrux.open_usage(&ctx),
         Run::Editor => acrux.open_editor(None, None),
+        Run::Terminal => acrux.open_terminal(None),
+        Run::Files => {
+            acrux.overlay = Overlay::None;
+            acrux.sidebar.menu = None;
+            acrux.sidebar.open = None;
+            leave_text(acrux);
+            acrux.open_files(None);
+        }
         Run::Menu(name) => menus::toggle(acrux, name),
         Run::Agent(kind) => {
             if state.as_ref().is_none_or(|s| s.backend != kind) {

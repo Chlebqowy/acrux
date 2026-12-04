@@ -1,0 +1,554 @@
+//! File manager tab, ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`)
+//! and extended with local filesystem operations and full arrow-key navigation.
+
+mod view;
+
+use std::path::{Path, PathBuf};
+
+use egui::{Key, Modifiers};
+
+use crate::ui::editor::highlight::{detect_filetype, leaf_name};
+
+pub use view::show;
+
+/// Kind of item being created in the inline creator bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateKind {
+    File,
+    Dir,
+}
+
+/// One folder or file entry in the current directory listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub path: String,
+}
+
+/// Actions the file manager asks the shell to perform after drawing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileAction {
+    OpenEditor(PathBuf),
+    OpenExternal(PathBuf),
+    LinkToChat(String),
+    Toast(String),
+}
+
+/// Per-tab state for the file manager.
+#[derive(Debug, Clone)]
+pub struct FileManagerState {
+    pub cwd: PathBuf,
+    pub parent: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+    pub path_input: String,
+    pub dirs: Vec<DirEntry>,
+    pub files: Vec<DirEntry>,
+    /// Combined cursor index: `0..dirs.len()` are directories, `dirs.len()..` are files.
+    pub selected_idx: usize,
+    /// Scroll the selected row into view on the next frame (set by keyboard navigation).
+    pub reveal: bool,
+    pub creating: Option<CreateKind>,
+    pub new_name: String,
+    pub focus_new_name: bool,
+    pub focus_path: bool,
+    /// Path currently armed for moving to `.orbit-trash` (first press arms, second confirms).
+    pub confirm_trash: Option<String>,
+    pub dir_error: String,
+    /// Demo mode uses an in-memory directory tree so screenshots and tests never touch disk.
+    pub demo: bool,
+}
+
+impl FileManagerState {
+    pub fn new(start_dir: Option<PathBuf>) -> Self {
+        let home = dirs::home_dir();
+        let initial = start_dir
+            .filter(|p| p.is_dir())
+            .or_else(|| std::env::current_dir().ok())
+            .or_else(|| home.clone())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut state = Self {
+            cwd: initial.clone(),
+            parent: None,
+            home,
+            path_input: String::new(),
+            dirs: Vec::new(),
+            files: Vec::new(),
+            selected_idx: 0,
+            reveal: false,
+            creating: None,
+            new_name: String::new(),
+            focus_new_name: false,
+            focus_path: false,
+            confirm_trash: None,
+            dir_error: String::new(),
+            demo: false,
+        };
+        state.browse(&initial);
+        state
+    }
+
+    /// Canned directory tree for `ACRUX_DEMO` screenshots and headless tests.
+    pub fn demo() -> Self {
+        let mut state = Self {
+            cwd: PathBuf::from("~/projects/acrux"),
+            parent: Some(PathBuf::from("~/projects")),
+            home: Some(PathBuf::from("~")),
+            path_input: "~/projects/acrux".to_owned(),
+            dirs: Vec::new(),
+            files: Vec::new(),
+            selected_idx: 0,
+            reveal: false,
+            creating: None,
+            new_name: String::new(),
+            focus_new_name: false,
+            focus_path: false,
+            confirm_trash: None,
+            dir_error: String::new(),
+            demo: true,
+        };
+        state.load_demo_dir("~/projects/acrux", None);
+        state
+    }
+
+    fn load_demo_dir(&mut self, dir: &str, select_name: Option<&str>) {
+        let dir = dir.trim_end_matches(['/', '\\']);
+        let dir = if dir.is_empty() { "~" } else { dir };
+        self.cwd = PathBuf::from(dir);
+        self.path_input = dir.to_owned();
+        self.confirm_trash = None;
+        self.dir_error.clear();
+
+        let (parent, dirs, files): (Option<&str>, &[&str], &[&str]) = match dir {
+            "~" => (
+                None,
+                &["Documents", "Downloads", "projects"],
+                &[".bashrc", ".gitconfig"],
+            ),
+            "~/projects" => (
+                Some("~"),
+                &["acrux", "agy-pocket", "agytui"],
+                &["notes.md"],
+            ),
+            "~/projects/acrux/src" => (
+                Some("~/projects/acrux"),
+                &["components", "error", "layout", "orbit", "render", "ui"],
+                &["app.rs", "config.rs", "keymap.rs", "lib.rs", "main.rs", "setup.rs", "sky.rs"],
+            ),
+            "~/projects/acrux/src/ui" => (
+                Some("~/projects/acrux/src"),
+                &["editor", "file_manager", "fx", "home", "inspector", "menus", "sidebar", "tabs"],
+                &["commands.rs", "composer.rs", "files.rs", "mod.rs", "style.rs", "widgets.rs"],
+            ),
+            _ => (
+                Some("~/projects"),
+                &["android", "assets", "config", "docs", "examples", "src", "tests"],
+                &[
+                    "AGENTS.md",
+                    "ARCHITECTURE.md",
+                    "Cargo.lock",
+                    "Cargo.toml",
+                    "README.md",
+                    "build.rs",
+                    "install.ps1",
+                    "install.sh",
+                ],
+            ),
+        };
+
+        self.parent = parent.map(PathBuf::from);
+        self.dirs = dirs
+            .iter()
+            .map(|name| DirEntry { name: (*name).to_owned(), path: format!("{dir}/{name}") })
+            .collect();
+        self.files = files
+            .iter()
+            .map(|name| DirEntry { name: (*name).to_owned(), path: format!("{dir}/{name}") })
+            .collect();
+        self.restore_selection(select_name);
+    }
+
+    pub fn tab_label(&self) -> String {
+        let name = leaf_name(&self.path_input);
+        if name.is_empty() {
+            "Files".to_owned()
+        } else {
+            format!("Files · {name}")
+        }
+    }
+
+    pub fn total_entries(&self) -> usize {
+        self.dirs.len() + self.files.len()
+    }
+
+    /// Returns `(entry, is_dir)` for the currently selected row.
+    pub fn selected_entry(&self) -> Option<(&DirEntry, bool)> {
+        if self.selected_idx < self.dirs.len() {
+            self.dirs.get(self.selected_idx).map(|d| (d, true))
+        } else {
+            self.files.get(self.selected_idx - self.dirs.len()).map(|f| (f, false))
+        }
+    }
+
+    pub fn move_selection(&mut self, delta: isize) {
+        let total = self.total_entries();
+        if total == 0 {
+            self.selected_idx = 0;
+            return;
+        }
+        self.selected_idx = self.selected_idx.saturating_add_signed(delta).min(total - 1);
+        self.reveal = true;
+        self.confirm_trash = None;
+    }
+
+    pub fn select_first(&mut self) {
+        self.selected_idx = 0;
+        self.reveal = true;
+        self.confirm_trash = None;
+    }
+
+    pub fn select_last(&mut self) {
+        self.selected_idx = self.total_entries().saturating_sub(1);
+        self.reveal = true;
+        self.confirm_trash = None;
+    }
+
+    fn restore_selection(&mut self, select_name: Option<&str>) {
+        if let Some(target) = select_name {
+            if let Some(i) = self.dirs.iter().position(|d| d.name.eq_ignore_ascii_case(target)) {
+                self.selected_idx = i;
+                self.reveal = true;
+                return;
+            }
+            if let Some(i) = self.files.iter().position(|f| f.name.eq_ignore_ascii_case(target)) {
+                self.selected_idx = self.dirs.len() + i;
+                self.reveal = true;
+                return;
+            }
+        }
+        self.selected_idx = self.selected_idx.min(self.total_entries().saturating_sub(1));
+    }
+
+    /// Expands leading `~` and navigates to the given directory path string.
+    pub fn browse_str(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        if self.demo {
+            let target = if trimmed.is_empty() { "~" } else { trimmed };
+            self.load_demo_dir(target, None);
+            return;
+        }
+        let target = if trimmed.is_empty() {
+            self.home.clone().unwrap_or_else(|| PathBuf::from("."))
+        } else if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+            self.home.as_ref().map(|h| h.join(rest)).unwrap_or_else(|| PathBuf::from(trimmed))
+        } else if trimmed == "~" {
+            self.home.clone().unwrap_or_else(|| PathBuf::from("."))
+        } else {
+            let p = PathBuf::from(trimmed);
+            if p.is_absolute() { p } else { self.cwd.join(p) }
+        };
+        self.browse(&target);
+    }
+
+    pub fn browse(&mut self, target: &Path) {
+        self.browse_and_select(target, None);
+    }
+
+    fn browse_and_select(&mut self, target: &Path, select_name: Option<&str>) {
+        if self.demo {
+            self.load_demo_dir(&target.to_string_lossy(), select_name);
+            return;
+        }
+        self.confirm_trash = None;
+        self.dir_error.clear();
+
+        let canonical = std::fs::canonicalize(target)
+            .map(strip_windows_verbatim)
+            .unwrap_or_else(|_| target.to_path_buf());
+
+        let read = match std::fs::read_dir(&canonical) {
+            Ok(rd) => rd,
+            Err(e) => {
+                self.dir_error = format!("Could not open {}: {e}", target.display());
+                return;
+            }
+        };
+
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        for entry in read.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path_str = path.to_string_lossy().into_owned();
+            let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or_else(|_| path.is_dir());
+            if is_dir {
+                dirs.push(DirEntry { name, path: path_str });
+            } else {
+                files.push(DirEntry { name, path: path_str });
+            }
+        }
+        dirs.sort_by_key(|a| a.name.to_ascii_lowercase());
+        files.sort_by_key(|a| a.name.to_ascii_lowercase());
+
+        self.cwd = canonical.clone();
+        self.parent = canonical.parent().map(Path::to_path_buf);
+        self.path_input = canonical.to_string_lossy().into_owned();
+        self.dirs = dirs;
+        self.files = files;
+        self.selected_idx = 0;
+        self.restore_selection(select_name);
+    }
+
+    pub fn go_up(&mut self) {
+        let Some(parent) = self.parent.clone() else { return };
+        let child_name = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned());
+        self.browse_and_select(&parent, child_name.as_deref());
+    }
+
+    pub fn go_home(&mut self) {
+        let home = self.home.clone().unwrap_or_else(|| PathBuf::from("~"));
+        self.browse(&home);
+    }
+
+    pub fn refresh(&mut self) {
+        let current_name = self.selected_entry().map(|(e, _)| e.name.clone());
+        let cwd = self.cwd.clone();
+        self.browse_and_select(&cwd, current_name.as_deref());
+    }
+
+    /// Creates a new file or folder inside `self.cwd`, refreshes, and selects it.
+    pub fn create_item(&mut self, kind: CreateKind, name: &str) -> Result<PathBuf, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Name cannot be empty".to_owned());
+        }
+        if name == "." || name == ".." || name.contains(['/', '\\']) {
+            return Err("Enter a single file or folder name".to_owned());
+        }
+        if self.demo {
+            let path = format!("{}/{}", self.path_input.trim_end_matches('/'), name);
+            match kind {
+                CreateKind::Dir => {
+                    if !self.dirs.iter().any(|d| d.name == name) {
+                        self.dirs.push(DirEntry { name: name.to_owned(), path: path.clone() });
+                        self.dirs.sort_by_key(|a| a.name.to_ascii_lowercase());
+                    }
+                }
+                CreateKind::File => {
+                    if !self.files.iter().any(|f| f.name == name) {
+                        self.files.push(DirEntry { name: name.to_owned(), path: path.clone() });
+                        self.files.sort_by_key(|a| a.name.to_ascii_lowercase());
+                    }
+                }
+            }
+            self.creating = None;
+            self.new_name.clear();
+            self.restore_selection(Some(name));
+            return Ok(PathBuf::from(path));
+        }
+
+        let target = self.cwd.join(name);
+        if target.exists() {
+            return Err(format!("{name} already exists"));
+        }
+        match kind {
+            CreateKind::Dir => {
+                std::fs::create_dir(&target).map_err(|e| format!("Could not create folder {name}: {e}"))?;
+            }
+            CreateKind::File => {
+                std::fs::File::create_new(&target).map_err(|e| format!("Could not create file {name}: {e}"))?;
+            }
+        }
+        self.creating = None;
+        self.new_name.clear();
+        let cwd = self.cwd.clone();
+        self.browse_and_select(&cwd, Some(name));
+        Ok(target)
+    }
+
+    /// Moves `path` into `<parent>/.orbit-trash/<name>` (matching Orbit mobile's bridge).
+    pub fn trash_item(&mut self, path: &str) -> Result<String, String> {
+        self.confirm_trash = None;
+        let name = leaf_name(path).to_owned();
+        if self.demo {
+            self.files.retain(|f| f.path != path);
+            self.selected_idx = self.selected_idx.min(self.total_entries().saturating_sub(1));
+            return Ok(format!("Moved {name} to .orbit-trash"));
+        }
+        let src = Path::new(path);
+        let parent = src.parent().unwrap_or(&self.cwd);
+        let trash_dir = parent.join(".orbit-trash");
+        std::fs::create_dir_all(&trash_dir).map_err(|e| format!("Could not create .orbit-trash: {e}"))?;
+        let mut dest = trash_dir.join(&name);
+        if dest.exists() {
+            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or(&name);
+            let ext = src.extension().and_then(|s| s.to_str());
+            for n in 1..10_000 {
+                let candidate = match ext {
+                    Some(e) => trash_dir.join(format!("{stem}-{n}.{e}")),
+                    None => trash_dir.join(format!("{stem}-{n}")),
+                };
+                if !candidate.exists() {
+                    dest = candidate;
+                    break;
+                }
+            }
+        }
+        std::fs::rename(src, &dest).map_err(|e| format!("Could not move {name} to .orbit-trash: {e}"))?;
+        let cwd = self.cwd.clone();
+        let keep_idx = self.selected_idx;
+        self.browse(&cwd);
+        self.selected_idx = keep_idx.min(self.total_entries().saturating_sub(1));
+        Ok(format!("Moved {name} to .orbit-trash"))
+    }
+
+    /// Keys claimed by the file manager so global keymap shortcuts (like PageUp/PageDown for
+    /// conversation scroll) don't swallow them while browsing files.
+    pub fn handles_key(&self, key: Key, mods: Modifiers) -> bool {
+        if mods.ctrl || mods.command || mods.alt {
+            return false;
+        }
+        matches!(
+            key,
+            Key::ArrowUp
+                | Key::ArrowDown
+                | Key::ArrowLeft
+                | Key::ArrowRight
+                | Key::PageUp
+                | Key::PageDown
+                | Key::Home
+                | Key::End
+                | Key::Enter
+                | Key::Backspace
+                | Key::Delete
+                | Key::Escape
+        )
+    }
+}
+
+/// Strip Windows `\\?\` verbatim prefix from `canonicalize()` so paths stay readable.
+fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = path.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    path
+}
+
+/// Whether clicking/pressing Enter on `path` should open it in Acrux's built-in Editor
+/// rather than the OS default app.
+pub fn open_in_editor_by_default(path: &str) -> bool {
+    if detect_filetype(path) != "Plain Text" {
+        return true;
+    }
+    let name = leaf_name(path).to_ascii_lowercase();
+    if matches!(
+        name.as_str(),
+        "readme" | "license" | "makefile" | "dockerfile" | "cargo.lock" | ".gitignore" | ".env"
+    ) {
+        return true;
+    }
+    matches!(
+        Path::new(&name).extension().and_then(|e| e.to_str()),
+        Some(
+            "txt"
+                | "md"
+                | "markdown"
+                | "ron"
+                | "toml"
+                | "json"
+                | "yaml"
+                | "yml"
+                | "ini"
+                | "cfg"
+                | "conf"
+                | "log"
+                | "csv"
+                | "tsv"
+                | "env"
+                | "ps1"
+                | "sh"
+                | "zsh"
+                | "fish"
+                | "bat"
+                | "cmd"
+                | "nix"
+                | "zig"
+                | "wgsl"
+                | "glsl"
+                | "lua"
+                | "luau"
+                | "svg"
+        )
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_navigation_and_arrow_selection() {
+        let mut fm = FileManagerState::demo();
+        assert!(!fm.dirs.is_empty());
+        assert!(!fm.files.is_empty());
+        assert_eq!(fm.selected_idx, 0);
+
+        // Move down into files
+        let total = fm.total_entries();
+        fm.move_selection(1);
+        assert_eq!(fm.selected_idx, 1);
+        fm.select_last();
+        assert_eq!(fm.selected_idx, total - 1);
+        fm.select_first();
+        assert_eq!(fm.selected_idx, 0);
+
+        // Enter `src` directory and go back up — cursor should land on `src` again.
+        let src_idx = fm.dirs.iter().position(|d| d.name == "src").unwrap();
+        fm.selected_idx = src_idx;
+        let src_path = fm.dirs[src_idx].path.clone();
+        fm.browse_str(&src_path);
+        assert_eq!(fm.path_input, "~/projects/acrux/src");
+        assert!(fm.files.iter().any(|f| f.name == "setup.rs"));
+
+        fm.go_up();
+        assert_eq!(fm.path_input, "~/projects/acrux");
+        assert_eq!(fm.selected_entry().map(|(e, _)| e.name.as_str()), Some("src"));
+    }
+
+    #[test]
+    fn local_create_browse_and_trash() {
+        let root = std::env::temp_dir().join(format!("acrux-fm-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut fm = FileManagerState::new(Some(root.clone()));
+        assert_eq!(fm.total_entries(), 0);
+
+        let dir_path = fm.create_item(CreateKind::Dir, "alpha").unwrap();
+        assert!(dir_path.is_dir());
+        assert_eq!(fm.dirs.len(), 1);
+        assert_eq!(fm.selected_entry().map(|(e, is_dir)| (e.name.as_str(), is_dir)), Some(("alpha", true)));
+
+        let file_path = fm.create_item(CreateKind::File, "hello.rs").unwrap();
+        assert!(file_path.is_file());
+        assert_eq!(fm.files.len(), 1);
+        assert_eq!(fm.selected_entry().map(|(e, is_dir)| (e.name.as_str(), is_dir)), Some(("hello.rs", false)));
+
+        // Enter alpha, then go up — cursor lands back on alpha.
+        fm.browse(&dir_path);
+        assert_eq!(fm.total_entries(), 0);
+        fm.go_up();
+        assert_eq!(fm.selected_entry().map(|(e, _)| e.name.as_str()), Some("alpha"));
+
+        // Trash hello.rs into .orbit-trash
+        let msg = fm.trash_item(&file_path.to_string_lossy()).unwrap();
+        assert!(msg.contains(".orbit-trash"));
+        assert!(!file_path.exists());
+        assert!(root.join(".orbit-trash").join("hello.rs").is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
