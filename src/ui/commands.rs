@@ -86,6 +86,8 @@ pub enum Run {
     CloudSync,
     CloudJob(cloud::Job),
     CloudNext,
+    /// Zoom the active panel's text (0.0 resets), matching the toolbar's A+/A− buttons.
+    PanelZoom(f32),
     /// Back from the sidebar or inspector to the tab.
     Leave,
     /// Listed only: the key is handled where it is used.
@@ -201,6 +203,9 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Previous tab", "/prev-tab", "ctrl+shift+tab", Run::Tab),
     info(GLOBAL, "Go to tab 1–8, pinned first (/tab <number>)", "Ctrl+1…8"),
     cmd(GLOBAL, "Last tab", "/last-tab", "ctrl+9", Run::LastTab),
+    cmd(GLOBAL, "Zoom panel in", "/zoom-in", "alt+shift+equals", Run::PanelZoom(1.0)),
+    cmd(GLOBAL, "Zoom panel out", "/zoom-out", "alt+shift+minus", Run::PanelZoom(-1.0)),
+    cmd(GLOBAL, "Reset panel zoom", "/zoom-reset", "alt+shift+0", Run::PanelZoom(0.0)),
     info(GLOBAL, "Next / previous panel", "F6 / Shift+F6"),
     info(GLOBAL, "Layout debug overlay", "F12"),
     info(GLOBAL, "Quit Acrux", "Ctrl+Q"),
@@ -319,7 +324,7 @@ pub const COMMANDS: &[Command] = &[
 /// Whether the key of `c` works in `mode`.
 fn active_in(c: &Command, mode: Mode) -> bool {
     if mode == Mode::Terminal {
-        return c.group == Group::Switch;
+        return c.group == Group::Switch || matches!(c.run, Run::PanelZoom(_));
     }
     match c.group {
         Group::Switch | Group::Global => true,
@@ -821,6 +826,23 @@ fn run(acrux: &mut Acrux, run: Run) {
             cloud::job(acrux, job, location, None);
         }
         Run::CloudNext => cloud::next_location(acrux),
+        Run::PanelZoom(delta) => {
+            if let Some(tab) = acrux.focused_mut() {
+                if let Some(term) = tab.terminal_mut() {
+                    if delta == 0.0 {
+                        term.reset_zoom();
+                    } else {
+                        term.zoom_by(delta);
+                    }
+                } else if let Some(ed) = tab.editor_mut() {
+                    if delta == 0.0 {
+                        ed.active_mut().reset_zoom();
+                    } else {
+                        ed.active_mut().zoom_by(delta);
+                    }
+                }
+            }
+        }
         // `Tab` lines are handled by `tabs::parse` in the hook.
         Run::Tab | Run::Info => {}
     }

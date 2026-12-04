@@ -367,16 +367,16 @@ pub fn show(
             {
                 ed.active_mut().highlight = !highlight;
             }
-            if TuiKey::new("A−", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom out (Ctrl+-)").clicked() {
+            if TuiKey::new("A−", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom out (Alt+Shift+-)").clicked() {
                 ed.active_mut().zoom_by(-1.0);
             }
             if (font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
                 let pct = format!("{}%", ((font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
-                if TuiKey::new(&pct, KeyLook::Agent).show(ui, t).on_hover_text("Reset zoom (Ctrl+0)").clicked() {
+                if TuiKey::new(&pct, KeyLook::Agent).show(ui, t).on_hover_text("Reset zoom (Alt+Shift+0)").clicked() {
                     ed.active_mut().reset_zoom();
                 }
             }
-            if TuiKey::new("A+", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom in (Ctrl+=)").clicked() {
+            if TuiKey::new("A+", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom in (Alt+Shift+=)").clicked() {
                 ed.active_mut().zoom_by(1.0);
             }
             if TuiKey::new("Reload", KeyLook::Tone(t.warning)).enabled(has_path).show(ui, t).on_hover_text("Reload from disk (Ctrl+R)").clicked() {
