@@ -5,6 +5,9 @@
 
 use egui::{Color32, CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::chat_fold::{self, FoldBadge, FoldPill};
+use super::chat_subagents;
+use super::fonts::{Family, TextStyle, Weight};
 use super::fx::{self, Fx};
 use super::icons::{Icon, paint_icon};
 use super::paint::{Gradient, fade, gradient_rect_shape};
@@ -39,10 +42,9 @@ pub fn category(tc: &ToolCallRecord) -> Category {
     if spawns_agent(tc) { Category::Agent } else { kind_category(tc.kind, &tc.title) }
 }
 
-/// The call spawns a subagent: an agent title, or Claude Code's `Task`/`Agent` input (its
-/// ACP title is the task's description, so only the input's `subagent_type` gives it away).
+/// The call spawns a subagent: an agent kind/title, or Claude Code's `Task`/`Agent` input.
 pub fn spawns_agent(tc: &ToolCallRecord) -> bool {
-    is_agent(&tc.title) || tc.raw_input.contains("\"subagent_type\"")
+    tc.is_sub_agent()
 }
 
 /// What "Copy" takes from a call: the diff, else the output, else the input.
@@ -62,6 +64,7 @@ pub fn kind_category(kind: ToolCallKind, title: &str) -> Category {
         ToolCallKind::Execute => Category::Exec,
         ToolCallKind::Search => Category::Search,
         ToolCallKind::Fetch => Category::Web,
+        ToolCallKind::Agent => Category::Agent,
         ToolCallKind::Think | ToolCallKind::Other => Category::Other,
     }
 }
@@ -186,11 +189,35 @@ pub fn diff_job(text: &str, max: usize, style: super::fonts::TextStyle, wrap: f3
 /// chip; click (when it has details) opens DIFF / INPUT / OUTPUT blocks. Returns the command
 /// for a click.
 pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd> {
+    let calls = [tc];
+    let tree = [Vec::new(), vec![0]];
+    card_tree(ui, &calls, &tree, 0, t, fx).into_iter().next()
+}
+
+/// Recursive tool/sub-agent card matching Orbit mobile (`agy-pocket/android-egui/src/chat.rs:show_tool`):
+/// renders nested `.subagent-body` with the left accent bar, `"N earlier tools"` fold pill for
+/// `> 3` children, recursive child cards, and `agent_text` trimmed to 600 chars.
+pub fn card_tree(
+    ui: &mut Ui,
+    calls: &[&ToolCallRecord],
+    tree: &[Vec<usize>],
+    index: usize,
+    t: &Tokens,
+    fx: Fx,
+) -> Vec<Cmd> {
+    let tc = calls[index];
+    let children = &tree[index];
+    let sub_agent = tc.is_sub_agent();
+    let effective_status = if sub_agent && !tc.status.is_active() && chat_subagents::is_subtree_active(calls, tree, index) {
+        ToolCallStatus::InProgress
+    } else {
+        tc.status
+    };
     let cat = category(tc);
     let (tone_c, icon) = tone(cat, t);
     let title = if tc.title.is_empty() { "Tool call" } else { &tc.title };
     let has_details = tc.diff_preview.is_some() || !tc.raw_input.trim().is_empty() || !tc.raw_output.trim().is_empty();
-    let mut out = None;
+    let mut out = Vec::new();
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin { left: 3, right: 1, top: 1, bottom: 1 }).show(ui, |ui| {
         ui.set_width(ui.available_width().max(60.0));
@@ -198,14 +225,14 @@ pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd>
         let sense = if has_details { Sense::click() } else { Sense::hover() };
         let (head, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), sense);
         if has_details && resp.clicked() {
-            out = Some(Cmd::ToggleTool(tc.id.clone()));
+            out.push(Cmd::ToggleTool(tc.id.clone()));
         }
         if has_details && resp.hovered() {
             ui.painter().rect_filled(head, 0.0, t.hover);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let cy = head.center().y;
-        let chip = status_chip(ui, head.right() - 8.0, cy, tc.status, t, fx);
+        let chip = status_chip(ui, head.right() - 8.0, cy, effective_status, t, fx);
         let dur = META.galley(ui, &tc.duration_label(), t.ink(Ink::Muted));
         let dur_x = chip.left() - 8.0 - dur.size().x;
         let p = ui.painter();
@@ -222,6 +249,60 @@ pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd>
         job.wrap.break_anywhere = true;
         let g = ui.fonts_mut(|f| f.layout_job(job));
         ui.painter().galley(pos2(left, cy - g.size().y / 2.0), g, t.text);
+
+        // .subagent-body (always visible when sub-agent has children or streamed text)
+        if sub_agent && (!children.is_empty() || tc.agent_text.as_deref().is_some_and(|s| !s.is_empty())) {
+            let sub_slot = ui.painter().add(Shape::Noop);
+            let sub_inner = egui::Frame::new()
+                .inner_margin(egui::Margin { left: 26, right: 8, top: 0, bottom: 8 })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width().max(40.0));
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    let split = chat_subagents::split_subagent_children(calls, children);
+                    if !split.earlier_finished.is_empty() {
+                        ui.push_id(("subagent-children", index, &tc.id), |ui| {
+                            let earlier_summary = chat_fold::summarize_tool_indices(calls, &split.earlier_finished);
+                            let label = if earlier_summary.total == 1 {
+                                "1 earlier tool".to_owned()
+                            } else {
+                                format!("{} earlier tools", earlier_summary.total)
+                            };
+                            let failed_tag = (earlier_summary.failed > 0).then(|| format!("{} failed", earlier_summary.failed));
+                            let mut badges = Vec::with_capacity(1);
+                            if let Some(tag) = &failed_tag {
+                                badges.push(FoldBadge { text: tag, color: t.danger });
+                            }
+                            let show_earlier = FoldPill {
+                                id_salt: "earlier-open",
+                                default_open: false,
+                                icon: Icon::Wrench,
+                                tone: tone(Category::Other, t).0,
+                                label: &label,
+                                badges: &badges,
+                                pulse: None,
+                            }
+                            .show(ui);
+                            if show_earlier {
+                                for &child in &split.earlier_finished {
+                                    out.extend(card_tree(ui, calls, tree, child, t, fx));
+                                }
+                            }
+                        });
+                    }
+                    for &child in &split.visible_direct {
+                        out.extend(card_tree(ui, calls, tree, child, t, fx));
+                    }
+                    if let Some(text) = tc.agent_text.as_deref().filter(|s| !s.is_empty()) {
+                        let trimmed = trim_tail_chars(text, 600);
+                        let style = TextStyle::new(Family::Sans, Weight::W400, 12.0).line_height(1.5);
+                        ui.add(egui::Label::new(style.rich(trimmed).color(t.muted)).wrap());
+                    }
+                });
+            let sr = sub_inner.response.rect;
+            let bar = Rect::from_min_max(pos2(sr.left() + 14.0, sr.top()), pos2(sr.left() + 16.0, sr.bottom() - 8.0));
+            ui.painter().set(sub_slot, Shape::rect_filled(bar, 1.0, fade(t.fx.agent[1], 0.45)));
+        }
+
         if tc.expanded && has_details {
             ui.painter().hline(head.x_range(), ui.cursor().top(), Stroke::new(1.0, t.fx.border));
             egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 12 }).show(ui, |ui| {
@@ -254,6 +335,16 @@ pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd>
         ]),
     );
     out
+}
+
+fn trim_tail_chars(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        text.to_owned()
+    } else {
+        let tail: String = text.chars().skip(count - max_chars).collect();
+        format!("…{tail}")
+    }
 }
 
 /// A labelled code block (mobile `.tool-body`: KICKER label in the tone, `.tool-pre` box).

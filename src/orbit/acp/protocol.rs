@@ -76,6 +76,7 @@ pub enum ToolCallKind {
     Execute,
     Think,
     Fetch,
+    Agent,
     Other,
 }
 
@@ -90,6 +91,7 @@ impl ToolCallKind {
             "execute" | "shell" | "command" => Self::Execute,
             "think" => Self::Think,
             "fetch" | "web" => Self::Fetch,
+            "agent" | "subagent" | "sub-agent" => Self::Agent,
             _ => Self::Other,
         }
     }
@@ -104,6 +106,7 @@ impl ToolCallKind {
             Self::Execute => "exec",
             Self::Think => "think",
             Self::Fetch => "fetch",
+            Self::Agent => "agent",
             Self::Other => "tool",
         }
     }
@@ -126,6 +129,10 @@ impl ToolCallStatus {
             "failed" | "error" | "denied" | "cancelled" => Self::Failed,
             _ => Self::InProgress,
         }
+    }
+
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Pending | Self::InProgress)
     }
 
     pub fn symbol(self) -> &'static str {
@@ -222,6 +229,7 @@ pub struct ToolUpdatePayload {
     pub raw_output: Option<String>,
     pub diff_preview: Option<String>,
     pub locations: Vec<String>,
+    pub parent_id: Option<String>,
 }
 
 /// Extract text from an ACP content block or array of content blocks.

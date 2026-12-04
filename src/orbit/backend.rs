@@ -644,16 +644,21 @@ fn dispatch_claude_message(
             let Some(ev) = msg.get("event") else {
                 return;
             };
+            let parent_id = msg
+                .get("parent_tool_use_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
             if ev.get("type").and_then(Value::as_str) == Some("content_block_delta")
                 && let Some(delta) = ev.get("delta") {
                     match delta.get("type").and_then(Value::as_str).unwrap_or_default() {
-                        "text_delta" => {
+                        "text_delta" if parent_id.is_none() => {
                             if let Some(t) = delta.get("text").and_then(Value::as_str) {
                                 saw_stream_deltas.store(true, Ordering::Relaxed);
                                 let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));
                             }
                         }
-                        "thinking_delta" => {
+                        "thinking_delta" if parent_id.is_none() => {
                             if let Some(t) = delta.get("thinking").and_then(Value::as_str) {
                                 saw_stream_deltas.store(true, Ordering::Relaxed);
                                 let _ = tx.send(AcpEvent::AgentThoughtChunk(t.to_string()));
@@ -665,7 +670,16 @@ fn dispatch_claude_message(
         }
 
         "assistant" => {
-            let streamed = saw_stream_deltas.swap(false, Ordering::Relaxed);
+            let parent_id = msg
+                .get("parent_tool_use_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let streamed = if parent_id.is_none() {
+                saw_stream_deltas.swap(false, Ordering::Relaxed)
+            } else {
+                false
+            };
             if let Some(usage) = msg.pointer("/message/usage") {
                 let input = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
                 let cache_read = usage
@@ -686,10 +700,19 @@ fn dispatch_claude_message(
                     match b.get("type").and_then(Value::as_str).unwrap_or_default() {
                         "text" if !streamed => {
                             if let Some(t) = b.get("text").and_then(Value::as_str) {
-                                let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));
+                                if let Some(pid) = &parent_id {
+                                    if !t.trim().is_empty() {
+                                        let _ = tx.send(AcpEvent::SubagentMessage {
+                                            parent_id: pid.clone(),
+                                            text: t.to_string(),
+                                        });
+                                    }
+                                } else {
+                                    let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));
+                                }
                             }
                         }
-                        "thinking" if !streamed => {
+                        "thinking" if !streamed && parent_id.is_none() => {
                             if let Some(t) = b.get("thinking").and_then(Value::as_str) {
                                 let _ = tx.send(AcpEvent::AgentThoughtChunk(t.to_string()));
                             }
@@ -742,6 +765,7 @@ fn dispatch_claude_message(
                                 raw_output: None,
                                 diff_preview: None,
                                 locations,
+                                parent_id: parent_id.clone(),
                             }));
                         }
                         _ => {}
@@ -791,6 +815,7 @@ fn dispatch_claude_message(
                             raw_output: Some(output),
                             diff_preview: None,
                             locations: Vec::new(),
+                            parent_id: None,
                         }));
                     }
                 }
@@ -880,6 +905,7 @@ fn classify_claude_tool(name: &str) -> ToolCallKind {
         "Bash" | "PowerShell" => ToolCallKind::Execute,
         "Grep" | "Glob" => ToolCallKind::Search,
         "WebFetch" | "WebSearch" => ToolCallKind::Fetch,
+        "Agent" | "Task" => ToolCallKind::Agent,
         _ => ToolCallKind::Other,
     }
 }
@@ -1382,6 +1408,7 @@ async fn dispatch_codex_event(
                         raw_output: output,
                         diff_preview: None,
                         locations: Vec::new(),
+                        parent_id: None,
                     };
                     if ev_type == "item.started" {
                         let _ = tx.send(AcpEvent::ToolCall(payload));
@@ -1413,6 +1440,7 @@ async fn dispatch_codex_event(
                         raw_output: None,
                         diff_preview: None,
                         locations: locs,
+                        parent_id: None,
                     };
                     let _ = tx.send(AcpEvent::ToolCall(payload));
                 }

@@ -86,12 +86,32 @@ pub struct ToolCallRecord {
     pub raw_output: String,
     pub diff_preview: Option<String>,
     pub locations: Vec<String>,
+    /// Sub-agent tool calls point at their Task/Agent call; the UI nests them.
+    pub parent_id: Option<String>,
+    /// Text a sub-agent wrote (on its Task/Agent call).
+    pub agent_text: Option<String>,
     pub started_at: Instant,
     pub duration_ms: Option<u64>,
     pub expanded: bool,
 }
 
 impl ToolCallRecord {
+    /// Whether this call represents a sub-agent (Claude Task/Agent, normalized agy sub-agent,
+    /// or a legacy unnormalized `invoke_subagent` call).
+    pub fn is_sub_agent(&self) -> bool {
+        if self.kind == ToolCallKind::Agent {
+            return true;
+        }
+        let lower = self.title.to_ascii_lowercase();
+        lower.starts_with("sub-agent")
+            || lower.starts_with("subagent")
+            || lower.starts_with("task")
+            || lower.starts_with("agent")
+            || lower == "run invoke_subagent"
+            || lower == "invoke_subagent"
+            || self.raw_input.contains("\"subagent_type\"")
+    }
+
     pub fn duration_label(&self) -> String {
         let ms = self
             .duration_ms
@@ -342,6 +362,8 @@ impl SecondaryPane {
                     raw_output: p.raw_output.unwrap_or_default(),
                     diff_preview: p.diff_preview,
                     locations: p.locations,
+                    parent_id: p.parent_id,
+                    agent_text: None,
                     started_at: Instant::now(),
                     duration_ms: None,
                     expanded: false,
@@ -1765,6 +1787,14 @@ impl AppState {
             AcpEvent::ToolCallUpdate(payload) => {
                 self.upsert_tool(payload, false);
             }
+            AcpEvent::SubagentMessage { parent_id, text } => {
+                if let Some(t) = self.tools.iter_mut().rev().find(|t| t.id == parent_id) {
+                    t.agent_text = Some(match t.agent_text.take() {
+                        Some(prev) if !prev.is_empty() => format!("{prev}\n\n{text}"),
+                        _ => text,
+                    });
+                }
+            }
             AcpEvent::PlanUpdate(entries) => {
                 self.plan = entries;
             }
@@ -1890,12 +1920,45 @@ impl AppState {
     }
 
     fn upsert_tool(&mut self, payload: ToolUpdatePayload, is_new: bool) {
+        let mut resolved_parent = payload.parent_id;
+        let mut synthetic_parent_id: Option<String> = None;
+        if let Some(sub_uuid) = resolved_parent
+            .is_none()
+            .then(|| uuid_colon_prefix(&payload.tool_call_id))
+            .flatten()
+        {
+            let syn_id = format!("subagent:{}", sub_uuid.to_ascii_lowercase());
+            if !self.tools.iter().any(|t| t.id == syn_id) {
+                self.tools.push(ToolCallRecord {
+                    id: syn_id.clone(),
+                    title: format!("Sub-agent ({})", &sub_uuid[..8]),
+                    kind: ToolCallKind::Agent,
+                    status: ToolCallStatus::InProgress,
+                    raw_input: String::new(),
+                    raw_output: String::new(),
+                    diff_preview: None,
+                    locations: Vec::new(),
+                    parent_id: None,
+                    agent_text: None,
+                    started_at: Instant::now(),
+                    duration_ms: None,
+                    expanded: false,
+                });
+                self.items.push(StreamItem::ToolInline { tool_call_id: syn_id.clone() });
+            }
+            synthetic_parent_id = Some(syn_id.clone());
+            resolved_parent = Some(syn_id);
+        }
+
         if let Some(existing) = self.tools.iter_mut().find(|t| t.id == payload.tool_call_id) {
             if let Some(title) = payload.title {
                 existing.title = title;
             }
             if let Some(kind) = payload.kind {
                 existing.kind = kind;
+            }
+            if let Some(parent) = resolved_parent {
+                existing.parent_id = Some(parent);
             }
             if let Some(status) = payload.status {
                 existing.status = status;
@@ -1917,27 +1980,42 @@ impl AppState {
             if !payload.locations.is_empty() {
                 existing.locations = payload.locations;
             }
-            return;
+        } else {
+            let id = payload.tool_call_id.clone();
+            let rec = ToolCallRecord {
+                id: id.clone(),
+                title: payload.title.unwrap_or_else(|| "Tool call".to_string()),
+                kind: payload.kind.unwrap_or(ToolCallKind::Other),
+                status: payload.status.unwrap_or(ToolCallStatus::InProgress),
+                raw_input: payload.raw_input.unwrap_or_default(),
+                raw_output: payload.raw_output.unwrap_or_default(),
+                diff_preview: payload.diff_preview,
+                locations: payload.locations,
+                parent_id: resolved_parent,
+                agent_text: None,
+                started_at: Instant::now(),
+                duration_ms: None,
+                expanded: false,
+            };
+            self.tools.push(rec);
+            self.inspector_tool_index = self.tools.len().saturating_sub(1);
+            if is_new {
+                self.items.push(StreamItem::ToolInline { tool_call_id: id });
+            }
         }
 
-        let id = payload.tool_call_id.clone();
-        let rec = ToolCallRecord {
-            id: id.clone(),
-            title: payload.title.unwrap_or_else(|| "Tool call".to_string()),
-            kind: payload.kind.unwrap_or(ToolCallKind::Other),
-            status: payload.status.unwrap_or(ToolCallStatus::InProgress),
-            raw_input: payload.raw_input.unwrap_or_default(),
-            raw_output: payload.raw_output.unwrap_or_default(),
-            diff_preview: payload.diff_preview,
-            locations: payload.locations,
-            started_at: Instant::now(),
-            duration_ms: None,
-            expanded: false,
-        };
-        self.tools.push(rec);
-        self.inspector_tool_index = self.tools.len().saturating_sub(1);
-        if is_new {
-            self.items.push(StreamItem::ToolInline { tool_call_id: id });
+        if let Some(syn_id) = synthetic_parent_id {
+            let any_active = self
+                .tools
+                .iter()
+                .any(|t| t.parent_id.as_deref() == Some(syn_id.as_str()) && t.status.is_active());
+            if let Some(parent) = self.tools.iter_mut().find(|t| t.id == syn_id) {
+                parent.status = if any_active {
+                    ToolCallStatus::InProgress
+                } else {
+                    ToolCallStatus::Completed
+                };
+            }
         }
     }
 
@@ -2274,4 +2352,85 @@ pub fn truncate_middle_path(s: &str, max_chars: usize) -> String {
     let start: String = s.chars().take(head).collect();
     let end: String = s.chars().skip(count.saturating_sub(tail)).collect();
     format!("{start}…{end}")
+}
+
+/// Extracts a leading 36-character UUID prefix from legacy agy subagent tool call IDs
+/// (`<uuid>:call_<digits>`). Copied 1:1 from `agy-pocket/core/orbit-proto/src/chat.rs`.
+fn uuid_colon_prefix(id: &str) -> Option<&str> {
+    let bytes = id.as_bytes();
+    if bytes.len() <= 37 || bytes[36] != b':' {
+        return None;
+    }
+    let prefix = &id[..36];
+    let valid = prefix.bytes().enumerate().all(|(i, b)| match i {
+        8 | 13 | 18 | 23 => b == b'-',
+        _ => b.is_ascii_hexdigit(),
+    });
+    valid.then_some(prefix)
+}
+
+#[cfg(test)]
+mod subagent_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_agy_uuid_prefixed_calls_group_under_synthetic_subagent() {
+        let mut s = AppState::new(".".into(), AppConfig::default());
+        let uuid = "3edddb05-f4f9-460e-89e1-13d4487c8dd6";
+        s.handle_acp_event(AcpEvent::ToolCall(ToolUpdatePayload {
+            tool_call_id: format!("{uuid}:call_1"),
+            title: Some("Write logo.svg".into()),
+            kind: Some(ToolCallKind::Edit),
+            status: Some(ToolCallStatus::InProgress),
+            raw_input: None,
+            raw_output: None,
+            diff_preview: None,
+            locations: Vec::new(),
+            parent_id: None,
+        }));
+        assert_eq!(s.tools.len(), 2);
+        assert!(s.tools[0].is_sub_agent());
+        assert_eq!(s.tools[0].id, format!("subagent:{uuid}"));
+        assert!(s.tools[0].status.is_active());
+        assert_eq!(s.tools[1].parent_id.as_deref(), Some(s.tools[0].id.as_str()));
+
+        s.handle_acp_event(AcpEvent::ToolCallUpdate(ToolUpdatePayload {
+            tool_call_id: format!("{uuid}:call_1"),
+            title: None,
+            kind: None,
+            status: Some(ToolCallStatus::Completed),
+            raw_input: None,
+            raw_output: None,
+            diff_preview: None,
+            locations: Vec::new(),
+            parent_id: None,
+        }));
+        assert_eq!(s.tools[0].status, ToolCallStatus::Completed);
+        assert!(!s.tools[0].status.is_active());
+    }
+
+    #[test]
+    fn subagent_message_appends_to_parent_agent_text() {
+        let mut s = AppState::new(".".into(), AppConfig::default());
+        s.handle_acp_event(AcpEvent::ToolCall(ToolUpdatePayload {
+            tool_call_id: "task_1".into(),
+            title: Some("Sub-agent (Explore): scan".into()),
+            kind: Some(ToolCallKind::Agent),
+            status: Some(ToolCallStatus::InProgress),
+            raw_input: None,
+            raw_output: None,
+            diff_preview: None,
+            locations: Vec::new(),
+            parent_id: None,
+        }));
+        s.handle_acp_event(AcpEvent::SubagentMessage {
+            parent_id: "task_1".into(),
+            text: "first note".into(),
+        });
+        s.handle_acp_event(AcpEvent::SubagentMessage {
+            parent_id: "task_1".into(),
+            text: "second note".into(),
+        });
+        assert_eq!(s.tools[0].agent_text.as_deref(), Some("first note\n\nsecond note"));
+    }
 }

@@ -52,12 +52,6 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
             updated_at: "now".to_string(),
         },
         SessionSummary {
-            id: "sess_01jb8z2q1a".to_string(),
-            title: "Paper-slate light theme".to_string(),
-            cwd: state.cwd.clone(),
-            updated_at: "2h ago".to_string(),
-        },
-        SessionSummary {
             id: "sess_01jb7p9w4c".to_string(),
             title: "Audit token telemetry parser".to_string(),
             cwd: r"C:\Users\Chlebqowy\Projects\telemetry-ui".to_string(),
@@ -240,6 +234,8 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
             raw_output: "Read 140 lines (4.8 KB)".to_string(),
             diff_preview: None,
             locations: vec!["src/acp/client.rs:1".to_string()],
+            parent_id: None,
+            agent_text: None,
             started_at: Instant::now(),
             duration_ms: Some(38),
             expanded: false,
@@ -255,6 +251,8 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
                 "--- src/ui/mod.rs\n+++ src/ui/mod.rs\n-Block::bordered()\n+Block::default().borders(Borders::LEFT).merge_borders(MergeStrategy::Exact)".to_string(),
             ),
             locations: vec!["src/ui/mod.rs:48".to_string()],
+            parent_id: None,
+            agent_text: None,
             started_at: Instant::now(),
             duration_ms: Some(112),
             expanded: true,
@@ -271,6 +269,8 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
             raw_output: "Compiling agytui v0.1.0...\nrunning 6 tests".to_string(),
             diff_preview: None,
             locations: vec![],
+            parent_id: None,
+            agent_text: None,
             started_at: Instant::now(),
             duration_ms: Some(1420),
             expanded: false,
@@ -291,11 +291,35 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
             raw_output: "test result: ok. 6 passed; 0 failed".to_string(),
             diff_preview: None,
             locations: vec![],
+            parent_id: None,
+            agent_text: None,
             started_at: Instant::now(),
             duration_ms: Some(1840),
             expanded: false,
         });
     }
+    // A sub-agent (Claude Code's Task) with its own nested tool calls.
+    let agent_status = if streaming { ToolCallStatus::InProgress } else { ToolCallStatus::Completed };
+    let sub_tool = |id: &str, title: &str, kind: ToolCallKind, status: ToolCallStatus, parent: Option<&str>| ToolCallRecord {
+        id: id.to_string(),
+        title: title.to_string(),
+        kind,
+        status,
+        raw_input: String::new(),
+        raw_output: String::new(),
+        diff_preview: None,
+        locations: vec![],
+        parent_id: parent.map(ToString::to_string),
+        agent_text: None,
+        started_at: Instant::now(),
+        duration_ms: Some(860),
+        expanded: false,
+    };
+    let mut agent = sub_tool("tc_4", "Sub-agent (Explore): audit ACP schema", ToolCallKind::Agent, agent_status, None);
+    agent.agent_text = Some("Every session/update variant is handled; `subagent_message` is new and only nests text.".to_string());
+    state.tools.push(agent);
+    state.tools.push(sub_tool("tc_4a", "Grep sessionUpdate", ToolCallKind::Search, ToolCallStatus::Completed, Some("tc_4")));
+    state.tools.push(sub_tool("tc_4b", "Read src/acp/protocol.rs", ToolCallKind::Read, agent_status, Some("tc_4")));
     state.inspector_tool_index = 1;
 
     state.items.push(StreamItem::User {
@@ -310,6 +334,9 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
     state.items.push(StreamItem::ToolInline {
         tool_call_id: "tc_2".to_string(),
     });
+    for id in ["tc_4", "tc_4a", "tc_4b"] {
+        state.items.push(StreamItem::ToolInline { tool_call_id: id.to_string() });
+    }
 
     let assistant_md = if streaming {
         "I've replaced the 4-sided pane boxes with single-edge hairline dividers (`Borders::RIGHT` on the sidebar, `Borders::LEFT` on the inspector) and subtle surface contrast.\n\n```rust\nlet inspector_block = Block::default()\n    .borders(Borders::LEFT)\n    .border_style(Style::default().fg(theme.border))\n    .style(Style::default().bg(theme.surface));\n```\n\nRunning the contrast and layout snapshot tests now to confirm zero border collisions across narrow and wide terminals"

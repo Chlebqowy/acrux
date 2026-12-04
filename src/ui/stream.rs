@@ -10,6 +10,7 @@ use egui::{Align, Color32, CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind,
 
 use super::chat_files::{self, FileTouch};
 use super::chat_fold::{self, FilesFoldMode, FoldBadge, FoldDefaults, FoldPill};
+use super::chat_subagents::{self, ToolPartition};
 use super::conversation::{self, Kind, Part, Reading, parts, select_id};
 use super::fonts::{Family, TextStyle, Weight};
 use super::fx::{self, BoxShadow, Corners, Fill, Fx};
@@ -185,8 +186,26 @@ fn show_user_message(ui: &mut Ui, text: &str, t: &Tokens) {
     });
 }
 
+/// A turn's tool calls and their parent -> children tree, so a tool part draws its nested
+/// sub-agent calls inside its card (mobile `chat.rs:show_tool`).
+#[derive(Clone, Copy)]
+struct TurnTools<'a> {
+    calls: &'a [&'a ToolCallRecord],
+    tree: &'a [Vec<usize>],
+}
+
 /// One part, open or folded. True when a folded paragraph was clicked open.
-fn part_ui(ui: &mut Ui, s: &AppState, part: Part, folded: bool, t: &Tokens, fx: Fx, cmds: &mut Vec<Cmd>) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn part_ui(
+    ui: &mut Ui,
+    s: &AppState,
+    part: Part,
+    folded: bool,
+    t: &Tokens,
+    fx: Fx,
+    tools: Option<TurnTools<'_>>,
+    cmds: &mut Vec<Cmd>,
+) -> bool {
     if let (Kind::Prompt, StreamItem::User { text, delivered, .. }) = (part.kind, &s.items[part.item]) {
         if folded {
             let first = format!("{} …", text.lines().next().unwrap_or_default());
@@ -231,7 +250,12 @@ fn part_ui(ui: &mut Ui, s: &AppState, part: Part, folded: bool, t: &Tokens, fx: 
             None
         }
         (Kind::Tool(i), _) => {
-            cmds.extend(tool::card(ui, &s.tools[i], t, fx));
+            let tc = &s.tools[i];
+            let nested = tools.and_then(|tt| tt.calls.iter().position(|c| std::ptr::eq(*c, tc)).map(|at| (tt, at)));
+            match nested {
+                Some((tt, at)) => cmds.extend(tool::card_tree(ui, tt.calls, tt.tree, at, t, fx)),
+                None => cmds.extend(tool::card(ui, tc, t, fx)),
+            }
             None
         }
         _ => None,
@@ -263,6 +287,7 @@ fn draw_part(
     reading: &mut Reading,
     reading_mode: bool,
     guide: Option<Rect>,
+    tools: Option<TurnTools<'_>>,
     cmds: &mut Vec<Cmd>,
 ) {
     let lit = cursor == Some(i);
@@ -273,7 +298,7 @@ fn draw_part(
                 selectable(ui, conversation::text(s, part), grab, t);
                 false
             }
-            _ => part_ui(ui, s, part, folded, t, fx, cmds),
+            _ => part_ui(ui, s, part, folded, t, fx, tools, cmds),
         })
         .inner
     });
@@ -293,7 +318,15 @@ fn draw_part(
     }
 }
 
-/// Collapsible skills/tools used section for an assistant turn (copied 1:1 from Orbit mobile
+/// Opens the fold `id_salt` when conversation-mode navigation lands on one of `parts`.
+fn reveal_into(ui: &Ui, id_salt: &str, parts: &[usize], cursor: Option<usize>, reading: &Reading, reading_mode: bool, default_open: bool) {
+    if reading_mode && reading.reveal && cursor.is_some_and(|c| parts.contains(&c)) {
+        chat_fold::set_open(ui.ctx(), ui.make_persistent_id(id_salt), default_open, true);
+    }
+}
+
+/// Collapsible skills/tools used section for an assistant turn: regular tools only, sub-agents
+/// render in [`subagents_block`] (copied 1:1 from Orbit mobile
 /// `agy-pocket/android-egui/src/chat.rs:tools_block`).
 #[allow(clippy::too_many_arguments)]
 fn tools_block(
@@ -302,6 +335,8 @@ fn tools_block(
     t: &Tokens,
     fx: Fx,
     tool_parts: &[(usize, Part, &ToolCallRecord)],
+    tools: TurnTools<'_>,
+    split: &ToolPartition,
     cursor: Option<usize>,
     clicked: bool,
     reading: &mut Reading,
@@ -309,8 +344,7 @@ fn tools_block(
     default_open: bool,
     cmds: &mut Vec<Cmd>,
 ) {
-    let records: Vec<&ToolCallRecord> = tool_parts.iter().map(|(_, _, tc)| *tc).collect();
-    let summary = chat_fold::summarize_tools(&records);
+    let summary = chat_fold::summarize_tool_indices(tools.calls, &split.regular_all);
     let running_tag = (summary.running > 0).then(|| format!("{} running", summary.running));
     let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
     let mut badges = Vec::with_capacity(2);
@@ -320,14 +354,8 @@ fn tools_block(
     if let Some(tag) = &failed_tag {
         badges.push(FoldBadge { text: tag, color: t.danger });
     }
-    // If conversation-mode keyboard navigation jumps onto a tool inside this collapsed block, open it.
-    if reading_mode
-        && reading.reveal
-        && cursor.is_some_and(|c| tool_parts.iter().any(|(idx, _, _)| *idx == c))
-    {
-        let id = ui.make_persistent_id("tools-open");
-        chat_fold::set_open(ui.ctx(), id, default_open, true);
-    }
+    let parts: Vec<usize> = split.regular_all.iter().map(|&i| tool_parts[i].0).collect();
+    reveal_into(ui, "tools-open", &parts, cursor, reading, reading_mode, default_open);
     let open = FoldPill {
         id_salt: "tools-open",
         default_open,
@@ -341,14 +369,63 @@ fn tools_block(
 
     if open {
         ui.add_space(8.0);
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 8.0;
-            for &(part_idx, part, _) in tool_parts {
-                draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, None, cmds);
-            }
-        });
+        tool_cards(ui, s, t, fx, tool_parts, tools, &split.regular_roots, cursor, clicked, reading, reading_mode, cmds);
     }
+}
+
+/// Sub-agents section for an assistant turn: active sub-agents always stay visible, finished
+/// ones fold under the pill (copied 1:1 from Orbit mobile `chat.rs:subagents_block`).
+#[allow(clippy::too_many_arguments)]
+fn subagents_block(
+    ui: &mut Ui,
+    s: &AppState,
+    t: &Tokens,
+    fx: Fx,
+    tool_parts: &[(usize, Part, &ToolCallRecord)],
+    tools: TurnTools<'_>,
+    split: &ToolPartition,
+    cursor: Option<usize>,
+    clicked: bool,
+    reading: &mut Reading,
+    reading_mode: bool,
+    default_finished_open: bool,
+    cmds: &mut Vec<Cmd>,
+) {
+    let summary = split.subagents_summary(tools.calls);
+    let parts: Vec<usize> = split.finished_subagents.iter().map(|&i| tool_parts[i].0).collect();
+    reveal_into(ui, "subagents-open", &parts, cursor, reading, reading_mode, default_finished_open);
+    let finished_open = chat_subagents::show_subagents_fold_header(ui, t, &summary, default_finished_open, fx);
+    let visible = split.visible_subagents(finished_open);
+    if !visible.is_empty() {
+        ui.add_space(8.0);
+        tool_cards(ui, s, t, fx, tool_parts, tools, &visible, cursor, clicked, reading, reading_mode, cmds);
+    }
+}
+
+/// The root tool cards `roots` (indices into the turn's calls), each with its nested calls.
+#[allow(clippy::too_many_arguments)]
+fn tool_cards(
+    ui: &mut Ui,
+    s: &AppState,
+    t: &Tokens,
+    fx: Fx,
+    tool_parts: &[(usize, Part, &ToolCallRecord)],
+    tools: TurnTools<'_>,
+    roots: &[usize],
+    cursor: Option<usize>,
+    clicked: bool,
+    reading: &mut Reading,
+    reading_mode: bool,
+    cmds: &mut Vec<Cmd>,
+) {
+    ui.vertical(|ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
+        for &root in roots {
+            let (part_idx, part, _) = tool_parts[root];
+            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, None, Some(tools), cmds);
+        }
+    });
 }
 
 /// Collapsible files modified/touched section for an assistant turn (copied 1:1 from Orbit mobile
@@ -523,7 +600,7 @@ fn stream_parts(
         for (part_idx, part) in turn {
             match part.kind {
                 Kind::Prompt => {
-                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, &mut out.cmds);
+                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
                     ui.add_space(S3);
                 }
                 Kind::Thought => thoughts.push((part_idx, part)),
@@ -546,11 +623,14 @@ fn stream_parts(
         }
 
         for (part_idx, part) in thoughts {
-            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, &mut out.cmds);
+            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
             ui.add_space(S3);
         }
 
-        if !tool_parts.is_empty() {
+        let records: Vec<&ToolCallRecord> = tool_parts.iter().map(|(_, _, tc)| *tc).collect();
+        let split = ToolPartition::partition(&records);
+        let tools = TurnTools { calls: &records, tree: &split.tree };
+        if split.has_regular_tools() {
             ui.push_id(("turn-tools", turn_idx), |ui| {
                 avoid_guide(ui, guide, |ui| {
                     tools_block(
@@ -559,6 +639,8 @@ fn stream_parts(
                         t,
                         fx,
                         &tool_parts,
+                        tools,
+                        &split,
                         cursor,
                         clicked,
                         reading,
@@ -572,12 +654,34 @@ fn stream_parts(
         }
 
         for (part_idx, part) in replies_and_notes {
-            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, &mut out.cmds);
+            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
             ui.add_space(S3);
         }
 
-        let all_turn_tools: Vec<&ToolCallRecord> = tool_parts.iter().map(|(_, _, tc)| *tc).collect();
-        let touched = chat_files::extract_from_records(&all_turn_tools, &turn_markdown);
+        if split.has_subagents() {
+            ui.push_id(("turn-subagents", turn_idx), |ui| {
+                avoid_guide(ui, guide, |ui| {
+                    subagents_block(
+                        ui,
+                        s,
+                        t,
+                        fx,
+                        &tool_parts,
+                        tools,
+                        &split,
+                        cursor,
+                        clicked,
+                        reading,
+                        reading_mode,
+                        fold.subagents_expanded,
+                        &mut out.cmds,
+                    );
+                });
+            });
+            ui.add_space(S3);
+        }
+
+        let touched = chat_files::extract_from_records(&records, &turn_markdown);
         if !touched.is_empty() {
             let req = ui
                 .push_id(("turn-files", turn_idx), |ui| {

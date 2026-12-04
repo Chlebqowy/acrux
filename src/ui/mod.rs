@@ -3,6 +3,7 @@
 
 pub mod chat_files;
 pub mod chat_fold;
+pub mod chat_subagents;
 pub mod cloud;
 pub mod commands;
 pub mod composer;

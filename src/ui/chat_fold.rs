@@ -505,6 +505,8 @@ mod tests {
             raw_output: String::new(),
             diff_preview: None,
             locations: Vec::new(),
+            parent_id: None,
+            agent_text: None,
             started_at: Instant::now(),
             duration_ms: None,
             expanded: false,

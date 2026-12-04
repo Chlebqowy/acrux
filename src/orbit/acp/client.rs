@@ -44,6 +44,10 @@ pub enum AcpEvent {
     UserMessageChunk(String),
     ToolCall(ToolUpdatePayload),
     ToolCallUpdate(ToolUpdatePayload),
+    SubagentMessage {
+        parent_id: String,
+        text: String,
+    },
     PlanUpdate(Vec<PlanEntry>),
     ModeChanged(String),
     ModelChanged(String),
@@ -593,6 +597,20 @@ fn handle_session_update(params: &Value, events_tx: &mpsc::UnboundedSender<AcpEv
             let payload = parse_tool_payload(update);
             let _ = events_tx.send(AcpEvent::ToolCallUpdate(payload));
         }
+        "subagent_message" => {
+            let parent_id = update
+                .get("parentToolCallId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let text = update
+                .get("content")
+                .map(extract_content_text)
+                .unwrap_or_default();
+            if !parent_id.is_empty() && !text.is_empty() {
+                let _ = events_tx.send(AcpEvent::SubagentMessage { parent_id, text });
+            }
+        }
         "plan" => {
             let mut entries = Vec::new();
             if let Some(arr) = update.get("entries").and_then(Value::as_array) {
@@ -702,6 +720,12 @@ fn parse_tool_payload(update: &Value) -> ToolUpdatePayload {
         }
     }
 
+    let parent_id = update
+        .get("parentToolCallId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
     ToolUpdatePayload {
         tool_call_id,
         title,
@@ -711,6 +735,7 @@ fn parse_tool_payload(update: &Value) -> ToolUpdatePayload {
         raw_output,
         diff_preview,
         locations,
+        parent_id,
     }
 }
 
