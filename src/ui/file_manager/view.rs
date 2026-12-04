@@ -167,13 +167,14 @@ pub fn show(
     let mut create_req: Option<(CreateKind, String)> = None;
 
     // Arrow-key & keyboard navigation when the body has focus and no text field is active.
-    let typing = ui.ctx().egui_wants_keyboard_input();
+    let typing = ui.memory(|m| m.focused().is_some_and(|id| id == path_id || id == new_item_id));
     if keyboard_active && !typing {
         let consume = |key: Key, mods: Modifiers| ui.input_mut(|i| i.consume_key(mods, key));
-        if consume(Key::ArrowDown, Modifiers::NONE) {
-            fm.move_selection(1);
-        } else if consume(Key::ArrowUp, Modifiers::NONE) {
+        let backward_tab = ui.input(|i| i.modifiers.shift) && consume(Key::Tab, Modifiers::SHIFT);
+        if backward_tab || consume(Key::ArrowUp, Modifiers::NONE) {
             fm.move_selection(-1);
+        } else if consume(Key::Tab, Modifiers::NONE) || consume(Key::ArrowDown, Modifiers::NONE) {
+            fm.move_selection(1);
         } else if consume(Key::PageDown, Modifiers::NONE) {
             fm.move_selection(10);
         } else if consume(Key::PageUp, Modifiers::NONE) {

@@ -409,7 +409,8 @@ impl FileManagerState {
         }
         matches!(
             key,
-            Key::ArrowUp
+            Key::Tab
+                | Key::ArrowUp
                 | Key::ArrowDown
                 | Key::ArrowLeft
                 | Key::ArrowRight

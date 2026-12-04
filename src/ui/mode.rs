@@ -112,7 +112,7 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
     if typing {
         return;
     }
-    let tab_moves_row = list || matches!(mode, Mode::Conversation | Mode::Inspector | Mode::Files);
+    let tab_moves_row = list || matches!(mode, Mode::Conversation | Mode::Inspector);
     ctx.input_mut(|input| {
         input.events.retain_mut(|event| match event {
             egui::Event::Key { key, modifiers, .. } if !(modifiers.ctrl || modifiers.alt || modifiers.command) => {
