@@ -113,15 +113,11 @@ pub fn sync_all(cfg: &AppConfig) -> SyncReport {
     let mut details = Vec::new();
 
     // 1. Orbit Cloud conversations (~/.orbit-cloud)
-    if cfg.auto_sync_cloud && !cfg.cloud_repo_url.trim().is_empty() {
-        let (ok, log) = cloud::sync_cloud_repo(&cfg.cloud_repo_url, &cfg.cloud_branch);
-        if ok {
-            parts.push("cloud ✓".to_string());
-        } else {
-            all_ok = false;
-            parts.push("cloud ×".to_string());
-        }
-        details.push(format!("[cloud] {}", first_line(&log)));
+    for location in cfg.locations().iter().filter(|l| l.auto(cfg.auto_sync_cloud)) {
+        let (ok, log) = cloud::sync_location(location);
+        parts.push(format!("cloud({}) {}", location.name, if ok { "✓" } else { "×" }));
+        all_ok &= ok;
+        details.push(format!("[cloud:{}] {}", location.name, first_line(&log)));
     }
 
     // 2. Claude (~/.claude on main) + Gemini (~/.gemini on gemini branch forked from main)

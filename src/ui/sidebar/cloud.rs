@@ -1,0 +1,109 @@
+//! The Cloud section under the sessions (Orbit mobile's `.drawer-cloud`): heading with Save and
+//! Sync, location pills, and the saved conversations.
+
+use egui::{Align, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+
+use super::lists::{self, HEAD_H, Row};
+use super::{Act, Section, View};
+use crate::ui::paint::{galley, gradient_rect, text_left};
+use crate::ui::typography::CONTROL;
+use crate::ui::icons::Icon;
+use crate::ui::widgets::{Btn, button, button_width, focus_ring, section_label};
+
+const PILL_H: f32 = 24.0;
+
+pub fn show(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
+    let t = v.t;
+    let rows = v.cloud.visible(v.locations, v.location);
+    let active = v.locations.iter().find(|l| l.id == v.location);
+    let ready = active.is_some_and(|l| l.enabled && !l.repo_url.is_empty());
+
+    let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
+    let label = format!("Cloud  {}", rows.len());
+    section_label(ui, head.left(), head.center().y, Some(Icon::Globe), &label, v.kb(Section::Cloud).is_some(), t);
+
+    let (text, icon) = match (ready, v.cloud.busy) {
+        (_, true) => ("…", None),
+        (true, false) => ("Sync", Some((Icon::Refresh, 11.0))),
+        (false, false) => ("Set up", None),
+    };
+    let w = button_width(ui, icon.map(|i| i.1), text);
+    let second = Rect::from_min_max(pos2(head.right() - w, head.top() + 1.0), pos2(head.right(), head.bottom() - 1.0));
+    let hint = if ready { "Sync cloud conversations (/cloud sync)" } else { "Link a private Git repository" };
+    if button(ui, second, Btn::Secondary, 13.0, icon, text, !v.cloud.busy, t).on_hover_text(hint).clicked() {
+        acts.push(if ready { Act::CloudSync } else { Act::CloudSetUp });
+    }
+    let w = button_width(ui, None, "Save");
+    let save = Rect::from_min_size(pos2(second.left() - 4.0 - w, second.top()), vec2(w, second.height()));
+    if button(ui, save, Btn::Ghost, 13.0, None, "Save", !v.cloud.busy, t)
+        .on_hover_text("Save this conversation to the cloud (/cloud save)")
+        .clicked()
+    {
+        acts.push(Act::CloudSave);
+    }
+
+    if v.locations.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            for location in v.locations {
+                let selected = location.id == v.location;
+                let fg = if selected { t.on_fill } else { t.text };
+                let g = galley(ui, &location.name, CONTROL, fg);
+                let size = vec2((g.size().x + 18.0).min(ui.max_rect().width()), PILL_H);
+                let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &location.name)
+                });
+                if selected {
+                    gradient_rect(ui.painter(), r, PILL_H / 2.0, &t.fill_grad());
+                } else {
+                    if resp.hovered() {
+                        ui.painter().rect_filled(r, PILL_H / 2.0, t.hover);
+                    }
+                    ui.painter().rect_stroke(r, PILL_H / 2.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
+                }
+                text_left(ui.painter(), g, r.left() + 9.0, r.center().y, fg);
+                if resp.clicked() && !selected {
+                    acts.push(Act::CloudLocation(location.id.clone()));
+                }
+            }
+        });
+    }
+
+    if rows.is_empty() {
+        let text = if ready {
+            "Save to upload this chat, or Sync to pull."
+        } else {
+            "Set up a private Git repository, or Save on this computer."
+        };
+        lists::note(ui, text, t);
+        ui.add_space(6.0);
+        return;
+    }
+    let kb = v.kb(Section::Cloud);
+    for (i, entry) in rows.into_iter().enumerate() {
+        let world = v.world(entry.backend);
+        let row = Row {
+            id: &entry.id,
+            title: &entry.title,
+            sub: &entry.sub,
+            folder: false,
+            agent: super::agent_short(entry.backend),
+            tag: (world.soft_grad(), world.accent_strong),
+            age: &entry.age,
+        };
+        let r = lists::row(ui, row, false, v);
+        if kb == Some(i) {
+            focus_ring(ui, r.rect, lists::ROW_R, t);
+            if v.nav.reveal {
+                r.scroll_to_me(Some(Align::Center));
+            }
+        }
+        let r = r.on_hover_text(format!("Open cloud conversation {}\n{}", entry.title, entry.sub));
+        if r.clicked() {
+            acts.push(Act::Select(Section::Cloud, i));
+            acts.push(Act::CloudOpen(entry.id.clone(), entry.location_id.clone()));
+        }
+    }
+    ui.add_space(6.0);
+}

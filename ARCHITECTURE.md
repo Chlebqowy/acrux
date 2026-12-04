@@ -53,6 +53,9 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
                     reorder, middle click closes, right-click menus, inline rename = `Overlay::Rename`).
                     Keys and `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
                     No tiling yet (`Acrux::split` is unused by the UI)
+src/ui/cloud.rs     cloud conversations (mobile's Cloud section): the list, save / sync / init / open as
+                    background jobs; one or more private Git repos (`orbit/cloud.rs`, `AppConfig::locations`,
+                    folders as Orbit's bridge lays them out). Drawn by `ui/sidebar/cloud.rs` under the sessions
 src/ui/menus/       floating menus copied from mobile: mod (keys, which is open, placement above
                     the composer), list (slash / model / mode / effort / agent / session menus),
                     skills (`/skills`, Ctrl+Shift+S: inserts a skill's invocation into the draft;

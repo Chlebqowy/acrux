@@ -1,5 +1,5 @@
-//! Sessions and quick commands, one above the other with Orbit's drag handle between them
-//! (Orbit's local / cloud split). Sessions are Orbit's rows (avatar, title, folder, agent tag,
+//! Sessions above Orbit's drag handle (its local / cloud split); cloud conversations
+//! (`cloud.rs`) and quick commands below it, in one scroll. Sessions are Orbit's rows (avatar, title, folder, agent tag,
 //! time); commands are Deck's `/name description` rows.
 
 use crate::ui::typography::{CODE_LINE, INITIALS, ITEM, META, PATH, TEXT};
@@ -13,11 +13,11 @@ use crate::ui::paint::{Gradient, galley, gradient_rect, hsl, one_line, path_tail
 use crate::ui::style::Tokens;
 use crate::ui::widgets::{Btn, button, button_width, focus_ring, section_label, tag};
 
-const HEAD_H: f32 = 28.0;
+pub(super) const HEAD_H: f32 = 28.0;
 const SESSION_H: f32 = 54.0;
 const COMMAND_H: f32 = 28.0;
 const HANDLE_H: f32 = 18.0;
-const ROW_R: f32 = 12.0;
+pub(super) const ROW_R: f32 = 12.0;
 
 pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
@@ -48,7 +48,7 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         return;
     }
     let min_sessions = SESSION_H.min(room * 0.4);
-    let max_sessions = room - (COMMAND_H * 2.0).min(room * 0.5);
+    let max_sessions = room - (SESSION_H + 36.0).min(room * 0.5);
     let mut height = (room * v.split).clamp(min_sessions, max_sessions);
     let handle_at = |h: f32| Rect::from_min_size(pos2(area.left(), list_top + h), vec2(area.width(), HANDLE_H));
     let handle = ui
@@ -69,11 +69,14 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let list = Rect::from_min_size(pos2(area.left(), list_top), vec2(area.width(), height));
     session_list(ui, list, sessions, v, acts);
 
-    let cmd_head = Rect::from_min_size(pos2(area.left(), bar.bottom()), vec2(area.width(), HEAD_H));
-    let label = format!("Commands  {}", commands.len());
-    section_label(ui, cmd_head.left(), cmd_head.center().y, Some(Icon::Slash), &label, v.kb(Section::Commands).is_some(), t);
-    let list = Rect::from_min_max(pos2(area.left(), cmd_head.bottom() + 2.0), area.max);
-    command_list(ui, list, commands, v, acts);
+    let lower = Rect::from_min_max(pos2(area.left(), bar.bottom()), area.max);
+    scroll_list(ui, lower, "acrux-sidebar-lower", |ui| {
+        super::cloud::show(ui, v, acts);
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
+        let label = format!("Commands  {}", commands.len());
+        section_label(ui, head.left(), head.center().y, Some(Icon::Slash), &label, v.kb(Section::Commands).is_some(), t);
+        command_list(ui, commands, v, acts);
+    });
 }
 
 /// A scrolling column of rows inside `rect` (rows may draw their ring 2 pt outside).
@@ -94,7 +97,7 @@ fn scroll_list(ui: &mut Ui, rect: Rect, salt: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 /// A muted line for an empty list.
-fn note(ui: &mut Ui, text: &str, t: &Tokens) {
+pub(super) fn note(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.add_space(6.0);
     let g = TEXT.galley_wrapped(ui, text, t.muted, ui.available_width() - 8.0);
     let (rect, _) = ui.allocate_exact_size(g.size() + vec2(8.0, 0.0), Sense::hover());
@@ -118,7 +121,23 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
         let kb = v.kb(Section::Sessions);
         for (i, x) in sessions.iter().enumerate() {
             let selected = s.session_id.as_deref() == Some(x.id.as_str());
-            let r = session_row(ui, x, selected, kb == Some(i), super::agent_short(s.backend), v);
+            let entry = Row {
+                id: &x.id,
+                title: match x.title.trim() {
+                    "" => "Untitled session",
+                    title => title,
+                },
+                sub: &x.cwd,
+                folder: true,
+                agent: super::agent_short(s.backend),
+                tag: (t.soft_grad(), t.accent_strong),
+                age: &x.updated_at,
+            };
+            let r = row(ui, entry, selected, v);
+            if kb == Some(i) {
+                focus_ring(ui, r.rect, ROW_R, t);
+            }
+            let r = r.on_hover_text(format!("{}\n{}", x.title, x.cwd));
             if kb == Some(i) && v.nav.reveal {
                 r.scroll_to_me(Some(Align::Center));
             }
@@ -132,14 +151,28 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
     });
 }
 
+/// What an Orbit session row shows (local sessions and cloud conversations).
+pub(super) struct Row<'a> {
+    /// Picks the avatar's colour.
+    pub id: &'a str,
+    pub title: &'a str,
+    pub sub: &'a str,
+    /// `sub` is a folder: icon, and shortened from the front.
+    pub folder: bool,
+    pub agent: &'a str,
+    pub tag: (Gradient, Color32),
+    pub age: &'a str,
+}
+
 /// An Orbit session row: avatar, title over folder, agent tag over time.
-fn session_row(ui: &mut Ui, x: &SessionSummary, selected: bool, kb: bool, agent: &str, v: &View<'_>) -> Response {
+pub(super) fn row(ui: &mut Ui, x: Row<'_>, selected: bool, v: &View<'_>) -> Response {
     let t = v.t;
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), SESSION_H), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, x.title));
     if !ui.is_rect_visible(rect) {
         return r;
     }
-    let title = if x.title.trim().is_empty() { "Untitled session" } else { x.title.trim() };
+    let title = x.title;
     let p = ui.painter();
     if selected {
         gradient_rect(p, rect, ROW_R, &t.soft_grad());
@@ -150,7 +183,7 @@ fn session_row(ui: &mut Ui, x: &SessionSummary, selected: bool, kb: bool, agent:
     let cy = rect.center().y;
     // Avatar: a stable hue per session id.
     let avatar = Rect::from_min_size(pos2(rect.left() + 8.0, cy - 17.0), Vec2::splat(34.0));
-    let hue = session_hue(&x.id);
+    let hue = session_hue(x.id);
     gradient_rect(p, avatar, 10.0, &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]));
     p.rect_stroke(avatar, 10.0, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
     let g = galley(ui, &session_initials(title), INITIALS, Color32::WHITE);
@@ -160,26 +193,29 @@ fn session_row(ui: &mut Ui, x: &SessionSummary, selected: bool, kb: bool, agent:
     let side_r = rect.right() - 8.0;
     let title_c = cy - 9.0;
     let sub_c = cy + 9.0;
-    let tag_rect = tag(ui, side_r, title_c, agent, &t.soft_grad(), t.accent_strong);
-    let time = galley(ui, &x.updated_at, META, t.muted);
+    let tag_rect = tag(ui, side_r, title_c, x.agent, &x.tag.0, x.tag.1);
+    let time = galley(ui, x.age, META, t.muted);
     let time_l = side_r - time.size().x;
     text_left(p, time, time_l, sub_c, t.muted);
     let name = one_line(ui, title, ITEM, t.text, tag_rect.left() - 8.0 - text_l);
     text_left(p, name, text_l, title_c, t.text);
-    if !x.cwd.is_empty() && time_l - 8.0 - text_l > 30.0 {
-        paint_icon(p, Icon::Folder, pos2(text_l + 5.0, sub_c), 10.5, t.muted);
-        let path = path_tail(ui, &x.cwd, PATH, t.muted, time_l - 8.0 - (text_l + 14.0));
-        text_left(p, path, text_l + 14.0, sub_c, t.muted);
+    let indent = if x.folder { 14.0 } else { 0.0 };
+    let room = time_l - 8.0 - (text_l + indent);
+    if !x.sub.is_empty() && room > 16.0 {
+        let sub = if x.folder {
+            paint_icon(p, Icon::Folder, pos2(text_l + 5.0, sub_c), 10.5, t.muted);
+            path_tail(ui, x.sub, PATH, t.muted, room)
+        } else {
+            one_line(ui, x.sub, META, t.muted, room)
+        };
+        text_left(p, sub, text_l + indent, sub_c, t.muted);
     }
-    if kb {
-        focus_ring(ui, rect, ROW_R, t);
-    }
-    r.on_hover_text(format!("{title}\n{}", x.cwd))
+    r
 }
 
-fn command_list(ui: &mut Ui, rect: Rect, commands: &[SlashCommandInfo], v: &View<'_>, acts: &mut Vec<Act>) {
+fn command_list(ui: &mut Ui, commands: &[SlashCommandInfo], v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
-    scroll_list(ui, rect, "acrux-sidebar-commands", |ui| {
+    ui.scope(|ui| {
         if commands.is_empty() {
             note(ui, "Commands appear once the agent connects.", t);
             return;

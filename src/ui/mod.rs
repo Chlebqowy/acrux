@@ -1,6 +1,7 @@
 //! Acrux's shell: tabs (agent sessions and the usage view), the shared frame state, and the
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
+pub mod cloud;
 pub mod commands;
 pub mod composer;
 pub mod fade;
@@ -204,6 +205,7 @@ pub struct Acrux {
     pub drag_tab: Option<usize>,
     pub focus_composer: bool,
     pub sidebar: sidebar::SidebarState,
+    pub cloud: cloud::CloudState,
     pub inspector: inspector::InspectorState,
     pub menus: menus::MenuState,
     /// Linked-mode saturation boost, with `hue`.
@@ -271,6 +273,7 @@ impl Acrux {
             fonts_installed: false,
             drag_tab: None,
             focus_composer: true,
+            cloud: Default::default(),
             sidebar: sidebar::SidebarState::default(),
             inspector: inspector::InspectorState::default(),
             menus: menus::MenuState::default(),
@@ -591,6 +594,7 @@ impl Acrux {
         while let Ok(t) = self.toast_rx.try_recv() {
             self.set_toast(t);
         }
+        cloud::poll(self);
         // Tabs whose agent asked to quit (/exit) close themselves.
         if let Some(i) = self.tabs.iter().position(|t| t.state().is_some_and(|s| s.should_quit)) {
             self.close_tab(i);

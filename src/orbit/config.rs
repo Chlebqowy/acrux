@@ -1,4 +1,5 @@
 use crate::orbit::backend::BackendKind;
+use crate::orbit::cloud::CloudLocation;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -116,6 +117,12 @@ pub struct AppConfig {
     pub cloud_repo_url: String,
     #[serde(default = "default_cloud_branch")]
     pub cloud_branch: String,
+    /// Every cloud location; empty until a second one or an option is saved, then the truth
+    /// (`cloud_repo_url` / `cloud_branch` mirror the active one for Deck).
+    #[serde(default)]
+    pub cloud_locations: Vec<CloudLocation>,
+    #[serde(default)]
+    pub active_cloud_location: String,
     /// Automatically sync `~/.orbit-cloud` conversations with the configured Git repo.
     #[serde(default = "default_true")]
     pub auto_sync_cloud: bool,
@@ -179,6 +186,8 @@ impl Default for AppConfig {
             model_efforts: BTreeMap::new(),
             cloud_repo_url: String::new(),
             cloud_branch: default_cloud_branch(),
+            cloud_locations: Vec::new(),
+            active_cloud_location: String::new(),
             auto_sync_cloud: true,
             auto_sync_agent_setup: true,
             setup_repo_url: String::new(),
@@ -190,6 +199,39 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// The cloud locations; never empty.
+    pub fn locations(&self) -> Vec<CloudLocation> {
+        if !self.cloud_locations.is_empty() {
+            return self.cloud_locations.clone();
+        }
+        vec![CloudLocation {
+            repo_url: self.cloud_repo_url.clone(),
+            branch: self.cloud_branch.clone(),
+            ..CloudLocation::default()
+        }]
+    }
+
+    pub fn active_location(&self) -> CloudLocation {
+        let mut all = self.locations();
+        let i = all.iter().position(|l| l.id == self.active_cloud_location).unwrap_or(0);
+        all.swap_remove(i)
+    }
+
+    /// Stores the locations with `active` selected, mirroring it into Deck's two fields.
+    pub fn set_locations(&mut self, locations: Vec<CloudLocation>, active: &str) {
+        self.cloud_locations = locations;
+        self.active_cloud_location = active.to_owned();
+        let a = self.active_location();
+        self.active_cloud_location = a.id;
+        self.cloud_repo_url = a.repo_url;
+        self.cloud_branch = a.branch;
+    }
+
+    /// Some location syncs in the background.
+    pub fn auto_cloud(&self) -> bool {
+        self.locations().iter().any(|l| l.auto(self.auto_sync_cloud))
+    }
+
     pub fn default_model_for(&self, kind: BackendKind) -> Option<String> {
         self.default_models
             .get(kind.short_label())

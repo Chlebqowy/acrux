@@ -3,6 +3,7 @@
 //! drop it. (General and Look apply at once and are not here, except the custom colours.)
 
 use crate::orbit::backend::BackendKind;
+use crate::orbit::cloud::CloudLocation;
 use crate::orbit::config::AppConfig;
 use crate::orbit::engine::parse_token_cap;
 use crate::ui::prefs::{Peer, Prefs};
@@ -49,8 +50,9 @@ pub struct Form {
     pub palette_was: [String; 4],
     // Sync
     pub cloud: bool,
-    pub cloud_repo: String,
-    pub cloud_branch: String,
+    pub locations: Vec<CloudLocation>,
+    /// The location shown and used.
+    pub location: usize,
     pub config_sync: bool,
     pub sync_repo: String,
     pub claude_branch: String,
@@ -91,8 +93,8 @@ impl Form {
             palette: palette.clone(),
             palette_was: palette,
             cloud: c.auto_sync_cloud,
-            cloud_repo: c.cloud_repo_url.clone(),
-            cloud_branch: c.cloud_branch.clone(),
+            locations: c.locations(),
+            location: c.locations().iter().position(|l| l.id == c.active_location().id).unwrap_or(0),
             config_sync: c.auto_sync_agent_setup,
             sync_repo: c.setup_repo_url.clone(),
             claude_branch: c.claude_branch.clone(),
@@ -136,8 +138,12 @@ impl Form {
             }
         }
         c.auto_sync_cloud = self.cloud;
-        c.cloud_repo_url = self.cloud_repo.trim().to_owned();
-        keep(&self.cloud_branch, &mut c.cloud_branch);
+        let locations = self.clean_locations();
+        let active = locations.get(self.location).map_or_else(String::new, |l| l.id.clone());
+        // Untouched, the file keeps just Deck's two fields.
+        if locations != c.locations() || active != c.active_location().id {
+            c.set_locations(locations, &active);
+        }
         c.auto_sync_agent_setup = self.config_sync;
         c.setup_repo_url = self.sync_repo.trim().to_owned();
         keep(&self.claude_branch, &mut c.claude_branch);
@@ -145,6 +151,44 @@ impl Form {
         c.auto_publish_lite_branches = self.lite_branches;
         prefs.editor.clone_from(&self.editor);
         prefs.peers.clone_from(&self.peers);
+    }
+
+    /// Trimmed, with names and branches filled in.
+    fn clean_locations(&self) -> Vec<CloudLocation> {
+        let or = |s: &str, d: &str| if s.trim().is_empty() { d.to_owned() } else { s.trim().to_owned() };
+        self.locations
+            .iter()
+            .map(|l| CloudLocation {
+                name: or(&l.name, "Primary"),
+                branch: or(&l.branch, "main"),
+                repo_url: l.repo_url.trim().to_owned(),
+                local_path: l.local_path.trim().to_owned(),
+                ..l.clone()
+            })
+            .collect()
+    }
+
+    /// The shown location, cleaned (what the buttons act on).
+    pub fn active_location(&self) -> CloudLocation {
+        self.clean_locations().into_iter().nth(self.location).unwrap_or_default()
+    }
+
+    pub fn add_location(&mut self) {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let n = self.locations.len() + 1;
+        self.locations.push(CloudLocation {
+            id: format!("loc-{stamp:x}"),
+            name: format!("Location {n}"),
+            ..CloudLocation::default()
+        });
+        self.location = self.locations.len() - 1;
+    }
+
+    pub fn remove_location(&mut self) {
+        if self.locations.len() > 1 {
+            self.locations.remove(self.location);
+            self.location = 0;
+        }
     }
 
     /// Adds a bridge and selects it.
@@ -267,7 +311,7 @@ mod tests {
         f.models[1] = " opus ".to_owned();
         f.model_effort = "Max".to_owned();
         f.caps[2] = "500k".to_owned();
-        f.cloud_repo = "https://example.com/c.git".to_owned();
+        f.locations[0].repo_url = " https://example.com/c.git ".to_owned();
         f.apply(&mut config, &mut prefs);
         assert_eq!(config.default_model_for(BackendKind::Claude).as_deref(), Some("opus"));
         assert_eq!(config.effort_for_model("sonnet"), "Max");

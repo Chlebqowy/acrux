@@ -11,7 +11,8 @@ use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::core::Cmd;
 use crate::orbit::state::AppState;
 use crate::orbit::theme::{Theme, save_custom_colours};
-use crate::orbit::{cloud, sync};
+use crate::orbit::sync;
+use crate::ui::cloud as shared;
 use crate::ui::{Acrux, system};
 
 /// A button that acts.
@@ -26,8 +27,7 @@ pub(crate) enum Ask {
     CopyPairing,
     OpenUrl(String),
     CopyFolder,
-    CloudSync,
-    CloudStatus,
+    Cloud(shared::Job),
     ConfigSync,
     ConfigStatus,
 }
@@ -105,18 +105,12 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
                 acrux.set_toast("Copied the settings folder's path");
             }
         }
-        Ask::CloudStatus => {
-            let repo = if form.cloud_repo.trim().is_empty() { "(not set)" } else { form.cloud_repo.trim() };
-            let count = cloud::list_conversations().len();
-            let text = format!("Repository: {repo}\nBranch: {}\nSaved conversations: {count}", form.cloud_branch);
-            set(&acrux.menus.form.report, text);
+        Ask::Cloud(job) => {
+            let report = acrux.menus.form.report.clone();
+            shared::job(acrux, job, form.active_location(), Some(report));
         }
-        Ask::CloudSync | Ask::ConfigSync | Ask::ConfigStatus if demo => {
+        Ask::ConfigSync | Ask::ConfigStatus if demo => {
             acrux.set_toast("Not in the demo");
-        }
-        Ask::CloudSync => {
-            let (repo, branch) = (form.cloud_repo.clone(), form.cloud_branch.clone());
-            background(ctx, acrux, "Syncing conversations…", move || cloud::sync_cloud_repo(&repo, &branch));
         }
         Ask::ConfigSync => {
             let mut config = acrux.config.clone();

@@ -30,6 +30,7 @@ use crate::ui::{Acrux, Overlay};
 use crate::orbit::state::AppState;
 use form::Form;
 pub(crate) use actions::Ask;
+pub use actions::Report;
 
 const WIDTH: f32 = 760.0;
 const HEIGHT: f32 = 640.0;

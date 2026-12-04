@@ -10,6 +10,7 @@
 //!
 //! Hidden, it folds to a rail with the mark and the agents (`measure` reports the width).
 
+mod cloud;
 mod dropdown;
 mod foot;
 mod lists;
@@ -21,10 +22,12 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2};
 
 use super::Shell;
+use super::cloud::CloudState;
 use super::commands;
 use super::style::Tokens;
 use super::glass::{self, Edge};
 use crate::orbit::backend::{BackendKind, ResumeMode};
+use crate::orbit::cloud::CloudLocation;
 use crate::orbit::config::ThemeMode;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind, PickerOption, SidebarSection};
@@ -58,17 +61,19 @@ pub enum Section {
     Mode,
     Effort,
     Sessions,
+    Cloud,
     Commands,
 }
 
 impl Section {
-    const ORDER: [Section; 7] = [
+    const ORDER: [Section; 8] = [
         Section::Agents,
         Section::Workspace,
         Section::Model,
         Section::Mode,
         Section::Effort,
         Section::Sessions,
+        Section::Cloud,
         Section::Commands,
     ];
 
@@ -123,6 +128,12 @@ pub enum Act {
     Usage,
     Settings,
     Collapse,
+    CloudSave,
+    CloudSync,
+    CloudSetUp,
+    CloudLocation(String),
+    /// Conversation id, location id.
+    CloudOpen(String, String),
     /// Open the "Commands & keys" menu, or close it.
     OpenMenu,
     CloseMenu,
@@ -145,7 +156,12 @@ pub struct View<'a> {
     /// The user's "colours follow the agent" choice (the theme may still not allow it).
     pub per_agent: bool,
     pub theme: ThemeMode,
+    pub cloud: &'a CloudState,
+    pub locations: &'a [CloudLocation],
+    /// The active location's id.
+    pub location: &'a str,
 }
+
 
 impl View<'_> {
     pub fn world(&self, kind: BackendKind) -> &Tokens {
@@ -182,13 +198,14 @@ pub fn options(section: Section, s: &AppState) -> Vec<PickerOption> {
             .iter()
             .map(|e| opt(&e.to_ascii_lowercase(), e, "", s.current_effort().eq_ignore_ascii_case(e)))
             .collect(),
-        Section::Agents | Section::Sessions | Section::Commands => Vec::new(),
+        Section::Agents | Section::Sessions | Section::Cloud | Section::Commands => Vec::new(),
     }
 }
 
 /// Rows of `section` for keyboard movement.
-fn section_len(section: Section, s: Option<&AppState>) -> usize {
+fn section_len(section: Section, s: Option<&AppState>, cloud: &[(String, String)]) -> usize {
     match (section, s) {
+        (Section::Cloud, _) => cloud.len(),
         (Section::Agents, _) => AGENTS.len(),
         (_, None) => 0,
         (Section::Workspace, Some(s)) => s.workspaces.len() + 1,
@@ -211,9 +228,10 @@ fn entry_index(section: Section, s: Option<&AppState>) -> usize {
 }
 
 /// The action Enter takes on the keyboard row.
-fn activate(nav: &SidebarState, s: Option<&AppState>) -> Option<Act> {
+fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]) -> Option<Act> {
     let i = nav.index;
     match nav.section {
+        Section::Cloud => cloud.get(i).map(|(id, location)| Act::CloudOpen(id.clone(), location.clone())),
         Section::Agents => AGENTS.get(i).map(|k| Act::Agent(*k)),
         Section::Sessions => s?.sessions.get(i).map(|x| Act::Pick(PickerKind::Session, session_option(x))),
         Section::Commands => (i < s?.slash_commands.len()).then_some(Act::Command(i)),
@@ -237,7 +255,7 @@ pub fn session_option(x: &crate::orbit::acp::SessionSummary) -> PickerOption {
 }
 
 /// Deck's sidebar keys, read while the sidebar has focus and no text field does.
-fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>) -> Vec<Act> {
+fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>, cloud: &[(String, String)]) -> Vec<Act> {
     if ui.ctx().egui_wants_keyboard_input() {
         return Vec::new();
     }
@@ -265,7 +283,7 @@ fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>) -> Vec<Act> {
         0
     };
     if down != 0 {
-        let len = section_len(nav.section, s);
+        let len = section_len(nav.section, s, cloud);
         // The first ↑/↓ on a closed list opens it at the current row.
         if nav.section.picker().is_some() && nav.open != Some(nav.section) {
             nav.open = Some(nav.section);
@@ -281,7 +299,7 @@ fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>) -> Vec<Act> {
         moved = true;
     }
     if pressed(&[Key::Enter, Key::Space]) {
-        acts.extend(activate(nav, s));
+        acts.extend(activate(nav, s, cloud));
         moved = true;
     }
     if moved {
@@ -308,7 +326,15 @@ impl Component for Sidebar {
             let mut menu = acrux.sidebar.menu.take();
             // An open sheet or menu owns the keys (it reads them after this panel draws).
             let mine = cx.focused && menu.is_none() && acrux.overlay == crate::ui::Overlay::None;
-            let mut acts = if mine { keys(ui, &mut acrux.sidebar, state.as_deref()) } else { Vec::new() };
+            let locations = acrux.config.locations();
+            let location = acrux.config.active_location().id;
+            let rows: Vec<(String, String)> = acrux
+                .cloud
+                .visible(&locations, &location)
+                .iter()
+                .map(|e| (e.id.clone(), e.location_id.clone()))
+                .collect();
+            let mut acts = if mine { keys(ui, &mut acrux.sidebar, state.as_deref(), &rows) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
                 acrux.sidebar.keyboard = false;
             }
@@ -321,6 +347,9 @@ impl Component for Sidebar {
                 split: acrux.prefs.sidebar_split,
                 per_agent: acrux.prefs.per_agent_colors,
                 theme: acrux.theme.mode,
+                cloud: &acrux.cloud,
+                locations: &locations,
+                location: &location,
             };
             glass::panel(ui, rect, view.t, Edge::Right, acrux.sky_clock, acrux.busy > 0.01);
             if let Some(menu) = menu.as_mut() {
@@ -517,6 +546,11 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
             acrux.focus_composer = true;
         }
         Act::Leave => acrux.focus_composer = true,
+        Act::CloudSave => super::cloud::save(acrux),
+        Act::CloudSync => super::cloud::sync(acrux),
+        Act::CloudSetUp => super::cloud::set_up(acrux),
+        Act::CloudLocation(id) => super::cloud::select_location(acrux, &id),
+        Act::CloudOpen(id, location) => super::cloud::open(acrux, &id, &location),
         // Handled by the component, which can emit actions.
         Act::RunApp(_) => {}
     }

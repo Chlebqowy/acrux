@@ -46,6 +46,8 @@ pub enum Cmd {
     Connect { url: String, token: String },
     /// Look for the agent CLIs again (the home screen's "Check again").
     DetectAgents,
+    /// Show a saved cloud conversation in this tab.
+    CloudOpen(Box<cloud::CloudConversation>),
     /// Clear the overlay flags the engine raised (settings, keybinds, setup, palette).
     DismissOverlays,
     ToggleThought(usize),
@@ -243,8 +245,8 @@ impl Core {
         }
 
         // Clean exit (Orbit Deck's shutdown path).
-        if !self.demo && self.state.config.auto_sync_cloud && !self.state.items.is_empty() {
-            let _ = cloud::save_current_conversation(&self.state, None);
+        if !self.demo && (self.state.config.auto_sync_cloud || self.state.config.auto_cloud()) && !self.state.items.is_empty() {
+            let _ = cloud::save_current_conversation(&self.state, None, &self.state.config.active_location());
         }
         if let Some(srv) = remote_srv {
             srv.stop().await;
@@ -314,8 +316,8 @@ impl Core {
         if let Some(srv) = remote_srv.as_ref() {
             srv.update_snapshot(build_remote_snapshot(state)).await;
         }
-        if prompt_done && state.config.auto_sync_cloud && !state.items.is_empty() {
-            let _ = cloud::save_current_conversation(state, None);
+        if prompt_done && (state.config.auto_sync_cloud || state.config.auto_cloud()) && !state.items.is_empty() {
+            let _ = cloud::save_current_conversation(state, None, &state.config.active_location());
             let due = last_auto_sync.map(|t| t.elapsed().as_secs() >= 25).unwrap_or(true);
             if due {
                 *last_auto_sync = Some(Instant::now());
@@ -439,6 +441,7 @@ impl Core {
                     &state.config.ollama_url,
                 );
             }
+            Cmd::CloudOpen(conversation) => show_cloud_conversation(state, &conversation),
             Cmd::DismissOverlays => {
                 state.show_settings = false;
                 state.show_keybinds = false;
@@ -507,7 +510,7 @@ pub fn start_globals(
                 },
             };
             let cfg = triggered.unwrap_or_else(AppConfig::load);
-            let cloud = cfg.auto_sync_cloud && !cfg.cloud_repo_url.trim().is_empty();
+            let cloud = cfg.auto_cloud();
             if !cloud && !cfg.auto_sync_agent_setup {
                 continue;
             }

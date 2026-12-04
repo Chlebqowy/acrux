@@ -10,7 +10,7 @@ use super::inspector::{self, Section as Card};
 use super::sidebar::{self, Section};
 use super::menus::SettingsTab;
 use super::tabs::{self, TabCmd};
-use super::{Acrux, Overlay, Shell, home, menus};
+use super::{Acrux, Overlay, Shell, cloud, home, menus};
 use crate::orbit::acp::SlashCommandInfo;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -67,6 +67,10 @@ pub enum Run {
     Suggest(usize),
     CheckAgents,
     Skills,
+    CloudSave,
+    CloudSync,
+    CloudJob(cloud::Job),
+    CloudNext,
     /// Listed only: the key is handled where it is used.
     Info,
 }
@@ -181,6 +185,11 @@ pub const COMMANDS: &[Command] = &[
     cmd(G::Session, "Pause or resume all work", "/pause", "alt+z", Run::Pause),
     cmd(G::Session, "Link or unlink phone", "/remote", "ctrl+shift+l", Run::Remote),
     cmd(G::Session, "Copy the phone link URL", "/copy-url", "ctrl+shift+r", Run::CopyUrl),
+    cmd(G::Session, "Save to the cloud", "/cloud save", "alt+s", Run::CloudSave),
+    cmd(G::Session, "Sync cloud conversations", "/cloud sync", "ctrl+shift+g", Run::CloudSync),
+    cmd(G::Session, "Cloud repository status", "/cloud status", "alt+t", Run::CloudJob(cloud::Job::Status)),
+    cmd(G::Session, "Initialize the cloud repository", "/cloud init", "alt+i", Run::CloudJob(cloud::Job::Init)),
+    cmd(G::Session, "Next cloud location", "/cloud next", "alt+l", Run::CloudNext),
     cmd(G::Conversation, "Scroll up", "/page-up", "pageup", Run::Scroll(-1.0)),
     cmd(G::Conversation, "Scroll down", "/page-down", "pagedown", Run::Scroll(1.0)),
     cmd(G::Conversation, "Jump to the top", "/top", "alt+pageup", Run::Scroll(-1e6)),
@@ -500,6 +509,13 @@ fn run(acrux: &mut Acrux, run: Run) {
         }
         Run::CheckAgents => acrux.send(Cmd::DetectAgents),
         Run::Skills => menus::toggle_skills(acrux),
+        Run::CloudSave => cloud::save(acrux),
+        Run::CloudSync => cloud::sync(acrux),
+        Run::CloudJob(job) => {
+            let location = acrux.config.active_location();
+            cloud::job(acrux, job, location, None);
+        }
+        Run::CloudNext => cloud::next_location(acrux),
         // `Tab` lines are handled by `tabs::parse` in the hook.
         Run::Tab | Run::Info => {}
     }

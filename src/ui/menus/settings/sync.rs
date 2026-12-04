@@ -5,7 +5,8 @@ use egui::Ui;
 
 use super::Ask;
 use super::form::Form;
-use super::kit::{Input, button, checkbox, field, hint, input, pre, row, section, wip_buttons, wip_row};
+use super::kit::{Input, button, checkbox, field, input, pill, pre, row, section, wip_buttons, wip_row};
+use crate::ui::cloud::Job;
 use crate::ui::icons::Icon;
 use crate::ui::style::Tokens;
 use crate::ui::tool::Category;
@@ -13,25 +14,9 @@ use crate::ui::widgets::Btn;
 
 pub fn show(ui: &mut Ui, form: &mut Form, report: &str, t: &Tokens) -> Option<Ask> {
     let mut asked = None;
-    let sub = "Sync chats across devices through a private Git repository";
+    let sub = "Sync chats across devices through one or more private Git repositories";
     section(ui, Category::Exec, Icon::Globe, "Cloud conversations", sub, t, |ui| {
-        field(ui, "Branch", t, |ui| input(ui, "Cloud branch", &mut form.cloud_branch, "main", Input::Code, t));
-        field(ui, "Private Git repository URL", t, |ui| {
-            input(ui, "Cloud repository", &mut form.cloud_repo, "https://github.com/you/orbit-cloud.git", Input::Code, t);
-        });
-        hint(ui, "Conversations are kept in ~/.orbit-cloud.", t);
-        checkbox(ui, &mut form.cloud, "Auto-sync in the background (startup, after turns, every 5 min)", t);
-        row(ui, |ui| {
-            let ready = !form.cloud_repo.trim().is_empty();
-            // The first run clones (or initialises) the repository.
-            if button(ui, Btn::Secondary, None, "Sync now", ready, t) {
-                asked = Some(Ask::CloudSync);
-            }
-            if button(ui, Btn::Ghost, None, "Status", true, t) {
-                asked = Some(Ask::CloudStatus);
-            }
-        });
-        wip_row(ui, "More locations and other folders", "Deck's engine syncs one repository in ~/.orbit-cloud.", t);
+        asked = locations(ui, form, t);
     });
     let sub = "Keep ~/.claude and ~/.gemini in a Git repository";
     section(ui, Category::Search, Icon::Branch, "Config sync", sub, t, |ui| {
@@ -61,6 +46,61 @@ pub fn show(ui: &mut Ui, form: &mut Form, report: &str, t: &Tokens) -> Option<As
     });
     if !report.is_empty() {
         section(ui, Category::Read, Icon::Terminal, "Last result", "", t, |ui| pre(ui, report, t));
+    }
+    asked
+}
+
+/// Mobile's location pills and the selected location's settings.
+fn locations(ui: &mut Ui, form: &mut Form, t: &Tokens) -> Option<Ask> {
+    let mut asked = None;
+    let mut add = false;
+    row(ui, |ui| {
+        for (i, location) in form.locations.iter().enumerate() {
+            let name = if location.name.is_empty() { "Unnamed" } else { &location.name };
+            if pill(ui, None, name, i == form.location, t) {
+                form.location = i;
+            }
+        }
+        add = pill(ui, Some(Icon::Plus), "Location", false, t);
+    });
+    if add {
+        form.add_location();
+    }
+    let removable = form.locations.len() > 1;
+    let auto_default = form.cloud;
+    let index = form.location.min(form.locations.len().saturating_sub(1));
+    let location = form.locations.get_mut(index)?;
+    field(ui, "Location name", t, |ui| input(ui, "Location name", &mut location.name, "Primary / Work", Input::Text, t));
+    field(ui, "Branch", t, |ui| input(ui, "Cloud branch", &mut location.branch, "main", Input::Code, t));
+    field(ui, "Private Git repository URL", t, |ui| {
+        input(ui, "Cloud repository", &mut location.repo_url, "https://github.com/you/orbit-cloud.git", Input::Code, t);
+    });
+    field(ui, "Local folder override (optional)", t, |ui| {
+        input(ui, "Local folder", &mut location.local_path, "~/.orbit-cloud", Input::Code, t);
+    });
+    checkbox(ui, &mut location.enabled, "Location enabled", t);
+    let mut auto = location.auto_sync.unwrap_or(auto_default);
+    if checkbox(ui, &mut auto, "Auto-sync in the background (startup, after turns, every 5 min)", t) {
+        location.auto_sync = Some(auto);
+    }
+    let mut remove = false;
+    row(ui, |ui| {
+        let ready = !location.repo_url.trim().is_empty();
+        if button(ui, Btn::Secondary, None, "Sync now", ready, t) {
+            asked = Some(Ask::Cloud(Job::Sync));
+        }
+        if button(ui, Btn::Secondary, None, "Initialize repo", true, t) {
+            asked = Some(Ask::Cloud(Job::Init));
+        }
+        if button(ui, Btn::Ghost, None, "Status", true, t) {
+            asked = Some(Ask::Cloud(Job::Status));
+        }
+        if removable {
+            remove = button(ui, Btn::Danger, None, "Remove", true, t);
+        }
+    });
+    if remove {
+        form.remove_location();
     }
     asked
 }

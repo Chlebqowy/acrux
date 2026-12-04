@@ -3,7 +3,7 @@ use crate::orbit::backend::BackendKind;
 use crate::orbit::state::{AppState, StreamItem};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -53,8 +53,74 @@ pub fn cloud_root() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".orbit-cloud"))
 }
 
-pub fn cloud_conversations_dir() -> Option<PathBuf> {
-    cloud_root().map(|r| r.join("conversations"))
+/// The location that lives in `~/.orbit-cloud`.
+pub const PRIMARY: &str = "primary";
+
+/// One cloud store: a private Git repository and its local checkout (Orbit mobile's
+/// `CloudLocation`; folders as the bridge lays them out, so both share them).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CloudLocation {
+    pub id: String,
+    pub name: String,
+    pub repo_url: String,
+    pub branch: String,
+    /// Checkout folder override (empty: the default one).
+    pub local_path: String,
+    pub enabled: bool,
+    /// Background sync; `None` follows the global auto-sync switch.
+    pub auto_sync: Option<bool>,
+}
+
+impl Default for CloudLocation {
+    fn default() -> Self {
+        Self {
+            id: PRIMARY.into(),
+            name: "Primary".into(),
+            repo_url: String::new(),
+            branch: "main".into(),
+            local_path: String::new(),
+            enabled: true,
+            auto_sync: None,
+        }
+    }
+}
+
+impl CloudLocation {
+    /// The checkout folder.
+    pub fn root(&self) -> Option<PathBuf> {
+        let custom = self.local_path.trim();
+        if !custom.is_empty() {
+            return Some(match custom.strip_prefix("~/") {
+                Some(rest) => dirs::home_dir()?.join(rest),
+                None => PathBuf::from(custom),
+            });
+        }
+        if self.id == PRIMARY {
+            cloud_root()
+        } else {
+            dirs::home_dir().map(|h| h.join(".orbit-cloud-locations").join(safe_id(&self.id)))
+        }
+    }
+
+    pub fn auto(&self, global: bool) -> bool {
+        self.enabled && !self.repo_url.trim().is_empty() && self.auto_sync.unwrap_or(global)
+    }
+
+    fn branch(&self) -> &str {
+        match self.branch.trim() {
+            "" => "main",
+            b => b,
+        }
+    }
+}
+
+/// A saved conversation and the location it was found in.
+#[derive(Debug, Clone)]
+pub struct Stored {
+    pub conversation: CloudConversation,
+    pub location_id: String,
+    pub location_name: String,
 }
 
 fn now_ms() -> u64 {
@@ -89,7 +155,7 @@ fn host_name() -> String {
         .unwrap_or_else(|_| "pc".to_string())
 }
 
-fn run_git(dir: &PathBuf, args: &[&str]) -> (bool, String) {
+fn run_git(dir: &Path, args: &[&str]) -> (bool, String) {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .current_dir(dir)
@@ -115,8 +181,12 @@ fn run_git(dir: &PathBuf, args: &[&str]) -> (bool, String) {
     }
 }
 
-pub fn save_current_conversation(state: &AppState, explicit_title: Option<&str>) -> Result<CloudConversation, String> {
-    let dir = cloud_conversations_dir().ok_or_else(|| "Could not locate home directory".to_string())?;
+pub fn save_current_conversation(
+    state: &AppState,
+    explicit_title: Option<&str>,
+    location: &CloudLocation,
+) -> Result<CloudConversation, String> {
+    let dir = location.root().ok_or_else(|| "Could not locate home directory".to_string())?.join("conversations");
     fs::create_dir_all(&dir).map_err(|e| format!("mkdir failed: {e}"))?;
 
     let now = now_ms();
@@ -207,124 +277,197 @@ pub fn save_current_conversation(state: &AppState, explicit_title: Option<&str>)
     Ok(conv)
 }
 
-pub fn list_conversations() -> Vec<CloudConversation> {
-    let Some(dir) = cloud_conversations_dir() else {
-        return Vec::new();
-    };
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
+/// Every conversation of these locations, newest first.
+pub fn list_conversations(locations: &[CloudLocation]) -> Vec<Stored> {
+    let mut seen = Vec::new();
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+    for location in locations {
+        let Some(root) = location.root() else { continue };
+        if seen.contains(&root) {
             continue;
         }
-        if let Ok(raw) = fs::read_to_string(&p)
-            && let Ok(conv) = serde_json::from_str::<CloudConversation>(&raw) {
-                out.push(conv);
+        let entries = fs::read_dir(root.join("conversations"));
+        seen.push(root);
+        for entry in entries.into_iter().flatten().flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
             }
+            if let Ok(raw) = fs::read_to_string(&p)
+                && let Ok(conversation) = serde_json::from_str::<CloudConversation>(&raw)
+            {
+                out.push(Stored {
+                    conversation,
+                    location_id: location.id.clone(),
+                    location_name: location.name.clone(),
+                });
+            }
+        }
     }
-    out.sort_by_key(|c| std::cmp::Reverse(c.updated_at));
+    out.sort_by_key(|c| std::cmp::Reverse(c.conversation.updated_at));
     out
 }
 
-pub fn load_conversation(id_or_prefix: &str) -> Option<CloudConversation> {
-    let list = list_conversations();
-    let q = id_or_prefix.trim();
+/// By id or id prefix (empty: the newest).
+pub fn load_conversation(id_or_prefix: &str, locations: &[CloudLocation]) -> Option<CloudConversation> {
+    let list: Vec<CloudConversation> = list_conversations(locations).into_iter().map(|s| s.conversation).collect();
+    let q = id_or_prefix.trim().to_ascii_lowercase();
     if q.is_empty() {
         return list.into_iter().next();
     }
     list.iter()
-        .find(|c| c.id.eq_ignore_ascii_case(q))
-        .or_else(|| {
-            list.iter()
-                .find(|c| c.id.to_ascii_lowercase().starts_with(&q.to_ascii_lowercase()))
-        })
+        .find(|c| c.id.eq_ignore_ascii_case(&q))
+        .or_else(|| list.iter().find(|c| c.id.to_ascii_lowercase().starts_with(&q)))
         .cloned()
 }
 
-pub fn sync_cloud_repo(repo_url: &str, branch: &str) -> (bool, String) {
-    let Some(root) = cloud_root() else {
-        return (false, "Could not locate home directory".to_string());
-    };
-    let repo = repo_url.trim();
-    if repo.is_empty() {
-        return (
-            false,
-            "Configure a private Git repo first: /cloud repo <https://...git> [branch]".to_string(),
-        );
-    }
-    let br = if branch.trim().is_empty() {
-        "main"
-    } else {
-        branch.trim()
-    };
-    let _ = fs::create_dir_all(&root);
-    let mut logs = Vec::new();
-
+/// Makes the checkout a Git repository with `origin` set (cloning into an empty folder).
+fn ensure_repo(location: &CloudLocation, logs: &mut Vec<String>) -> Result<PathBuf, String> {
+    let root = location.root().ok_or_else(|| "Could not locate home directory".to_string())?;
+    fs::create_dir_all(&root).map_err(|e| format!("mkdir failed: {e}"))?;
+    let (repo, br) = (location.repo_url.trim(), location.branch());
     if !root.join(".git").exists() {
-        let is_empty = fs::read_dir(&root).map(|mut i| i.next().is_none()).unwrap_or(false);
-        if is_empty {
-            if let Some(home) = dirs::home_dir() {
-                let (ok, out) = run_git(&home, &["clone", "--branch", br, repo, &root.to_string_lossy()]);
-                if !out.is_empty() {
-                    logs.push(out);
-                }
-                if !ok {
-                    let (ok2, out2) = run_git(&home, &["clone", repo, &root.to_string_lossy()]);
-                    if !out2.is_empty() {
-                        logs.push(out2);
-                    }
-                    if !ok2 {
-                        let _ = run_git(&root, &["init", "-b", br]);
-                        let _ = run_git(&root, &["remote", "add", "origin", repo]);
-                    }
-                }
+        let empty = fs::read_dir(&root).map(|mut i| i.next().is_none()).unwrap_or(false);
+        let target = root.to_string_lossy().to_string();
+        let parent = root.parent().unwrap_or(&root).to_path_buf();
+        let cloned = empty
+            && !repo.is_empty()
+            && (run_git(&parent, &["clone", "--branch", br, repo, &target]).0
+                || run_git(&parent, &["clone", repo, &target]).0);
+        if !cloned {
+            let (ok, out) = run_git(&root, &["init", "-b", br]);
+            if !ok {
+                return Err(out);
             }
-        } else {
-            let _ = run_git(&root, &["init", "-b", br]);
-            let _ = run_git(&root, &["remote", "add", "origin", repo]);
+            logs.push(format!("Initialized {target} (branch: {br})"));
         }
-    } else {
-        let (ok, cur) = run_git(&root, &["remote", "get-url", "origin"]);
+    }
+    if !repo.is_empty() {
+        let (ok, current) = run_git(&root, &["remote", "get-url", "origin"]);
         if !ok {
-            let _ = run_git(&root, &["remote", "add", "origin", repo]);
-        } else if cur != repo {
-            let _ = run_git(&root, &["remote", "set-url", "origin", repo]);
+            run_git(&root, &["remote", "add", "origin", repo]);
+        } else if current != repo {
+            run_git(&root, &["remote", "set-url", "origin", repo]);
         }
     }
+    fs::create_dir_all(root.join("conversations")).map_err(|e| format!("mkdir failed: {e}"))?;
+    Ok(root)
+}
 
-    let _ = fs::create_dir_all(root.join("conversations"));
-    let _ = run_git(&root, &["add", "conversations"]);
-    let (clean, _) = run_git(&root, &["diff", "--cached", "--quiet"]);
-    if !clean {
-        let msg = format!("orbit cloud sync ({})", host_name());
-        let (_, out) = run_git(&root, &["commit", "-m", &msg]);
-        if !out.is_empty() {
-            logs.push(out);
-        }
+fn commit(root: &Path, paths: &[&str], message: &str, logs: &mut Vec<String>) {
+    let mut add = vec!["add"];
+    add.extend(paths);
+    run_git(root, &add);
+    if !run_git(root, &["diff", "--cached", "--quiet"]).0 {
+        let (_, out) = run_git(root, &["commit", "-m", message]);
+        logs.push(out);
     }
+}
 
-    let (_, pull_out) = run_git(&root, &["pull", "--rebase", "--autostash", "origin", br]);
-    if !pull_out.is_empty() {
-        logs.push(pull_out);
+fn finish(ok: bool, mut logs: Vec<String>, done: &str) -> (bool, String) {
+    logs.retain(|l| !l.is_empty());
+    if logs.is_empty() {
+        logs.push(done.to_string());
     }
+    (ok, logs.join("\n"))
+}
 
-    let refspec = format!("HEAD:{br}");
-    let (push_ok, push_out) = run_git(&root, &["push", "-u", "origin", &refspec]);
-    if !push_out.is_empty() {
-        logs.push(push_out);
+/// Commit, pull (rebase) and push one location.
+pub fn sync_location(location: &CloudLocation) -> (bool, String) {
+    if location.repo_url.trim().is_empty() {
+        return (false, format!("Set a Git repository URL for \"{}\" in Settings > Sync first.", location.name));
     }
-
-    let summary = if logs.is_empty() {
-        if push_ok {
-            "Cloud conversations synced.".to_string()
-        } else {
-            "Cloud sync failed.".to_string()
-        }
-    } else {
-        logs.join("\n")
+    let mut logs = Vec::new();
+    let root = match ensure_repo(location, &mut logs) {
+        Ok(root) => root,
+        Err(e) => return (false, e),
     };
-    (push_ok, summary)
+    commit(&root, &["conversations"], &format!("orbit cloud sync ({})", host_name()), &mut logs);
+    let br = location.branch();
+    // A new, empty remote has no branch to pull yet.
+    if run_git(&root, &["ls-remote", "--exit-code", "--heads", "origin", br]).0 {
+        logs.push(run_git(&root, &["pull", "--rebase", "--autostash", "origin", br]).1);
+    }
+    let (ok, out) = run_git(&root, &["push", "-u", "origin", &format!("HEAD:{br}")]);
+    logs.push(out);
+    finish(ok, logs, if ok { "Cloud conversations synced." } else { "Cloud sync failed." })
+}
+
+/// Mobile's "Initialize repo": the folder, a README, a first commit and a push.
+pub fn init_location(location: &CloudLocation) -> (bool, String) {
+    let mut logs = Vec::new();
+    let root = match ensure_repo(location, &mut logs) {
+        Ok(root) => root,
+        Err(e) => return (false, e),
+    };
+    let readme = root.join("README.md");
+    if !readme.exists() {
+        let text = format!(
+            "# Orbit Cloud Conversations ({})\n\nSynced Orbit conversation snapshots are stored in `conversations/`.\n",
+            location.name
+        );
+        if let Err(e) = fs::write(&readme, text) {
+            return (false, format!("write failed: {e}"));
+        }
+    }
+    let keep = root.join("conversations/.gitkeep");
+    if !keep.exists() {
+        let _ = fs::write(keep, "");
+    }
+    commit(&root, &["README.md", "conversations"], &format!("Initialize Orbit cloud conversations ({})", location.name), &mut logs);
+    let mut ok = true;
+    if !location.repo_url.trim().is_empty() {
+        let (pushed, out) = run_git(&root, &["push", "-u", "origin", &format!("HEAD:{}", location.branch())]);
+        ok = pushed;
+        logs.push(out);
+    }
+    finish(ok, logs, "Cloud repository ready.")
+}
+
+pub fn status_location(location: &CloudLocation) -> (bool, String) {
+    let Some(root) = location.root() else { return (false, "Could not locate home directory".to_string()) };
+    let count = list_conversations(std::slice::from_ref(location)).len();
+    let mut text = format!(
+        "[{}] {}\nFolder: {}\nSaved conversations: {count}",
+        location.name,
+        if location.repo_url.is_empty() { "(no repository)" } else { &location.repo_url },
+        root.display()
+    );
+    if root.join(".git").exists() {
+        text.push('\n');
+        text.push_str(&run_git(&root, &["status", "-sb"]).1);
+    }
+    (true, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two checkouts of one bare repository: what one saves, the other gets.
+    #[test]
+    fn locations_sync_through_a_repository() {
+        let dir = std::env::temp_dir().join(format!("acrux-cloud-{}-{}", std::process::id(), now_ms()));
+        let bare = dir.join("bare.git");
+        fs::create_dir_all(&bare).unwrap();
+        assert!(run_git(&bare, &["init", "--bare", "-b", "main"]).0);
+        let at = |name: &str| CloudLocation {
+            id: name.into(),
+            name: name.into(),
+            repo_url: bare.to_string_lossy().into(),
+            local_path: dir.join(name).to_string_lossy().into(),
+            ..CloudLocation::default()
+        };
+        let (a, b) = (at("a"), at("b"));
+        let (ok, log) = init_location(&a);
+        assert!(ok, "{log}");
+        fs::write(dir.join("a/conversations/one.json"), r#"{"id":"one","title":"Hi"}"#).unwrap();
+        let (ok, log) = sync_location(&a);
+        assert!(ok, "{log}");
+        let (ok, log) = sync_location(&b);
+        assert!(ok, "{log}");
+        assert_eq!(load_conversation("on", std::slice::from_ref(&b)).unwrap().title, "Hi");
+        assert_eq!(list_conversations(&[a, b]).len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
 }

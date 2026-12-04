@@ -26,6 +26,7 @@ use super::sidebar::{Section, options, session_option};
 use super::{Acrux, Overlay, Tab};
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind};
+pub use settings::Report;
 pub use settings::SettingsTab;
 pub use skills::toggle as toggle_skills;
 

@@ -577,8 +577,8 @@ pub(crate) async fn run_palette_action(
                     "halt_agent" => halt_active_agent(state, client, sec_client).await,
                     "resend_unseen" => resend_unseen_messages(state, client, remote_srv).await,
                     "sync_all" => {
-                        if state.config.auto_sync_cloud && !state.items.is_empty() {
-                            let _ = cloud::save_current_conversation(state, None);
+                        if (state.config.auto_sync_cloud || state.config.auto_cloud()) && !state.items.is_empty() {
+                            let _ = cloud::save_current_conversation(state, None, &state.config.active_location());
                         }
                         let cfg = state.config.clone();
                         state.set_toast("Syncing Cloud, Claude & Gemini…");
@@ -1218,8 +1218,8 @@ pub(crate) async fn execute_slash_command(
                     });
                 }
                 _ => {
-                    if state.config.auto_sync_cloud && !state.items.is_empty() {
-                        let _ = cloud::save_current_conversation(state, None);
+                    if (state.config.auto_sync_cloud || state.config.auto_cloud()) && !state.items.is_empty() {
+                        let _ = cloud::save_current_conversation(state, None, &state.config.active_location());
                     }
                     let cfg = state.config.clone();
                     if let Ok(rep) = tokio::task::spawn_blocking(move || sync::sync_all(&cfg)).await {
@@ -1247,10 +1247,15 @@ pub(crate) async fn execute_slash_command(
                             is_error: false,
                         });
                     } else {
-                        state.config.cloud_repo_url = repo.clone();
-                        if let Some(br) = rest_args.get(2) {
-                            state.config.cloud_branch = br.clone();
+                        let mut locations = state.config.locations();
+                        let active = state.config.active_location().id;
+                        if let Some(l) = locations.iter_mut().find(|l| l.id == active) {
+                            l.repo_url = repo.clone();
+                            if let Some(br) = rest_args.get(2) {
+                                l.branch = br.clone();
+                            }
                         }
+                        state.config.set_locations(locations, &active);
                         state.config.save();
                         state.set_toast(format!("Cloud repo set to {repo}"));
                     }
@@ -1261,12 +1266,11 @@ pub(crate) async fn execute_slash_command(
                     } else {
                         None
                     };
-                    match cloud::save_current_conversation(state, title.as_deref()) {
+                    match cloud::save_current_conversation(state, title.as_deref(), &state.config.active_location()) {
                         Ok(conv) => {
                             let repo = state.config.cloud_repo_url.clone();
-                            let branch = state.config.cloud_branch.clone();
                             if !repo.is_empty() {
-                                let (ok, log) = cloud::sync_cloud_repo(&repo, &branch);
+                                let (ok, log) = cloud::sync_location(&state.config.active_location());
                                 state.items.push(StreamItem::SystemNote {
                                     text: format!("Saved cloud conversation `{}` ({}) & synced:\n{log}", conv.title, conv.id),
                                     is_error: !ok,
@@ -1289,10 +1293,8 @@ pub(crate) async fn execute_slash_command(
                     }
                 }
                 "sync" => {
-                    let repo = state.config.cloud_repo_url.clone();
-                    let branch = state.config.cloud_branch.clone();
-                    let (ok, log) = cloud::sync_cloud_repo(&repo, &branch);
-                    let count = cloud::list_conversations().len();
+                    let (ok, log) = cloud::sync_location(&state.config.active_location());
+                    let count = cloud::list_conversations(&state.config.locations()).len();
                     state.items.push(StreamItem::SystemNote {
                         text: format!("Cloud sync ({count} conversations):\n{log}"),
                         is_error: !ok,
@@ -1301,36 +1303,14 @@ pub(crate) async fn execute_slash_command(
                 }
                 "open" | "load" => {
                     let q = rest_args.get(1).map(String::as_str).unwrap_or("");
-                    if let Some(conv) = cloud::load_conversation(q) {
-                        state.items.clear();
-                        for m in &conv.messages {
-                            match m.role.as_str() {
-                                "user" => state.items.push(StreamItem::User {
-                                    text: m.text.clone(),
-                                    timestamp: String::new(),
-                                    delivered: true,
-                                }),
-                                "system" => state.items.push(StreamItem::SystemNote {
-                                    text: m.text.clone(),
-                                    is_error: false,
-                                }),
-                                _ => state.items.push(StreamItem::Assistant {
-                                    thought: m.thinking.clone().unwrap_or_default(),
-                                    thought_expanded: false,
-                                    thought_seconds: None,
-                                    markdown: m.text.clone(),
-                                    streaming: false,
-                                    elapsed_secs: None,
-                                }),
-                            }
-                        }
-                        state.set_toast(format!("Loaded cloud conversation: {}", conv.title));
-                    } else {
-                        state.set_toast("No matching cloud conversation found");
+                    match cloud::load_conversation(q, &state.config.locations()) {
+                        Some(conv) => show_cloud_conversation(state, &conv),
+                        None => state.set_toast("No matching cloud conversation found"),
                     }
                 }
                 _ => {
-                    let convs = cloud::list_conversations();
+                    let convs: Vec<_> =
+                        cloud::list_conversations(&state.config.locations()).into_iter().map(|c| c.conversation).collect();
                     if convs.is_empty() {
                         state.items.push(StreamItem::SystemNote {
                             text: "No cloud conversations yet. Use `/cloud save`, `/cloud repo <git-url>`, `/cloud sync`, `/cloud open <id>`.".to_string(),
@@ -1947,4 +1927,24 @@ pub(crate) fn clipboard_get() -> Option<String> {
         }
     }
     None
+}
+
+/// Replaces the conversation on screen with a saved one.
+pub fn show_cloud_conversation(state: &mut AppState, conv: &cloud::CloudConversation) {
+    state.items.clear();
+    for m in &conv.messages {
+        state.items.push(match m.role.as_str() {
+            "user" => StreamItem::User { text: m.text.clone(), timestamp: String::new(), delivered: true },
+            "system" => StreamItem::SystemNote { text: m.text.clone(), is_error: false },
+            _ => StreamItem::Assistant {
+                thought: m.thinking.clone().unwrap_or_default(),
+                thought_expanded: false,
+                thought_seconds: None,
+                markdown: m.text.clone(),
+                streaming: false,
+                elapsed_secs: None,
+            },
+        });
+    }
+    state.set_toast(format!("Loaded cloud conversation: {}", conv.title));
 }
