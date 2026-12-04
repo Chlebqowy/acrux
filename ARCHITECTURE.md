@@ -59,8 +59,9 @@ src/ui/cloud.rs     cloud conversations (mobile's Cloud section): the list, save
 src/ui/menus/       floating menus copied from mobile: mod (keys, which is open, placement above
                     the composer), list (slash / model / mode / effort / agent / session menus),
                     skills (`/skills`, Ctrl+Shift+S: inserts a skill's invocation into the draft;
-                    found by `orbit/skills.rs`), approval (permission card), toast. Choices in the lists are not wired to
-                    the engine yet
+                    found by `orbit/skills.rs`), approval (permission card), toast. Only the mode list is wired to
+                    the engine (Claude: manual / accept edits / plan / auto; "Always allow" returns
+                    its `permission_suggestions`, kept in `orbit/backend.rs`); the others only toast yet
 src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings): mobile's sheet
                     with a tab rail. mod (sheet, rail, Save/Cancel), kit (mobile's controls),
                     form (the draft of AppConfig + Prefs: agents, budgets, bridges, editor,
