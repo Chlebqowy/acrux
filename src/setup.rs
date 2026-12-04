@@ -203,12 +203,15 @@ impl Component for Body {
                         // The conversation above, the composer at the bottom.
                         let area = ui.max_rect();
                         let mut above = area;
-                        above.max.y -= composer::space(ui, &tab.draft, area);
+                        // The home screen stays where it is while the composer grows over it.
+                        let draft = if state.items.is_empty() { "" } else { tab.draft.as_str() };
+                        above.max.y -= composer::space(ui, draft, area);
                         let mut stream_ui = ui.new_child(egui::UiBuilder::new().max_rect(above));
                         stream_ui.set_clip_rect(above.intersect(ui.clip_rect()));
                         let mut cmds = stream::conversation(&mut stream_ui, &state, &t, id);
                         cmds.extend(composer::composer(ui, area, tab, &state, &t, &look, focus));
-                        cmds.extend(menus::show(ui, acrux, area, above.max.y));
+                        let top = area.max.y - composer::space(ui, acrux.tabs.get(index).map_or("", |t| &t.draft), area);
+                        cmds.extend(menus::show(ui, acrux, area, top));
                         for cmd in cmds {
                             let app = match &cmd {
                                 Cmd::Submit(line) => commands::intercept(line),
