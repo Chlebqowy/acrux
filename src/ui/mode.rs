@@ -53,7 +53,7 @@ impl Mode {
 fn current(acrux: &Acrux, ctx: &egui::Context, focus: Option<Name>) -> Mode {
     match acrux.overlay {
         Overlay::Settings => return Mode::Settings,
-        Overlay::Tabs { .. } | Overlay::Rename { .. } => return Mode::Tabs,
+        Overlay::Tabs { .. } | Overlay::NewTab { .. } | Overlay::Rename { .. } => return Mode::Tabs,
         _ => {}
     }
     let tab = acrux.focused();

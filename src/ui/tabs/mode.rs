@@ -4,24 +4,10 @@
 use egui::{Align2, Event, Key, Ui, vec2};
 
 use super::{TabCmd, run};
-use crate::orbit::backend::BackendKind;
 use crate::ui::style::Tokens;
 use crate::ui::terminal::Shell;
 use crate::ui::mode::{Mode, card};
-use crate::ui::widgets::key_card;
-use crate::ui::{Acrux, Overlay, sidebar};
-
-const MENU: [(&str, &str); 9] = [
-    ("1", "Antigravity"),
-    ("2", "Claude Code"),
-    ("3", "Codex"),
-    ("4", "Local LLM"),
-    ("A", "Current agent"),
-    ("E", "Editor"),
-    ("T", "Terminal"),
-    ("B", "Bash"),
-    ("F", "Files"),
-];
+use crate::ui::{Acrux, Overlay};
 
 /// Opens tab mode on the active tab; asked again, leaves it.
 pub fn enter(acrux: &mut Acrux) {
@@ -32,7 +18,7 @@ pub fn enter(acrux: &mut Acrux) {
         return;
     }
     crate::ui::commands::close_all(acrux);
-    acrux.overlay = Overlay::Tabs { cursor: acrux.active, menu: false };
+    acrux.overlay = Overlay::Tabs { cursor: acrux.active };
     acrux.focus_composer = false;
     acrux.ctx.memory_mut(|m| {
         if let Some(id) = m.focused() {
@@ -47,17 +33,11 @@ fn bash() -> Shell {
 }
 
 /// The command a one-key "new tab" shortcut stands for.
-fn new_tab(key: Key, menu: bool) -> Option<TabCmd> {
+fn new_tab(key: Key) -> Option<TabCmd> {
     Some(match key {
         Key::A => TabCmd::New(None),
         Key::B => TabCmd::NewTerminal(bash()),
         Key::F => TabCmd::NewFiles,
-        Key::E if menu => TabCmd::NewEditor,
-        Key::T if menu => TabCmd::NewTerminal(Shell::Default),
-        Key::Num1 if menu => TabCmd::New(Some(sidebar::AGENTS[0])),
-        Key::Num2 if menu => TabCmd::New(Some(BackendKind::Claude)),
-        Key::Num3 if menu => TabCmd::New(Some(BackendKind::Codex)),
-        Key::Num4 if menu => TabCmd::New(Some(BackendKind::Local)),
         _ => return None,
     })
 }
@@ -81,25 +61,28 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
     });
     let mut done = false;
     for (key, shift) in pressed {
-        let Overlay::Tabs { cursor, menu } = acrux.overlay else { break };
+        let Overlay::Tabs { cursor } = acrux.overlay else { break };
         let len = acrux.tabs.len();
+        if len == 0 {
+            acrux.overlay = Overlay::None;
+            break;
+        }
         let cursor = cursor.min(len.saturating_sub(1));
-        let stay = |acrux: &mut Acrux, cursor: usize| acrux.overlay = Overlay::Tabs { cursor, menu: false };
-        if let Some(cmd) = new_tab(key, menu) {
+        let stay = |acrux: &mut Acrux, cursor: usize| acrux.overlay = Overlay::Tabs { cursor };
+        if let Some(cmd) = new_tab(key) {
             run(acrux, cmd);
             done = true;
             continue;
         }
         match key {
-            Key::Escape if menu => stay(acrux, cursor),
             Key::Escape => {
                 acrux.overlay = Overlay::None;
                 done = true;
             }
-            Key::N => acrux.overlay = Overlay::Tabs { cursor, menu: true },
-            Key::ArrowLeft | Key::ArrowRight => {
-                let by: isize = if key == Key::ArrowLeft { -1 } else { 1 };
-                if shift {
+            Key::N => super::new_tab::open(acrux, Some(cursor)),
+            Key::ArrowLeft | Key::ArrowRight | Key::Tab => {
+                let by: isize = if key == Key::ArrowLeft || (key == Key::Tab && shift) { -1 } else { 1 };
+                if shift && key != Key::Tab {
                     let to = cursor.saturating_add_signed(by).min(len - 1);
                     // Pinned and unpinned tabs each stay in their own group.
                     if acrux.tabs[to].pinned == acrux.tabs[cursor].pinned {
@@ -145,19 +128,13 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
     done
 }
 
-/// The guide card (or the new-tab menu) under the strip.
+/// The guide card under the strip.
 pub fn guide(ui: &Ui, acrux: &Acrux, t: &Tokens) {
-    let Overlay::Tabs { menu, .. } = acrux.overlay else { return };
+    let Overlay::Tabs { .. } = acrux.overlay else { return };
     let below = ui.max_rect().left_bottom() + vec2(0.0, 8.0);
     egui::Area::new(egui::Id::unique("acrux-tab-mode"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_TOP)
         .fixed_pos(below)
-        .show(ui.ctx(), |ui| {
-            if menu {
-                key_card(ui, "New tab · Esc goes back", &MENU, t);
-            } else {
-                card(ui, Mode::Tabs, "Tab mode · Ctrl+1…8 jump to pinned tabs", t);
-            }
-        });
+        .show(ui.ctx(), |ui| card(ui, Mode::Tabs, "Tab mode · Ctrl+1…8 jump to pinned tabs", t));
 }

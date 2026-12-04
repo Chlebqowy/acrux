@@ -208,10 +208,10 @@ pub enum Overlay {
     None,
     Palette { query: String, index: usize },
     Picker { kind: PickerKind, query: String, index: usize },
-    NewTab { index: usize },
+    NewTab { index: usize, return_to: Option<usize> },
     Rename { tab: u64, text: String },
-    /// Tab mode (`tabs::mode`): the strip's cursor, and whether its new-tab menu is open.
-    Tabs { cursor: usize, menu: bool },
+    /// Tab mode (`tabs::mode`): the strip's cursor.
+    Tabs { cursor: usize },
     Settings,
     /// The skills menu and its keyboard row.
     Skills { index: usize },

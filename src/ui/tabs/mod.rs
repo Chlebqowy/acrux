@@ -4,6 +4,7 @@
 //! Everything goes through [`run`]. [`parse`] reads the command form ([`USAGE`]).
 
 mod mode;
+mod new_tab;
 mod strip;
 
 pub use strip::{HEIGHT, TabStrip};

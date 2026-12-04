@@ -4,11 +4,10 @@
 //! Mouse: click selects, middle click closes, double click renames, dragging reorders, right
 //! click opens a tab's menu (on "+": pick the agent). The row scrolls when the tabs don't fit.
 
-use crate::ui::terminal;
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Color32, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
-use super::{TabCmd, mode, rename, run, start_rename};
+use super::{TabCmd, mode, new_tab, rename, run, start_rename};
 use crate::orbit::backend::BackendKind;
 use crate::prelude::*;
 use crate::ui::fx::{self, Fx};
@@ -18,7 +17,7 @@ use crate::ui::style::Tokens;
 use crate::ui::commands;
 use crate::ui::mode as mode_pill;
 use crate::ui::typography::CONTROL;
-use crate::ui::{Acrux, Overlay, Shell, sidebar};
+use crate::ui::{Acrux, Overlay, Shell};
 
 /// The strip's height, `.settings-tab`'s.
 pub const HEIGHT: f32 = 32.0;
@@ -39,10 +38,11 @@ impl Component for TabStrip {
     fn ui(&mut self, ui: &mut Ui, cx: &mut ComponentCx<'_>) -> Result<()> {
         let ctx = ui.ctx().clone();
         let (focus_body, keys) = self.shell.with(&ctx, |acrux| {
-            let left = mode::keys(ui, acrux);
+            let left = new_tab::keys(ui, acrux) || mode::keys(ui, acrux);
             let clicked = strip(ui, acrux);
+            let picked = new_tab::show(ui, acrux);
             mode::guide(ui, acrux, &acrux.tokens);
-            (left || clicked, std::mem::take(&mut acrux.open_keys))
+            (left || clicked || picked, std::mem::take(&mut acrux.open_keys))
         });
         if keys {
             cx.emit(commands::action("/keys"));
@@ -109,9 +109,7 @@ enum Act {
     Select(usize),
     Move(usize, usize),
     New(Option<BackendKind>),
-    NewEditor,
-    NewTerminal(terminal::Shell),
-    NewFiles,
+    NewMenu,
     Rename(usize),
 }
 
@@ -194,12 +192,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
                 run(acrux, cmd);
             }
             Act::New(backend) => run(acrux, TabCmd::New(backend)),
-            Act::NewEditor => run(acrux, TabCmd::NewEditor),
-            Act::NewTerminal(shell) => run(acrux, TabCmd::NewTerminal(shell)),
-            Act::NewFiles => {
-                run(acrux, TabCmd::NewFiles);
-                focus_body = true;
-            }
+            Act::NewMenu => new_tab::open(acrux, None),
             Act::Move(from, to) => {
                 acrux.move_tab(from, to);
                 acrux.drag_tab = Some(to);
@@ -389,26 +382,10 @@ fn plus_button(ui: &mut Ui, t: &Tokens, rect: Rect, acts: &mut Vec<Act>) {
     let (fill, colour) = if resp.hovered() { (t.hover, t.text) } else { (t.glass_side, t.text2) };
     ui.painter().rect(rect, RADIUS, fill, Stroke::new(1.0, t.border), StrokeKind::Inside);
     paint_icon(ui.painter(), Icon::Plus, rect.center(), 14.0, colour);
-    resp.context_menu(|ui| {
-        for kind in sidebar::AGENTS {
-            if ui.button(kind.label()).clicked() {
-                acts.push(Act::New(Some(kind)));
-            }
-        }
-        ui.separator();
-        if ui.button("Editor").clicked() {
-            acts.push(Act::NewEditor);
-        }
-        for shell in terminal::Shell::available() {
-            if ui.button(shell.label()).clicked() {
-                acts.push(Act::NewTerminal(shell));
-            }
-        }
-        if ui.button("Files").clicked() {
-            acts.push(Act::NewFiles);
-        }
-    });
-    if resp.on_hover_text("New tab (right click: pick the agent)").clicked() {
+    let resp = resp.on_hover_text("New tab (right-click for tab types)");
+    if resp.secondary_clicked() {
+        acts.push(Act::NewMenu);
+    } else if resp.clicked() {
         acts.push(Act::New(None));
     }
 }
