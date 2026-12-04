@@ -39,28 +39,28 @@ const RAIL_W: f32 = 160.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
-    #[default]
-    General,
-    Look,
-    Agents,
     Accounts,
+    Agents,
     Bridges,
     Editor,
-    Sync,
+    #[default]
+    General,
     Keys,
+    Look,
+    Sync,
     About,
 }
 
 impl SettingsTab {
     pub const ALL: [SettingsTab; 9] = [
-        Self::General,
-        Self::Look,
-        Self::Agents,
         Self::Accounts,
+        Self::Agents,
         Self::Bridges,
         Self::Editor,
-        Self::Sync,
+        Self::General,
         Self::Keys,
+        Self::Look,
+        Self::Sync,
         Self::About,
     ];
 

@@ -63,7 +63,7 @@ fn run(size: Vec2, tabs: &str) {
         repeat: false,
         modifiers: Modifiers { ctrl: true, command: true, ..Modifiers::NONE },
     }]);
-    assert_eq!(shell.with(&ctx, |a| a.menus.tab), SettingsTab::Look, "{tabs}");
+    assert_eq!(shell.with(&ctx, |a| a.menus.tab), SettingsTab::Keys, "{tabs}");
     run(vec![Event::Key {
         key: Key::Tab,
         physical_key: None,
