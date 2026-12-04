@@ -164,11 +164,16 @@ pub fn conversation_keys(ui: &Ui, acrux: &mut Acrux) -> Vec<Action> {
     KEYS.iter().filter(|(key, _)| take(*key)).filter_map(|(_, run)| commands::action_of(*run)).collect()
 }
 
-/// The guide card of `mode`: its rows in `commands::COMMANDS`.
+/// The guide card of `mode` (its rows in `commands::COMMANDS`), and beside it how to change mode.
 pub fn card(ui: &mut Ui, mode: Mode, title: &str, t: &Tokens) {
     let mut rows = commands::guide(mode);
     rows.push(("F1", "All keys and commands"));
-    key_card(ui, title, &rows, t);
+    let switches = commands::switch_guide();
+    let switches: Vec<(&str, &str)> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
+    ui.horizontal_top(|ui| {
+        key_card(ui, title, &rows, t);
+        key_card(ui, "Change mode · the same key leaves", &switches, t);
+    });
 }
 
 /// Width the mode pill takes at the end of the tab strip.

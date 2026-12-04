@@ -326,6 +326,11 @@ pub fn guide(mode: Mode) -> Vec<(&'static str, &'static str)> {
     COMMANDS.iter().filter(|c| c.group == Group::In(mode) && c.run == Run::Info).map(|c| (c.key, c.title)).collect()
 }
 
+/// The mode switching keys: (keys, the mode).
+pub fn switch_guide() -> Vec<(String, &'static str)> {
+    COMMANDS.iter().filter(|c| c.group == Group::Switch).map(|c| (key_label(c), c.title)).collect()
+}
+
 /// The action that runs the table's first command doing `run`.
 pub fn action_of(run: Run) -> Option<Action> {
     COMMANDS.iter().find(|c| c.run == run).map(|c| action(c.slash))
