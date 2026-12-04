@@ -92,7 +92,7 @@ impl Shell {
         match self.cell.try_borrow() {
             Ok(slot) => slot.as_ref().map_or_else(
                 || Prefs::load().show_sidebar,
-                |acrux| acrux.prefs.show_sidebar || acrux.sidebar.menu.is_some(),
+                |acrux| acrux.prefs.show_sidebar,
             ),
             Err(_) => true,
         }

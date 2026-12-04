@@ -44,7 +44,12 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let room = area.bottom() - list_top - HANDLE_H * 2.0 - HEAD_H;
     if room < SESSION_H * 2.0 {
         let list = Rect::from_min_max(pos2(area.left(), list_top), area.max);
-        session_list(ui, list, sessions, v, acts);
+        // Too short for three panes: the keys, or the keyboard's Commands part, take the space.
+        if v.nav.show_keys || v.kb(Section::Commands).is_some() {
+            commands_pane(ui, list, commands, v, acts);
+        } else {
+            session_list(ui, list, sessions, v, acts);
+        }
         return;
     }
     let min = SESSION_H.min(room * 0.25);
@@ -61,11 +66,33 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let cloud = Rect::from_min_size(pos2(area.left(), cloud_top), vec2(area.width(), cloud_h));
     scroll_list(ui, cloud, "acrux-sidebar-cloud", |ui| super::cloud::show(ui, v, acts));
 
-    let head = Rect::from_min_size(pos2(area.left(), second.bottom()), vec2(area.width(), HEAD_H));
-    let label = format!("Commands  {}", commands.len());
+    let lower = Rect::from_min_max(pos2(area.left(), second.bottom()), area.max);
+    commands_pane(ui, lower, commands, v, acts);
+}
+
+/// The lower pane: its heading with the commands / keys switch, then either list.
+fn commands_pane(ui: &mut Ui, area: Rect, commands: &[SlashCommandInfo], v: &View<'_>, acts: &mut Vec<Act>) {
+    let t = v.t;
+    let head = Rect::from_min_size(area.min, vec2(area.width(), HEAD_H));
+    let keys = v.nav.show_keys;
+    let label = if keys { "Keys".to_owned() } else { format!("Commands  {}", commands.len()) };
     section_label(ui, head.left(), head.center().y, Some(Icon::Slash), &label, v.kb(Section::Commands).is_some(), t);
-    let lower = Rect::from_min_max(pos2(area.left(), head.bottom() + 4.0), area.max);
-    scroll_list(ui, lower, "acrux-sidebar-commands", |ui| command_list(ui, commands, v, acts));
+    let (text, hint) = if keys {
+        ("Commands", "Show the commands (B in sidebar mode)")
+    } else {
+        ("Keys", "Show the keys (B in sidebar mode, F1)")
+    };
+    let w = button_width(ui, None, text);
+    let switch = Rect::from_min_max(pos2(head.right() - w, head.top() + 1.0), pos2(head.right(), head.bottom() - 1.0));
+    if button(ui, switch, Btn::Secondary, 13.0, None, text, true, t).on_hover_text(hint).clicked() {
+        acts.push(Act::ToggleKeys);
+    }
+    let list = Rect::from_min_max(pos2(area.left(), head.bottom() + 4.0), area.max);
+    if keys {
+        scroll_list(ui, list, "acrux-sidebar-keys", |ui| super::keylist::show(ui, v, acts));
+    } else {
+        scroll_list(ui, list, "acrux-sidebar-commands", |ui| command_list(ui, commands, v, acts));
+    }
 }
 
 /// A drag handle under a pane of `split * room` points starting at `top` (kept within

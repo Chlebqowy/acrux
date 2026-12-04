@@ -83,10 +83,6 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
     if icon_button(ui, hide, "Hide sidebar (Ctrl+B)", Icon::Menu, 17.0, true, t).clicked() {
         acts.push(Act::Collapse);
     }
-    let keys = hide.translate(vec2(-34.0, 0.0));
-    if icon_button(ui, keys, "Commands & keys (F1)", Icon::Slash, 16.0, true, t).clicked() {
-        acts.push(Act::OpenMenu);
-    }
 
     // Agent tiles: 2 x 2.
     let s = v.state.as_deref();

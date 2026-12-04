@@ -48,7 +48,6 @@ pub fn build_with(config: Config, shell: Shell) -> App {
                 let mut claim = false;
                 shell.with_loaded(|acrux| {
                     if acrux.overlay == Overlay::None
-                        && acrux.sidebar.menu.is_none()
                         && let Some(tab) = acrux.focused()
                     {
                         // The editor's own keys come first, as do the file manager's.
@@ -243,7 +242,7 @@ impl Component for Body {
                         let mut close_tab = false;
                         let mut toast = None;
                         if let Some(ed) = acrux.tabs.get_mut(index).and_then(|t| t.editor_mut()) {
-                            ed.keyboard = cx.focused && acrux.overlay == Overlay::None && acrux.sidebar.menu.is_none();
+                            ed.keyboard = cx.focused && acrux.overlay == Overlay::None;
                             toast = editor::show(ui, ed, &t, frost, tab_id, demo);
                             close_tab = ed.want_close_tab;
                         }
@@ -273,7 +272,7 @@ impl Component for Body {
                         let tab_id = tab.id;
                         let recent = acrux.prefs.recent_files.clone();
                         let keyboard_active =
-                            cx.focused && acrux.overlay == Overlay::None && acrux.sidebar.menu.is_none();
+                            cx.focused && acrux.overlay == Overlay::None;
                         let actions = if let Some(fm) = acrux.tabs.get_mut(index).and_then(|t| t.files_mut()) {
                             file_manager::show(ui, fm, &recent, &t, frost, tab_id, keyboard_active)
                         } else {

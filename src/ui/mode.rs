@@ -62,7 +62,7 @@ fn current(acrux: &Acrux, ctx: &egui::Context, focus: Option<Name>) -> Mode {
         return Mode::Composer;
     }
     let panel = focus.map(|n| n.as_str());
-    if acrux.sidebar.menu.is_some() || panel == Some("sidebar") {
+    if panel == Some("sidebar") {
         return Mode::Sidebar;
     }
     if panel == Some("inspector") && acrux.prefs.show_inspector {
@@ -145,7 +145,7 @@ pub fn card(ui: &mut Ui, mode: Mode, title: &str, t: &Tokens) {
 /// Width the mode pill takes at the end of the tab strip.
 pub const PILL_W: f32 = 112.0;
 
-/// The pill naming the mode; hovering it shows the mode's guide, a click opens the keys menu.
+/// The pill naming the mode; hovering it shows the mode's guide, a click shows the keys in the sidebar.
 /// True when it was clicked.
 pub fn pill(ui: &mut Ui, rect: Rect, mode: Mode, t: &Tokens) -> bool {
     let resp = ui.interact(rect, Id::unique("acrux-mode-pill"), Sense::click());

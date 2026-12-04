@@ -96,10 +96,10 @@ src/ui/system.rs    platform helpers for Settings: install/sign-in commands in a
                     and reading the OS UI font
 src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the keymap, the `/commands`
                     typed in the composer (`intercept`), the slash menu/sidebar list (`advertise`) and
-                    the menu below all read it. `Run` = what it does. Add a row here for any new action
+                    the sidebar's keys pane all read it. `Run` = what it does. Add a row here for any new action
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
-                    pill (mobile's `.meta-pill`), dropdown (`menus::list` hung under a pill), lists (sessions | cloud | commands, two drag borders), foot (footer + folded rail),
-                    menu ("Commands & keys": F1, settings-style, takes over the panel)
+                    pill (mobile's `.meta-pill`), dropdown (`menus::list` hung under a pill), lists (sessions | cloud | commands, two drag borders), keylist (the commands
+                    pane's other face: the key table; F1, `/keys`, B), foot (footer + folded rail)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, tools,
                     agents (subagents), usage (usage + limits), remote; hidden under 1100 px
@@ -254,11 +254,11 @@ terminal, editor or a text field), so components only handle arrows.
 
 ## Commands and keys
 
-The keys menu (F1) and Settings > Keys show the table's sections in order: mode switching,
+The sidebar's keys pane (F1) and Settings > Keys show the table's sections in order: mode switching,
 globals, then one per mode (`commands::Group`). Keep the table in that order (a test checks).
 
 Every action the mouse can do has a `/command` and a key, listed in `ui::commands::COMMANDS`
-(F1 or `/keys` shows them; Settings > Keys too). A key press becomes `Action::custom(RUN)` with
+(F1 or `/keys` shows them in the sidebar's lower pane; Settings > Keys too). A key press becomes `Action::custom(RUN)` with
 the command line; `commands::hook` runs it (it can move the app's focus). Composer lines the app
 owns are taken in `setup.rs` before they reach the engine; the rest go to the agent.
 
