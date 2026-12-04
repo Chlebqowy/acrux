@@ -212,9 +212,9 @@ fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>) -> Vec<Act> {
     let n = s.tools.len();
     let current = nav.tool.map_or(n - 1, |i| i.min(n - 1));
     let mut acts = Vec::new();
-    if pressed(&[Key::ArrowUp, Key::K]) {
+    if pressed(&[Key::ArrowUp]) {
         acts.push(Act::SelectTool(current.saturating_sub(1)));
-    } else if pressed(&[Key::ArrowDown, Key::J]) {
+    } else if pressed(&[Key::ArrowDown]) {
         acts.push(Act::SelectTool((current + 1).min(n - 1)));
     } else if pressed(&[Key::Enter, Key::Space]) {
         acts.push(Act::Send(Cmd::ToggleTool(s.tools[current].id.clone())));

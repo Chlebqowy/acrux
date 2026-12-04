@@ -90,8 +90,8 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
                 done = true;
             }
             Key::N => acrux.overlay = Overlay::Tabs { cursor, menu: true },
-            Key::ArrowLeft | Key::H | Key::ArrowRight | Key::L => {
-                let by: isize = if matches!(key, Key::ArrowLeft | Key::H) { -1 } else { 1 };
+            Key::ArrowLeft | Key::ArrowRight => {
+                let by: isize = if key == Key::ArrowLeft { -1 } else { 1 };
                 if shift {
                     let to = cursor.saturating_add_signed(by).min(len - 1);
                     // Pinned and unpinned tabs each stay in their own group.

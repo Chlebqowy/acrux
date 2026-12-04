@@ -2,7 +2,7 @@
 //!
 //! * **UX from Orbit Deck** (`agytui/src/ui/sidebar.rs` and its keys in `main.rs`): the agent,
 //!   workspace, model / mode / effort, sessions and quick commands of the focused tab; Ctrl+B
-//!   hides it; with the keyboard, ←/→ (h/l) change section, ↑/↓ (j/k) move, Enter uses the row,
+//!   hides it; with the keyboard, ←/→ change section, ↑/↓ move (or h j k l, `ui::mode`), Enter uses the row,
 //!   Esc closes a list. Every action goes to the tab's engine as the same `Cmd` Deck used.
 //! * **UI from Orbit's egui drawer** (`agy-pocket/android-egui/src/drawer.rs`): the head with
 //!   the mark, agent tiles, the address row, session rows with avatars, the split handle and
@@ -290,9 +290,9 @@ fn keys(
         }
         moved = true;
     }
-    let across = if pressed(&[Key::ArrowLeft, Key::H]) {
+    let across = if pressed(&[Key::ArrowLeft]) {
         -1
-    } else if pressed(&[Key::ArrowRight, Key::L]) {
+    } else if pressed(&[Key::ArrowRight]) {
         1
     } else {
         0
@@ -303,9 +303,9 @@ fn keys(
         nav.open = None;
         moved = true;
     }
-    let down = if pressed(&[Key::ArrowUp, Key::K]) {
+    let down = if pressed(&[Key::ArrowUp]) {
         -1
-    } else if pressed(&[Key::ArrowDown, Key::J]) {
+    } else if pressed(&[Key::ArrowDown]) {
         1
     } else {
         0

@@ -91,7 +91,43 @@ pub fn update(acrux: &mut Acrux, ui: &Ui, focus: Option<Name>) -> Mode {
         }
     }
     acrux.mode = mode;
+    vim_keys(ctx, acrux, mode);
     mode
+}
+
+/// H J K L become the arrow keys (Shift included), so they move wherever arrows do. Never in the
+/// composer, a terminal or the editor, nor while a text field is being typed in; a model or skills
+/// list takes them even though the composer under it keeps egui's focus.
+fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
+    let list = matches!(acrux.overlay, Overlay::Picker { .. } | Overlay::Skills { .. });
+    let letters = matches!(mode, Mode::Composer | Mode::Terminal | Mode::Editor);
+    if (letters && !list) || matches!(acrux.overlay, Overlay::Rename { .. }) {
+        return;
+    }
+    let prompt = acrux.focused().map(composer::field_id);
+    let typing = ctx
+        .memory(|m| m.focused())
+        .is_some_and(|id| !(list && Some(id) == prompt) && egui::TextEdit::load_state(ctx, id).is_some());
+    if typing {
+        return;
+    }
+    ctx.input_mut(|input| {
+        input.events.retain_mut(|event| match event {
+            egui::Event::Key { key, modifiers, .. } if !(modifiers.ctrl || modifiers.alt || modifiers.command) => {
+                *key = match *key {
+                    Key::H => Key::ArrowLeft,
+                    Key::J => Key::ArrowDown,
+                    Key::K => Key::ArrowUp,
+                    Key::L => Key::ArrowRight,
+                    other => other,
+                };
+                true
+            }
+            // The letter must not be typed as well.
+            egui::Event::Text(text) => !["h", "j", "k", "l"].iter().any(|v| text.eq_ignore_ascii_case(v)),
+            _ => true,
+        });
+    });
 }
 
 /// The conversation's own keys: ↑/↓ scroll it, one letter answers or acts, Enter or Esc goes

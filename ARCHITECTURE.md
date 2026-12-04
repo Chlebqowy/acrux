@@ -242,6 +242,9 @@ Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversati
 tabs, Ctrl+Shift+B sidebar, Ctrl+Shift+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
 Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
 
+`mode::vim_keys` turns H J K L into arrow events before anything reads them (not in the composer,
+terminal, editor or a text field), so components only handle arrows.
+
 ## Commands and keys
 
 The keys menu (F1) and Settings > Keys show the table's sections in order: mode switching,

@@ -133,3 +133,26 @@ fn every_mode_has_a_command_and_a_key() {
     w.press(Key::M, CTRL_SHIFT);
     assert_eq!(w.mode(), Mode::Conversation);
 }
+
+#[test]
+fn hjkl_move_everywhere_but_the_composer() {
+    let mut w = Window::new();
+    // In the composer they are letters.
+    w.run(vec![
+        Event::Key { key: Key::L, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE },
+        Event::Text("l".to_owned()),
+    ]);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().draft.clone()), "l");
+    w.press(Key::Space, CTRL);
+    w.key(Key::L);
+    assert_eq!(w.cursor(), Some(1));
+    w.key(Key::H);
+    assert_eq!(w.cursor(), Some(0));
+    w.press(Key::L, Modifiers::SHIFT);
+    assert_eq!(w.cursor(), Some(1), "Shift moves the tab");
+    w.key(Key::Escape);
+    w.press(Key::B, CTRL_SHIFT);
+    let section = w.acrux(|a| a.sidebar.section);
+    w.key(Key::L);
+    assert_ne!(w.acrux(|a| a.sidebar.section), section);
+}
