@@ -54,6 +54,8 @@ pub struct Peer {
     pub name: String,
     pub url: String,
     pub token: String,
+    /// The peer's certificate (SHA-256, from its pairing link); empty = a public certificate.
+    pub fingerprint: String,
     /// "This computer" can be edited but not renamed or removed.
     pub builtin: bool,
 }

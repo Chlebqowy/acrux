@@ -14,7 +14,8 @@ use crate::orbit::cloud;
 use crate::orbit::config::AppConfig;
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::engine::*;
-use crate::orbit::remote::{RemoteCommand, RemoteServer};
+use crate::orbit::remote::link::PairLink;
+use crate::orbit::remote::{RemoteCommand, RemoteServer, devices, mirror};
 use crate::orbit::state::{AppState, PickerKind, PickerOption, RolloverPhase, SidebarSection};
 use crate::orbit::usage::LimitsSnapshot;
 
@@ -43,7 +44,11 @@ pub enum Cmd {
     Config(Box<AppConfig>),
     /// Settings "Use" on a bridge: drive the agent on another machine. Not a composer command, so
     /// the token never lands in the prompt history.
-    Connect { url: String, token: String },
+    Connect(PairLink),
+    /// This computer's answer to a phone that shows a matching code.
+    PairDecision(bool),
+    /// Revoke every linked phone's token.
+    ForgetPhones,
     /// Look for the agent CLIs again (the home screen's "Check again").
     DetectAgents,
     /// Show a saved cloud conversation in this tab.
@@ -220,6 +225,10 @@ impl Core {
                     if self.dirty {
                         self.publish();
                     }
+                    // Linked phones follow within a tick, whoever changed the tab.
+                    if let Some(srv) = remote_srv.as_ref() {
+                        srv.update(mirror::snapshot(&self.state));
+                    }
                 }
                 Ok(()) = limits.changed() => {
                     self.state.limits = limits.borrow().clone();
@@ -249,7 +258,7 @@ impl Core {
             let _ = cloud::save_current_conversation(&self.state, None, &self.state.config.active_location());
         }
         if let Some(srv) = remote_srv {
-            srv.stop().await;
+            srv.stop();
         }
         if let Some(c) = client {
             c.shutdown().await;
@@ -275,7 +284,9 @@ impl Core {
         let got_session_ready = matches!(ev, AcpEvent::SessionReady { .. });
         let prompt_done = matches!(ev, AcpEvent::PromptFinished { .. });
 
-        mirror_event_to_remote(&ev, state, remote_srv).await;
+        if let Some(srv) = remote_srv.as_ref() {
+            mirror::mirror_event(&ev, srv);
+        }
         state.handle_acp_event(ev);
 
         if got_session_ready {
@@ -313,9 +324,6 @@ impl Core {
                 }
             }
 
-        if let Some(srv) = remote_srv.as_ref() {
-            srv.update_snapshot(build_remote_snapshot(state)).await;
-        }
         if prompt_done && (state.config.auto_sync_cloud || state.config.auto_cloud()) && !state.items.is_empty() {
             let _ = cloud::save_current_conversation(state, None, &state.config.active_location());
             let due = last_auto_sync.map(|t| t.elapsed().as_secs() >= 25).unwrap_or(true);
@@ -425,14 +433,25 @@ impl Core {
                     state.effort_idx = i;
                 }
             }
-            Cmd::Connect { url, token } => {
-                let line = format!("/connect-phone {url} {token}");
-                execute_slash_command(
-                    &line, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx,
-                    remote_tx,
-                )
-                .await;
+            Cmd::PairDecision(accept) => {
+                if let Some(srv) = remote_srv.as_ref() {
+                    srv.decide_pairing(accept);
+                }
+                state.remote_pair_code = None;
             }
+            Cmd::ForgetPhones => {
+                // Stopping drops the open connections too.
+                let sharing = remote_srv.is_some();
+                stop_remote_server(state, remote_srv);
+                match crate::config_dir().map(|d| devices::forget_all(&d)) {
+                    Some(Ok(())) => state.set_toast("Forgot every linked phone"),
+                    _ => state.error_banner = Some("Could not forget the linked phones".to_string()),
+                }
+                if sharing {
+                    start_remote_server(bins, state, remote_srv, remote_tx.clone()).await;
+                }
+            }
+            Cmd::Connect(link) => connect_peer(link, state, client, acp_tx).await,
             Cmd::DetectAgents => {
                 state.agent_registry = AgentRegistry::detect(
                     &bins.agy,

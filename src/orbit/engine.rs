@@ -13,7 +13,8 @@ use crate::orbit::checkpoint::{
     clear_paused_state_file, load_paused_state,
     mark_all_active_halted, save_last_layout, save_paused_state,
 };
-use crate::orbit::remote::{RemoteCommand, RemotePhoneClient, RemoteServer, RemoteSnapshot};
+use crate::orbit::remote::link::{self, PairLink};
+use crate::orbit::remote::{PeerClient, RemoteCommand, RemoteServer, ServerConfig, mirror};
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::state::{
     AppState, ConnectionState, FocusPane, PickerKind, PickerOption, RolloverPhase, SecondaryPane,
@@ -445,16 +446,7 @@ pub(crate) async fn send_prompt_to_active_backend(
 ) {
     state.push_user_message(text.clone());
     if let Some(srv) = remote_srv.as_ref() {
-        srv.push_history(json!({
-            "sessionUpdate": "user_message",
-            "content": { "type": "text", "text": text }
-        }))
-        .await;
-        srv.broadcast_json(json!({
-            "type": "acp:prompt_started",
-            "sessionId": state.session_id.as_deref().unwrap_or("live"),
-            "text": text
-        }));
+        srv.emit("acp:prompt_started", json!({ "text": text }));
     }
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
         if let Err(e) = c.session_prompt(sid, &text).await {
@@ -500,11 +492,7 @@ pub(crate) async fn resend_unseen_messages(
     state.error_banner = None;
 
     if let Some(srv) = remote_srv.as_ref() {
-        srv.broadcast_json(json!({
-            "type": "acp:prompt_started",
-            "sessionId": sid,
-            "text": combined
-        }));
+        srv.emit("acp:prompt_started", json!({ "text": combined }));
     }
 
     if let Err(e) = c.session_prompt(&sid, &combined).await {
@@ -1156,29 +1144,17 @@ pub(crate) async fn execute_slash_command(
             }
         }
         "/connect-phone" | "/connect-pc" | "/connect" => {
-            let url = rest_args
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
-            let tok = rest_args.get(1).cloned().unwrap_or_default();
-            if let Some(old) = client.take() {
-                old.shutdown().await;
-            }
-            state.items.clear();
-            state.tools.clear();
-            state.plan.clear();
-            state.connection = ConnectionState::Connecting;
-            match RemotePhoneClient::connect(&url, &tok, acp_tx.clone()).await {
-                Ok(pc) => {
-                    *client = Some(AgentClient::RemotePhone(pc));
-                    state.set_toast(format!("Connected to Orbit peer: {url}"));
+            let line = rest_args.join(" ");
+            let parsed = if line.is_empty() { link::parse("http://127.0.0.1:8787") } else { link::parse(&line) };
+            match parsed {
+                Some(mut peer) => {
+                    // `<url> <token> <fingerprint>`, for a bridge with its own certificate.
+                    if let Some(pin) = rest_args.get(2) {
+                        peer.fingerprint = pin.to_string();
+                    }
+                    connect_peer(peer, state, client, acp_tx).await;
                 }
-                Err(e) => {
-                    state.connection = ConnectionState::Error;
-                    state.error_banner = Some(format!(
-                        "{e}. Tip: pass `<url> [token]` (PC↔PC or PC↔Phone), or over USB run `adb forward tcp:8787 tcp:8787`."
-                    ));
-                }
+                None => state.set_toast("Usage: /connect <pairing link> or <url> [token] [fingerprint]"),
             }
         }
         "/sync" => {
@@ -1342,11 +1318,7 @@ pub(crate) async fn execute_slash_command(
         "/remote" => {
             match rest_args.first().map(|s| s.to_ascii_lowercase()).as_deref() {
                 Some("off") | Some("stop") => {
-                    if let Some(srv) = remote_srv.take() {
-                        srv.stop().await;
-                    }
-                    state.remote_url = None;
-                    state.remote_clients = 0;
+                    stop_remote_server(state, remote_srv);
                     state.set_toast("Remote control stopped");
                 }
                 Some("on") | Some("start") => {
@@ -1577,20 +1549,35 @@ pub(crate) async fn start_remote_server(
     remote_srv: &mut Option<RemoteServer>,
     remote_tx: mpsc::UnboundedSender<RemoteCommand>,
 ) {
-    let snap = build_remote_snapshot(state);
-    match RemoteServer::start(bins.remote_port, bins.remote_token.clone(), snap, remote_tx).await {
+    let Some(dir) = crate::config_dir() else {
+        state.error_banner = Some("Remote control failed: no home folder".to_string());
+        return;
+    };
+    let config = ServerConfig { port: bins.remote_port, dir, token: bins.remote_token.clone(), host: None };
+    match RemoteServer::start(config, mirror::snapshot(state), remote_tx).await {
         Ok(srv) => {
-            let url = srv.lan_url.clone();
+            let url = srv.url().to_string();
             state.remote_url = Some(url.clone());
-            state.remote_token = bins.remote_token.clone();
+            state.remote_link = srv.invitation();
             state.remote_clients = 0;
+            state.remote_pair_code = None;
             *remote_srv = Some(srv);
             state.set_toast(format!("Remote control listening on {url}"));
         }
         Err(e) => {
-            state.error_banner = Some(format!("Remote control failed: {e}"));
+            state.error_banner = Some(format!("Remote control failed: {e:#}"));
         }
     }
+}
+
+pub(crate) fn stop_remote_server(state: &mut AppState, remote_srv: &mut Option<RemoteServer>) {
+    if let Some(srv) = remote_srv.take() {
+        srv.stop();
+    }
+    state.remote_url = None;
+    state.remote_link.clear();
+    state.remote_pair_code = None;
+    state.remote_clients = 0;
 }
 
 pub(crate) async fn toggle_remote_server(
@@ -1599,150 +1586,38 @@ pub(crate) async fn toggle_remote_server(
     remote_srv: &mut Option<RemoteServer>,
     remote_tx: mpsc::UnboundedSender<RemoteCommand>,
 ) {
-    if let Some(srv) = remote_srv.take() {
-        srv.stop().await;
-        state.remote_url = None;
-        state.remote_clients = 0;
+    if remote_srv.is_some() {
+        stop_remote_server(state, remote_srv);
         state.set_toast("Mobile remote control stopped");
     } else {
         start_remote_server(bins, state, remote_srv, remote_tx).await;
     }
 }
 
-pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
-    let host = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "orbit-host".to_string());
-    let available_modes = state
-        .modes
-        .iter()
-        .map(|m| json!({ "id": m.id, "name": m.name, "description": m.description }))
-        .collect();
-    let available_models = state
-        .models
-        .iter()
-        .map(|m| json!({ "modelId": m.id, "id": m.id, "name": m.name, "description": m.description }))
-        .collect();
-    let pending_permissions = state
-        .pending_permission
-        .iter()
-        .map(|p| {
-            json!({
-                "rpcId": p.rpc_id,
-                "sessionId": p.session_id,
-                "toolCall": { "toolCallId": p.tool_call_id, "title": p.title, "kind": p.kind.label() },
-                "options": p.options.iter().map(|o| json!({
-                    "optionId": o.option_id,
-                    "name": o.name,
-                    "kind": o.kind
-                })).collect::<Vec<_>>()
-            })
-        })
-        .collect();
-
-    RemoteSnapshot {
-        host,
-        cwd: state.cwd.clone(),
-        session_id: state
-            .session_id
-            .clone()
-            .unwrap_or_else(|| "live".to_string()),
-        session_title: state.workspace_short_name(),
-        backend_name: state.backend.label().to_string(),
-        model_id: state.current_model.clone(),
-        mode_id: state.current_mode.clone(),
-        acp_running: state.connection == ConnectionState::Connected,
-        available_modes,
-        available_models,
-        pending_permissions,
-        history_events: Vec::new(),
-    }
-}
-
-pub(crate) async fn mirror_event_to_remote(
-    ev: &AcpEvent,
-    state: &AppState,
-    remote_srv: &Option<RemoteServer>,
+/// Drive the agent behind another Orbit bridge from this tab.
+pub(crate) async fn connect_peer(
+    link: PairLink,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
-    let Some(srv) = remote_srv.as_ref() else {
-        return;
-    };
-    let sid = state.session_id.as_deref().unwrap_or("live");
-    match ev {
-        AcpEvent::AgentMessageChunk(text) => {
-            let upd = json!({
-                "sessionUpdate": "agent_message_chunk",
-                "content": { "type": "text", "text": text }
-            });
-            srv.push_history(upd.clone()).await;
-            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
+    if let Some(old) = client.take() {
+        old.shutdown().await;
+    }
+    state.items.clear();
+    state.tools.clear();
+    state.plan.clear();
+    state.session_id = None;
+    state.connection = ConnectionState::Connecting;
+    match PeerClient::connect(&link, mirror::backend_id(state.backend), acp_tx.clone()).await {
+        Ok(peer) => {
+            *client = Some(AgentClient::RemotePhone(peer));
+            state.set_toast(format!("Connected to Orbit peer: {}", link.url));
         }
-        AcpEvent::AgentThoughtChunk(text) => {
-            let upd = json!({
-                "sessionUpdate": "agent_thought_chunk",
-                "content": { "type": "text", "text": text }
-            });
-            srv.push_history(upd.clone()).await;
-            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
+        Err(e) => {
+            state.connection = ConnectionState::Error;
+            state.error_banner = Some(format!("Could not connect to {}: {e:#}", link.url));
         }
-        AcpEvent::ToolCall(tc) => {
-            let upd = json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": tc.tool_call_id,
-                "title": tc.title.as_deref().unwrap_or("Tool"),
-                "status": "in_progress"
-            });
-            srv.push_history(upd.clone()).await;
-            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
-        }
-        AcpEvent::ToolCallUpdate(tc) => {
-            let upd = json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": tc.tool_call_id,
-                "status": tc.status.map(|s| s.label().to_ascii_lowercase()).unwrap_or_else(|| "completed".to_string()),
-                "rawOutput": tc.raw_output
-            });
-            srv.push_history(upd.clone()).await;
-            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
-        }
-        AcpEvent::PlanUpdate(entries) => {
-            let upd = json!({
-                "sessionUpdate": "plan",
-                "entries": entries.iter().map(|e| json!({
-                    "content": e.content,
-                    "status": match e.status {
-                        crate::orbit::acp::PlanStatus::Completed => "completed",
-                        crate::orbit::acp::PlanStatus::InProgress => "in_progress",
-                        crate::orbit::acp::PlanStatus::Pending => "pending",
-                    }
-                })).collect::<Vec<_>>()
-            });
-            srv.push_history(upd.clone()).await;
-            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
-        }
-        AcpEvent::PermissionRequested(req) => {
-            srv.broadcast_json(json!({
-                "type": "acp:permission_request",
-                "permission": {
-                    "rpcId": req.rpc_id,
-                    "sessionId": req.session_id,
-                    "toolCall": { "toolCallId": req.tool_call_id, "title": req.title, "kind": req.kind.label() },
-                    "options": req.options.iter().map(|o| json!({
-                        "optionId": o.option_id,
-                        "name": o.name,
-                        "kind": o.kind
-                    })).collect::<Vec<_>>()
-                }
-            }));
-        }
-        AcpEvent::PromptFinished { stop_reason } => {
-            srv.broadcast_json(json!({
-                "type": "acp:prompt_finished",
-                "sessionId": sid,
-                "stopReason": stop_reason
-            }));
-        }
-        _ => {}
     }
 }
 
@@ -1774,18 +1649,12 @@ pub(crate) async fn handle_remote_command(
             state.items.clear();
             state.tools.clear();
             state.plan.clear();
-            if state.backend == BackendKind::Claude {
-                switch_backend(
-                    BackendKind::Claude,
-                    &ResumeMode::Fresh,
-                    state,
-                    client,
-                    bins,
-                    acp_tx,
-                )
-                .await;
-            } else if let Some(c) = client.as_ref() {
-                let _ = c.session_new(&state.cwd).await;
+            if state.backend == BackendKind::Agy {
+                if let Some(c) = client.as_ref() {
+                    let _ = c.session_new(&state.cwd).await;
+                }
+            } else {
+                switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
             }
         }
         RemoteCommand::Cancel => {
@@ -1799,27 +1668,28 @@ pub(crate) async fn handle_remote_command(
         RemoteCommand::SetModel { model_id } => {
             apply_model_selection(&model_id, &model_id, state, client).await;
         }
-        RemoteCommand::PermissionRespond {
-            rpc_id,
-            option_id,
-            cancelled,
-        } => {
-            if let Some(req) = state.pending_permission.take() {
+        RemoteCommand::PermissionRespond { rpc_id, option_id, cancelled } => {
+            // Only the request the phone was shown; it may have been answered here meanwhile.
+            if state.pending_permission.as_ref().is_some_and(|p| p.rpc_id == rpc_id)
+                && let Some(req) = state.pending_permission.take()
+            {
                 let chosen = if cancelled { None } else { option_id.as_deref() };
                 if let Some(c) = client.as_ref() {
                     let _ = c.respond_permission(req.rpc_id.clone(), chosen, &req.raw_input);
-                }
-                if let Some(srv) = remote_srv.as_ref() {
-                    srv.broadcast_json(json!({
-                        "type": "acp:permission_resolved",
-                        "rpcId": rpc_id,
-                        "outcome": if cancelled { json!({"outcome":"cancelled"}) } else { json!({"outcome":"selected","optionId": chosen}) }
-                    }));
                 }
                 state.set_toast("Permission answered from phone");
                 state.advance_permission_queue();
             }
         }
+        RemoteCommand::PairRequest { code } => {
+            state.set_toast(format!("A phone wants to pair (code {code}): confirm it in Settings > Bridges"));
+            state.remote_pair_code = Some(code);
+        }
+        RemoteCommand::PairEnded { linked } => {
+            state.remote_pair_code = None;
+            state.set_toast(if linked { "Phone paired" } else { "Pairing cancelled" });
+        }
+        RemoteCommand::LinkChanged(link) => state.remote_link = link,
     }
 }
 

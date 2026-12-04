@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use egui::Context;
 
-use super::form::{Form, pairing_link};
+use super::form::Form;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::core::Cmd;
+use crate::orbit::remote::link::PairLink;
 use crate::orbit::state::AppState;
 use crate::orbit::theme::{Theme, save_custom_colours};
 use crate::orbit::sync;
@@ -21,10 +22,12 @@ pub(crate) enum Ask {
     Install(BackendKind),
     SignIn(BackendKind),
     CheckAgents,
-    Connect { url: String, token: String },
+    Connect(PairLink),
     Disconnect,
     ToggleShare,
     CopyPairing,
+    Pair(bool),
+    ForgetPhones,
     OpenUrl(String),
     CopyFolder,
     Cloud(shared::Job),
@@ -79,10 +82,10 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             acrux.send(Cmd::DetectAgents);
             acrux.set_toast("Checking the agents again");
         }
-        Ask::Connect { url, token } => {
+        Ask::Connect(link) => {
             form.apply(&mut acrux.config, &mut acrux.prefs);
             acrux.apply_config();
-            acrux.send(Cmd::Connect { url, token });
+            acrux.send(Cmd::Connect(link));
             return true;
         }
         Ask::Disconnect => {
@@ -92,12 +95,14 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
         Ask::ToggleShare => acrux.send(Cmd::ToggleRemote),
         Ask::CopyPairing => {
             if let Some(s) = acrux.active_state()
-                && let Some(url) = &s.remote_url
+                && !s.remote_link.is_empty()
             {
-                ctx.copy_text(pairing_link(url, &s.remote_token));
+                ctx.copy_text(s.remote_link.clone());
                 acrux.set_toast("Copied the pairing link");
             }
         }
+        Ask::Pair(accept) => acrux.send(Cmd::PairDecision(accept)),
+        Ask::ForgetPhones => acrux.send(Cmd::ForgetPhones),
         Ask::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
         Ask::CopyFolder => {
             if let Some(dir) = crate::config_dir() {

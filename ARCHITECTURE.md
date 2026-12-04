@@ -113,6 +113,9 @@ src/ui/composer.rs  the composer: mobile's terminal input (frosted composer glas
                     frost = `sky::frost`, the sky's soft layers as a texture. Deck's keys (Enter, Shift+Enter,
                     ↑/↓ history, Alt+Enter resend, Esc/Alt+X stop). No slash menu yet. Never
                     re-request focus on a focused field: egui then lets arrows move focus
+src/orbit/remote/   phone/PC linking (Orbit's protocol): server (TLS `/pair` + `/ws`, one tab),
+                    client (drive another bridge), tls (identity, pinning; from orbit-proto),
+                    link (`orbit://pair`), devices (linked phones), mirror (state -> protocol)
 src/sky.rs          the animated background (Acrux's own, no planets; never Orbit's backdrop)
 src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
 src/components/     Component trait + TextPanel
@@ -165,6 +168,22 @@ button is disabled. A change of theme or engine (incl. the agent-colours switch)
 to the new ones (`Tokens::lerp`; across dark/light the sky's glows and `detail`, and the text
 colours, dip to zero at the midpoint where their style swaps, so text never passes grey-on-grey). Text painted in accent/ramp colours goes through `readable` (4.5:1 on every
 panel); `ramp_ink` is the ramp for gradient text.
+
+## Phone / PC linking
+
+The other end is Orbit's `core/orbit-proto` (`agy-pocket`): match it, not Orbit Deck.
+
+* Off-device traffic is TLS only. Acrux's certificate is made once (`remote-identity.json`) and
+  pinned by the link's `fingerprint`.
+* Pairing: `invitation` link → `/pair?invite=` → `pair:code` → phone sends `confirm` **and** the
+  person here accepts → `pair:linked` with a token (hash kept in `remote-devices.json`).
+  Invitations are single use. Requests with an `Origin` header (browsers) are refused.
+* One tab is shared. The core hands its state to `RemoteServer::update` every tick; live chunks go
+  through `mirror::mirror_event`. Phone-facing chat ids (`<agent>-acrux-<n>`) are the server's own,
+  because the engine's session ids change mid-conversation.
+* Gotcha: a model sent with both `id` and `modelId` makes Orbit drop the whole session list.
+* Not offered to phones: rename, delete, folder, effort, files. Acrux can't use an Orbit
+  *invitation* itself (it needs a link with a token).
 
 ## Colours (chezmoi)
 

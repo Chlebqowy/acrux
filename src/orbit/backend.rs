@@ -5,7 +5,7 @@ use crate::orbit::acp::{
     PlanStatus, RawDirection, RawLogEntry, SessionSummary, SlashCommandInfo, ToolCallKind,
     ToolCallStatus,
 };
-use crate::orbit::remote::RemotePhoneClient;
+use crate::orbit::remote::PeerClient;
 use anyhow::{Context, Result};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,7 @@ pub enum AgentClient {
     Claude(ClaudeClient),
     Codex(CodexClient),
     Local(LocalClient),
-    RemotePhone(RemotePhoneClient),
+    RemotePhone(PeerClient),
 }
 
 impl AgentClient {

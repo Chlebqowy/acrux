@@ -173,7 +173,7 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
     state.limits.agy.tokens_7d = 9_000_000;
     state.limits.claude.tokens_5h = 17_088_000;
     state.limits.claude.tokens_7d = 125_000_000;
-    state.remote_url = Some("http://192.168.1.42:8787".to_string());
+    state.remote_url = Some("https://192.168.1.42:8787".to_string());
     state.remote_clients = 1;
     state.fixed_turn_elapsed_secs = Some(if streaming { 14 } else { 9 });
     state.turn_active = streaming;

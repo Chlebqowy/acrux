@@ -2,6 +2,7 @@
 //! (agents, budgets, sync) and of the bridges and editor in Acrux's `Prefs`. Cancel and closing
 //! drop it. (General and Look apply at once and are not here, except the custom colours.)
 
+use crate::orbit::remote::link::{self, full_url};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::cloud::CloudLocation;
 use crate::orbit::config::AppConfig;
@@ -213,58 +214,13 @@ impl Form {
     }
 }
 
-/// An http(s) URL with a host, and nothing a command line would split.
-pub fn full_url(url: &str) -> bool {
-    let url = url.trim().to_ascii_lowercase();
-    !url.contains(char::is_whitespace) && ["http://", "https://"].iter().any(|p| url.starts_with(p) && url.len() > p.len())
-}
-
-/// `orbit://pair?url=…&token=…&label=…` or a `<url> <token>` line (mobile's `parse_pairing`).
-pub fn parse_pairing(text: &str) -> Option<Peer> {
-    let text = text.trim();
-    let mut peer = Peer::default();
-    if let Some(query) = text.strip_prefix("orbit://pair?") {
-        for (key, value) in query.split('&').filter_map(|kv| kv.split_once('=')) {
-            let value = percent_decode(value);
-            match key {
-                "url" => peer.url = value,
-                "token" => peer.token = value,
-                "label" => peer.name = value,
-                _ => {}
-            }
-        }
-    } else {
-        let mut parts = text.split_whitespace();
-        peer.url = parts.next().unwrap_or_default().to_owned();
-        peer.token = parts.next().unwrap_or_default().to_owned();
+/// A pasted pairing link or `<url> <token>` line as a bridge peer. `Err`: why not.
+pub fn parse_peer(text: &str) -> Result<Peer, &'static str> {
+    let link = link::parse(text).ok_or("Paste an orbit://pair?… link or a \"<url> <token>\" line.")?;
+    if !link.invite.is_empty() && link.token.is_empty() {
+        return Err("That is an invitation for Orbit on a phone; Acrux needs a link with a token.");
     }
-    full_url(&peer.url).then_some(peer)
-}
-
-/// The link that lets Orbit pair with this computer (mobile's `pairing_link`).
-pub fn pairing_link(url: &str, token: &str) -> String {
-    let encode = |s: &str| {
-        s.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => char::from(b).to_string(),
-                _ => format!("%{b:02X}"),
-            })
-            .collect::<String>()
-    };
-    let token = if token.is_empty() { String::new() } else { format!("&token={}", encode(token)) };
-    format!("orbit://pair?url={}{token}&kind=pc", encode(url))
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = (bytes[i] == b'%').then(|| s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
-        out.push(hex.unwrap_or(bytes[i]));
-        i += if hex.is_some() { 3 } else { 1 };
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    Ok(Peer { name: link.label, url: link.url, token: link.token, fingerprint: link.fingerprint, builtin: false })
 }
 
 #[cfg(test)]
@@ -273,16 +229,6 @@ mod tests {
 
     fn form(config: &AppConfig, prefs: &Prefs, model: &str) -> Form {
         Form::new(config, prefs, model, std::array::from_fn(|_| "#000000".to_owned()))
-    }
-
-    #[test]
-    fn pairing_links_and_lines_parse() {
-        let p = parse_pairing("orbit://pair?url=http%3A%2F%2F10.0.0.2%3A8787&token=a%20b&label=Work").unwrap();
-        assert_eq!((p.url.as_str(), p.token.as_str(), p.name.as_str()), ("http://10.0.0.2:8787", "a b", "Work"));
-        assert_eq!(parse_pairing("http://pc:1 tok").unwrap().token, "tok");
-        assert!(parse_pairing("nonsense").is_none());
-        let back = parse_pairing(&pairing_link("http://10.0.0.2:8787", "a b")).unwrap();
-        assert_eq!((back.url.as_str(), back.token.as_str()), ("http://10.0.0.2:8787", "a b"));
     }
 
     #[test]

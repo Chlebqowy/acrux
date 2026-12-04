@@ -51,6 +51,19 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         } else {
             card::empty(ui, "Share this session to Orbit on your phone.", t);
         }
+        if let Some(code) = s.and_then(|s| s.remote_pair_code.as_deref()) {
+            card::empty(ui, &format!("Pairing code {code}. Same on the phone?"), t);
+            let (rect, _) = card::row(ui, 32.0, Sense::hover());
+            let mut left = rect.left();
+            for (label, kind, accept) in [("Codes match", Btn::Primary, true), ("Reject", Btn::Secondary, false)] {
+                let w = widgets::button_width(ui, None, label);
+                let btn = egui::Rect::from_min_size(pos2(left, rect.top()), vec2(w, rect.height()));
+                if widgets::button(ui, btn, kind, R_CTRL, None, label, true, t).clicked() {
+                    acts.push(Act::Send(Cmd::PairDecision(accept)));
+                }
+                left = btn.right() + 8.0;
+            }
+        }
         // the action
         let (rect, _) = card::row(ui, 32.0, Sense::hover());
         let label = if url.is_some() { "Stop sharing" } else { "Share to phone" };

@@ -4,10 +4,11 @@
 use egui::Ui;
 
 use super::Ask;
-use super::form::{Form, full_url, parse_pairing};
+use super::form::{Form, parse_peer};
 use super::kit::{
     Input, boxed, button, field, hint, inline_form, input, note, pill, pre, row, section, segmented, wip_row,
 };
+use crate::orbit::remote::link::{PairLink, full_url};
 use crate::orbit::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::prefs::Peer;
@@ -37,16 +38,16 @@ pub fn show(
         });
         if add {
             let name = format!("Peer {}", form.peers.len());
-            form.add_peer(Peer { name, url: "http://192.168.1.100:8787".into(), ..Peer::default() });
+            form.add_peer(Peer { name, url: "https://192.168.1.100:8788".into(), ..Peer::default() });
         }
         field(ui, "Link type", t, |ui| {
             segmented(ui, &["Orbit bridge", "Claude Remote Control"], &mut form.link_type, t);
         });
         if form.link_type == 0 {
             field(ui, "Quick pair (paste a pairing link from another device)", t, |ui| {
-                if inline_form(ui, "Pairing link", &mut form.pair, "orbit://pair?url=http://…&token=…", "Apply", t) {
-                    match parse_pairing(&form.pair) {
-                        Some(mut peer) => {
+                if inline_form(ui, "Pairing link", &mut form.pair, "orbit://pair?url=https://…&token=…", "Apply", t) {
+                    match parse_peer(&form.pair) {
+                        Ok(mut peer) => {
                             if peer.name.is_empty() {
                                 peer.name = format!("Peer {}", form.peers.len());
                             }
@@ -54,7 +55,7 @@ pub fn show(
                             form.pair.clear();
                             error.clear();
                         }
-                        None => *error = "Paste an orbit://pair?… link or a \"<url> <token>\" line.".into(),
+                        Err(why) => *error = why.into(),
                     }
                 }
             });
@@ -89,7 +90,9 @@ pub fn show(
                     });
                 }
                 field(ui, "Bridge URL", t, |ui| {
-                    if input(ui, "Bridge URL", &mut peer.url, "http://100.64.0.12:8787", Input::Code, t).changed() {
+                    if input(ui, "Bridge URL", &mut peer.url, "https://100.64.0.12:8788", Input::Code, t).changed() {
+                        // The certificate belonged to the old address.
+                        peer.fingerprint.clear();
                         error.clear();
                     }
                 });
@@ -101,7 +104,12 @@ pub fn show(
                 row(ui, |ui| {
                     let ready = state.is_some() && full_url(&peer.url) && !peer.token.trim().contains(char::is_whitespace);
                     if button(ui, Btn::Primary, None, "Use", ready, t) {
-                        asked = Some(Ask::Connect { url: peer.url.trim().to_owned(), token: peer.token.trim().to_owned() });
+                        asked = Some(Ask::Connect(PairLink {
+                            url: peer.url.trim().to_owned(),
+                            token: peer.token.trim().to_owned(),
+                            fingerprint: peer.fingerprint.clone(),
+                            ..PairLink::default()
+                        }));
                     }
                     if button(ui, Btn::Secondary, Some(Icon::Refresh), "Disconnect", state.is_some(), t) {
                         asked = Some(Ask::Disconnect);
@@ -118,11 +126,23 @@ pub fn show(
             form.peer = 0;
         }
     });
-    section(ui, Category::Web, Icon::Phone, "Pair another device", "Let a phone or PC connect to this computer", t, |ui| {
+    section(ui, Category::Web, Icon::Phone, "Pair a phone", "Drive this tab from Orbit on your phone", t, |ui| {
         let shared = state.and_then(|s| s.remote_url.as_deref());
         match shared {
             Some(url) => pre(ui, &format!("Sharing this tab on {url}"), t),
             None => pre(ui, "Start sharing (Ctrl+Shift+L) to get a pairing link.", t),
+        }
+        if let Some(code) = state.and_then(|s| s.remote_pair_code.as_deref()) {
+            pre(ui, &format!("A phone wants to pair. Code: {code}"), t);
+            hint(ui, "Accept only if your phone shows the same code.", t);
+            row(ui, |ui| {
+                if button(ui, Btn::Primary, None, "Codes match", true, t) {
+                    asked = Some(Ask::Pair(true));
+                }
+                if button(ui, Btn::Danger, None, "Reject", true, t) {
+                    asked = Some(Ask::Pair(false));
+                }
+            });
         }
         row(ui, |ui| {
             let text = if shared.is_some() { "Stop sharing" } else { "Start sharing" };
@@ -132,8 +152,12 @@ pub fn show(
             if button(ui, Btn::Ghost, Some(Icon::Copy), "Copy pairing link", shared.is_some(), t) {
                 asked = Some(Ask::CopyPairing);
             }
+            if button(ui, Btn::Danger, Some(Icon::Trash), "Forget phones", state.is_some(), t) {
+                asked = Some(Ask::ForgetPhones);
+            }
         });
-        wip_row(ui, "QR code", "Acrux can't draw one yet: paste the link into Orbit instead.", t);
+        hint(ui, "In Orbit: Settings > Bridges > Quick pair, paste the link, then compare the codes. Each link works once.", t);
+        wip_row(ui, "QR code", "Acrux can't draw one yet: send the link to your phone and paste it.", t);
     });
     asked
 }

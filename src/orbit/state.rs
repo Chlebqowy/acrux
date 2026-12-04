@@ -454,7 +454,10 @@ pub struct AppState {
 
     // Mobile remote control (agy-pocket bridge)
     pub remote_url: Option<String>,
-    pub remote_token: String,
+    /// The one-time `orbit://pair` invitation to give a phone.
+    pub remote_link: String,
+    /// A phone is pairing and shows this code.
+    pub remote_pair_code: Option<String>,
     pub remote_clients: usize,
 
     // Tiled 2-agent split, rollover macro, and full pause state
@@ -621,7 +624,8 @@ impl AppState {
             cost_usd: None,
             limits: LimitsSnapshot::default(),
             remote_url: None,
-            remote_token: String::new(),
+            remote_link: String::new(),
+            remote_pair_code: None,
             remote_clients: 0,
             split_pane: None,
             active_tile: 0,
