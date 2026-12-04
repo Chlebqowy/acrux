@@ -1,7 +1,10 @@
 //! Orbit mobile's `.slash-menu` (`android-egui/src/composer.rs` `menu`, `menu_item`,
-//! `custom_row`, copied): floating glass above the composer with scrolling rows (a mono name and
-//! a muted description) and, for models, a custom ID row. Desktop adds the keyboard row's ring.
-//! The sidebar's selectors open the same menu under their pill ([`Place::Below`]).
+//! `custom_row`, copied): floating glass above the composer with drifting blobs. The slash menu
+//! has plain rows (a mono name and a muted description). The pickers (model, mode, effort, agent,
+//! session, workspace, skills) look as mobile's model menu: a title with Close, every option a
+//! bordered card (name and description flowing together in the UI font, the current one in the
+//! agent colour) and, for models, a custom ID field under them. Desktop adds the keyboard row's
+//! ring. The sidebar's selectors open the same menu under their pill ([`Place::Below`]).
 
 use std::sync::Arc;
 
@@ -11,15 +14,23 @@ use egui::{Align, Color32, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2}
 use super::super::fx::{self, Ease, Env, Floating, Presence};
 use super::super::style::{S1, S2, S3, Tokens, alpha};
 use super::super::paint::path_tail;
-use super::super::typography::{CODE_LINE, COMMAND, CONTROL, PATH, TEXT};
+use super::super::typography::{CODE_LINE, COMMAND, CONTROL, INPUT, ITEM, PATH, TEXT};
 use super::super::widgets::{DISABLED, focus_ring};
 use crate::orbit::state::PickerKind;
 
 /// `.slash-menu` max-height, `.slash-item` min-height.
 const MENU_MAX_H: f32 = 300.0;
 const ITEM_MIN_H: f32 = 40.0;
-/// `.model-custom-row`: margin-top 4 + border 1 + padding 8 + input 32 + padding 4.
-const CUSTOM_ROW_H: f32 = S1 + 1.0 + S2 + 32.0 + S1;
+/// A picker's title row, side padding, card gap and padding, and bottom padding.
+const HEADER_H: f32 = 40.0;
+const SIDE: f32 = 14.0;
+const CARD_GAP: f32 = 8.0;
+const CARD_PAD: egui::Vec2 = vec2(12.0, 9.0);
+const CARD_MIN_H: f32 = 36.0;
+const BOTTOM: f32 = 12.0;
+/// The custom model ID field and its Use button, and the space around them.
+const FIELD_H: f32 = 36.0;
+const CUSTOM_ROW_H: f32 = BOTTOM + FIELD_H + BOTTOM;
 
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -46,8 +57,10 @@ pub struct List {
     pub lit: Option<usize>,
     /// With the "Other model ID" row.
     pub custom: bool,
-    /// `None` = the slash menu.
+    /// `None` = the slash menu or the skills menu.
     pub kind: Option<PickerKind>,
+    /// A picker's heading; `None` = the slash menu.
+    pub title: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -57,6 +70,8 @@ pub struct Output {
     pub custom: Option<String>,
     /// A press outside the menu.
     pub outside: bool,
+    /// The title row's Close button.
+    pub close: bool,
 }
 
 pub fn custom_id() -> Id {
@@ -88,8 +103,34 @@ fn lay(ui: &Ui, rows: &[Row], text_w: f32, paths: bool) -> Vec<Laid> {
         .collect()
 }
 
-/// Draws the menu `w` wide from `left`, hung at `place`. `salt` keeps two menus apart;
-/// `tips` shows each row's description on hover (for narrow menus).
+/// A picker card's text: the name, then the description flowing on from it. Folder rows put
+/// their path under the name, showing its end.
+fn lay_cards(ui: &Ui, t: &Tokens, rows: &[Row], text_w: f32, paths: bool) -> Vec<Card> {
+    rows.iter()
+        .map(|row| {
+            let ink = if row.selected { t.accent_strong } else { t.text };
+            let mut job = egui::text::LayoutJob::default();
+            job.wrap.max_width = text_w;
+            job.append(&row.name, 0.0, ITEM.format(ink));
+            let path = (paths && !row.desc.is_empty()).then(|| path_tail(ui, &row.desc, PATH, t.muted, text_w));
+            if path.is_none() && !row.desc.is_empty() {
+                job.append(&row.desc, S2, TEXT.format(t.muted));
+            }
+            let text = ui.fonts_mut(|f| f.layout_job(job));
+            let path_h = path.as_ref().map_or(0.0, |g| g.size().y + 2.0);
+            let h = (2.0 * CARD_PAD.y + text.size().y + path_h).max(CARD_MIN_H);
+            Card { text, path, h }
+        })
+        .collect()
+}
+
+struct Card {
+    text: Arc<egui::Galley>,
+    path: Option<Arc<egui::Galley>>,
+    h: f32,
+}
+
+/// Draws the menu `w` wide from `left`, hung at `place`. `salt` keeps two menus apart.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &Ui,
@@ -100,22 +141,37 @@ pub fn show(
     (left, w, place): (f32, f32, Place),
     list: &List,
     reveal: bool,
-    tips: bool,
     custom: &mut String,
 ) -> Output {
     let ctx = &ui.ctx().clone();
     // item width = menu - border - padding 4 x 2; text box = item - padding 12 x 2
     let paths = list.kind == Some(PickerKind::Workspace);
-    let laid = lay(ui, &list.rows, w - 2.0 - 2.0 * S1 - 2.0 * S3, paths);
-    let footer = if list.custom { CUSTOM_ROW_H } else { 0.0 };
-    let content_h = if list.rows.is_empty() { ITEM_MIN_H } else { laid.iter().map(|l| l.2).sum() };
+    let picker = list.title.is_some();
+    let (laid, cards) = if picker {
+        (Vec::new(), lay_cards(ui, t, &list.rows, w - 2.0 - 2.0 * SIDE - 2.0 * CARD_PAD.x, paths))
+    } else {
+        (lay(ui, &list.rows, w - 2.0 - 2.0 * S1 - 2.0 * S3, paths), Vec::new())
+    };
+    let header = if picker { HEADER_H } else { S1 };
+    let footer = match (list.custom, picker) {
+        (true, _) => CUSTOM_ROW_H,
+        (false, true) => BOTTOM,
+        (false, false) => S1,
+    };
+    let content_h = if list.rows.is_empty() {
+        ITEM_MIN_H
+    } else if picker {
+        cards.iter().map(|c| c.h + CARD_GAP).sum::<f32>() - CARD_GAP
+    } else {
+        laid.iter().map(|l| l.2).sum()
+    };
     let screen = ctx.content_rect();
     let avail = match place {
         Place::Above(bottom) => bottom - (screen.top() + 8.0),
         Place::Below(top) => screen.bottom() - 8.0 - top,
     }
     .max(96.0);
-    let h = (content_h + footer + 2.0 * S1 + 2.0).min(MENU_MAX_H).min(avail);
+    let h = (header + content_h + footer + 2.0).min(MENU_MAX_H).min(avail);
     let top = match place {
         Place::Above(bottom) => bottom - h,
         Place::Below(top) => top,
@@ -138,31 +194,50 @@ pub fn show(
             ui.interact(rect, area_id.with("swallow"), Sense::click());
             fx::floating(ui.painter(), rect, Floating::SlashMenu, env);
             let (pr, _) = fx::padding_box(rect, 14.0, 1.0);
-            let mut scroll_ui = ui.new_child(egui::UiBuilder::new().max_rect(pr));
-            scroll_ui.set_clip_rect(pr);
+            if let Some(title) = list.title {
+                out.close = title_row(ui, t, pr, title, area_id) && !p.exiting;
+            }
+            // The title and the custom field stay put; the rows scroll between them.
+            let view = Rect::from_min_max(
+                pos2(pr.left(), pr.top() + if picker { HEADER_H } else { 0.0 }),
+                pos2(pr.right(), (pr.bottom() - if picker { footer } else { 0.0 }).max(pr.top())),
+            );
+            let mut scroll_ui = ui.new_child(egui::UiBuilder::new().max_rect(view));
+            scroll_ui.set_clip_rect(view);
             egui::ScrollArea::vertical()
                 .id_salt(("acrux-menu-scroll", list.kind.map(PickerKind::title)))
-                .max_height(pr.height())
+                .max_height(view.height())
                 .auto_shrink([false, false])
                 .show(&mut scroll_ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    ui.add_space(S1);
-                    if list.rows.is_empty() {
-                        let (r, _) = ui.allocate_exact_size(vec2(pr.width(), ITEM_MIN_H), Sense::hover());
-                        let g = TEXT.galley(ui, "Nothing to choose yet", t.muted);
-                        ui.painter().galley(pos2(r.left() + S1 + S3, r.center().y - g.size().y / 2.0), g, t.muted);
+                    if !picker {
+                        ui.add_space(S1);
                     }
-                    for (i, (row, (name, desc, ih))) in list.rows.iter().zip(&laid).enumerate() {
-                        let (r, _) = ui.allocate_exact_size(vec2(pr.width(), *ih), Sense::hover());
-                        let item = Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom()));
+                    if list.rows.is_empty() {
+                        let (r, _) = ui.allocate_exact_size(vec2(view.width(), ITEM_MIN_H), Sense::hover());
+                        let g = TEXT.galley(ui, "Nothing to choose yet", t.muted);
+                        ui.painter().galley(pos2(r.left() + SIDE, r.center().y - g.size().y / 2.0), g, t.muted);
+                    }
+                    for (i, row) in list.rows.iter().enumerate() {
+                        let item_h = if picker { cards[i].h } else { laid[i].2 };
+                        if picker && i > 0 {
+                            ui.add_space(CARD_GAP);
+                        }
+                        let (r, _) = ui.allocate_exact_size(vec2(view.width(), item_h), Sense::hover());
+                        let side = if picker { SIDE } else { S1 };
+                        let item = Rect::from_min_max(pos2(r.left() + side, r.top()), pos2(r.right() - side, r.bottom()));
                         let resp = ui.interact(item, area_id.with(("item", &row.key)), Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, row.selected, &row.name));
                         let lit = list.lit == Some(i);
                         if lit && reveal {
                             ui.scroll_to_rect(item, None);
                         }
-                        menu_item(ui, t, item, row.selected || lit, name.clone(), desc.clone(), &resp);
-                        let resp = if tips && !row.desc.is_empty() { resp.on_hover_text(&row.desc) } else { resp };
+                        if picker {
+                            card_item(ui, t, item, row.selected, &cards[i], &resp);
+                        } else {
+                            let (name, desc, _) = &laid[i];
+                            menu_item(ui, t, item, row.selected || lit, name.clone(), desc.clone(), &resp);
+                        }
                         if lit {
                             focus_ring(ui, item.shrink(2.0), fx::RADIUS_SM, t);
                         }
@@ -170,13 +245,14 @@ pub fn show(
                             out.clicked = Some(i);
                         }
                     }
-                    if list.custom {
-                        let (r, _) = ui.allocate_exact_size(vec2(pr.width(), CUSTOM_ROW_H), Sense::hover());
-                        let row = Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom()));
-                        out.custom = custom_row(ui, t, row, custom);
+                    if !picker {
+                        ui.add_space(S1);
                     }
-                    ui.add_space(S1);
                 });
+            if list.custom {
+                let row = Rect::from_min_max(pos2(pr.left() + SIDE, view.bottom()), pos2(pr.right() - SIDE, view.bottom() + CUSTOM_ROW_H));
+                out.custom = custom_row(ui, t, row, custom);
+            }
         });
     if !p.animating {
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, area_id), TSTransform::IDENTITY);
@@ -209,17 +285,50 @@ fn menu_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, name: Arc<egui::Ga
     painter.galley(pos2(dx, cy - desc.size().y / 2.0), desc, t.muted);
 }
 
-/// `.model-custom-row`: border-top, a mono field and a "Use" pill. Returns the submitted ID.
+/// A picker's heading and its Close pill. Returns whether Close was clicked.
+fn title_row(ui: &Ui, t: &Tokens, pr: Rect, title: &str, id: Id) -> bool {
+    let cy = pr.top() + HEADER_H / 2.0 + 1.0;
+    let painter = ui.painter();
+    let label = CONTROL.galley(ui, "Close", t.text2);
+    let close = Rect::from_min_size(pos2(pr.right() - SIDE - label.size().x - 20.0, cy - 12.0), vec2(label.size().x + 20.0, 24.0));
+    let resp = ui.interact(close, id.with("close"), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
+    painter.rect_filled(close, 12.0, if resp.hovered() { t.hover } else { t.raised });
+    painter.galley(close.center() - label.size() / 2.0, label, t.text2);
+    let g = INPUT.galley_ellipsized(ui, title, t.text, (close.left() - pr.left() - SIDE - S3).max(10.0));
+    painter.galley(pos2(pr.left() + SIDE, cy - g.size().y / 2.0), g, t.text);
+    resp.clicked()
+}
+
+/// One picker option: a bordered rounded card, tinted in the agent colour when current.
+fn card_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, card: &Card, resp: &egui::Response) {
+    let painter = ui.painter();
+    let hot = resp.hovered() || resp.is_pointer_button_down_on();
+    let k = fx::tween(ui.ctx(), resp.id.with("active"), if hot { 1.0 } else { 0.0 }, 0.14, Ease::EASE);
+    let (fill, border) = if selected {
+        (t.soft[0], t.line)
+    } else {
+        (t.raised.lerp_to_gamma(t.hover, k), t.border.lerp_to_gamma(t.border_strong, k))
+    };
+    fx::fill_rrect(painter, item, fx::RADIUS_SM, fx::Fill::Solid(fill));
+    fx::ring(painter, item, fx::RADIUS_SM, 1.0, |_| border);
+    let path_h = card.path.as_ref().map_or(0.0, |g| g.size().y + 2.0);
+    let left = item.left() + CARD_PAD.x;
+    let top = item.center().y - (card.text.size().y + path_h) / 2.0;
+    painter.galley(pos2(left, top), card.text.clone(), t.text);
+    if let Some(path) = &card.path {
+        painter.galley(pos2(left, top + card.text.size().y + 2.0), path.clone(), t.muted);
+    }
+}
+
+/// `.model-custom-row`: a mono field and a bordered "Use" button. Returns the submitted ID.
 fn custom_row(ui: &mut Ui, t: &Tokens, row: Rect, value: &mut String) -> Option<String> {
     let painter = ui.painter().clone();
-    let border_y = row.top() + S1;
-    painter.rect_filled(Rect::from_min_max(pos2(row.left(), border_y), pos2(row.right(), border_y + 1.0)), 0.0, t.border);
-    let inner = Rect::from_min_max(pos2(row.left() + S2, border_y + 1.0 + S2), pos2(row.right() - S2, row.bottom() - S1));
     let label = CONTROL.galley(ui, "Use", t.text);
-    let use_w = 2.0 + 2.0 * S3 + label.size().x;
-    let cy = inner.center().y;
-    let use_rect = Rect::from_center_size(pos2(inner.right() - use_w / 2.0, cy), vec2(use_w, 28.0));
-    let input = Rect::from_min_max(pos2(inner.left(), cy - 16.0), pos2(use_rect.left() - S2, cy + 16.0));
+    let use_w = 2.0 * S3 + label.size().x + 8.0;
+    let cy = row.top() + BOTTOM + FIELD_H / 2.0;
+    let use_rect = Rect::from_center_size(pos2(row.right() - use_w / 2.0, cy), vec2(use_w, FIELD_H));
+    let input = Rect::from_min_max(pos2(row.left(), cy - FIELD_H / 2.0), pos2(use_rect.left() - S2, cy + FIELD_H / 2.0));
     let focused = ui.memory(|m| m.has_focus(custom_id()));
     if focused {
         fx::box_shadows(&painter, input, fx::RADIUS_SM, &[fx::BoxShadow::new(0.0, 0.0, 0.0, 3.0, t.soft[0])]);
@@ -246,7 +355,7 @@ fn custom_row(ui: &mut Ui, t: &Tokens, row: Rect, value: &mut String) -> Option<
     if !enabled {
         p.multiply_opacity(DISABLED);
     }
-    super::super::widgets::secondary_fill(&p, use_rect, 14.0, enabled && resp.hovered(), 1.0, t);
+    super::super::widgets::secondary_fill(&p, use_rect, fx::RADIUS_SM, enabled && resp.hovered(), 1.0, t);
     p.galley(use_rect.center() - label.size() / 2.0, label, t.text);
     ((resp.clicked() || submitted) && enabled).then(|| value.trim().to_owned())
 }

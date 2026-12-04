@@ -354,20 +354,21 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     let picking_skill = matches!(acrux.overlay, Overlay::Skills { .. });
     let requested = match &acrux.overlay {
         Overlay::Skills { index } => {
-            Some(list::List { rows: skills::rows(menus), lit: Some(*index), custom: false, kind: None })
+            Some(list::List { rows: skills::rows(menus), lit: Some(*index), custom: false, kind: None, title: Some("Skills") })
         }
         Overlay::Picker { kind, index, .. } => Some(list::List {
             rows: rows(*kind, &state),
             lit: Some(*index),
             custom: *kind == PickerKind::Model,
             kind: Some(*kind),
+            title: Some(kind.title()),
         }),
         Overlay::None => acrux
             .tabs
             .get(acrux.focused_index())
             .map(|tab| slash_open(menus, tab, &state))
             .filter(|rows| !rows.is_empty())
-            .map(|rows| list::List { lit: Some(menus.slash_index), rows, custom: false, kind: None }),
+            .map(|rows| list::List { lit: Some(menus.slash_index), rows, custom: false, kind: None, title: None }),
         _ => None,
     };
     let open = requested.is_some();
@@ -381,7 +382,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
         let w = composer_w.min(MENU_MAX_W);
         let place = (area.center().x - w / 2.0, w, list::Place::Above(composer_top));
         let reveal = std::mem::take(&mut acrux.menus.reveal);
-        let out = list::show(ui, "composer", &t, &env, p, place, &menu, reveal, false, &mut acrux.menus.custom_model);
+        let out = list::show(ui, "composer", &t, &env, p, place, &menu, reveal, &mut acrux.menus.custom_model);
         if open {
             if let Some(i) = out.clicked
                 && let Some(row) = menu.rows.get(i)
@@ -394,7 +395,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
             } else if let Some(id) = out.custom {
                 acrux.menus.custom_model.clear();
                 choose(acrux, PickerKind::Model, &id, &id);
-            } else if out.outside && (picking_skill || menu.kind.is_some()) {
+            } else if out.close || (out.outside && (picking_skill || menu.kind.is_some())) {
                 close(acrux);
             }
         }
