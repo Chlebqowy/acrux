@@ -553,6 +553,7 @@ impl AppState {
 
         let slash_commands = default_slash_commands();
         let backend = config.backend;
+        let initial_mode = config.saved_mode_for(backend).unwrap_or_else(|| "code".to_string());
 
         Self {
             config,
@@ -583,7 +584,7 @@ impl AppState {
                     description: "Quick Q&A without edits".to_string(),
                 },
             ],
-            current_mode: "code".to_string(),
+            current_mode: initial_mode,
             models: vec![
                 ModelOption {
                     id: "gemini-2.5-pro".to_string(),

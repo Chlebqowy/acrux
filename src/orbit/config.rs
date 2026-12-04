@@ -111,6 +111,11 @@ pub struct AppConfig {
     pub ollama_url: String,
     #[serde(default)]
     pub default_models: BTreeMap<String, String>,
+    /// Remember each agent's last selected mode across sessions and restarts.
+    #[serde(default = "default_true")]
+    pub persist_agent_mode: bool,
+    #[serde(default)]
+    pub default_modes: BTreeMap<String, String>,
     #[serde(default)]
     pub model_efforts: BTreeMap<String, String>,
     #[serde(default)]
@@ -183,6 +188,8 @@ impl Default for AppConfig {
             claude_7d_cap: default_claude_7d(),
             ollama_url: default_ollama_url(),
             default_models: BTreeMap::new(),
+            persist_agent_mode: true,
+            default_modes: BTreeMap::new(),
             model_efforts: BTreeMap::new(),
             cloud_repo_url: String::new(),
             cloud_branch: default_cloud_branch(),
@@ -242,6 +249,22 @@ impl AppConfig {
     pub fn set_default_model(&mut self, kind: BackendKind, model: impl Into<String>) {
         self.default_models
             .insert(kind.short_label().to_string(), model.into());
+        self.save();
+    }
+
+    pub fn saved_mode_for(&self, kind: BackendKind) -> Option<String> {
+        if !self.persist_agent_mode {
+            return None;
+        }
+        self.default_modes
+            .get(kind.short_label())
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+    }
+
+    pub fn set_saved_mode(&mut self, kind: BackendKind, mode: impl Into<String>) {
+        self.default_modes
+            .insert(kind.short_label().to_string(), mode.into());
         self.save();
     }
 

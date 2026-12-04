@@ -296,6 +296,19 @@ impl Core {
                 };
                 state.set_toast("Rollover 3/3: picking up handoff…");
                 send_prompt_to_active_backend(pickup_cmd, state, client, remote_srv).await;
+            } else {
+                let fresh = AppConfig::load();
+                state.config.persist_agent_mode = fresh.persist_agent_mode;
+                state.config.default_modes = fresh.default_modes;
+                if let Some(saved_mode) = state.config.saved_mode_for(state.backend)
+                    && saved_mode != state.current_mode
+                    && (state.modes.is_empty() || state.modes.iter().any(|m| m.id == saved_mode))
+                {
+                    state.current_mode = saved_mode.clone();
+                    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+                        let _ = c.session_set_mode(sid, &saved_mode).await;
+                    }
+                }
             }
         }
 

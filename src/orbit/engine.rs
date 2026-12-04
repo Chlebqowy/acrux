@@ -864,6 +864,9 @@ pub(crate) async fn apply_mode_selection(
     client: &Option<AgentClient>,
 ) {
     state.current_mode = mode_id.to_string();
+    if state.config.persist_agent_mode {
+        state.config.set_saved_mode(state.backend, mode_id);
+    }
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
         let _ = c.session_set_mode(sid, mode_id).await;
     }

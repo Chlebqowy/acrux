@@ -14,17 +14,19 @@ use crate::ui::widgets::Btn;
 
 pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
     let mut changed = false;
+    let mut config_changed = false;
     let mut asked = None;
     let report = super::actions::read(&acrux.menus.form.report);
-    let prefs = &mut acrux.prefs;
     section(ui, Category::Read, Icon::Sidebar, "Window", "Which panels are docked", t, |ui| {
-        changed |= checkbox(ui, &mut prefs.show_sidebar, "Show the sidebar (Ctrl+Shift+B)", t);
-        changed |= checkbox(ui, &mut prefs.show_inspector, "Show the inspector (Ctrl+Shift+I)", t);
+        changed |= checkbox(ui, &mut acrux.prefs.show_sidebar, "Show the sidebar (Ctrl+Shift+B)", t);
+        changed |= checkbox(ui, &mut acrux.prefs.show_inspector, "Show the inspector (Ctrl+Shift+I)", t);
         hint(ui, "The inspector also hides in windows narrower than 1100 points.", t);
     });
     section(ui, Category::Exec, Icon::Refresh, "Startup", "What Acrux opens with", t, |ui| {
-        changed |= checkbox(ui, &mut prefs.restore_tabs, "Reopen last time's tabs and sessions", t);
+        changed |= checkbox(ui, &mut acrux.prefs.restore_tabs, "Reopen last time's tabs and sessions", t);
+        config_changed |= checkbox(ui, &mut acrux.config.persist_agent_mode, "Remember the last agent mode", t);
     });
+    let prefs = &mut acrux.prefs;
     section(ui, Category::Web, Icon::Copy, "Selection", "How text behaves", t, |ui| {
         if checkbox(ui, &mut prefs.copy_on_select, "Copy on select, like a terminal", t) {
             let on = prefs.copy_on_select;
@@ -62,6 +64,9 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
     });
     if changed && acrux.demo.is_none() {
         acrux.prefs.save();
+    }
+    if config_changed && acrux.demo.is_none() {
+        acrux.config.save();
     }
     asked
 }
