@@ -15,12 +15,12 @@ pub fn show(ui: &mut Ui, form: &mut Form, report: &str, t: &Tokens) -> Option<As
     let mut asked = None;
     let sub = "Sync chats across devices through a private Git repository";
     section(ui, Category::Exec, Icon::Globe, "Cloud conversations", sub, t, |ui| {
-        checkbox(ui, &mut form.cloud, "Auto-sync in the background (startup, after turns, every 5 min)", t);
+        field(ui, "Branch", t, |ui| input(ui, "Cloud branch", &mut form.cloud_branch, "main", Input::Code, t));
         field(ui, "Private Git repository URL", t, |ui| {
             input(ui, "Cloud repository", &mut form.cloud_repo, "https://github.com/you/orbit-cloud.git", Input::Code, t);
         });
-        field(ui, "Branch", t, |ui| input(ui, "Cloud branch", &mut form.cloud_branch, "main", Input::Code, t));
         hint(ui, "Conversations are kept in ~/.orbit-cloud.", t);
+        checkbox(ui, &mut form.cloud, "Auto-sync in the background (startup, after turns, every 5 min)", t);
         row(ui, |ui| {
             let ready = !form.cloud_repo.trim().is_empty();
             // The first run clones (or initialises) the repository.
@@ -35,7 +35,6 @@ pub fn show(ui: &mut Ui, form: &mut Form, report: &str, t: &Tokens) -> Option<As
     });
     let sub = "Keep ~/.claude and ~/.gemini in a Git repository";
     section(ui, Category::Search, Icon::Branch, "Config sync", sub, t, |ui| {
-        checkbox(ui, &mut form.config_sync, "Auto-sync agent setup folders", t);
         field(ui, "Git repository URL", t, |ui| {
             input(ui, "Setup repository", &mut form.sync_repo, "Detected from ~/.claude when blank", Input::Code, t);
         });
@@ -45,7 +44,7 @@ pub fn show(ui: &mut Ui, form: &mut Form, report: &str, t: &Tokens) -> Option<As
         field(ui, "Gemini branch (~/.gemini)", t, |ui| {
             input(ui, "Gemini branch", &mut form.gemini_branch, "gemini", Input::Code, t);
         });
-        checkbox(ui, &mut form.lite_branches, "Publish lite branches for laptops and phones", t);
+        checkbox(ui, &mut form.config_sync, "Auto-sync agent setup folders", t);
         row(ui, |ui| {
             if button(ui, Btn::Secondary, None, "Sync configs now", true, t) {
                 asked = Some(Ask::ConfigSync);
@@ -58,6 +57,7 @@ pub fn show(ui: &mut Ui, form: &mut Form, report: &str, t: &Tokens) -> Option<As
         wip_buttons(ui, &["Pull & apply", "Commit & push"], why, t);
         wip_row(ui, "Codex configs and another base agent", "The engine syncs Claude and Gemini only.", t);
         wip_row(ui, "Merging with another branch", "Not in the engine yet: use git.", t);
+        checkbox(ui, &mut form.lite_branches, "Publish lite branches for laptops and phones", t);
     });
     if !report.is_empty() {
         section(ui, Category::Read, Icon::Terminal, "Last result", "", t, |ui| pre(ui, report, t));

@@ -75,7 +75,6 @@ pub fn defaults(ui: &mut Ui, form: &mut Form, t: &Tokens) {
 
 pub fn editor(ui: &mut Ui, form: &mut Form, t: &Tokens) {
     section(ui, Category::Read, Icon::Terminal, "Terminal editor", "For editing files from the conversation", t, |ui| {
-        wip_row(ui, "Opening files in an editor", "The conversation has no file cards yet. The choice is saved for them.", t);
         row(ui, |ui| {
             for (id, label) in EDITORS {
                 if pill(ui, None, label, form.editor == id, t) {
@@ -86,6 +85,7 @@ pub fn editor(ui: &mut Ui, form: &mut Form, t: &Tokens) {
         field(ui, "Custom command (leave as auto to follow $VISUAL / $EDITOR)", t, |ui| {
             input(ui, "Editor command", &mut form.editor, "auto (or micro, nano, nvim, vim)", Input::Code, t);
         });
+        wip_row(ui, "Opening files in an editor", "The conversation has no file cards yet. The choice is saved for them.", t);
     });
 }
 
