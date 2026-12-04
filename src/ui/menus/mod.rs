@@ -368,7 +368,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
             lit: Some(*index),
             custom: *kind == PickerKind::Model,
             kind: Some(*kind),
-            title: Some(kind.title()),
+            title: (*kind != PickerKind::Model).then_some(kind.title()),
             ..Default::default()
         }),
         Overlay::None => acrux

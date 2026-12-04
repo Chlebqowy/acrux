@@ -28,17 +28,31 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
     let Some(anchor) = super::top::layout(inner).fit(ui, state).anchor(section) else { return };
     let picks = options(section, s);
     // Keyboard highlight: shown whenever this list is the keyboard section.
-    let lit = (v.nav.section == section).then_some(v.nav.index);
+    let lit = v.kb(section);
     let rows = picks
         .iter()
-        .map(|o| Row { key: o.id.clone(), name: o.label.clone(), desc: o.description.clone(), selected: o.active })
+        .map(|o| Row {
+            key: o.id.clone(),
+            name: o.label.clone(),
+            desc: if o.description.is_empty() { o.id.clone() } else { o.description.clone() },
+            selected: o.active,
+        })
         .collect();
     let custom_field = Id::unique("acrux-sidebar-custom-model");
     let mut custom = ui.data(|data| data.get_temp::<String>(custom_field)).unwrap_or_default();
-    let menu = List { rows, lit, custom: kind == PickerKind::Model, kind: Some(kind), title: Some(kind.title()), ..Default::default() };
+    let model = kind == PickerKind::Model;
+    let menu = List {
+        rows,
+        lit,
+        custom: model,
+        kind: Some(kind),
+        title: (!model).then_some(kind.title()),
+        ..Default::default()
+    };
     let t = v.t;
     let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx())) };
-    let place = (inner.left(), inner.width(), Place::Below(anchor.bottom() + S1));
+    let width = if model { inner.width().max(340.0).min(ui.ctx().content_rect().width() - 16.0) } else { inner.width() };
+    let place = (inner.left(), width, Place::Below(anchor.bottom() + S1));
     let reveal = lit.is_some() && v.nav.reveal;
     let out = list::show(ui, "sidebar", t, &env, p, place, &menu, reveal, &mut custom);
     ui.data_mut(|data| data.insert_temp(custom_field, custom));

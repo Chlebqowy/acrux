@@ -12,10 +12,11 @@ use egui::emath::TSTransform;
 use egui::{Align, Color32, Id, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
 use super::super::fx::{self, Ease, Env, Floating, Presence};
-use super::super::style::{S1, S2, S3, Tokens, alpha};
+use super::super::icons::{Icon, paint_icon};
 use super::super::paint::path_tail;
+use super::super::style::{S1, S2, S3, Tokens};
 use super::super::typography::{CODE_LINE, COMMAND, CONTROL, INPUT, ITEM, PATH, TEXT};
-use super::super::widgets::{DISABLED, focus_ring};
+use super::super::widgets::{DISABLED, focus_ring, secondary_fill};
 use crate::orbit::state::PickerKind;
 
 /// `.slash-menu` max-height, `.slash-item` min-height.
@@ -28,9 +29,8 @@ const CARD_GAP: f32 = 8.0;
 const CARD_PAD: egui::Vec2 = vec2(12.0, 9.0);
 const CARD_MIN_H: f32 = 36.0;
 const BOTTOM: f32 = 12.0;
-/// The custom model ID field and its Use button, and the space around them.
-const FIELD_H: f32 = 36.0;
-const CUSTOM_ROW_H: f32 = BOTTOM + FIELD_H + BOTTOM;
+/// `.model-custom-row`: margin-top 4 + border 1 + padding 8 + input 32 + padding 4.
+const CUSTOM_ROW_H: f32 = S1 + 1.0 + S2 + 32.0 + S1;
 
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -81,27 +81,31 @@ pub fn custom_id() -> Id {
     Id::unique("acrux-menu-custom-model")
 }
 
-type Laid = (Arc<egui::Galley>, Arc<egui::Galley>, f32);
+type Laid = (Arc<egui::Galley>, Arc<egui::Galley>, f32, bool);
 
-/// Lays out the rows: the description takes at most 48 % of the width.
-/// Folder rows keep their path on one line, showing its end.
+/// Lays out the rows: the description takes at most 48 % of the width (copied from Orbit
+/// mobile's `composer.rs` `menu`). Folder rows keep their path on one line, showing its end.
 fn lay(ui: &Ui, rows: &[Row], text_w: f32, paths: bool) -> Vec<Laid> {
-    let desc_w = (text_w * 0.48).max(10.0);
+    let max_desc = (text_w * 0.48).max(10.0);
     rows.iter()
         .map(|row| {
+            let restricted = row.name.to_ascii_lowercase().contains("verified organizations only")
+                || row.desc.to_ascii_lowercase().contains("verified organizations only");
+            let icon_w = if restricted { 11.0 + 4.0 } else { 0.0 };
             let desc = if paths {
-                path_tail(ui, &row.desc, PATH, Color32::PLACEHOLDER, desc_w)
+                path_tail(ui, &row.desc, PATH, Color32::PLACEHOLDER, max_desc)
             } else {
                 ui.fonts_mut(|f| {
-                    let mut job = TEXT.job(&row.desc, Color32::PLACEHOLDER, desc_w);
+                    let mut job = TEXT.job(&row.desc, Color32::PLACEHOLDER, (max_desc - icon_w).max(10.0));
                     job.halign = Align::RIGHT;
                     f.layout_job(job)
                 })
             };
-            let name_w = (text_w - desc.size().x - S3).max(10.0);
+            let desc_w = (desc.size().x + icon_w).min(max_desc);
+            let name_w = (text_w - desc_w - S3).max(10.0);
             let name = ui.fonts_mut(|f| f.layout_job(COMMAND.job(&row.name, Color32::PLACEHOLDER, name_w)));
             let h = (2.0 * S2 + name.size().y.max(desc.size().y)).max(ITEM_MIN_H);
-            (name, desc, h)
+            (name, desc, h, restricted)
         })
         .collect()
 }
@@ -157,7 +161,8 @@ pub fn show(
     };
     let header = if picker { HEADER_H } else { S1 };
     let footer = match (list.custom, picker) {
-        (true, _) => CUSTOM_ROW_H,
+        (true, true) => CUSTOM_ROW_H,
+        (true, false) => CUSTOM_ROW_H + S1,
         (false, true) => BOTTOM,
         (false, false) => S1,
     };
@@ -238,8 +243,8 @@ pub fn show(
                         if picker {
                             card_item(ui, t, item, row.selected, &cards[i], &resp);
                         } else {
-                            let (name, desc, _) = &laid[i];
-                            menu_item(ui, t, item, row.selected || lit, name.clone(), desc.clone(), &resp);
+                            let (name, desc, _, restricted) = &laid[i];
+                            menu_item(ui, t, item, row.selected || lit, *restricted, name.clone(), desc.clone(), &resp);
                         }
                         if lit {
                             focus_ring(ui, item.shrink(2.0), fx::RADIUS_SM, t);
@@ -248,11 +253,16 @@ pub fn show(
                             out.clicked = Some(i);
                         }
                     }
+                    if list.custom && !picker {
+                        let (r, _) = ui.allocate_exact_size(vec2(view.width(), CUSTOM_ROW_H), Sense::hover());
+                        let row = Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom()));
+                        out.custom = custom_row(ui, t, row, custom);
+                    }
                     if !picker {
                         ui.add_space(S1);
                     }
                 });
-            if list.custom {
+            if list.custom && picker {
                 let row = Rect::from_min_max(pos2(pr.left() + SIDE, view.bottom()), pos2(pr.right() - SIDE, view.bottom() + CUSTOM_ROW_H));
                 out.custom = custom_row(ui, t, row, custom);
             }
@@ -264,8 +274,18 @@ pub fn show(
     out
 }
 
-/// One `.slash-item`.
-fn menu_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, name: Arc<egui::Galley>, desc: Arc<egui::Galley>, resp: &egui::Response) {
+/// One `.slash-item` (copied from Orbit mobile's `composer.rs` `menu_item`).
+#[allow(clippy::too_many_arguments)]
+fn menu_item(
+    ui: &Ui,
+    t: &Tokens,
+    item: Rect,
+    selected: bool,
+    restricted: bool,
+    name: Arc<egui::Galley>,
+    desc: Arc<egui::Galley>,
+    resp: &egui::Response,
+) {
     let painter = ui.painter();
     let active = selected || resp.hovered() || resp.is_pointer_button_down_on();
     // transition: background var(--ease), padding-left 140ms ease
@@ -283,9 +303,15 @@ fn menu_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, name: Arc<egui::Ga
     let cy = item.center().y;
     // `.slash-name` is agent ink
     painter.galley(pos2(left, cy - name.size().y / 2.0), name, t.accent_strong);
+    let desc_col = if restricted { t.warning } else { t.muted };
     // the right-aligned galley's own rect starts left of 0
     let dx = item.right() - S3 - desc.size().x - desc.rect.left();
-    painter.galley(pos2(dx, cy - desc.size().y / 2.0), desc, t.muted);
+    painter.galley(pos2(dx, cy - desc.size().y / 2.0), desc.clone(), desc_col);
+    if restricted {
+        let first_line_left = desc.rows.first().map_or(0.0, |r| r.rect().left()) + dx;
+        let first_line_y = cy - desc.size().y / 2.0 + desc.rows.first().map_or(desc.size().y, |r| r.rect().height()) / 2.0;
+        paint_icon(painter, Icon::Alert, pos2(first_line_left - 4.0 - 5.5, first_line_y), 11.0, desc_col);
+    }
 }
 
 /// A picker's heading and its Close pill. Returns whether Close was clicked.
@@ -329,20 +355,24 @@ fn card_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, card: &Card, resp:
     }
 }
 
-/// `.model-custom-row`: a mono field and a bordered "Use" button. Returns the submitted ID.
+/// `.model-custom-row` (copied from Orbit mobile's `composer.rs` `custom_row`): border-top,
+/// a mono `.text-input` and a `.btn-secondary .btn-xs` "Use". Returns the submitted ID.
 fn custom_row(ui: &mut Ui, t: &Tokens, row: Rect, value: &mut String) -> Option<String> {
     let painter = ui.painter().clone();
+    let border_y = row.top() + S1;
+    painter.rect_filled(Rect::from_min_max(pos2(row.left(), border_y), pos2(row.right(), border_y + 1.0)), 0.0, t.fx.border);
+    let inner = Rect::from_min_max(pos2(row.left() + S2, border_y + 1.0 + S2), pos2(row.right() - S2, row.bottom() - S1));
     let label = CONTROL.galley(ui, "Use", t.text);
-    let use_w = 2.0 * S3 + label.size().x + 8.0;
-    let cy = row.top() + BOTTOM + FIELD_H / 2.0;
-    let use_rect = Rect::from_center_size(pos2(row.right() - use_w / 2.0, cy), vec2(use_w, FIELD_H));
-    let input = Rect::from_min_max(pos2(row.left(), cy - FIELD_H / 2.0), pos2(use_rect.left() - S2, cy + FIELD_H / 2.0));
+    let use_w = 2.0 + 2.0 * S3 + label.size().x;
+    let cy = inner.center().y;
+    let use_rect = Rect::from_center_size(pos2(inner.right() - use_w / 2.0, cy), vec2(use_w, 28.0));
+    let input = Rect::from_min_max(pos2(inner.left(), cy - 16.0), pos2(use_rect.left() - S2, cy + 16.0));
     let focused = ui.memory(|m| m.has_focus(custom_id()));
     if focused {
         fx::box_shadows(&painter, input, fx::RADIUS_SM, &[fx::BoxShadow::new(0.0, 0.0, 0.0, 3.0, t.soft[0])]);
     }
-    fx::fill_rrect(&painter, input, fx::RADIUS_SM, fx::Fill::Solid(alpha(t.text, 0.05)));
-    let line = if focused { t.fx.agent[1] } else { t.border };
+    fx::fill_rrect(&painter, input, fx::RADIUS_SM, fx::Fill::Solid(t.fx.surface));
+    let line = if focused { t.fx.agent[1] } else { t.fx.border };
     fx::ring(&painter, input, fx::RADIUS_SM, 1.0, |_| line);
     let h = CODE_LINE.galley(ui, " ", t.text).size().y;
     let field = Rect::from_center_size(input.center(), vec2(input.width() - 2.0 * S3, h));
@@ -363,7 +393,7 @@ fn custom_row(ui: &mut Ui, t: &Tokens, row: Rect, value: &mut String) -> Option<
     if !enabled {
         p.multiply_opacity(DISABLED);
     }
-    super::super::widgets::secondary_fill(&p, use_rect, fx::RADIUS_SM, enabled && resp.hovered(), 1.0, t);
+    secondary_fill(&p, use_rect, 14.0, enabled && resp.hovered(), 1.0, t);
     p.galley(use_rect.center() - label.size() / 2.0, label, t.text);
     ((resp.clicked() || submitted) && enabled).then(|| value.trim().to_owned())
 }
