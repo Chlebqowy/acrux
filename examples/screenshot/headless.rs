@@ -13,7 +13,7 @@ use acrux::setup;
 const HELP: &str = "\
 usage: screenshot --out <file.png> [--size WxH] [--scale F] [--config <file.ron>]
                   [--palette <theme.toml> | --no-palette]
-                  [--keys \"k1 k2 ...\"] [--click <label>] [--click-at X,Y]
+                  [--keys \"k1 k2 ...\"] [--click <label>] [--click-at X,Y] [--right-click-at X,Y]
                   [--hover <label>] [--hover-at X,Y] [--type <text>]   (steps run in order)
                   [--frames N] [--step-dt S]   (stop N frames after the last step)";
 
@@ -23,7 +23,7 @@ const SLACK: f32 = 0.5;
 enum Step {
     Key(KeySpec),
     Click(String),
-    ClickAt(Pos2),
+    ClickAt(Pos2, PointerButton),
     Hover(String),
     HoverAt(Pos2),
     Type(String),
@@ -86,7 +86,8 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--click" => args.steps.push(Step::Click(value()?)),
-            "--click-at" => args.steps.push(Step::ClickAt(parse_pos(&value()?)?)),
+            "--click-at" => args.steps.push(Step::ClickAt(parse_pos(&value()?)?, PointerButton::Primary)),
+            "--right-click-at" => args.steps.push(Step::ClickAt(parse_pos(&value()?)?, PointerButton::Secondary)),
             "--hover" => args.steps.push(Step::Hover(value()?)),
             "--hover-at" => args.steps.push(Step::HoverAt(parse_pos(&value()?)?)),
             "--type" => args.steps.push(Step::Type(value()?)),
@@ -172,8 +173,8 @@ fn run(args: &Args) -> Result<(), String> {
             Step::Key(spec) => harness.key_press_modifiers(modifiers(spec.mods), spec.key),
             Step::Click(label) => find(&harness, label)?.click(),
             Step::Hover(label) => find(&harness, label)?.hover(),
-            Step::ClickAt(pos) => {
-                let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            Step::ClickAt(pos, button) => {
+                let (button, modifiers) = (*button, Modifiers::NONE);
                 harness.event(Event::PointerMoved(*pos));
                 harness.event(Event::PointerButton { pos: *pos, button, pressed: true, modifiers });
                 harness.event(Event::PointerButton {
