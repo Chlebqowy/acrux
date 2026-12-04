@@ -115,6 +115,7 @@ pub struct SidebarState {
 pub enum Act {
     Agent(BackendKind),
     Pick(PickerKind, PickerOption),
+    Cycle(Section, isize),
     ChooseFolder,
     NewSession,
     Command(usize),
@@ -190,13 +191,9 @@ pub fn options(section: Section, s: &AppState) -> Vec<PickerOption> {
                 opt(w, &name, w, w.eq_ignore_ascii_case(&s.cwd))
             })
             .collect(),
-        Section::Model => s.models.iter().map(|m| opt(&m.id, &m.name, &m.description, m.id == s.current_model)).collect(),
-        Section::Mode => s.modes.iter().map(|m| opt(&m.id, &m.name, &m.description, m.id == s.current_mode)).collect(),
-        Section::Effort => s
-            .effort_levels
-            .iter()
-            .map(|e| opt(&e.to_ascii_lowercase(), e, "", s.current_effort().eq_ignore_ascii_case(e)))
-            .collect(),
+        Section::Model => super::models::model_options(s),
+        Section::Mode => super::models::mode_options(s),
+        Section::Effort => super::models::effort_options(s),
         Section::Agents | Section::Sessions | Section::Cloud | Section::Commands => Vec::new(),
     }
 }
@@ -236,6 +233,7 @@ fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]
         Section::Agents => AGENTS.get(i).map(|k| Act::Agent(*k)),
         Section::Sessions => s?.sessions.get(i).map(|x| Act::Pick(PickerKind::Session, session_option(x))),
         Section::Commands => (i < s?.slash_commands.len()).then_some(Act::Command(i)),
+        section @ (Section::Mode | Section::Effort) => Some(Act::Cycle(section, 1)),
         section => {
             let kind = section.picker()?;
             if nav.open != Some(section) {
@@ -346,7 +344,9 @@ fn keys(
     if down != 0 {
         let len = section_len(nav.section, s, cloud, nav.show_keys);
         // The first ↑/↓ on a closed list opens it at the current row.
-        if nav.section.picker().is_some() && nav.open != Some(nav.section) {
+        if matches!(nav.section, Section::Mode | Section::Effort) {
+            acts.push(Act::Cycle(nav.section, down));
+        } else if nav.section.picker().is_some() && nav.open != Some(nav.section) {
             nav.open = Some(nav.section);
         } else {
             nav.index = nav.index.saturating_add_signed(down).min(len.saturating_sub(1));
@@ -484,7 +484,7 @@ pub fn fold(acrux: &mut super::Acrux) -> bool {
     if acrux.sidebar.open.take().is_some() {
         return true;
     }
-    if section.picker().is_none() || acrux.active_state().is_none() {
+    if !matches!(section, Section::Workspace | Section::Model) || acrux.active_state().is_none() {
         return false;
     }
     focus_section(acrux, section, true);
@@ -506,7 +506,7 @@ fn neighbor(ui: &Ui, rect: Rect, nav: &SidebarState, s: Option<&AppState>, split
     let [sessions, cloud, commands] = lists::part_bounds(list_area(rect, top.bottom), split, nav.section == Section::Cloud);
     let rects = [
         Some(top.tiles), Some(top.workspace), Some(top.model), Some(top.mode),
-        Some(top.effort), sessions, cloud, commands,
+        top.effort.is_positive().then_some(top.effort), sessions, cloud, commands,
     ];
     let current = rects[Section::ORDER.iter().position(|section| *section == nav.section)?]?;
     let horizontal = matches!(direction, Key::ArrowLeft | Key::ArrowRight);
@@ -571,7 +571,20 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         Act::Pick(kind, opt) => {
             acrux.sidebar.open = None;
             acrux.focus_composer = true;
-            acrux.send(Cmd::Pick(kind, opt));
+            select(acrux, kind, opt);
+        }
+        Act::Cycle(section, by) => {
+            if let Some(state) = acrux.active_state() {
+                let rows = options(section, &state);
+                if let Some(kind) = section.picker().filter(|_| !rows.is_empty()) {
+                    let at = rows.iter().position(|row| row.active).map_or(-1, |i| i as isize);
+                    let next = if at < 0 { 0 } else { (at + by).rem_euclid(rows.len() as isize) as usize };
+                    acrux.sidebar.section = section;
+                    acrux.sidebar.open = None;
+                    acrux.sidebar.index = next;
+                    select(acrux, kind, rows[next].clone());
+                }
+            }
         }
         Act::ChooseFolder => {
             acrux.sidebar.open = None;
@@ -640,6 +653,25 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         Act::RunApp(_) => {}
     }
     ctx.request_repaint();
+}
+
+pub(super) fn select(acrux: &mut super::Acrux, kind: PickerKind, choice: PickerOption) {
+    let Some(state) = acrux.active_state() else { return };
+    if kind == PickerKind::Effort {
+        let (kind, choice) = super::models::effort_selection(&state, &choice);
+        acrux.send(Cmd::Pick(kind, choice));
+    } else {
+        let model = if kind == PickerKind::Mode && state.backend == BackendKind::Local {
+            let desired = if choice.id == "chat" { "gemma4:12b" } else { "coder" };
+            super::models::model_options(&state).into_iter().find(|row| row.id == desired && !row.active)
+        } else {
+            None
+        };
+        acrux.send(Cmd::Pick(kind, choice));
+        if let Some(model) = model {
+            acrux.send(Cmd::Pick(PickerKind::Model, model));
+        }
+    }
 }
 
 /// A new agent tab in `cwd` (the focused tab has no agent to move there).

@@ -921,6 +921,7 @@ fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>
                         id: "phone-default".to_string(),
                         name: "Phone agy".to_string(),
                         description: "Remote Termux agy model".to_string(),
+                        ..ModelOption::default()
                     }],
                     current_model: Some("phone-default".to_string()),
                 });

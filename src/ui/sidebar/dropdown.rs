@@ -40,12 +40,15 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
         .iter()
         .map(|o| Row { key: o.id.clone(), name: o.label.clone(), desc: o.description.clone(), selected: o.active })
         .collect();
-    let menu = List { rows, lit, custom: false, kind: Some(kind), title: Some(kind.title()) };
+    let custom_field = Id::unique("acrux-sidebar-custom-model");
+    let mut custom = ui.data(|data| data.get_temp::<String>(custom_field)).unwrap_or_default();
+    let menu = List { rows, lit, custom: kind == PickerKind::Model, kind: Some(kind), title: Some(kind.title()) };
     let t = v.t;
     let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx())) };
     let place = (inner.left(), inner.width(), Place::Below(anchor.bottom() + S1));
     let reveal = lit.is_some() && v.nav.reveal;
-    let out = list::show(ui, "sidebar", t, &env, p, place, &menu, reveal, &mut String::new());
+    let out = list::show(ui, "sidebar", t, &env, p, place, &menu, reveal, &mut custom);
+    ui.data_mut(|data| data.insert_temp(custom_field, custom));
     if open.is_none() {
         return;
     }
@@ -54,6 +57,10 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
     {
         acts.push(Act::Select(section, i));
         acts.push(if folder && row.id.is_empty() { Act::ChooseFolder } else { Act::Pick(kind, row.clone()) });
+    }
+    if let Some(id) = out.custom {
+        ui.data_mut(|data| data.remove::<String>(custom_field));
+        acts.push(Act::Pick(kind, PickerOption { id: id.clone(), label: id, description: String::new(), active: false }));
     }
     // Close, or a click anywhere else, closes the list (the pill's own click toggles it).
     if out.close {

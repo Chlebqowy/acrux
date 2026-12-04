@@ -52,7 +52,11 @@ impl Layout {
         self.workspace.set_width(width(Section::Workspace, self.workspace.width()));
         self.model.set_width(width(Section::Model, self.model.width()));
         let row = self.effort.right() - self.mode.left();
-        let effort = width(Section::Effort, row / 2.0);
+        let effort = if s.is_some_and(|s| !options(Section::Effort, s).is_empty()) {
+            width(Section::Effort, row / 2.0)
+        } else {
+            0.0
+        };
         self.mode.set_width(width(Section::Mode, row - S1 - effort));
         self.effort = Rect::from_min_size(pos2(self.mode.right() + S1, self.mode.top()), vec2(effort, CHIP_H));
         self
@@ -105,19 +109,28 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
     let cwd = s.map(|s| s.cwd.as_str()).unwrap_or("");
     let hint = if cwd.is_empty() { "Workspace: switch folder" } else { cwd };
     chip(ui, l.workspace, Section::Workspace, s.is_some(), hint, v, acts);
-    let has_models = s.is_some_and(|s| !s.models.is_empty());
+    let has_models = s.is_some_and(|s| !options(Section::Model, s).is_empty());
     let hint = if has_models { "Model" } else { "Models appear once the agent connects" };
     chip(ui, l.model, Section::Model, has_models, hint, v, acts);
     let has_modes = s.is_some_and(|s| !s.modes.is_empty());
-    let hint = if has_modes { "Mode" } else { "This agent has no modes" };
-    chip(ui, l.mode, Section::Mode, has_modes, hint, v, acts);
-    chip(ui, l.effort, Section::Effort, s.is_some(), "Reasoning effort", v, acts);
+    let mode_hint = s.map(|s| cycle_hint("Mode", Section::Mode, s)).unwrap_or_default();
+    chip(ui, l.mode, Section::Mode, has_modes, &mode_hint, v, acts);
+    if l.effort.is_positive() && let Some(s) = s {
+        let hint = cycle_hint("Effort", Section::Effort, s);
+        chip(ui, l.effort, Section::Effort, true, &hint, v, acts);
+    }
     l.bottom
 }
 
 /// The selected tile's caption: the short model name, or the connection while it isn't up.
 fn model_label(s: &AppState) -> String {
-    shorten_model_label(s.current_model_name(), &s.current_model)
+    options(Section::Model, s).into_iter().find(|model| model.active)
+        .map_or_else(|| s.current_model_name().to_owned(), |model| model.label)
+}
+
+fn cycle_hint(name: &str, section: Section, s: &AppState) -> String {
+    let choices = options(section, s).into_iter().map(|row| row.label).collect::<Vec<_>>().join(" → ");
+    format!("{name}: {choices}")
 }
 
 /// An agent tile: its own ramp, filled when selected; caption = model or availability.
@@ -202,7 +215,7 @@ fn selector(section: Section, s: Option<&AppState>) -> Pill {
         _ => {
             let levels = s.map(|s| options(Section::Effort, s)).unwrap_or_default();
             let on = levels.iter().position(|o| o.active).unwrap_or(0);
-            let text = s.map(|s| s.current_effort().to_owned()).unwrap_or_default();
+            let text = levels.get(on).map(|row| row.label.clone()).unwrap_or_default();
             (Kind::Neutral, Lead::Bars { n: levels.len(), on }, text)
         }
     };
@@ -221,7 +234,11 @@ fn chip(ui: &mut Ui, rect: Rect, section: Section, enabled: bool, hint: &str, v:
     }
     let r = if enabled { r.on_hover_text(hint) } else { r.on_disabled_hover_text(hint) };
     if r.clicked() {
-        acts.push(Act::Open(if open { None } else { Some(section) }));
+        acts.push(if matches!(section, Section::Mode | Section::Effort) {
+            Act::Cycle(section, 1)
+        } else {
+            Act::Open(if open { None } else { Some(section) })
+        });
     }
 }
 

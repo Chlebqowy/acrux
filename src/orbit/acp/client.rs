@@ -553,6 +553,8 @@ fn emit_session_ready(
                 id: id.to_string(),
                 name: name.to_string(),
                 description: description.to_string(),
+                efforts: m.get("efforts").and_then(Value::as_array).into_iter().flatten()
+                    .filter_map(|value| value.as_str().map(str::to_owned)).collect(),
             });
         }
     }

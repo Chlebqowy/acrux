@@ -478,16 +478,19 @@ pub fn claude_default_models() -> Vec<ModelOption> {
             id: "sonnet".to_string(),
             name: "Claude Sonnet".to_string(),
             description: "Balanced daily coding".to_string(),
+            ..ModelOption::default()
         },
         ModelOption {
             id: "opus".to_string(),
             name: "Claude Opus".to_string(),
             description: "Deep architecture & debugging".to_string(),
+            ..ModelOption::default()
         },
         ModelOption {
             id: "haiku".to_string(),
             name: "Claude Haiku".to_string(),
             description: "Fast lightweight tasks".to_string(),
+            ..ModelOption::default()
         },
     ]
 }
@@ -1368,16 +1371,19 @@ pub fn codex_default_models() -> Vec<ModelOption> {
             id: "o4-mini".to_string(),
             name: "o4-mini".to_string(),
             description: "Fast reasoning & coding".to_string(),
+            ..ModelOption::default()
         },
         ModelOption {
             id: "o3".to_string(),
             name: "o3".to_string(),
             description: "Deep reasoning model".to_string(),
+            ..ModelOption::default()
         },
         ModelOption {
             id: "gpt-5-codex".to_string(),
             name: "GPT-5 Codex".to_string(),
             description: "Agentic software engineering".to_string(),
+            ..ModelOption::default()
         },
     ]
 }
@@ -1911,11 +1917,13 @@ pub fn local_default_models() -> Vec<ModelOption> {
             id: "gemma4:12b".to_string(),
             name: "Gemma 4 12B (Ollama)".to_string(),
             description: "Local general chat (aichat default)".to_string(),
+            ..ModelOption::default()
         },
         ModelOption {
             id: "coder".to_string(),
             name: "Qwen2.5-Coder 14B".to_string(),
             description: "Local coding model (Ollama / llama.cpp)".to_string(),
+            ..ModelOption::default()
         },
     ]
 }

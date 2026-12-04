@@ -6,8 +6,7 @@
 //! where mobile puts them: lists and the card hang just above the composer, Settings is a sheet
 //! over a scrim.
 //!
-//! Choosing a mode switches the agent's mode. The other lists are **frontend only** for now:
-//! choosing a model, effort, agent, session or folder says so in a toast.
+//! Model, mode and effort selections use the same engine path as the sidebar pills.
 //!
 //! Keys (Orbit Deck's): Ctrl+, Settings, Ctrl+M model, Ctrl+O mode, Ctrl+E effort, Ctrl+G
 //! agent; in a menu ↑/↓ move, Enter chooses, Esc closes. Typing `/` opens the slash menu.
@@ -207,11 +206,11 @@ fn arrows(ui: &Ui, index: &mut usize, len: usize) -> bool {
     true
 }
 
-/// A choice in a list menu. Only modes are wired to the engine so far.
+/// A choice in a list menu.
 fn choose(acrux: &mut Acrux, kind: PickerKind, key: &str, name: &str) {
-    if kind == PickerKind::Mode {
+    if matches!(kind, PickerKind::Model | PickerKind::Mode | PickerKind::Effort) {
         let opt = PickerOption { id: key.to_owned(), label: name.to_owned(), description: String::new(), active: false };
-        acrux.send(Cmd::Pick(kind, opt));
+        super::sidebar::select(acrux, kind, opt);
         close(acrux);
         return;
     }

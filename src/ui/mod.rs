@@ -19,6 +19,7 @@ pub mod inspector;
 pub mod markdown;
 pub mod menus;
 pub mod mode;
+mod models;
 pub mod paint;
 pub mod prefs;
 pub mod sidebar;

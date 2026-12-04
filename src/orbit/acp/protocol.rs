@@ -44,11 +44,12 @@ pub struct ModeOption {
     pub description: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ModelOption {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub efforts: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
