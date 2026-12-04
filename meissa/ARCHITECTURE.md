@@ -31,7 +31,7 @@ src/settings.rs    Deck's Settings sheet keys (edits the view's config)
 src/theme.rs       Acrux's theme with ratatui colours (a mirror struct + wrapped helpers)
 src/icon.rs        the icon on the home screen via ratatui-image (thread-local picker + cache)
 src/markdown.rs    CommonMark/GFM renderer (pulldown-cmark) + syntect code cards
-src/screenshot.rs  TestBackend -> PNG (Cascadia Mono), double-border audit
+src/screenshot.rs  TestBackend -> PNG in the terminal font (JetBrainsMono Nerd Font), border audit
 src/clipboard.rs   system clipboard through OS tools
 src/ui/            Deck's renderers: mod (shell, breakpoints, COLUMN, BUSY), sidebar, stream,
                    turn (skills / subagents / files modified under each turn), composer,
@@ -69,6 +69,7 @@ rising edge in `adopt()`, then cleared in the engine (`DismissOverlays`, `CloseP
 
 * `ratatui-image` queries the terminal on stdin: `icon::init(true)` must run before the event
   stream starts. Windows ConPTY may not answer; then it falls back to half blocks.
-* Cascadia Mono lacks ✦ ★ ☐ ☑: stick to glyphs it has (◎ ◆ ◇ ◈ ◦ ◌ ▎).
+* The terminal font (JetBrainsMono Nerd Font) lacks ✦ ★ ☐ ☑ ∗ ◐ ◑ ⏵ ⏸: stick to glyphs it has
+  (◎ ◆ ◇ ◈ ◦ ◌ ▎ ● ✓). Screenshots fall back to Cascadia Mono for missing glyphs.
 * Code must compile against committed Acrux: don't rely on engine changes still uncommitted
   in the working tree (e.g. match `ToolCallKind` with a wildcard).

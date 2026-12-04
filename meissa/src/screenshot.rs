@@ -6,13 +6,12 @@ use anyhow::{Context, Result};
 use image::{Rgb, RgbImage};
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 use ratatui::Terminal;
 use std::path::Path;
 
-const CELL_W: u32 = 10;
-const CELL_H: u32 = 20;
-const FONT_SIZE: f32 = 15.5;
+/// The em size: Windows Terminal's default 12 pt at 96 dpi.
+const FONT_PX: f32 = 16.0;
 const PAD_PX: u32 = 12;
 
 /// Render the current AppState headlessly at `(cols, rows)` into a crisp PNG file,
@@ -25,62 +24,58 @@ pub fn render_to_png(state: &AppState, cols: u16, rows: u16, out_path: &Path) ->
 
     let findings = audit_no_double_borders(&buf);
 
-    let font_bytes = load_system_mono_font()?;
-    let font = FontRef::try_from_slice(&font_bytes).context("Invalid monospace TTF font")?;
-    let scale = PxScale::from(FONT_SIZE);
-    let scaled = font.as_scaled(scale);
-    let baseline = scaled.ascent().round() as i32 + 2;
+    let fonts = load_fonts()?;
+    let regular = FontRef::try_from_slice(&fonts.regular).context("Invalid monospace TTF font")?;
+    let (bold, italic, bold_italic, fallback) =
+        (parse_font(&fonts.bold), parse_font(&fonts.italic), parse_font(&fonts.bold_italic), parse_font(&fonts.fallback));
+    // PxScale is the font's full height; scale it so the em is FONT_PX, as terminals size fonts.
+    let em = regular.units_per_em().unwrap_or(1000.0);
+    let scale = PxScale::from(FONT_PX * regular.height_unscaled() / em);
+    let scaled = regular.as_scaled(scale);
+    // Cell size from the font's own metrics, as a terminal lays it out.
+    let cw = scaled.h_advance(regular.glyph_id('M')).round().max(1.0) as u32;
+    let chh = (scaled.ascent() - scaled.descent() + scaled.line_gap()).ceil().max(1.0) as u32;
+    let baseline = scaled.ascent().round() as i32;
 
     let default_bg = Theme::color_to_rgb(crate::theme::of(state).bg, (31, 32, 35));
     let default_fg = Theme::color_to_rgb(crate::theme::of(state).text, (226, 233, 255));
 
-    let img_w = cols as u32 * CELL_W + PAD_PX * 2;
-    let img_h = rows as u32 * CELL_H + PAD_PX * 2;
+    let img_w = cols as u32 * cw + PAD_PX * 2;
+    let img_h = rows as u32 * chh + PAD_PX * 2;
     let mut img = RgbImage::from_pixel(img_w, img_h, Rgb([default_bg.0, default_bg.1, default_bg.2]));
 
     for row in 0..rows {
         for col in 0..cols {
             let cell = &buf[(col, row)];
-            let x0 = PAD_PX + col as u32 * CELL_W;
-            let y0 = PAD_PX + row as u32 * CELL_H;
+            let x0 = PAD_PX + col as u32 * cw;
+            let y0 = PAD_PX + row as u32 * chh;
 
-            let bg = resolve_color(cell.bg, default_bg);
-            let fg = resolve_color(cell.fg, default_fg);
-
-            // Fill cell background
-            fill_rect(&mut img, x0, y0, CELL_W, CELL_H, bg);
-
-            let sym = cell.symbol();
-            let ch = sym.chars().next().unwrap_or(' ');
-            if ch == ' ' {
-                continue;
+            let (mut bg, mut fg) = (resolve_color(cell.bg, default_bg), resolve_color(cell.fg, default_fg));
+            if cell.modifier.contains(Modifier::REVERSED) {
+                std::mem::swap(&mut bg, &mut fg);
             }
+            fill_rect(&mut img, x0, y0, cw, chh, bg);
 
-            // Crisp vector drawing for box-drawing & block elements
-            if draw_vector_glyph(&mut img, x0, y0, ch, fg) {
-                continue;
+            let ch = cell.symbol().chars().next().unwrap_or(' ');
+            if ch != ' ' && !draw_vector_glyph(&mut img, x0, y0, cw, chh, ch, fg, bg) {
+                let m = cell.modifier;
+                let styled = match (m.contains(Modifier::BOLD), m.contains(Modifier::ITALIC)) {
+                    (true, true) => bold_italic.as_ref().or(bold.as_ref()),
+                    (true, false) => bold.as_ref(),
+                    (false, true) => italic.as_ref(),
+                    _ => None,
+                };
+                let font = styled.unwrap_or(&regular);
+                let font = if font.glyph_id(ch).0 == 0 { fallback.as_ref().unwrap_or(font) } else { font };
+                let fg = if m.contains(Modifier::DIM) { blend_rgb(fg, bg, 0.4) } else { fg };
+                draw_glyph(&mut img, font, scale, ch, x0, y0 as i32 + baseline, fg);
             }
-
-            // Rasterize glyph with ab_glyph
-            let glyph_id = font.glyph_id(ch);
-            let glyph = glyph_id.with_scale_and_position(
-                scale,
-                ab_glyph::point(x0 as f32 + 1.0, (y0 as i32 + baseline) as f32),
-            );
-            if let Some(outlined) = font.outline_glyph(glyph) {
-                let bounds = outlined.px_bounds();
-                outlined.draw(|gx, gy, cov| {
-                    let px = bounds.min.x as i32 + gx as i32;
-                    let py = bounds.min.y as i32 + gy as i32;
-                    if px >= 0 && py >= 0 && (px as u32) < img_w && (py as u32) < img_h {
-                        let a = cov.clamp(0.0, 1.0);
-                        let dst = img.get_pixel(px as u32, py as u32);
-                        let r = (dst[0] as f32 * (1.0 - a) + fg.0 as f32 * a).round() as u8;
-                        let g = (dst[1] as f32 * (1.0 - a) + fg.1 as f32 * a).round() as u8;
-                        let b = (dst[2] as f32 * (1.0 - a) + fg.2 as f32 * a).round() as u8;
-                        img.put_pixel(px as u32, py as u32, Rgb([r, g, b]));
-                    }
-                });
+            let line_fg = resolve_color(cell.fg, default_fg);
+            if cell.modifier.contains(Modifier::UNDERLINED) {
+                fill_rect(&mut img, x0, y0 + baseline as u32 + 2, cw, 1, line_fg);
+            }
+            if cell.modifier.contains(Modifier::CROSSED_OUT) {
+                fill_rect(&mut img, x0, y0 + chh / 2 + 1, cw, 1, line_fg);
             }
         }
     }
@@ -157,103 +152,167 @@ fn fill_rect(img: &mut RgbImage, x0: u32, y0: u32, w: u32, h: u32, rgb: (u8, u8,
     }
 }
 
-fn draw_vector_glyph(img: &mut RgbImage, x0: u32, y0: u32, ch: char, fg: (u8, u8, u8)) -> bool {
-    let cx = x0 + CELL_W / 2;
-    let cy = y0 + CELL_H / 2;
+fn parse_font(bytes: &Option<Vec<u8>>) -> Option<FontRef<'_>> {
+    bytes.as_deref().and_then(|b| FontRef::try_from_slice(b).ok())
+}
+
+fn blend_rgb(a: (u8, u8, u8), b: (u8, u8, u8), k: f32) -> (u8, u8, u8) {
+    let m = |x: u8, y: u8| (x as f32 * (1.0 - k) + y as f32 * k).round() as u8;
+    (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+/// One glyph with its left edge at `x0` and its baseline at `baseline`, alpha-blended.
+fn draw_glyph(img: &mut RgbImage, font: &FontRef<'_>, scale: PxScale, ch: char, x0: u32, baseline: i32, fg: (u8, u8, u8)) {
+    let glyph = font.glyph_id(ch).with_scale_and_position(scale, ab_glyph::point(x0 as f32, baseline as f32));
+    let Some(outlined) = font.outline_glyph(glyph) else { return };
+    let bounds = outlined.px_bounds();
+    let (w, h) = (img.width(), img.height());
+    outlined.draw(|gx, gy, cov| {
+        let px = bounds.min.x as i32 + gx as i32;
+        let py = bounds.min.y as i32 + gy as i32;
+        if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h {
+            let dst = img.get_pixel(px as u32, py as u32);
+            let (r, g, b) = blend_rgb((dst[0], dst[1], dst[2]), fg, cov.clamp(0.0, 1.0));
+            img.put_pixel(px as u32, py as u32, Rgb([r, g, b]));
+        }
+    });
+}
+
+fn draw_vector_glyph(img: &mut RgbImage, x0: u32, y0: u32, cw: u32, chh: u32, ch: char, fg: (u8, u8, u8), bg: (u8, u8, u8)) -> bool {
+    let cx = x0 + cw / 2;
+    let cy = y0 + chh / 2;
     match ch {
         '│' => {
-            fill_rect(img, cx, y0, 1, CELL_H, fg);
+            fill_rect(img, cx, y0, 1, chh, fg);
             true
         }
         '─' => {
-            fill_rect(img, x0, cy, CELL_W, 1, fg);
+            fill_rect(img, x0, cy, cw, 1, fg);
             true
         }
         '┌' | '╭' => {
-            fill_rect(img, cx, cy, CELL_W - CELL_W / 2, 1, fg);
-            fill_rect(img, cx, cy, 1, CELL_H - CELL_H / 2, fg);
+            fill_rect(img, cx, cy, cw - cw / 2, 1, fg);
+            fill_rect(img, cx, cy, 1, chh - chh / 2, fg);
             true
         }
         '┐' | '╮' => {
-            fill_rect(img, x0, cy, CELL_W / 2 + 1, 1, fg);
-            fill_rect(img, cx, cy, 1, CELL_H - CELL_H / 2, fg);
+            fill_rect(img, x0, cy, cw / 2 + 1, 1, fg);
+            fill_rect(img, cx, cy, 1, chh - chh / 2, fg);
             true
         }
         '└' | '╰' => {
-            fill_rect(img, cx, y0, 1, CELL_H / 2 + 1, fg);
-            fill_rect(img, cx, cy, CELL_W - CELL_W / 2, 1, fg);
+            fill_rect(img, cx, y0, 1, chh / 2 + 1, fg);
+            fill_rect(img, cx, cy, cw - cw / 2, 1, fg);
             true
         }
         '┘' | '╯' => {
-            fill_rect(img, cx, y0, 1, CELL_H / 2 + 1, fg);
-            fill_rect(img, x0, cy, CELL_W / 2 + 1, 1, fg);
+            fill_rect(img, cx, y0, 1, chh / 2 + 1, fg);
+            fill_rect(img, x0, cy, cw / 2 + 1, 1, fg);
             true
         }
         '├' => {
-            fill_rect(img, cx, y0, 1, CELL_H, fg);
-            fill_rect(img, cx, cy, CELL_W - CELL_W / 2, 1, fg);
+            fill_rect(img, cx, y0, 1, chh, fg);
+            fill_rect(img, cx, cy, cw - cw / 2, 1, fg);
             true
         }
         '┤' => {
-            fill_rect(img, cx, y0, 1, CELL_H, fg);
-            fill_rect(img, x0, cy, CELL_W / 2 + 1, 1, fg);
+            fill_rect(img, cx, y0, 1, chh, fg);
+            fill_rect(img, x0, cy, cw / 2 + 1, 1, fg);
             true
         }
         '┬' => {
-            fill_rect(img, x0, cy, CELL_W, 1, fg);
-            fill_rect(img, cx, cy, 1, CELL_H - CELL_H / 2, fg);
+            fill_rect(img, x0, cy, cw, 1, fg);
+            fill_rect(img, cx, cy, 1, chh - chh / 2, fg);
             true
         }
         '┴' => {
-            fill_rect(img, x0, cy, CELL_W, 1, fg);
-            fill_rect(img, cx, y0, 1, CELL_H / 2 + 1, fg);
+            fill_rect(img, x0, cy, cw, 1, fg);
+            fill_rect(img, cx, y0, 1, chh / 2 + 1, fg);
             true
         }
         '┼' => {
-            fill_rect(img, x0, cy, CELL_W, 1, fg);
-            fill_rect(img, cx, y0, 1, CELL_H, fg);
+            fill_rect(img, x0, cy, cw, 1, fg);
+            fill_rect(img, cx, y0, 1, chh, fg);
             true
         }
         '▎' => {
-            fill_rect(img, x0, y0, 2, CELL_H, fg);
+            fill_rect(img, x0, y0, 2, chh, fg);
             true
         }
         '▍' => {
-            fill_rect(img, x0, y0 + 2, 4, CELL_H - 4, fg);
+            fill_rect(img, x0, y0 + chh / 10, cw * 2 / 5, chh - chh / 5, fg);
             true
         }
         '█' => {
-            fill_rect(img, x0, y0 + 5, CELL_W, CELL_H - 10, fg);
+            fill_rect(img, x0, y0 + chh / 4, cw, chh / 2, fg);
             true
         }
         '░' => {
-            fill_rect(img, x0, y0 + 8, CELL_W, 4, fg);
+            fill_rect(img, x0, y0 + chh * 2 / 5, cw, chh / 5, fg);
+            true
+        }
+        // Half blocks (the icon's fallback rendering): exact halves, no font gaps.
+        '▀' => {
+            fill_rect(img, x0, y0, cw, chh / 2, fg);
+            fill_rect(img, x0, y0 + chh / 2, cw, chh - chh / 2, bg);
+            true
+        }
+        '▄' => {
+            fill_rect(img, x0, y0, cw, chh / 2, bg);
+            fill_rect(img, x0, y0 + chh / 2, cw, chh - chh / 2, fg);
             true
         }
         _ => false,
     }
 }
 
-fn load_system_mono_font() -> Result<Vec<u8>> {
-    let candidates = [
-        // Windows
-        r"C:\Windows\Fonts\CascadiaMono.ttf",
-        r"C:\Windows\Fonts\consola.ttf",
-        r"C:\Windows\Fonts\CascadiaCode.ttf",
-        // Linux
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
-        // macOS
-        "/System/Library/Fonts/Menlo.ttc",
-    ];
-    for p in candidates {
-        if let Ok(bytes) = std::fs::read(p) {
-            return Ok(bytes);
+/// The faces of the user's terminal font: Windows Terminal's default profile uses JetBrainsMono
+/// Nerd Font, so screenshots use it too (then plain JetBrains Mono, Cascadia, DejaVu).
+struct Fonts {
+    regular: Vec<u8>,
+    bold: Option<Vec<u8>>,
+    italic: Option<Vec<u8>>,
+    bold_italic: Option<Vec<u8>>,
+    /// For glyphs the main font lacks.
+    fallback: Option<Vec<u8>>,
+}
+
+fn font_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(std::path::PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
+    }
+    dirs.push(r"C:\Windows\Fonts".into());
+    if let Some(home) = dirs::home_dir() {
+        dirs.push(home.join(".local/share/fonts"));
+        dirs.push(home.join(".fonts"));
+    }
+    for d in ["/usr/share/fonts/TTF", "/usr/share/fonts/truetype/jetbrains-mono", "/usr/share/fonts/truetype/dejavu"] {
+        dirs.push(d.into());
+    }
+    dirs
+}
+
+fn find_font(names: &[&str]) -> Option<Vec<u8>> {
+    let dirs = font_dirs();
+    names.iter().find_map(|name| dirs.iter().find_map(|d| std::fs::read(d.join(name)).ok()))
+}
+
+fn load_fonts() -> Result<Fonts> {
+    for family in ["JetBrainsMonoNerdFont", "JetBrainsMonoNFM", "JetBrainsMono"] {
+        if let Some(regular) = find_font(&[&format!("{family}-Regular.ttf")]) {
+            return Ok(Fonts {
+                regular,
+                bold: find_font(&[&format!("{family}-Bold.ttf")]),
+                italic: find_font(&[&format!("{family}-Italic.ttf")]),
+                bold_italic: find_font(&[&format!("{family}-BoldItalic.ttf")]),
+                fallback: find_font(&["CascadiaMono.ttf", "seguisym.ttf", "DejaVuSansMono.ttf"]),
+            });
         }
     }
-    anyhow::bail!("No system monospace TTF font found for headless screenshot rendering")
+    let regular = find_font(&["CascadiaMono.ttf", "consola.ttf", "DejaVuSansMono.ttf"])
+        .context("No monospace TTF font found for headless screenshot rendering")?;
+    Ok(Fonts { regular, bold: None, italic: None, bold_italic: None, fallback: find_font(&["seguisym.ttf"]) })
 }
 
 // Kept light on purpose (Meissa is developed on a laptop): one frame, one size.
