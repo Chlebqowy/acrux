@@ -13,6 +13,9 @@ use crate::orbit::config::ThemeMode;
 use crate::orbit::theme::{Theme, blend, contrast_ratio, shift_hue};
 use crate::sky::{SkyPalette, mix_colors};
 
+mod work;
+pub use work::WorkColors;
+
 // Spacing scale and radii (the only values layouts use).
 pub const S1: f32 = 4.0;
 pub const S2: f32 = 8.0;
@@ -172,10 +175,24 @@ fn readable(c: Rgb, on: &[Rgb], dark: bool) -> Rgb {
 const ON_FILL: Rgb = (0xf6, 0xf7, 0xfb);
 const FILL_CONTRAST: f32 = 4.6;
 
+/// Orbit mobile's `--fill-1`/`--fill-2` stops (`agy-pocket/android-egui/src/theme.rs`).
+fn fill_stops(mode: ThemeMode, world: Option<BackendKind>, ramp: [Rgb; 4]) -> [Rgb; 2] {
+    if matches!(mode, ThemeMode::Laptop | ThemeMode::Custom) {
+        return [ramp[1], ramp[2]];
+    }
+    match world {
+        Some(BackendKind::Agy) => [hex(0x17739f), hex(0x1f5fcc)],
+        Some(BackendKind::Claude) => [hex(0xad5326), hex(0xb63d4e)],
+        Some(BackendKind::Codex) => [hex(0x7e22ce), hex(0xa21caf)],
+        Some(BackendKind::Local) => [hex(0x0f766e), hex(0x0d8a61)],
+        None => [ramp[1], ramp[2]],
+    }
+}
+
 /// A ramp stop deepened for a filled control: every channel scaled down together (hue and
 /// saturation stay, so it doesn't turn muddy) until `ON_FILL` text reads at 4.5:1.
 fn deepen(c: Rgb) -> Rgb {
-    let mut k = 0.8;
+    let mut k = 1.0;
     loop {
         let f = |v: u8| (v as f32 * k).round() as u8;
         let out = (f(c.0), f(c.1), f(c.2));
@@ -224,6 +241,7 @@ pub struct Tokens {
     pub raised: Color32,
     pub overlay: Color32,
     pub code: Color32,
+    pub work: WorkColors,
     pub active: Color32,
     pub active_end: Color32,
     pub hover: Color32,
@@ -295,6 +313,7 @@ impl Tokens {
         let active = blend(r(theme.surface), ramp[1], 0.16);
         let ink = (0x10, 0x12, 0x1a);
         let on_accent = if contrast_ratio(accent, ink) >= contrast_ratio(accent, white) { ink } else { white };
+        let fill_pair = fill_stops(mode, world, ramp);
         let fill = |c: Rgb| c32(deepen(linked(c, hue, sat)));
         let star = match mode {
             _ if dark => (0xf4, 0xf7, 0xff),
@@ -319,6 +338,7 @@ impl Tokens {
             raised: with_alpha(l(raised), 0.92),
             overlay: with_alpha(l(blend(raised, mesh[1], 0.2)), 0.97),
             code: with_alpha(l(blend(r(theme.surface_code), mesh[1], if world.is_some() { 0.3 } else { 0.0 })), 0.9),
+            work: WorkColors::new(&theme, world, sky_pal.mesh[0], ramp, l),
             active: l(active),
             active_end: l(blend(active, ramp[3], 0.10)),
             hover: with_alpha(l(blend(r(theme.surface_raised), ramp[1], 0.08)), 0.9),
@@ -344,7 +364,7 @@ impl Tokens {
             diff_del: l(r(theme.diff_del_bg)),
             warn_bg: l(r(theme.warn_bg)),
             danger_bg: l(r(theme.danger_bg)),
-            fill: [fill(ramp[1]), fill(ramp[2])],
+            fill: [fill(fill_pair[0]), fill(fill_pair[1])],
             on_fill: l(ON_FILL),
             soft: [fade(l(ramp[0]), 0.18), fade(l(ramp[1]), 0.18)],
             line: fade(l(ramp[1]), 0.45),
@@ -382,6 +402,7 @@ impl Tokens {
             raised: c(self.raised, to.raised),
             overlay: c(self.overlay, to.overlay),
             code: c(self.code, to.code),
+            work: self.work.lerp(to.work, t, ink),
             active: c(self.active, to.active),
             active_end: c(self.active_end, to.active_end),
             hover: c(self.hover, to.hover),

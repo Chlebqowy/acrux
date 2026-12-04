@@ -1865,8 +1865,8 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
 /// Acrux: `colour` is the work area's surface (mobile's `work_area_colors`), `border` the
 /// theme border.
 pub fn work_surface(painter: &Painter, rect: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
-    let surface = if frost.is_some() && fx.full() { alpha(colour, 0.88) } else { colour };
-    glass(painter, rect, RADIUS_SM, &Glass {
+    let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.76 });
+    glass(painter, rect, 14.0, &Glass {
         border: Some((1.0, border)),
         frost,
         ..Glass::new(Fill::Solid(surface))

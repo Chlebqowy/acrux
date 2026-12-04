@@ -676,9 +676,9 @@ fn show_pane(
     keyboard: bool,
     multi_pane: bool,
 ) -> bool {
-    let border = if multi_pane && is_active { t.line } else { t.border };
+    let border = if multi_pane && is_active { t.line } else { t.fx.border };
     let fx_now = Fx::of(ui.ctx());
-    fx::work_surface(ui.painter(), surface, t.code, border, frost, fx_now);
+    fx::work_surface(ui.painter(), surface, t.work.background, border, frost, fx_now);
 
     let mut became_active = false;
     let total_lines = pane.total_lines();
@@ -873,8 +873,8 @@ fn paint_gutter(
 ) -> Option<usize> {
     let shown = lines.clamp(1, super::highlight::MAX_HIGHLIGHT_LINES);
     let mut job = egui::text::LayoutJob::default();
-    let normal = TextFormat { font_id: fonts::mono(Weight::W400, font_size), color: t.muted, ..Default::default() };
-    let current = TextFormat { font_id: fonts::mono(Weight::W700, font_size), color: t.accent, ..Default::default() };
+    let normal = TextFormat { font_id: fonts::mono(Weight::W400, font_size), color: t.work.gutter_text, ..Default::default() };
+    let current = TextFormat { font_id: fonts::mono(Weight::W700, font_size), color: t.work.gutter_current, ..Default::default() };
     let multi = TextFormat { font_id: fonts::mono(Weight::W700, font_size), color: t.ramp[0], ..Default::default() };
     for n in 1..=shown {
         let fmt = if n == active_line {
@@ -900,10 +900,10 @@ fn paint_gutter(
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            Shape::rect_filled(rect, 0.0, fade(t.bg, 0.85)),
+            Shape::rect_filled(rect, 0.0, t.work.gutter),
             Shape::line_segment(
                 [pos2(rect.right(), rect.top()), pos2(rect.right(), rect.bottom())],
-                Stroke::new(1.0, t.border),
+                Stroke::new(1.0, t.fx.border),
             ),
         ]),
     );

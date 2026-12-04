@@ -305,7 +305,7 @@ pub fn show(
     // Main work surface (mobile `fx::work_surface`)
     let surface = ui.available_rect_before_wrap();
     let fx_now = Fx::of(ui.ctx());
-    fx::work_surface(ui.painter(), surface, t.code, t.border, frost, fx_now);
+    fx::work_surface(ui.painter(), surface, t.work.background, t.fx.border, frost, fx_now);
 
     let agent = [t.ramp[0], t.ramp[1], t.ramp[2]];
     let reveal = std::mem::take(&mut fm.reveal);

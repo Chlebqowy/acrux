@@ -206,7 +206,7 @@ pub fn show(
     copy_on_select: bool,
 ) -> Option<String> {
     let mut toast: Option<String> = None;
-    term.poll(t.code, t.text);
+    term.poll(t.work.background, t.work.terminal_text);
 
     let area = ui.available_rect_before_wrap();
     let base_id = Id::unique(("acrux-terminal", tab_id));
@@ -314,8 +314,7 @@ fn show_window(
     }
     let focused = resp.has_focus();
 
-    let border = if focused { fade(t.ramp[0], 0.55) } else { t.border };
-    fx::work_surface(ui.painter(), win, t.code, border, frost, fx_now);
+    fx::work_surface(ui.painter(), win, t.work.background, t.fx.border, frost, fx_now);
     let host = win.shrink(1.0 + 8.0);
 
     let font = fonts::mono(Weight::W400, term.font_size);
@@ -526,7 +525,7 @@ fn show_window(
         let x = host.left() + f32::from(cur_c) * cell_w;
         let y = host.top() + f32::from(cur_r) * cell_h;
         if blink_on {
-            clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.5, cell_h)), 0.0, t.ramp[0]);
+            clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.5, cell_h)), 0.0, t.work.terminal_ansi[0]);
         }
     }
 
@@ -571,7 +570,7 @@ fn show_window(
             pos2(win.left() + 1.0, win.bottom() - 1.0 - 38.0),
             pos2(win.right() - 1.0, win.bottom() - 1.0),
         );
-        clip.rect_filled(strip, CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 }, fade(t.code, 0.92));
+        clip.rect_filled(strip, CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 }, fade(t.work.background, 0.92));
         clip.rect_filled(Rect::from_min_size(strip.min, vec2(strip.width(), 1.0)), 0.0, t.border);
         let avail = strip.shrink2(vec2(10.0, 6.0));
         let g = ui.fonts_mut(|f| {
@@ -620,9 +619,9 @@ fn paint_row(
     sel: Option<((u16, u16), (u16, u16))>,
 ) {
     let (cell_w, cell_h) = cell;
-    let default_bg = t.code;
-    let default_fg = t.text;
-    let sel_bg = fade(t.ramp[1], 0.32);
+    let default_bg = t.work.background;
+    let default_fg = t.work.terminal_text;
+    let sel_bg = fade(t.work.terminal_ansi[1], 0.32);
 
     let mut run = String::new();
     let mut run_start = 0u16;
@@ -729,9 +728,9 @@ fn xterm_256(idx: u8, t: &Tokens) -> Color32 {
         0x5a6185, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xffffff,
     ];
     match idx {
-        4 | 12 => return t.ramp[0],
-        5 | 13 => return t.ramp[1],
-        6 | 14 => return t.ramp[2],
+        4 | 12 => return t.work.terminal_ansi[0],
+        5 | 13 => return t.work.terminal_ansi[1],
+        6 | 14 => return t.work.terminal_ansi[2],
         _ => {}
     }
     if idx < 16 {
