@@ -10,7 +10,7 @@ use super::commands::{self, Run};
 use super::paint::{galley, text_left};
 use super::style::Tokens;
 use super::typography::CONTROL;
-use super::widgets::key_card;
+use super::widgets::{KEY_CARD_W, key_card};
 use super::{Acrux, Overlay, composer};
 use crate::prelude::*;
 
@@ -164,16 +164,25 @@ pub fn conversation_keys(ui: &Ui, acrux: &mut Acrux) -> Vec<Action> {
     KEYS.iter().filter(|(key, _)| take(*key)).filter_map(|(_, run)| commands::action_of(*run)).collect()
 }
 
+/// Window width from which the two guide cards sit side by side (the sidebar and two cards).
+const SIDE_BY_SIDE_W: f32 = 300.0 + 2.0 * KEY_CARD_W;
+
 /// The guide card of `mode` (its rows in `commands::COMMANDS`), and beside it how to change mode.
 pub fn card(ui: &mut Ui, mode: Mode, title: &str, t: &Tokens) {
     let mut rows = commands::guide(mode);
     rows.push(("F1", "All keys and commands"));
     let switches = commands::switch_guide();
     let switches: Vec<(&str, &str)> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
-    ui.horizontal_top(|ui| {
+    let both = |ui: &mut Ui| {
         key_card(ui, title, &rows, t);
         key_card(ui, "Change mode · the same key leaves", &switches, t);
-    });
+    };
+    // Side by side where the body has room for both, else one above the other.
+    if ui.ctx().content_rect().width() >= SIDE_BY_SIDE_W {
+        ui.horizontal_top(both);
+    } else {
+        ui.vertical(both);
+    }
 }
 
 /// Width the mode pill takes at the end of the tab strip.

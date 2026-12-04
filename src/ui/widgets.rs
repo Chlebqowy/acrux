@@ -4,9 +4,10 @@
 //!
 //! Each takes the rect it fills: panels lay themselves out with explicit rects like Orbit does.
 
-use super::typography::{CONTROL, LABEL, TAG};
+use super::typography::{CODE_LINE, CONTROL, LABEL, META, TAG, TEXT_BOLD};
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::fx::{self, Env, Floating, Fx};
 use super::icons::{Icon, paint_icon};
 use super::paint::{Gradient, galley, gradient_rect, one_line, text_left};
 use super::style::Tokens;
@@ -190,21 +191,37 @@ pub fn tag(ui: &Ui, right: f32, cy: f32, text: &str, grad: &Gradient, ink: Color
     rect
 }
 
-/// A key guide: a titled card of (keys, what they do), shown while a keyboard mode is on.
+/// Widest a [`key_card`] gets.
+pub const KEY_CARD_W: f32 = 330.0;
+
+/// A key guide: a titled card of (keys, what they do), shown while a keyboard mode is on. As
+/// wide as its content (at most [`KEY_CARD_W`], the descriptions wrap), on mobile's popover
+/// surface with its drifting menu blobs.
 pub fn key_card(ui: &mut Ui, title: &str, rows: &[(&str, &str)], t: &Tokens) {
-    egui::Frame::new()
-        .fill(t.overlay)
-        .stroke(Stroke::new(1.0, t.line))
-        .corner_radius(14)
-        .inner_margin(14)
-        .show(ui, |ui| {
-            ui.label(super::typography::TEXT_BOLD.rich(title).color(t.accent));
-            egui::Grid::new(title).spacing(egui::vec2(16.0, 4.0)).show(ui, |ui| {
-                for (key, what) in rows {
-                    ui.label(super::typography::CODE_LINE.rich(*key).color(t.accent_strong));
-                    ui.label(super::typography::META.rich(*what).color(t.text2));
-                    ui.end_row();
-                }
-            });
-        });
+    const PAD: f32 = 12.0;
+    const COL_GAP: f32 = 12.0;
+    const ROW_GAP: f32 = 4.0;
+    let keys: Vec<_> = rows.iter().map(|(key, _)| CODE_LINE.galley(ui, key, t.accent_strong)).collect();
+    let key_w = keys.iter().fold(0.0f32, |w, g| w.max(g.size().x));
+    let what_max = (KEY_CARD_W - 2.0 * PAD - key_w - COL_GAP).max(80.0);
+    let whats: Vec<_> = rows.iter().map(|(_, what)| META.galley_wrapped(ui, what, t.text2, what_max)).collect();
+    let title = TEXT_BOLD.galley_wrapped(ui, title, t.accent, KEY_CARD_W - 2.0 * PAD);
+    let what_w = whats.iter().fold(0.0f32, |w, g| w.max(g.size().x));
+    let heights: Vec<f32> = keys.iter().zip(&whats).map(|(k, w)| k.size().y.max(w.size().y)).collect();
+    let width = (key_w + COL_GAP + what_w).max(title.size().x).ceil() + 2.0 * PAD;
+    let rows_h: f32 = heights.iter().map(|h| h + ROW_GAP).sum();
+    let height = (2.0 * PAD + title.size().y + 4.0 + rows_h).ceil();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
+    let p = ui.painter();
+    fx::floating(p, rect, Floating::WorkspacePopover, &env);
+    let left = rect.left() + PAD;
+    let title_h = title.size().y;
+    p.galley(pos2(left, rect.top() + PAD), title, t.accent);
+    let mut y = rect.top() + PAD + title_h + 4.0 + ROW_GAP;
+    for ((key, what), h) in keys.into_iter().zip(whats).zip(heights) {
+        p.galley(pos2(left, y), key, t.accent_strong);
+        p.galley(pos2(left + key_w + COL_GAP, y), what, t.text2);
+        y += h + ROW_GAP;
+    }
 }
