@@ -98,7 +98,7 @@ src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the
                     typed in the composer (`intercept`), the slash menu/sidebar list (`advertise`) and
                     the menu below all read it. `Run` = what it does. Add a row here for any new action
 src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
-                    dropdown, lists (sessions | cloud | commands, two drag borders), foot (footer + folded rail),
+                    pill (mobile's `.meta-pill`), dropdown (`menus::list` hung under a pill), lists (sessions | cloud | commands, two drag borders), foot (footer + folded rail),
                     menu ("Commands & keys": F1, settings-style, takes over the panel)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, tools,

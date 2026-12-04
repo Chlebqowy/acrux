@@ -15,6 +15,7 @@ mod dropdown;
 mod foot;
 mod lists;
 pub mod menu;
+mod pill;
 mod top;
 
 use std::sync::Arc;
@@ -489,9 +490,7 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     super::widgets::hairline(ui, rect.left()..=rect.right() - 1.0, foot_top, v.t);
     foot::draw(ui, Rect::from_min_max(pos2(inner.left(), foot_top + 1.0), inner.max), v, &mut acts);
     // A list open under a control is drawn last, over everything.
-    if let Some(section) = v.nav.open {
-        dropdown::show(ui, inner, section, v, &mut acts);
-    }
+    dropdown::show(ui, inner, v.nav.open, v, &mut acts);
     acts
 }
 
