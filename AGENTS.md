@@ -8,18 +8,25 @@ Southern Cross). Each part has one source app to copy from:
 * **UX (behaviour, features, keys, flows)** comes from **Orbit Deck** (`~/Projects/agytui`,
   ratatui). That includes its sections, focus model, shortcuts and what each action does. The
   engine is already lifted into `src/orbit/`.
-* **UI (look, components, sizes, rows, controls)** comes from **Orbit's egui app**
-  (`~/Projects/agy-pocket/android-egui`). Port its egui code and adapt it to Acrux's tokens
-  (`src/ui/style.rs`) and to desktop input: hover, keyboard, a docked panel instead of a sliding
-  drawer.
+* **UI (look, components, sizes, rows, controls)** comes from **Orbit's mobile egui app**
+  (`~/Projects/agy-pocket/android-egui`). **Follow the mobile app as closely as possible and do
+  not make your own stylistic decisions at all.** Always inspect the corresponding file in
+  `~/Projects/agy-pocket/android-egui` first and copy its egui code **1:1** (layout, sizing,
+  spacing, rounding, borders, fills, typography, controls, and surface effects). Only deviate
+  where strictly required for desktop input/docking (hover, keyboard, a docked panel instead of
+  a sliding drawer), Acrux's palette tokens (`src/ui/style.rs`), and Acrux's sky background
+  (`src/sky.rs`). Never invent new visual treatments, proportions, or widgets of your own.
 * **Orbit's web UI (`agy-pocket/web`) is no longer supported.** Never use it as a reference,
   even where the egui code comments cite a CSS rule.
 * **Acrux keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop (nebula,
   mesh, decor blobs). Panels use Orbit's own surface effects (glass, ribbons, sheen, flowing
   edge; `src/ui/glass.rs`) over Acrux's sky.
-* **Copy code freely** from those projects. Orbit Deck stops being maintained once Acrux is done,
-  so copy the code; don't share a crate. Adapt it cleanly and say in the commit what was
-  copied from where.
+* **Copy code 1:1 freely** from those projects — prefer direct 1:1 copying over rewriting or
+  reinterpreting. Orbit Deck stops being maintained once Acrux is done, so copy the code; don't
+  share a crate. Note in the commit message what was copied from where.
+* **Commit with every feature.** Commit (and push) immediately after finishing each feature,
+  before starting the next one — never batch multiple features into one commit or leave a
+  finished feature uncommitted. Include yourself as co-author.
 * A request about one area ("do the sidebar") means: finish that area properly, and keep the
   rest compiling with minimal placeholders.
 
@@ -532,7 +539,6 @@ Visual check (required for UI work on this machine), headless, no window: `cargo
 Debugging layouts: press F12 (`Action::ToggleDebug`) to outline every node with its name and
 size. `cargo run -- --dump-config` prints the complete built-in configuration.
 
-Try to make the architecture and design similar to the mobile app.
-Reuse effects from the mobile app, base the program's design on the app's aesthetic.md file and existing implementations
+Follow the mobile app's architecture, design, and effects 1:1 (`~/Projects/agy-pocket/android-egui` and its `aesthetic.md`). Do not make your own stylistic decisions.
 
 Close the app if it's needed to recompile unless your system prompt (with the overlay) includes any information that you're running inside the app
