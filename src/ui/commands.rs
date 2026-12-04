@@ -66,6 +66,7 @@ pub enum Run {
     /// Send a home screen suggestion.
     Suggest(usize),
     CheckAgents,
+    Skills,
     /// Listed only: the key is handled where it is used.
     Info,
 }
@@ -165,6 +166,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(G::Agent, "Claude Code", "/backend claude", "alt+2", Run::Agent(BackendKind::Claude)),
     cmd(G::Agent, "Codex", "/backend codex", "alt+3", Run::Agent(BackendKind::Codex)),
     cmd(G::Agent, "Local LLM", "/backend local", "alt+4", Run::Agent(BackendKind::Local)),
+    cmd(G::Agent, "Skills", "/skills", "ctrl+shift+s", Run::Skills),
     cmd(G::Agent, "Model", "/model", "ctrl+m", Run::Menu(menus::MODEL)),
     cmd(G::Agent, "Mode", "/mode", "ctrl+o", Run::Menu(menus::MODE)),
     cmd(G::Agent, "Reasoning effort", "/effort", "ctrl+e", Run::Menu(menus::EFFORT)),
@@ -497,6 +499,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             }
         }
         Run::CheckAgents => acrux.send(Cmd::DetectAgents),
+        Run::Skills => menus::toggle_skills(acrux),
         // `Tab` lines are handled by `tabs::parse` in the hook.
         Run::Tab | Run::Info => {}
     }

@@ -154,6 +154,8 @@ pub enum Overlay {
     NewTab { index: usize },
     Rename { tab: u64, text: String },
     Settings,
+    /// The skills menu and its keyboard row.
+    Skills { index: usize },
     Keys,
     Setup { index: usize },
 }

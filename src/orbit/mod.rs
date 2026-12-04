@@ -13,6 +13,7 @@ pub mod core;
 pub mod demo;
 pub mod engine;
 pub mod remote;
+pub mod skills;
 pub mod state;
 pub mod sync;
 pub mod theme;

@@ -55,7 +55,8 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
                     No tiling yet (`Acrux::split` is unused by the UI)
 src/ui/menus/       floating menus copied from mobile: mod (keys, which is open, placement above
                     the composer), list (slash / model / mode / effort / agent / session menus),
-                    approval (permission card), toast. Choices in the lists are not wired to
+                    skills (`/skills`, Ctrl+Shift+S: inserts a skill's invocation into the draft;
+                    found by `orbit/skills.rs`), approval (permission card), toast. Choices in the lists are not wired to
                     the engine yet
 src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings): mobile's sheet
                     with a tab rail. mod (sheet, rail, Save/Cancel), kit (mobile's controls),

@@ -48,6 +48,20 @@ fn menus_open_from_slash_and_shortcuts_and_close() {
     assert_eq!(state().0, Overlay::None);
     assert!(shell.with(&ctx, |a| a.toast.is_some()));
 
+    // The skills menu opens when the agent has skills (this depends on the machine), else says so.
+    let keys = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
+    run(vec![press(Key::S, keys)]);
+    if matches!(state().0, Overlay::Skills { .. }) {
+        run(enter());
+        assert!(!state().1.is_empty());
+        shell.with(&ctx, |a| {
+            let i = a.focused_index();
+            a.tabs[i].draft.clear();
+        });
+        run(Vec::new());
+    }
+    assert_eq!(state().0, Overlay::None);
+
     // A command without a menu is completed, then left for the composer to send.
     run(vec![Event::Text("/cle".to_owned())]);
     run(enter());

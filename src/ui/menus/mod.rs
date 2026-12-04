@@ -15,6 +15,7 @@
 mod approval;
 mod list;
 mod settings;
+mod skills;
 mod toast;
 
 use egui::text::{CCursor, CCursorRange, CharIndex};
@@ -26,6 +27,7 @@ use super::{Acrux, Overlay, Tab};
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind};
 pub use settings::SettingsTab;
+pub use skills::toggle as toggle_skills;
 
 /// Custom action names (keymap).
 pub const SETTINGS: &str = "menu-settings";
@@ -49,6 +51,7 @@ pub struct MenuState {
     /// The list's content, kept while it sinks out.
     last_list: Option<list::List>,
     custom_model: String,
+    skills: skills::Skills,
     /// Scroll the keyboard row into view.
     reveal: bool,
     /// The Settings form (its tab is `tab`).
@@ -266,6 +269,20 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
                 choose(acrux, kind, &row.name);
             }
         }
+        Overlay::Skills { mut index } => {
+            if take(ui, Key::Escape) {
+                close(acrux);
+                return;
+            }
+            skills::refresh(&mut acrux.menus, &state);
+            if arrows(ui, &mut index, skills::rows(&acrux.menus).len()) {
+                acrux.menus.reveal = true;
+                acrux.overlay = Overlay::Skills { index };
+            }
+            if take(ui, Key::Enter) {
+                skills::choose(acrux, index);
+            }
+        }
         _ => {
             let focused = acrux.focused_index();
             let Some(tab) = acrux.tabs.get(focused) else { return };
@@ -317,7 +334,11 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     let cmds = approval::show(&ctx, &mut acrux.menus, &state, &t, &env, (area.center().x, composer_w, composer_top));
 
     let menus = &acrux.menus;
+    let picking_skill = matches!(acrux.overlay, Overlay::Skills { .. });
     let requested = match &acrux.overlay {
+        Overlay::Skills { index } => {
+            Some(list::List { rows: skills::rows(menus), lit: Some(*index), custom: false, kind: None })
+        }
         Overlay::Picker { kind, index, .. } => Some(list::List {
             rows: rows(*kind, &state),
             lit: Some(*index),
@@ -349,13 +370,14 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
                 && let Some(row) = menu.rows.get(i)
             {
                 match menu.kind {
+                    _ if picking_skill => skills::choose(acrux, i),
                     Some(kind) => choose(acrux, kind, &row.name),
                     None => run_slash(ui, acrux, &row.key),
                 }
             } else if let Some(id) = out.custom {
                 acrux.menus.custom_model.clear();
                 choose(acrux, PickerKind::Model, &id);
-            } else if out.outside && menu.kind.is_some() {
+            } else if out.outside && (picking_skill || menu.kind.is_some()) {
                 close(acrux);
             }
         }
