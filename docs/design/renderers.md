@@ -12,7 +12,7 @@ snapshot and sends the commands Deck already had (`Cmd::ToggleTool`, `Cmd::Toggl
 .window  { display: row }
   .sidebar    (left, 300, mobile drawer surface)          ← done
   .body       (the stream: messages + inline tool cards + usage notice)
-  .inspector  (right, 300, the same surface mirrored; Ctrl+I hides it; gone under 1100 px)
+  .inspector  (right, 300, the same surface mirrored; Ctrl+Shift+I hides it; gone under 1100 px)
     header      "Inspector"                          (Deck: header)
     .card#steps      Plan / TodoWrite checklist      (Deck: ▤ Steps)
     .card#tools      every tool call of the turn     (Deck: ◈ Tools, j/k + Enter)
@@ -49,7 +49,7 @@ snapshot and sends the commands Deck already had (`Cmd::ToggleTool`, `Cmd::Toggl
   font: 700 16px var(--font-display);                     /* "Inspector" */
   border-bottom: 1px solid var(--border);
 }
-.inspector > header .hint { margin-left: auto; font: 400 11px var(--font-sans); color: var(--text-muted); }  /* "Ctrl+I" */
+.inspector > header .hint { margin-left: auto; font: 400 11px var(--font-sans); color: var(--text-muted); }  /* "Ctrl+Shift+I" */
 .inspector > .scroll { overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 ```
 

@@ -54,8 +54,9 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
                     reorder, middle click closes, right-click menus, inline rename = `Overlay::Rename`).
                     Tab mode (Ctrl+Space, `tabs/mode.rs`) moves,
                     pins and closes tabs; pinned tabs sort first (`Acrux::order_pinned`). Its `N` picker
-                    (`tabs/new_tab.rs`) also opens on right-clicking `+`. It shows agent and tool tiles
-                    and the available terminal shells. Keys and `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
+                    (`tabs/new_tab.rs`) also opens on right-clicking `+`. It shares the model
+                    picker's row style and includes each available terminal shell. Keys and
+                    `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
                     No tiling yet (`Acrux::split` is unused by the UI)
 src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [path]`, F4, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`), with local

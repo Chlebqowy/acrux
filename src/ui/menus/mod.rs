@@ -361,7 +361,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     let picking_skill = matches!(acrux.overlay, Overlay::Skills { .. });
     let requested = match &acrux.overlay {
         Overlay::Skills { index } => {
-            Some(list::List { rows: skills::rows(menus), lit: Some(*index), custom: false, kind: None, title: Some("Skills") })
+            Some(list::List { rows: skills::rows(menus), lit: Some(*index), title: Some("Skills"), ..Default::default() })
         }
         Overlay::Picker { kind, index, .. } => Some(list::List {
             rows: rows(*kind, &state),
@@ -369,13 +369,14 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
             custom: *kind == PickerKind::Model,
             kind: Some(*kind),
             title: Some(kind.title()),
+            ..Default::default()
         }),
         Overlay::None => acrux
             .tabs
             .get(acrux.focused_index())
             .map(|tab| slash_open(menus, tab, &state))
             .filter(|rows| !rows.is_empty())
-            .map(|rows| list::List { lit: Some(menus.slash_index), rows, custom: false, kind: None, title: None }),
+            .map(|rows| list::List { lit: Some(menus.slash_index), rows, ..Default::default() }),
         _ => None,
     };
     let open = requested.is_some();

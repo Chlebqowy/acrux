@@ -50,7 +50,7 @@ pub enum Place {
     Below(f32),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct List {
     pub rows: Vec<Row>,
     /// The keyboard row.
@@ -61,6 +61,9 @@ pub struct List {
     pub kind: Option<PickerKind>,
     /// A picker's heading; `None` = the slash menu.
     pub title: Option<&'static str>,
+    /// Optional height cap in points. Defaults to the model picker's cap.
+    pub max_height: Option<f32>,
+    pub hide_close: bool,
 }
 
 #[derive(Default)]
@@ -171,7 +174,7 @@ pub fn show(
         Place::Below(top) => screen.bottom() - 8.0 - top,
     }
     .max(96.0);
-    let h = (header + content_h + footer + 2.0).min(MENU_MAX_H).min(avail);
+    let h = (header + content_h + footer + 2.0).min(list.max_height.unwrap_or(MENU_MAX_H)).min(avail);
     let top = match place {
         Place::Above(bottom) => bottom - h,
         Place::Below(top) => top,
@@ -195,7 +198,7 @@ pub fn show(
             fx::floating(ui.painter(), rect, Floating::SlashMenu, env);
             let (pr, _) = fx::padding_box(rect, 14.0, 1.0);
             if let Some(title) = list.title {
-                out.close = title_row(ui, t, pr, title, area_id) && !p.exiting;
+                out.close = title_row(ui, t, pr, title, area_id, !list.hide_close) && !p.exiting;
             }
             // The title and the custom field stay put; the rows scroll between them.
             let view = Rect::from_min_max(
@@ -286,18 +289,23 @@ fn menu_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, name: Arc<egui::Ga
 }
 
 /// A picker's heading and its Close pill. Returns whether Close was clicked.
-fn title_row(ui: &Ui, t: &Tokens, pr: Rect, title: &str, id: Id) -> bool {
+fn title_row(ui: &Ui, t: &Tokens, pr: Rect, title: &str, id: Id, show_close: bool) -> bool {
     let cy = pr.top() + HEADER_H / 2.0 + 1.0;
     let painter = ui.painter();
-    let label = CONTROL.galley(ui, "Close", t.text2);
-    let close = Rect::from_min_size(pos2(pr.right() - SIDE - label.size().x - 20.0, cy - 12.0), vec2(label.size().x + 20.0, 24.0));
-    let resp = ui.interact(close, id.with("close"), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
-    painter.rect_filled(close, 12.0, if resp.hovered() { t.hover } else { t.raised });
-    painter.galley(close.center() - label.size() / 2.0, label, t.text2);
-    let g = INPUT.galley_ellipsized(ui, title, t.text, (close.left() - pr.left() - SIDE - S3).max(10.0));
+    let (right, clicked) = if show_close {
+        let label = CONTROL.galley(ui, "Close", t.text2);
+        let close = Rect::from_min_size(pos2(pr.right() - SIDE - label.size().x - 20.0, cy - 12.0), vec2(label.size().x + 20.0, 24.0));
+        let resp = ui.interact(close, id.with("close"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
+        painter.rect_filled(close, 12.0, if resp.hovered() { t.hover } else { t.raised });
+        painter.galley(close.center() - label.size() / 2.0, label, t.text2);
+        (close.left() - S3, resp.clicked())
+    } else {
+        (pr.right() - SIDE, false)
+    };
+    let g = INPUT.galley_ellipsized(ui, title, t.text, (right - pr.left() - SIDE).max(10.0));
     painter.galley(pos2(pr.left() + SIDE, cy - g.size().y / 2.0), g, t.text);
-    resp.clicked()
+    clicked
 }
 
 /// One picker option: a bordered rounded card, tinted in the agent colour when current.

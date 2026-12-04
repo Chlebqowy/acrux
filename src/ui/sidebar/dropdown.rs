@@ -35,7 +35,7 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
         .collect();
     let custom_field = Id::unique("acrux-sidebar-custom-model");
     let mut custom = ui.data(|data| data.get_temp::<String>(custom_field)).unwrap_or_default();
-    let menu = List { rows, lit, custom: kind == PickerKind::Model, kind: Some(kind), title: Some(kind.title()) };
+    let menu = List { rows, lit, custom: kind == PickerKind::Model, kind: Some(kind), title: Some(kind.title()), ..Default::default() };
     let t = v.t;
     let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx())) };
     let place = (inner.left(), inner.width(), Place::Below(anchor.bottom() + S1));
