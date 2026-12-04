@@ -17,7 +17,7 @@ cargo run                                                # the app (opens a wind
 cargo run -- --config config/example.ron                 # driven by a config file
 cargo run -- --dump-config                               # every setting, effective theme included
 cargo run --example screenshot -- --out screenshots/main.png [--size 960x640] [--keys "f6 e"]
-    [--click "Label"] [--click-at X,Y] [--hover "Label"] [--type "text"] [--scale 1.5]
+    [--click "Label"] [--click-at X,Y] [--right-click-at X,Y] [--hover "Label"] [--type "text"] [--scale 1.5]
     [--palette other-theme.toml | --no-palette] [--config file.ron]
     [--frames N --step-dt S]     # stop N frames after the last step (animations mid-way)
 cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit them
@@ -52,8 +52,10 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
                     (mobile's `.settings-tab` pills above the body: agent dot that pulses while busy,
                     warns on a permission prompt and rings when unread, close button, "+", drag to
                     reorder, middle click closes, right-click menus, inline rename = `Overlay::Rename`).
-                    Tab mode (Ctrl+Space, `tabs/mode.rs`, with its key guide) moves,
-                    pins and closes tabs; pinned tabs sort first (`Acrux::order_pinned`). Keys and `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
+                    Tab mode (Ctrl+Space, `tabs/mode.rs`) moves,
+                    pins and closes tabs; pinned tabs sort first (`Acrux::order_pinned`). Its `N` picker
+                    (`tabs/new_tab.rs`) also opens on right-clicking `+`. It shows agent and tool tiles
+                    and the available terminal shells. Keys and `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
                     No tiling yet (`Acrux::split` is unused by the UI)
 src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [path]`, F4, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`), with local
@@ -81,24 +83,25 @@ src/ui/menus/       floating menus copied from mobile: mod (keys, which is open,
                     found by `orbit/skills.rs`), approval (permission card), question (agent
                     questions in that card: Claude's `AskUserQuestion`, answered with `answers` added
                     to its input, and Antigravity's `ask_question` options; `orbit/question.rs`,
-                    also carried over the phone link; Alt+Y sends the picks, Alt+N skips), toast. Only the mode list is wired to
-                    the engine (Claude: manual / accept edits / plan / auto; "Always allow" returns
-                    its `permission_suggestions`, kept in `orbit/backend.rs`); the others only toast yet
+                    also carried over the phone link; Alt+Y sends the picks, Alt+N skips), toast.
+                    Model, mode and effort selections go to the active engine. "Always allow"
+                    returns Claude's `permission_suggestions` (`orbit/backend.rs`).
 src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings): mobile's sheet
                     with a tab rail. mod (sheet, rail, Save/Cancel), kit (mobile's controls),
                     form (the draft of AppConfig + Prefs: agents, budgets, bridges, editor,
                     custom theme colours, sync), one file per tab (general+keys, look,
                     agents+accounts+editor, bridges, sync, about), actions (save, terminal
                     install/sign-in, bridge connect, background git sync). General, theme,
-                    agent colours, system font and fast effects apply at once; Save writes the
+                    agent colours, system font and effects apply at once. None uses solid fills
+                    and drops decorative rendering. Save writes the
                     draft. Shown over the usage view too (`menus::show_without_agent`)
 src/ui/system.rs    platform helpers for Settings: install/sign-in commands in a terminal window
                     and reading the OS UI font
 src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the keymap, the `/commands`
                     typed in the composer (`intercept`), the slash menu/sidebar list (`advertise`) and
                     the sidebar's keys pane all read it. `Run` = what it does. Add a row here for any new action
-src/ui/sidebar/     left sidebar: mod (keys, actions), top (agents, workspace/model chips),
-                    pill (mobile's `.meta-pill`), dropdown (`menus::list` hung under a pill), lists (sessions | cloud | commands, two drag borders), keylist (the commands
+src/ui/sidebar/     left sidebar: mod (keys, actions), top (agent tiles and grouped selectors),
+                    pill (mobile's `.meta-pill`), dropdown (model list with custom IDs), lists (sessions | cloud | commands, two drag borders), keylist (the commands
                     pane's other face: the key table; F1, `/keys`, B), foot (footer + folded rail)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, tools,
@@ -112,7 +115,10 @@ src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status 
                     and inspector
 src/ui/typography.rs every text role (face/weight/size/tracking) + `Ink` colour roles; the
                     guide is docs/design/typography.md
-src/ui/mode.rs      the keyboard modes, the mode pill and guide cards
+src/ui/models.rs    Android model grouping and effort selection, using the engine's full model IDs
+src/ui/menus/workspace.rs  Android's workspace picker layout with the desktop folder browser
+src/ui/mode.rs      keyboard modes and a shared guide. General > Keep mode tips visible
+                    displays mode-switch shortcuts even in Composer. Guides stack in portrait
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
@@ -224,7 +230,7 @@ panel); `ramp_ink` is the ramp for gradient text.
   egui layers (popups, tooltips) are not checked against layout boxes.
 * `panic = "unwind"` must stay (panics in components become error popups).
 
-* Sidebar width comes from `Component::measure` (300 expanded, 52 rail), so Ctrl+B needs no
+* Sidebar width comes from `Component::measure` (300 expanded, 52 rail), so Ctrl+Shift+B needs no
   layout edits. Its lists open as an `egui::Area` under the chip; keyboard and mouse share rows.
 * Filled controls use `Tokens::fill`: ramp stops scaled down (not blended to grey) until
   `on_fill` text reads at 4.5:1 after the linked hue shift; a test checks every world and hue.
@@ -236,18 +242,20 @@ files, terminal, editor, settings, usage). It is derived every pass from the ove
 the app's focus and the tab kind (`mode::update`, called from the keymap filter), never set by
 hand. A command key works only in its section's modes (`commands::key_active`): globals
 everywhere, agent commands in composer/conversation/sidebar. A terminal gives up only the mode
-switches; the editor's and file manager's own keys still come first. Each mode reads its plain
-keys where that part is drawn. The pill at the end of the tab strip names the mode (hover: its
-guide, built from the table's `info` rows).
+switches; the editor's and file manager's own keys still come first. Agent tabs default to
+Composer. Conversation mode requires a keyboard shortcut. The tab strip hosts the shared
+mode guide using the command table.
 
 Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversation, Ctrl+Space
-tabs, Ctrl+Shift+B sidebar, Ctrl+Shift+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
+tabs, Ctrl+B sidebar, Ctrl+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
 Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
 
 Ctrl+. (`/fold`, every mode but a terminal) expands or collapses what is current: the
 inspector's selected tool or its cards, the sidebar's list, the conversation's part.
 
-In sidebar mode N starts a session, S syncs the cloud and C saves to it; 1…8, ←/→ and Ctrl+arrows walk the eight parts.
+Ctrl+Shift+B and Ctrl+Shift+I toggle the sidebar and inspector. In Sidebar mode N starts a
+session, S syncs the cloud and C saves to it. Tab and Shift+Tab traverse parts, Ctrl+arrows
+follow positions, and arrows or HJKL move within the workspace/model/mode/effort block.
 
 `mode::vim_keys` turns H J K L into arrow events before anything reads them (not in the composer,
 terminal, editor or a text field), so components only handle arrows.
