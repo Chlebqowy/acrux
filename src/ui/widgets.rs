@@ -4,6 +4,8 @@
 //!
 //! Each takes the rect it fills: panels lay themselves out with explicit rects like Orbit does.
 
+use std::sync::Arc;
+
 use super::typography::{CODE_LINE, CONTROL, LABEL, META, TAG, TEXT_BOLD};
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -191,37 +193,63 @@ pub fn tag(ui: &Ui, right: f32, cy: f32, text: &str, grad: &Gradient, ink: Color
     rect
 }
 
-/// Widest a [`key_card`] gets.
-pub const KEY_CARD_W: f32 = 330.0;
+/// Widest a [`KeyCard`] gets.
+const KEY_CARD_W: f32 = 330.0;
+const CARD_PAD: f32 = 12.0;
+const CARD_COL_GAP: f32 = 12.0;
+const CARD_ROW_GAP: f32 = 4.0;
 
-/// A key guide: a titled card of (keys, what they do), shown while a keyboard mode is on. As
-/// wide as its content (at most [`KEY_CARD_W`], the descriptions wrap), on mobile's popover
-/// surface with its drifting menu blobs.
-pub fn key_card(ui: &mut Ui, title: &str, rows: &[(&str, &str)], t: &Tokens) {
-    const PAD: f32 = 12.0;
-    const COL_GAP: f32 = 12.0;
-    const ROW_GAP: f32 = 4.0;
-    let keys: Vec<_> = rows.iter().map(|(key, _)| CODE_LINE.galley(ui, key, t.accent_strong)).collect();
-    let key_w = keys.iter().fold(0.0f32, |w, g| w.max(g.size().x));
-    let what_max = (KEY_CARD_W - 2.0 * PAD - key_w - COL_GAP).max(80.0);
-    let whats: Vec<_> = rows.iter().map(|(_, what)| META.galley_wrapped(ui, what, t.text2, what_max)).collect();
-    let title = TEXT_BOLD.galley_wrapped(ui, title, t.accent, KEY_CARD_W - 2.0 * PAD);
-    let what_w = whats.iter().fold(0.0f32, |w, g| w.max(g.size().x));
-    let heights: Vec<f32> = keys.iter().zip(&whats).map(|(k, w)| k.size().y.max(w.size().y)).collect();
-    let width = (key_w + COL_GAP + what_w).max(title.size().x).ceil() + 2.0 * PAD;
-    let rows_h: f32 = heights.iter().map(|h| h + ROW_GAP).sum();
-    let height = (2.0 * PAD + title.size().y + 4.0 + rows_h).ceil();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
-    let p = ui.painter();
-    fx::floating(p, rect, Floating::WorkspacePopover, &env);
-    let left = rect.left() + PAD;
-    let title_h = title.size().y;
-    p.galley(pos2(left, rect.top() + PAD), title, t.accent);
-    let mut y = rect.top() + PAD + title_h + 4.0 + ROW_GAP;
-    for ((key, what), h) in keys.into_iter().zip(whats).zip(heights) {
-        p.galley(pos2(left, y), key, t.accent_strong);
-        p.galley(pos2(left + key_w + COL_GAP, y), what, t.text2);
-        y += h + ROW_GAP;
+/// A laid out key guide: a titled card of (keys, what they do), as wide as its content, on
+/// mobile's popover surface with its drifting menu blobs.
+pub struct KeyCard {
+    title: Arc<egui::Galley>,
+    rows: Vec<(Arc<egui::Galley>, Arc<egui::Galley>)>,
+    key_w: f32,
+    pub size: egui::Vec2,
+}
+
+impl KeyCard {
+    /// At most `max_w` wide (and inside the window): long titles, keys and descriptions wrap.
+    pub fn lay(ui: &Ui, title: &str, rows: &[(&str, &str)], max_w: f32, t: &Tokens) -> Self {
+        let max_w = max_w.min(KEY_CARD_W).min(ui.ctx().content_rect().width() - 16.0).max(140.0);
+        let inner = max_w - 2.0 * CARD_PAD;
+        let keys: Vec<_> =
+            rows.iter().map(|(key, _)| CODE_LINE.galley_wrapped(ui, key, t.accent_strong, inner * 0.5)).collect();
+        let key_w = keys.iter().fold(0.0f32, |w, g| w.max(g.size().x));
+        let what_max = (inner - key_w - CARD_COL_GAP).max(40.0);
+        let rows: Vec<_> = keys
+            .into_iter()
+            .zip(rows)
+            .map(|(key, (_, what))| (key, META.galley_wrapped(ui, what, t.text2, what_max)))
+            .collect();
+        let title = TEXT_BOLD.galley_wrapped(ui, title, t.accent, inner);
+        let what_w = rows.iter().fold(0.0f32, |w, r| w.max(r.1.size().x));
+        let rows_h: f32 = rows.iter().map(|r| r.0.size().y.max(r.1.size().y) + CARD_ROW_GAP).sum();
+        let width = (key_w + CARD_COL_GAP + what_w).max(title.size().x).ceil() + 2.0 * CARD_PAD;
+        let height = (2.0 * CARD_PAD + title.size().y + CARD_ROW_GAP + rows_h).ceil();
+        Self { title, rows, key_w, size: vec2(width, height) }
     }
+
+    pub fn show(self, ui: &mut Ui, t: &Tokens) {
+        let (rect, _) = ui.allocate_exact_size(self.size, Sense::hover());
+        // The real clock: the blobs drift (and ask for frames) while the card is shown.
+        let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
+        let p = ui.painter();
+        fx::floating(p, rect, Floating::WorkspacePopover, &env);
+        let left = rect.left() + CARD_PAD;
+        let title_h = self.title.size().y;
+        p.galley(pos2(left, rect.top() + CARD_PAD), self.title, t.accent);
+        let mut y = rect.top() + CARD_PAD + title_h + 2.0 * CARD_ROW_GAP;
+        for (key, what) in self.rows {
+            let h = key.size().y.max(what.size().y);
+            p.galley(pos2(left, y), key, t.accent_strong);
+            p.galley(pos2(left + self.key_w + CARD_COL_GAP, y), what, t.text2);
+            y += h + CARD_ROW_GAP;
+        }
+    }
+}
+
+/// A single key guide card, shown while a keyboard mode is on.
+pub fn key_card(ui: &mut Ui, title: &str, rows: &[(&str, &str)], t: &Tokens) {
+    KeyCard::lay(ui, title, rows, KEY_CARD_W, t).show(ui, t);
 }

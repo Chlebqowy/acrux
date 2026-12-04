@@ -10,7 +10,8 @@ use super::commands::{self, Run};
 use super::paint::{galley, text_left};
 use super::style::Tokens;
 use super::typography::CONTROL;
-use super::widgets::{KEY_CARD_W, key_card};
+use super::inspector;
+use super::widgets::KeyCard;
 use super::{Acrux, Overlay, composer};
 use crate::prelude::*;
 
@@ -164,26 +165,45 @@ pub fn conversation_keys(ui: &Ui, acrux: &mut Acrux) -> Vec<Action> {
     KEYS.iter().filter(|(key, _)| take(*key)).filter_map(|(_, run)| commands::action_of(*run)).collect()
 }
 
-/// Window width from which the two guide cards sit side by side (the sidebar and two cards).
-const SIDE_BY_SIDE_W: f32 = 300.0 + 2.0 * KEY_CARD_W;
-
-/// The guide card of `mode` (its rows in `commands::COMMANDS`), and beside it how to change mode.
+/// The guide card of `mode` (its rows in `commands::COMMANDS`), and how to change mode: side by
+/// side if both fit beside the docked panels, else stacked. A window too short for the stack
+/// gets them side by side over the panels, narrowed to fit the window.
 pub fn card(ui: &mut Ui, mode: Mode, title: &str, t: &Tokens) {
+    const CHANGE: &str = "Change mode · the same key leaves";
     let mut rows = commands::guide(mode);
     rows.push(("F1", "All keys and commands"));
     let switches = commands::switch_guide();
     let switches: Vec<(&str, &str)> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
-    let both = |ui: &mut Ui| {
-        key_card(ui, title, &rows, t);
-        key_card(ui, "Change mode · the same key leaves", &switches, t);
+    let screen = ui.ctx().content_rect();
+    let gap = ui.spacing().item_spacing.x;
+    // The width between the sidebar and (in wide windows) the inspector.
+    let panels = if screen.width() >= inspector::MIN_WINDOW { 2.0 * PANEL_W } else { PANEL_W };
+    let room = screen.width() - panels;
+    let lay = |ui: &Ui, max_w: f32| {
+        [KeyCard::lay(ui, title, &rows, max_w, t), KeyCard::lay(ui, CHANGE, &switches, max_w, t)]
     };
-    // Side by side where the body has room for both, else one above the other.
-    if ui.ctx().content_rect().width() >= SIDE_BY_SIDE_W {
+    let mut cards = lay(ui, room);
+    let mut beside = cards[0].size.x + gap + cards[1].size.x <= room;
+    // Under the tab strip.
+    let stack_h = cards[0].size.y + ui.spacing().item_spacing.y + cards[1].size.y;
+    if !beside && stack_h > screen.height() - 56.0 {
+        cards = lay(ui, (screen.width() - 16.0 - gap) / 2.0);
+        beside = true;
+    }
+    let both = |ui: &mut Ui| {
+        for card in cards {
+            card.show(ui, t);
+        }
+    };
+    if beside {
         ui.horizontal_top(both);
     } else {
         ui.vertical(both);
     }
 }
+
+/// A docked panel's width.
+const PANEL_W: f32 = 300.0;
 
 /// Width the mode pill takes at the end of the tab strip.
 pub const PILL_W: f32 = 112.0;
