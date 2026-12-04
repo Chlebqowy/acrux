@@ -9,13 +9,12 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Padding, Paragraph, Wrap};
 use ratatui::Frame;
-use unicode_width::UnicodeWidthStr;
 
 
 pub fn render_paused_banner(frame: &mut Frame, area: Rect, state: &AppState) {
     let themed = crate::theme::of(state);
     let t = &themed;
-    let col = centered_column(area, 82);
+    let col = centered_column(area, crate::ui::COLUMN);
     let block = Block::default()
         .borders(Borders::LEFT)
         .border_style(Style::default().fg(t.warning))
@@ -44,7 +43,7 @@ pub fn render_error_banner(frame: &mut Frame, area: Rect, state: &AppState) {
     };
     let themed = crate::theme::of(state);
     let t = &themed;
-    let col = centered_column(area, 82);
+    let col = centered_column(area, crate::ui::COLUMN);
     let block = Block::default()
         .borders(Borders::LEFT)
         .border_style(Style::default().fg(t.danger))
@@ -69,7 +68,7 @@ pub fn render_error_banner(frame: &mut Frame, area: Rect, state: &AppState) {
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let themed = crate::theme::of(state);
     let t = &themed;
-    let col = centered_column(area, 78);
+    let col = centered_column(area, crate::ui::COLUMN);
 
     if state.items.is_empty() {
         render_empty_state(frame, col, state);
@@ -81,8 +80,34 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     lines.push(Line::from(""));
 
     let mut prev_was_tool = false;
+    let mut turn = crate::ui::turn::Turn::default();
     for item in &state.items {
         let is_tool = matches!(item, StreamItem::ToolInline { .. });
+        // A new prompt closes the turn before it: what it used goes under its replies.
+        if let StreamItem::User { text, .. } = item {
+            if !turn.is_empty() {
+                if prev_was_tool {
+                    lines.push(Line::from(""));
+                }
+                lines.extend(crate::ui::turn::summary(&turn, state, width, t));
+                turn = crate::ui::turn::Turn::default();
+            }
+            turn.prompts.push(text);
+        }
+        match item {
+            StreamItem::Assistant { markdown, .. } => {
+                if !turn.markdown.is_empty() {
+                    turn.markdown.push('\n');
+                }
+                turn.markdown.push_str(markdown);
+            }
+            StreamItem::ToolInline { tool_call_id } => {
+                if let Some(tc) = state.tools.iter().find(|x| x.id == *tool_call_id) {
+                    turn.tools.push(tc);
+                }
+            }
+            _ => {}
+        }
         if prev_was_tool && !is_tool {
             lines.push(Line::from(""));
         }
@@ -155,7 +180,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 if *streaming && state.turn_active {
                     let detail = truncate_ellipsis(&state.live_activity_detail(), width.saturating_sub(state.agent_name.len() + 6));
                     hdr.push(Span::styled(
-                        format!("  {} {detail}", state.spinner_glyph()),
+                        format!("  {} {detail}", crate::ui::BUSY),
                         Style::default().fg(t.info),
                     ));
                 } else if let Some(secs) = elapsed_secs {
@@ -177,7 +202,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                         .map(|s| format!(" ({s:.1}s)"))
                         .unwrap_or_default();
                     let glyph = if *streaming && state.turn_active && markdown.is_empty() {
-                        state.spinner_glyph()
+                        crate::ui::BUSY
                     } else {
                         state.completed_glyph()
                     };
@@ -215,7 +240,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 } else if *streaming && state.turn_active {
                     let detail = truncate_ellipsis(&state.live_activity_detail(), width.saturating_sub(4));
                     lines.push(Line::from(Span::styled(
-                        format!("{} {detail}", state.spinner_glyph()),
+                        format!("{} {detail}", crate::ui::BUSY),
                         Style::default().fg(t.accent_strong),
                     )));
                 }
@@ -227,7 +252,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                     let (sym, status_color) = match tc.status {
                         ToolCallStatus::Completed => ("✓", t.success),
                         ToolCallStatus::Failed => ("×", t.danger),
-                        ToolCallStatus::InProgress => (state.spinner_glyph(), t.info),
+                        ToolCallStatus::InProgress => (crate::ui::BUSY, t.info),
                         ToolCallStatus::Pending => ("○", t.text_muted),
                     };
                     let loc = tc
@@ -293,6 +318,11 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         }
     }
 
+    if prev_was_tool && !turn.is_empty() {
+        lines.push(Line::from(""));
+    }
+    lines.extend(crate::ui::turn::summary(&turn, state, width, t));
+
     // If a turn is active before the first streaming assistant chunk arrives, show live activity right below the prompt
     let has_streaming_assistant = matches!(
         state.items.last(),
@@ -302,7 +332,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         let detail = truncate_ellipsis(&state.live_activity_detail(), width.saturating_sub(4));
         lines.push(Line::from(vec![
             Span::styled(
-                format!("{} ", state.spinner_glyph()),
+                format!("{} ", crate::ui::BUSY),
                 Style::default()
                     .fg(t.accent_strong)
                     .add_modifier(Modifier::BOLD),
@@ -330,25 +360,19 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 fn render_empty_state(frame: &mut Frame, area: Rect, state: &AppState) {
     let themed = crate::theme::of(state);
     let t = &themed;
-    let show_art = area.height >= 18 && area.width >= 44;
-    let body_h = 4 + if show_art { 7 } else { 0 };
+    // Meissa's icon (sixel / kitty / iTerm2, half blocks elsewhere) above the agent's name.
+    let icon_rows: u16 = if area.height >= 26 && area.width >= 44 { 8 } else if area.height >= 18 { 5 } else { 0 };
+    let gap = if icon_rows > 0 { 1 } else { 0 };
+    let body_h = 4 + icon_rows + gap;
     let top_pad = area.height.saturating_sub(body_h) / 2;
-    let mut lines = vec![Line::from(""); top_pad as usize];
-
-    if show_art {
-        // Small ASCII orbit in the engine ramp
-        let art = [
-            "     ·  ˙  ·  ˙     ",
-            "  ˙               ·  ",
-            " ·        ●     ◦   ·",
-            "  ·               ˙  ",
-            "     ˙  ·  ˙  ·     ",
-        ];
-        for row in art.iter() {
-            lines.push(Line::from(t.gradient_spans(row, false, None)));
-        }
-        lines.push(Line::from(""));
+    frame.render_widget(Block::default().style(Style::default().bg(t.bg)), area);
+    if icon_rows > 0 {
+        let size = crate::icon::size_for(icon_rows);
+        let x = area.x + area.width.saturating_sub(size.width) / 2;
+        let icon_area = Rect::new(x, area.y + top_pad, size.width.min(area.width), size.height);
+        crate::icon::draw(frame, icon_area);
     }
+    let mut lines = vec![Line::from(""); (top_pad + icon_rows + gap) as usize];
 
     lines.push(Line::from(t.gradient_spans(state.backend.label(), true, None)));
     lines.push(Line::from(Span::styled(
@@ -370,11 +394,14 @@ fn render_empty_state(frame: &mut Frame, area: Rect, state: &AppState) {
         Span::styled(" theme", Style::default().fg(t.text_muted)),
     ]));
 
+    let skip = (top_pad + icon_rows + gap).min(area.height);
+    let text_area = Rect::new(area.x, area.y + skip, area.width, area.height - skip);
+    let lines = lines.split_off(skip as usize);
     frame.render_widget(
         Paragraph::new(lines)
             .alignment(Alignment::Center)
             .style(Style::default().bg(t.bg)),
-        area,
+        text_area,
     );
 }
 
@@ -384,7 +411,7 @@ pub fn render_permission_prompt(frame: &mut Frame, area: Rect, state: &AppState)
     };
     let themed = crate::theme::of(state);
     let t = &themed;
-    let col = centered_column(area, 78);
+    let col = centered_column(area, crate::ui::COLUMN);
 
     // Subtle raised surface with left amber accent bar — NO 4-sided box!
     let block = Block::default()
@@ -467,7 +494,7 @@ pub fn render_out_of_tokens_banner(frame: &mut Frame, area: Rect, state: &AppSta
     };
     let themed = crate::theme::of(state);
     let t = &themed;
-    let col = centered_column(area, 78);
+    let col = centered_column(area, crate::ui::COLUMN);
 
     // High-visibility danger banner with left accent bar — zero 4-sided box clutter
     let block = Block::default()

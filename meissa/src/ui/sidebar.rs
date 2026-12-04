@@ -29,8 +29,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let mut lines: Vec<Line<'static>> = Vec::new();
 
     // App wordmark (engine gradient) + theme mode
-    let mut wm = vec![Span::styled("◉ ", Style::default().fg(t.ramp.0))];
-    wm.extend(t.gradient_spans("Orbit Deck", true, None));
+    let mut wm = vec![Span::styled("◎ ", Style::default().fg(t.ramp.0))];
+    wm.extend(t.gradient_spans("Meissa", true, None));
     wm.push(Span::styled(
         format!("  {}", t.mode.label()),
         Style::default().fg(t.text_muted),

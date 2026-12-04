@@ -5,7 +5,7 @@
 
 mod keys;
 pub mod panel;
-mod touched;
+pub mod touched;
 
 use std::collections::HashSet;
 

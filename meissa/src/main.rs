@@ -85,6 +85,9 @@ struct Cli {
     /// Open Agent Setup (screenshots)
     #[arg(long)]
     setup: bool,
+    /// Append this markdown file as an agent reply (screenshots)
+    #[arg(long, hide = true)]
+    markdown: Option<PathBuf>,
     /// Focus a pane: composer, stream, sidebar, inspector (screenshots)
     #[arg(long)]
     focus: Option<String>,
@@ -177,7 +180,17 @@ fn screenshot(cli: &Cli, mut s: AppState, out: &std::path::Path) -> Result<()> {
         s.backend = backend;
     }
     s.theme = acrux::orbit::theme::Theme::load(s.config.theme_mode);
-    acrux::ui::commands::advertise(&mut s.slash_commands);
+    if let Some(path) = &cli.markdown {
+        s.items.push(state::StreamItem::Assistant {
+            thought: String::new(),
+            thought_expanded: false,
+            thought_seconds: None,
+            markdown: std::fs::read_to_string(path)?,
+            streaming: false,
+            elapsed_secs: Some(3.2),
+        });
+        s.stream_auto_follow = true;
+    }
     apply_cli_overlays(cli, &mut s);
     if let Some(kind) = cli.picker.as_deref().and_then(PickerKind::parse) {
         s.open_picker(kind);

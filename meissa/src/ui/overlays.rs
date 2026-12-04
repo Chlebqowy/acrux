@@ -447,7 +447,7 @@ pub fn render_keybinds_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                 ("Rollover macro (handoff → new → pickup)", "Ctrl+H / /rollover"),
                 ("Pause & save all work / Resume checkpoint", "Alt+Z / /pause"),
                 ("Expand / collapse latest thinking trace", "Ctrl+R"),
-                ("Quit Orbit Deck", "Ctrl+Q / /exit"),
+                ("Quit Meissa", "Ctrl+Q / /exit"),
             ],
         ),
         (
@@ -457,7 +457,7 @@ pub fn render_keybinds_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                 ("Always allow tool", "a"),
                 ("Deny tool call", "n"),
                 ("Host Orbit mobile remote control", "Ctrl+Y / /remote"),
-                ("Connect TUI to Orbit phone bridge", "/connect-phone"),
+                ("Connect to an Orbit phone bridge", "/connect-phone"),
             ],
         ),
         (
@@ -480,7 +480,7 @@ pub fn render_keybinds_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(vec![
         Span::styled(
-            "Orbit Deck Keybindings",
+            "Meissa Keybindings",
             Style::default().fg(t.text).add_modifier(Modifier::BOLD),
         ),
         Span::styled(

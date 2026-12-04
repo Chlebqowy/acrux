@@ -20,8 +20,17 @@ const CORNER: f32 = 0.22;
 const MARK: f32 = 0.74;
 const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 
+/// Meissa's sky: Acrux's, turned from warm to cool and dimmed.
+const MEISSA_HUE: f32 = 200.0;
+const MEISSA_SAT: f32 = 0.5;
+
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let tokens = Tokens::build(&Theme::deep_space(), None, 0.0, 1.0);
+    let meissa = std::env::args().any(|a| a == "--meissa");
+    let tokens = if meissa {
+        Tokens::build(&Theme::deep_space(), None, MEISSA_HUE, MEISSA_SAT)
+    } else {
+        Tokens::build(&Theme::deep_space(), None, 0.0, 1.0)
+    };
     let mut harness = Harness::builder()
         .with_size(vec2(RENDER, RENDER))
         .with_max_steps(4)
@@ -29,15 +38,26 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build_ui(move |ui| {
             let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(RENDER, RENDER));
             sky::paint(ui.painter(), rect, rect, &tokens.sky, 0.0, 0.0);
-            paint_acrux_mark(ui.painter(), rect.center(), RENDER * MARK, &tokens);
+            if meissa {
+                super::meissa::paint_mark(ui.painter(), rect.center(), RENDER * MARK, &tokens);
+            } else {
+                paint_acrux_mark(ui.painter(), rect.center(), RENDER * MARK, &tokens);
+            }
         });
     harness.run_ok();
     let mut full = harness.render()?;
     round_corners(&mut full, CORNER);
 
+    let full = DynamicImage::ImageRgba8(full);
+    if meissa {
+        // The TUI shows it through ratatui-image; no .ico needed.
+        let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("meissa/assets/meissa.png");
+        full.resize_exact(256, 256, FilterType::Lanczos3).save(&out)?;
+        println!("wrote {}", out.display());
+        return Ok(());
+    }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icon");
     std::fs::create_dir_all(&dir)?;
-    let full = DynamicImage::ImageRgba8(full);
     full.resize_exact(256, 256, FilterType::Lanczos3).save(dir.join("acrux-ai.png"))?;
 
     let frames = ICO_SIZES

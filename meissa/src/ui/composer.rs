@@ -33,7 +33,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let inner_full = block.inner(area);
     frame.render_widget(block, area);
 
-    let col = centered_column(inner_full, 78);
+    let col = centered_column(inner_full, crate::ui::COLUMN);
     let padded = Rect {
         x: col.x,
         y: col.y.saturating_add(1),

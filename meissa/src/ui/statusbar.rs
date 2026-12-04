@@ -35,10 +35,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             .collect()
     };
     let (conn_text, conn_fg) = if let Some(loc_st) = &state.local_status {
-        (format!("{} {}", state.spinner_glyph(), loc_st), t.warning)
+        (format!("{} {}", crate::ui::BUSY, loc_st), t.warning)
     } else if state.turn_active {
         let detail = truncate_ellipsis(&state.live_activity_detail(), 42);
-        (format!("{} {detail}", state.spinner_glyph()), t.info)
+        (format!("{} {detail}", crate::ui::BUSY), t.info)
     } else {
         (
             format!("{} {}", state.connection.symbol(), state.connection.label()),

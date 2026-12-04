@@ -4,12 +4,19 @@ pub mod overlays;
 pub mod sidebar;
 pub mod statusbar;
 pub mod stream;
+pub mod turn;
 
 use crate::state::AppState;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::widgets::Block;
 use ratatui::Frame;
+
+/// Width of the conversation column (Orbit Deck's was ~78; Meissa reads wider).
+pub const COLUMN: u16 = 112;
+
+/// Static "working" glyph: Meissa animates only the breathing composer hairline.
+pub const BUSY: &str = "◌";
 
 /// Top-level 3-region spacious shell:
 /// [Left Sidebar (optional)] │ [Center Stream + Composer] │ [Right Inspector (optional)]
@@ -288,9 +295,11 @@ pub fn tool_style(kind: crate::acp::ToolCallKind, t: &crate::theme::Theme) -> (&
         K::Edit | K::Delete | K::Move => ("Δ", t.warning),
         K::Execute => ("❯", t.success),
         K::Search => ("◈", t.purple),
-        K::Agent => ("✦", t.violet),
         K::Fetch => ("↗", t.blue),
         K::Think | K::Other => ("•", t.text_muted),
+        // Subagents (`ToolCallKind::Agent` in newer engines).
+        #[allow(unreachable_patterns)]
+        _ => ("◆", t.violet),
     }
 }
 

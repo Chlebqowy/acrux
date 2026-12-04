@@ -35,13 +35,13 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         (
             format!(
                 "{} {}",
-                state.spinner_glyph(),
+                crate::ui::BUSY,
                 truncate_ellipsis(loc_st, max_w.saturating_sub(9))
             ),
             t.warning,
         )
     } else if state.turn_active {
-        (format!("{} Working", state.spinner_glyph()), t.info)
+        (format!("{} Working", crate::ui::BUSY), t.info)
     } else {
         ("● Idle".to_string(), t.success)
     };
@@ -84,7 +84,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         for entry in &state.plan {
             let (sym, col) = match entry.status {
                 PlanStatus::Completed => (entry.status.symbol(), t.success),
-                PlanStatus::InProgress => (state.spinner_glyph(), t.accent_strong),
+                PlanStatus::InProgress => (crate::ui::BUSY, t.accent_strong),
                 PlanStatus::Pending => (entry.status.symbol(), t.text_muted),
             };
             let text_col = match entry.status {
@@ -125,7 +125,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             let (sym, sc) = match tc.status {
                 ToolCallStatus::Completed => ("✓", t.success),
                 ToolCallStatus::Failed => ("×", t.danger),
-                ToolCallStatus::InProgress => (state.spinner_glyph(), t.info),
+                ToolCallStatus::InProgress => (crate::ui::BUSY, t.info),
                 ToolCallStatus::Pending => ("○", t.text_muted),
             };
             let dur = tc.duration_label();
@@ -207,7 +207,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     } else {
         for sa in &state.subagents {
             let sym = match sa.status {
-                ToolCallStatus::InProgress => state.spinner_glyph(),
+                ToolCallStatus::InProgress => crate::ui::BUSY,
                 ToolCallStatus::Completed => "✓",
                 ToolCallStatus::Failed => "✕",
                 ToolCallStatus::Pending => "○",
