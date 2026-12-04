@@ -2,8 +2,6 @@
 //! home, and the composer text that asks the agent to use one. Plugin and account-synced
 //! Claude skills are not listed.
 
-use crate::orbit::acp::ToolCallKind;
-use crate::orbit::state::ToolCallRecord;
 use std::path::{Path, PathBuf};
 
 use crate::orbit::backend::BackendKind;
@@ -108,64 +106,9 @@ impl Skill {
     }
 }
 
-/// The skill a tool call used: Claude's `Skill` tool, or (any agent) a read of its `SKILL.md`.
-fn used_by(tc: &ToolCallRecord) -> Option<String> {
-    if tc.title == "Skill" {
-        let input: serde_json::Value = serde_json::from_str(&tc.raw_input).ok()?;
-        return input.get("skill")?.as_str().map(str::to_owned);
-    }
-    if !matches!(tc.kind, ToolCallKind::Read | ToolCallKind::Execute) {
-        return None;
-    }
-    tc.locations.iter().chain([&tc.raw_input]).find_map(|text| {
-        // JSON escapes Windows separators as `\\`.
-        let path = text.replace("\\\\", "/").replace('\\', "/");
-        let folder = path.split_once("/SKILL.md")?.0.rsplit_once('/')?.1;
-        let plain = |c: char| c.is_alphanumeric() || "-_.:".contains(c);
-        (!folder.is_empty() && folder.chars().all(plain)).then(|| folder.to_owned())
-    })
-}
-
-/// The skills the session's tool calls used, with how often, in first-use order.
-pub fn used(tools: &[ToolCallRecord]) -> Vec<(String, usize)> {
-    let mut used: Vec<(String, usize)> = Vec::new();
-    for name in tools.iter().filter_map(used_by) {
-        match used.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, count)) => *count += 1,
-            None => used.push((name, 1)),
-        }
-    }
-    used
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn used_skills_come_from_the_skill_tool_and_skill_file_reads() {
-        let call = |title: &str, kind, raw_input: &str| ToolCallRecord {
-            id: String::new(),
-            title: title.to_owned(),
-            kind,
-            status: crate::orbit::acp::ToolCallStatus::Completed,
-            raw_input: raw_input.to_owned(),
-            raw_output: String::new(),
-            diff_preview: None,
-            locations: Vec::new(),
-            started_at: std::time::Instant::now(),
-            duration_ms: None,
-            expanded: false,
-        };
-        let tools = [
-            call("Skill", ToolCallKind::Other, r#"{"skill":"handoff"}"#),
-            call("Read", ToolCallKind::Read, r#"{"file_path":"C:\\u\\skills\\ship\\SKILL.md"}"#),
-            call("cat", ToolCallKind::Execute, "cat ~/.codex/skills/handoff/SKILL.md"),
-            call("Edit", ToolCallKind::Edit, r#"{"file_path":"/s/other/SKILL.md"}"#),
-            call("find", ToolCallKind::Execute, "ls skills/*/SKILL.md"),
-        ];
-        assert_eq!(used(&tools), [("handoff".to_owned(), 2), ("ship".to_owned(), 1)]);
-    }
 
     #[test]
     fn skills_are_read_per_agent_and_the_project_wins() {
