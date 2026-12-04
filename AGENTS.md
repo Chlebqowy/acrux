@@ -24,7 +24,8 @@ Southern Cross). Each part has one source app to copy from:
   rest compiling with minimal placeholders.
 
 * **Naming:** inside the app (UI text, code, comments) it is **Acrux**. Outside the app it is
-  **Acrux AI**: window title (`APP_TITLE`), README, repo `acrux-ai`, binary/app id/config folder
+  **Acrux AI**: window title (`APP_TITLE`) and README. The repo and checkout directory are
+  `acrux`. The binary/app id/config folder is
   `acrux-ai` (`APP_ID`, `config_dir()` = `~/.config/acrux-ai`, all in `src/lib.rs`). The
   library is `acrux` (`use acrux::prelude::*`). It is not published as a crate.
 

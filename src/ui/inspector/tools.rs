@@ -1,12 +1,13 @@
 //! Tools: every tool call of the session. Deck's ◈ Tools (count, one row per call: status,
 //! kind, title, duration; the selected row opens a short diff / output preview; ↑/↓ + Enter);
 //! look from Orbit mobile (tone icons, mono titles, the pulsing status dot, the selected-line
-//! shimmer, `.tool-pre` blocks).
+//! shimmer, `.tool-pre` blocks). An open row ends in Acrux's actions: Copy and Open (the file);
+//! C / O on the selected row.
 
 use egui::{Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::card::{self, Head, put, put_right};
-use super::{Act, Section, View};
+use super::{Act, Section, ToolAction, View};
 use crate::orbit::acp::ToolCallStatus;
 use crate::orbit::core::Cmd;
 use crate::ui::fx::{self, selected_line};
@@ -14,6 +15,7 @@ use crate::ui::icons::Icon;
 use crate::ui::paint::fade;
 use crate::ui::tool;
 use crate::ui::typography::{CODE, CODE_LINE, Ink, META};
+use crate::ui::widgets::{self, Btn, R_CTRL};
 
 const ROW: f32 = 32.0;
 
@@ -84,9 +86,28 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             put(p, CODE_LINE.galley_ellipsized(ui, title, t.ink(ink), (dur_x - 8.0 - left).max(10.0)), left, cy);
             if tc.expanded {
                 preview(ui, tc, tone, v);
+                actions(ui, tc, v, acts);
             }
         }
     });
+}
+
+/// Ghost buttons under an open row, indented like the preview; ones with nothing to do are
+/// disabled (no output to copy, no file to open).
+fn actions(ui: &mut Ui, tc: &crate::orbit::state::ToolCallRecord, v: &View<'_>, acts: &mut Vec<Act>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    let mut x = rect.left() + 30.0;
+    for action in ToolAction::ALL {
+        let (label, icon, hint) = action.label();
+        let act = action.act(tc);
+        let w = widgets::button_width(ui, Some(12.0), label) - 8.0;
+        let btn = egui::Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()));
+        let resp = widgets::button(ui, btn, Btn::Ghost, R_CTRL, Some((icon, 12.0)), label, act.is_some(), v.t);
+        if resp.on_hover_text(hint).clicked() {
+            acts.extend(act);
+        }
+        x = btn.right() + 4.0;
+    }
 }
 
 /// Deck's short preview under an open row: 4 diff lines, else 2 output lines.

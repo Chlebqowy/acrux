@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod composer;
 pub mod fade;
+pub mod files;
 pub mod fonts;
 pub mod fx;
 pub mod glass;

@@ -1,8 +1,9 @@
 //! Acrux's right sidebar: Orbit Deck's inspector (`agytui/src/ui/inspector.rs`) in Orbit
 //! mobile's look. Deck's structure and order: Steps, Tools, Subagents, Usage, Limits, Remote,
 //! each a mobile `.steps-card`-style card (glass, 44 px header with a gradient badge, title,
-//! meta, chevron). Deck's keys while it has focus: ↑/↓ (j/k) pick a tool, Enter opens it;
-//! Ctrl+I hides it (all keys: `ui::commands`). Spec: `docs/design/renderers.md`.
+//! meta, chevron). Deck's keys while it has focus: ↑/↓ (j/k) pick a tool, Enter opens it; Acrux
+//! adds C (copy) and O (open the file). Ctrl+I hides the panel (all keys: `ui::commands`). The
+//! header has collapse-all and hide buttons. Spec: `docs/design/renderers.md`.
 //!
 //! The panel itself is the left sidebar's surface, mirrored (`glass::panel`). It reads the
 //! focused tab's `AppState` and sends Deck's commands; there is no backend of its own.
@@ -19,10 +20,12 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 
 use super::Shell;
-use super::fx::{Fx};
+use super::fx::Fx;
 use super::glass::{self, Edge};
 use super::style::Tokens;
-use super::typography::{HEADING, Ink, META};
+use super::typography::{HEADING, Ink};
+use super::icons::Icon;
+use super::widgets;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::AppState;
 use crate::prelude::*;
@@ -69,9 +72,16 @@ pub struct InspectorState {
 #[derive(Debug, Clone)]
 pub enum Act {
     Send(Cmd),
+    /// Collapse or expand one card.
     Toggle(Section),
+    /// Collapse (false) or expand (true) every card.
+    SetAllOpen(bool),
     SelectTool(usize),
     Copy(String),
+    /// Open a tool location (`path[:line]`) in the default app.
+    OpenFile(String),
+    /// Hide the inspector (Ctrl+I brings it back).
+    Hide,
 }
 
 /// One frame's inputs for the cards.
@@ -131,10 +141,10 @@ impl Component for Inspector {
             };
             acts.extend(draw(ui, rect, &view));
             acrux.inspector.reveal = false;
-            for act in acts {
-                apply(acrux, act, &ctx);
-            }
-        });
+            acts.into_iter().filter_map(|act| apply(acrux, act, &ctx).err()).collect::<Vec<_>>()
+        })
+        .into_iter()
+        .for_each(|e| cx.report(AppError::msg(e).warning().origin("inspector")));
         Ok(())
     }
 
@@ -168,7 +178,8 @@ pub fn toggle_card(acrux: &mut super::Acrux, section: Section) {
     }
 }
 
-/// Deck's inspector keys: ↑/↓ (k/j) pick a tool, Enter/Space opens or closes it.
+/// Deck's inspector keys: ↑/↓ (k/j) pick a tool, Enter/Space opens or closes it; Acrux's C
+/// copies it, O opens its file.
 fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>) -> Vec<Act> {
     if ui.ctx().egui_wants_keyboard_input() {
         return Vec::new();
@@ -184,6 +195,11 @@ fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>) -> Vec<Act> {
         acts.push(Act::SelectTool((current + 1).min(n - 1)));
     } else if pressed(&[Key::Enter, Key::Space]) {
         acts.push(Act::Send(Cmd::ToggleTool(s.tools[current].id.clone())));
+    } else if let Some((_, action)) = [(Key::C, ToolAction::Copy), (Key::O, ToolAction::Open)]
+        .into_iter()
+        .find(|(k, _)| pressed(&[*k]))
+    {
+        acts.extend(action.act(&s.tools[current]));
     } else {
         return acts;
     }
@@ -202,8 +218,16 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let p = ui.painter();
     let title = HEADING.galley(ui, "Inspector", t.ink(Ink::Primary));
     p.galley(pos2(head.left() + PAD, head.center().y - title.size().y / 2.0), title, t.text);
-    let hint = META.galley(ui, "Ctrl+I", t.ink(Ink::Muted));
-    p.galley(pos2(head.right() - PAD - hint.size().x, head.center().y - hint.size().y / 2.0), hint, t.muted);
+    // Collapse/expand all, then hide.
+    let btn = |i: f32| Rect::from_center_size(pos2(head.right() - PAD + 4.0 - 14.0 - i * 32.0, head.center().y), vec2(28.0, 28.0));
+    if widgets::icon_button(ui, btn(0.0), "Hide inspector (Ctrl+I)", Icon::Close, 15.0, true, t).clicked() {
+        acts.push(Act::Hide);
+    }
+    let any_open = Section::ALL.iter().any(|s| v.open(*s));
+    let (label, icon) = if any_open { ("Collapse all", Icon::ChevronRight) } else { ("Expand all", Icon::ChevronDown) };
+    if widgets::icon_button(ui, btn(1.0), label, icon, 15.0, true, t).clicked() {
+        acts.push(Act::SetAllOpen(!any_open));
+    }
     super::widgets::hairline(ui, inner.left()..=inner.right(), head.bottom(), t);
     let body = Rect::from_min_max(pos2(inner.left(), head.bottom() + 1.0), inner.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt("inspector-body"));
@@ -227,13 +251,52 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     acts
 }
 
-/// Runs one inspector action against Acrux and the focused tab.
-fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
+/// The actions a selected tool offers (buttons under an open row, and the C/O keys).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolAction {
+    Copy,
+    Open,
+}
+
+impl ToolAction {
+    pub const ALL: [ToolAction; 2] = [ToolAction::Copy, ToolAction::Open];
+
+    /// Button label, icon and tooltip.
+    pub fn label(self) -> (&'static str, Icon, &'static str) {
+        match self {
+            ToolAction::Copy => ("Copy", Icon::Copy, "Copy the diff or output (C)"),
+            ToolAction::Open => ("Open", Icon::File, "Open the file in its default app (O)"),
+        }
+    }
+
+    /// What it does for `tc`; `None` when the call has nothing for it (no output, no file).
+    pub fn act(self, tc: &crate::orbit::state::ToolCallRecord) -> Option<Act> {
+        match self {
+            ToolAction::Copy => super::tool::copy_text(tc).map(Act::Copy),
+            ToolAction::Open => tc.locations.first().cloned().map(Act::OpenFile),
+        }
+    }
+}
+
+/// Runs one inspector action against Acrux and the focused tab; `Err` is a message for the
+/// error popup (a file that won't open).
+fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) -> std::result::Result<(), String> {
+    ctx.request_repaint();
     match act {
         Act::Send(cmd) => acrux.send(cmd),
         Act::Toggle(section) => toggle_card(acrux, section),
+        Act::SetAllOpen(open) => acrux.inspector.closed = if open { Vec::new() } else { Section::ALL.to_vec() },
         Act::SelectTool(i) => acrux.inspector.tool = Some(i),
         Act::Copy(text) => ctx.copy_text(text),
+        Act::OpenFile(location) => {
+            let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
+            if acrux.demo.is_some() {
+                acrux.set_toast(format!("Open {}", super::files::resolve(&cwd, &location).display()));
+            } else {
+                super::files::open(&cwd, &location)?;
+            }
+        }
+        Act::Hide => toggle(acrux),
     }
-    ctx.request_repaint();
+    Ok(())
 }

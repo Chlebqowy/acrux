@@ -199,6 +199,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(G::Inspector, "Remote card", "/card remote", "alt+0", Run::Card(Card::Remote)),
     cmd(G::Inspector, "Scroll inspector up", "/inspector-up", "shift+pageup", Run::ScrollInspector(-1.0)),
     cmd(G::Inspector, "Scroll inspector down", "/inspector-down", "shift+pagedown", Run::ScrollInspector(1.0)),
+    info(G::Inspector, "Copy the selected tool / open its file (inspector focused)", "C / O"),
     info(G::Composer, "Send, or queue while working", "Enter"),
     info(G::Composer, "New line", "Shift+Enter"),
     info(G::Composer, "Earlier / later prompts", "↑ / ↓"),

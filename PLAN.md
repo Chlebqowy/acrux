@@ -1,13 +1,5 @@
 Only do one point or subpoint at once
-- Bring back the themes from the mobile app and the laptop one from the tui
-- Bring back the fading between colors
 - Add cloud UI but without cloud support yet
-- Right sidebar
-	* Background
-	* Tools
-	* Subagents
-	* Usage
-	* Remote
 - Composer
 	* Background
 	* Input
@@ -22,3 +14,6 @@ Only do one point or subpoint at once
 	* Stuff like model
 	* Popups
 	* Bottom right other agent approval popup
+- First stable release
+	* Publish one final beta at the next `1.x.0-b` version before releasing stable `1.0.0`. In the final beta's release notes and announcement, say it is the last beta and explain how to switch to stable if the updater treats `1.0.0` as an older version.
+	* Explain in the release notes and wherever beta updates are announced that SemVer sorts stable `1.0.0` below `1.1.0-b` and later betas. Tell beta users how to install the stable release if their updater does not offer it automatically.

@@ -36,7 +36,19 @@ pub fn is_agent(title: &str) -> bool {
 }
 
 pub fn category(tc: &ToolCallRecord) -> Category {
-    kind_category(tc.kind, &tc.title)
+    if spawns_agent(tc) { Category::Agent } else { kind_category(tc.kind, &tc.title) }
+}
+
+/// The call spawns a subagent: an agent title, or Claude Code's `Task`/`Agent` input (its
+/// ACP title is the task's description, so only the input's `subagent_type` gives it away).
+pub fn spawns_agent(tc: &ToolCallRecord) -> bool {
+    is_agent(&tc.title) || tc.raw_input.contains("\"subagent_type\"")
+}
+
+/// What "Copy" takes from a call: the diff, else the output, else the input.
+pub fn copy_text(tc: &ToolCallRecord) -> Option<String> {
+    let pick = |s: &str| (!s.trim().is_empty()).then(|| s.to_owned());
+    tc.diff_preview.as_deref().and_then(pick).or_else(|| pick(&tc.raw_output)).or_else(|| pick(&tc.raw_input))
 }
 
 /// [`category`] from a kind and title (permission requests have no record).
