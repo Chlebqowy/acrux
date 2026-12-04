@@ -26,6 +26,8 @@ use crate::ui::typography::{CODE, CODE_LINE, COMMAND, CONTROL, META, PATH_VALUE,
 const GAP: f32 = 8.0;
 const SEG_H: f32 = 30.0;
 const FOOTER_H: f32 = 38.0;
+/// Room around the status bar for its ring and glow, which the tab would otherwise clip.
+const FOOTER_PAD: egui::Vec2 = vec2(2.0, 4.0);
 const RADIUS_PILL: f32 = 999.0;
 
 #[derive(Debug, Clone, Copy)]
@@ -224,7 +226,8 @@ pub fn show(
     ui.spacing_mut().item_spacing.y = 0.0;
     // The tab's own area, read before any content can grow it: the status bar is pinned to it.
     let area = ui.max_rect();
-    let footer = Rect::from_min_max(pos2(area.left(), area.bottom() - FOOTER_H), area.max);
+    let foot_end = area.max - FOOTER_PAD;
+    let footer = Rect::from_min_max(pos2(area.left() + FOOTER_PAD.x, foot_end.y - FOOTER_H), foot_end);
 
     // Handle micro keyboard shortcuts before widgets consume them.
     let mut triggered: Vec<MicroAction> = Vec::new();
@@ -1075,8 +1078,7 @@ fn show_status_bar(
         .format_status(&ed.settings.statusformatr, &filename, active_line, active_col, dirty, &filetype);
 
     let env = fx::Env { t: &t.fx, frost, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
-    let painter = ui.painter().with_clip_rect(ui.ctx().content_rect());
-    fx::composer(&painter, bar_rect, &env, dirty.then_some(t.line));
+    fx::composer(ui.painter(), bar_rect, &env, dirty.then_some(t.line));
 
     let inner_bar = bar_rect.shrink2(vec2(12.0, 4.0));
     let mut bar_ui = ui.new_child(
