@@ -258,6 +258,7 @@ pub fn session_option(x: &crate::orbit::acp::SessionSummary) -> PickerOption {
 /// Deck's sidebar keys, read while the sidebar has focus and no text field does.
 fn keys(
     ui: &Ui,
+    rect: Rect,
     nav: &mut SidebarState,
     s: Option<&AppState>,
     cloud: &[(String, String)],
@@ -291,17 +292,21 @@ fn keys(
             moved = true;
         }
     }
-    // Ctrl+arrows walk the parts 1…8 (read first: they are not the plain arrows).
-    let ctrl = |keys: &[Key]| ui.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::COMMAND, *k)));
-    let hop = if ctrl(&[Key::ArrowUp, Key::ArrowLeft]) {
-        -1
-    } else if ctrl(&[Key::ArrowDown, Key::ArrowRight]) {
-        1
-    } else {
-        0
-    };
-    if hop != 0 {
-        nav.section = nav.section.step(hop);
+    // Read modified arrows before the plain commands.
+    let direction = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight]
+        .into_iter()
+        .find(|key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, *key)));
+    let direction = direction.and_then(|key| neighbor(ui, rect, nav, s, split, key));
+    let tabbed = ui.input_mut(|i| {
+        let reverse = i.modifiers.shift;
+        if i.consume_key(if reverse { Modifiers::SHIFT } else { Modifiers::NONE }, Key::Tab) {
+            Some(nav.section.step(if reverse { -1 } else { 1 }))
+        } else {
+            None
+        }
+    });
+    if let Some(section) = direction.or(tabbed) {
+        nav.section = section;
         nav.index = entry_index(nav.section, s);
         nav.open = None;
         moved = true;
@@ -390,7 +395,7 @@ impl Component for Sidebar {
                 .iter()
                 .map(|e| (e.id.clone(), e.location_id.clone()))
                 .collect();
-            let mut acts = if mine { keys(ui, &mut acrux.sidebar, state.as_deref(), &rows, (acrux.prefs.sidebar_split, acrux.prefs.cloud_split)) } else { Vec::new() };
+            let mut acts = if mine { keys(ui, rect, &mut acrux.sidebar, state.as_deref(), &rows, (acrux.prefs.sidebar_split, acrux.prefs.cloud_split)) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
                 acrux.sidebar.keyboard = false;
             }
@@ -491,6 +496,33 @@ fn padded(rect: Rect) -> Rect {
     Rect::from_min_max(pos2(rect.left() + PAD, rect.top()), pos2(rect.right() - 1.0 - PAD, rect.bottom()))
 }
 
+fn list_area(rect: Rect, y: f32) -> Rect {
+    let inner = padded(rect);
+    Rect::from_min_max(pos2(inner.left(), y + 10.0), pos2(inner.right(), foot::top(rect)))
+}
+
+fn neighbor(ui: &Ui, rect: Rect, nav: &SidebarState, s: Option<&AppState>, split: (f32, f32), direction: Key) -> Option<Section> {
+    let top = top::layout(padded(rect)).fit(ui, s);
+    let [sessions, cloud, commands] = lists::part_bounds(list_area(rect, top.bottom), split, nav.section == Section::Cloud);
+    let rects = [
+        Some(top.tiles), Some(top.workspace), Some(top.model), Some(top.mode),
+        Some(top.effort), sessions, cloud, commands,
+    ];
+    let current = rects[Section::ORDER.iter().position(|section| *section == nav.section)?]?;
+    let horizontal = matches!(direction, Key::ArrowLeft | Key::ArrowRight);
+    let sign = if matches!(direction, Key::ArrowUp | Key::ArrowLeft) { -1.0 } else { 1.0 };
+    Section::ORDER.into_iter().zip(rects)
+        .filter_map(|(section, target)| {
+            let target = target?;
+            let delta = target.center() - current.center();
+            let (forward, cross) = if horizontal { (delta.x, delta.y) } else { (delta.y, delta.x) };
+            (forward * sign > 0.5 && (!horizontal || current.y_range().intersection(target.y_range()).span() > 0.5))
+                .then_some((section, forward.abs(), cross.abs()))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
+        .map(|(section, _, _)| section)
+}
+
 /// The expanded sidebar: top block, lists, footer.
 fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let mut acts = Vec::new();
@@ -498,7 +530,7 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let foot_top = foot::top(rect);
     let y = top::draw(ui, inner, v, &mut acts);
     super::widgets::hairline(ui, rect.left()..=rect.right() - 1.0, y, v.t);
-    let lists = Rect::from_min_max(pos2(inner.left(), y + 10.0), pos2(inner.right(), foot_top));
+    let lists = list_area(rect, y);
     lists::draw(ui, lists, v, &mut acts);
     super::widgets::hairline(ui, rect.left()..=rect.right() - 1.0, foot_top, v.t);
     foot::draw(ui, Rect::from_min_max(pos2(inner.left(), foot_top + 1.0), inner.max), v, &mut acts);

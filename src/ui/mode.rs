@@ -112,6 +112,7 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
     if typing {
         return;
     }
+    let tab_moves_row = list || matches!(mode, Mode::Conversation | Mode::Inspector | Mode::Files);
     ctx.input_mut(|input| {
         input.events.retain_mut(|event| match event {
             egui::Event::Key { key, modifiers, .. } if !(modifiers.ctrl || modifiers.alt || modifiers.command) => {
@@ -120,6 +121,11 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
                     Key::J => Key::ArrowDown,
                     Key::K => Key::ArrowUp,
                     Key::L => Key::ArrowRight,
+                    Key::Tab if tab_moves_row => {
+                        let previous = modifiers.shift;
+                        modifiers.shift = false;
+                        if previous { Key::ArrowUp } else { Key::ArrowDown }
+                    }
                     other => other,
                 };
                 true

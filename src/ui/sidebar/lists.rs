@@ -19,6 +19,45 @@ const COMMAND_H: f32 = 28.0;
 const HANDLE_H: f32 = 18.0;
 pub(super) const ROW_R: f32 = 12.0;
 
+fn list_metrics(area: Rect) -> (f32, f32) {
+    let start = area.top() + HEAD_H + 6.0;
+    (start, area.bottom() - start - HANDLE_H * 2.0 - HEAD_H)
+}
+
+fn compact_commands_top(area: Rect, list_top: f32) -> f32 {
+    (list_top + area.bottom() - HEAD_H) / 2.0
+}
+
+fn split_height(split: f32, room: f32, (min, max): (f32, f32)) -> f32 {
+    (split * room).clamp(min, max.max(min))
+}
+
+/// Bounds of Sessions, Cloud and Commands for directional focus.
+pub(super) fn part_bounds(area: Rect, split: (f32, f32), cloud_focused: bool) -> [Option<Rect>; 3] {
+    let (start, room) = list_metrics(area);
+    let slice = |top, bottom| Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), bottom));
+    if room < SESSION_H * 2.0 {
+        let commands = compact_commands_top(area, start);
+        return [
+            Some(slice(area.top(), if cloud_focused { start } else { commands })),
+            cloud_focused.then(|| slice(start, commands)),
+            Some(slice(commands, area.bottom())),
+        ];
+    }
+    let min = SESSION_H.min(room * 0.25);
+    let sessions = split_height(split.0, room, (min, room - min * 2.0));
+    let rest = room - sessions;
+    let cloud_min = min.min(rest * 0.5);
+    let cloud = split_height(split.1, rest, (cloud_min, rest - cloud_min));
+    let cloud_top = start + sessions + HANDLE_H;
+    let commands_top = cloud_top + cloud + HANDLE_H;
+    [
+        Some(slice(area.top(), start + sessions)),
+        Some(slice(cloud_top, cloud_top + cloud)),
+        Some(slice(commands_top, area.bottom())),
+    ]
+}
+
 pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let s = v.state.as_deref();
@@ -40,16 +79,17 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     }
 
     // Three panes (sessions | cloud | commands) with a draggable border between each.
-    let list_top = head.bottom() + 6.0;
-    let room = area.bottom() - list_top - HANDLE_H * 2.0 - HEAD_H;
+    let (list_top, room) = list_metrics(area);
     if room < SESSION_H * 2.0 {
-        let list = Rect::from_min_max(pos2(area.left(), list_top), area.max);
-        // Too short for three panes: the keys, or the keyboard's Commands part, take the space.
-        if v.nav.show_keys || v.kb(Section::Commands).is_some() {
-            commands_pane(ui, list, commands, v, acts);
+        let commands_top = compact_commands_top(area, list_top);
+        let list = Rect::from_min_max(pos2(area.left(), list_top), pos2(area.right(), commands_top));
+        if v.kb(Section::Cloud).is_some() {
+            scroll_list(ui, list, "acrux-sidebar-cloud", |ui| super::cloud::show(ui, v, acts));
         } else {
             session_list(ui, list, sessions, v, acts);
         }
+        let lower = Rect::from_min_max(pos2(area.left(), commands_top), area.max);
+        commands_pane(ui, lower, commands, v, acts);
         return;
     }
     let min = SESSION_H.min(room * 0.25);
@@ -75,16 +115,16 @@ fn commands_pane(ui: &mut Ui, area: Rect, commands: &[SlashCommandInfo], v: &Vie
     let t = v.t;
     let head = Rect::from_min_size(area.min, vec2(area.width(), HEAD_H));
     let keys = v.nav.show_keys;
-    let label = if keys { "Keys".to_owned() } else { format!("Commands  {}", commands.len()) };
+    let label = format!("Commands  {}", commands.len());
     section_label(ui, head.left(), head.center().y, Some(Icon::Slash), &label, v.kb(Section::Commands).is_some(), t);
-    let (text, hint) = if keys {
-        ("Commands", "Show the commands (B in sidebar mode)")
+    let (icon, text, hint) = if keys {
+        (Icon::Slash, "Commands", "Show the commands (B in Sidebar mode)")
     } else {
-        ("Keys", "Show the keys (B in sidebar mode, F1)")
+        (Icon::Menu, "Keys", "Show the keys (B in Sidebar mode, F1)")
     };
-    let w = button_width(ui, None, text);
+    let w = button_width(ui, Some(12.0), text);
     let switch = Rect::from_min_max(pos2(head.right() - w, head.top() + 1.0), pos2(head.right(), head.bottom() - 1.0));
-    if button(ui, switch, Btn::Secondary, 13.0, None, text, true, t).on_hover_text(hint).clicked() {
+    if button(ui, switch, Btn::Secondary, 13.0, Some((icon, 12.0)), text, true, t).on_hover_text(hint).clicked() {
         acts.push(Act::ToggleKeys);
     }
     let list = Rect::from_min_max(pos2(area.left(), head.bottom() + 4.0), area.max);
@@ -109,7 +149,7 @@ fn border(
     t: &Tokens,
     mut set: impl FnMut(f32),
 ) -> (Rect, f32) {
-    let t_height = (room * split).clamp(limits.0, limits.1.max(limits.0));
+    let t_height = split_height(split, room, limits);
     let at = |h: f32| Rect::from_min_size(pos2(area.left(), top + h), vec2(area.width(), HANDLE_H));
     let handle = ui
         .interact(at(t_height), ui.scope_id().with(("acrux-sidebar-split", salt)), Sense::drag())

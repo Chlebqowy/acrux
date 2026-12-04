@@ -2,7 +2,7 @@
 //! mobile's look. Deck's structure and order: Steps, Tools, Subagents, Usage, Limits, Remote,
 //! each a mobile `.steps-card`-style card (glass, 44 px header with a gradient badge, title,
 //! meta, chevron). Deck's keys while it has focus: ↑/↓ (j/k) pick a tool, Enter opens it; Acrux
-//! adds C (copy) and O (open the file). Ctrl+I hides the panel (all keys: `ui::commands`). The
+//! adds C (copy) and O (open the file). Ctrl+Shift+I hides the panel (all keys: `ui::commands`). The
 //! header has collapse-all and hide buttons. Spec: `docs/design/renderers.md`.
 //!
 //! The panel itself is the left sidebar's surface, mirrored (`glass::panel`). It reads the
@@ -80,7 +80,7 @@ pub enum Act {
     Copy(String),
     /// Open a tool location (`path[:line]`) in the default app.
     OpenFile(String),
-    /// Hide the inspector (Ctrl+I brings it back).
+    /// Hide the inspector (Ctrl+Shift+I brings it back).
     Hide,
     /// Esc: back to the tab.
     Leave,
@@ -257,7 +257,7 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     p.galley(pos2(head.left() + PAD, head.center().y - title.size().y / 2.0), title, t.text);
     // Collapse/expand all, then hide.
     let btn = |i: f32| Rect::from_center_size(pos2(head.right() - PAD + 4.0 - 14.0 - i * 32.0, head.center().y), vec2(28.0, 28.0));
-    if widgets::icon_button(ui, btn(0.0), "Hide inspector (Ctrl+I)", Icon::Close, 15.0, true, t).clicked() {
+    if widgets::icon_button(ui, btn(0.0), "Hide inspector (Ctrl+Shift+I)", Icon::Close, 15.0, true, t).clicked() {
         acts.push(Act::Hide);
     }
     let any_open = Section::ALL.iter().any(|s| v.open(*s));
