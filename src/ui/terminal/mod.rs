@@ -363,7 +363,8 @@ impl TerminalState {
                     | Key::PageDown
             );
         }
-        false
+        // Alt word keys.
+        mods.alt && !mods.ctrl && matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::Backspace)
     }
 }
 

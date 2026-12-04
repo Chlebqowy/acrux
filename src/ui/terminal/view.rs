@@ -427,11 +427,16 @@ fn show_window(
                     egui::Event::Text(text) if !text.is_empty() => {
                         to_send.push(text.clone());
                     }
+                    // egui turns Ctrl+C / Ctrl+X into these, with no key event: without a
+                    // selection they are the shell's interrupt and ^X.
                     egui::Event::Copy => {
                         if has_sel {
                             copy_now = true;
+                        } else if i.modifiers.ctrl && !i.modifiers.shift {
+                            to_send.push("\x03".to_owned());
                         }
                     }
+                    egui::Event::Cut => to_send.push("\x18".to_owned()),
                     egui::Event::Key { key, pressed: true, modifiers, .. } => {
                         if modifiers.ctrl && modifiers.shift && *key == Key::C {
                             copy_now = true;
@@ -462,7 +467,7 @@ fn show_window(
                             continue;
                         }
                         if let Some(seq) = special_key_seq(*key, *modifiers) {
-                            to_send.push(seq.to_owned());
+                            to_send.push(seq);
                         }
                     }
                     _ => {}
@@ -729,26 +734,44 @@ fn xterm_256(idx: u8, t: &Tokens) -> Color32 {
     Color32::from_rgb(gray, gray, gray)
 }
 
-fn special_key_seq(key: Key, mods: Modifiers) -> Option<&'static str> {
-    if mods.ctrl || mods.alt {
-        return None;
+/// The bytes of an editing or navigation key, xterm's way: modified arrows, Home, End and
+/// Delete carry the modifiers (word jumps, shell selection).
+fn special_key_seq(key: Key, mods: Modifiers) -> Option<String> {
+    let code = 1 + u8::from(mods.shift) + 2 * u8::from(mods.alt) + 4 * u8::from(mods.ctrl);
+    let cursor = match key {
+        Key::ArrowUp => Some('A'),
+        Key::ArrowDown => Some('B'),
+        Key::ArrowRight => Some('C'),
+        Key::ArrowLeft => Some('D'),
+        Key::Home => Some('H'),
+        Key::End => Some('F'),
+        _ => None,
+    };
+    if let Some(c) = cursor {
+        return Some(if code == 1 { format!("\x1b[{c}") } else { format!("\x1b[1;{code}{c}") });
     }
-    Some(match key {
-        Key::Enter => "\r",
+    let tilde = match key {
+        Key::Delete => Some(3),
+        Key::PageUp => Some(5),
+        Key::PageDown => Some(6),
+        _ => None,
+    };
+    if let Some(n) = tilde {
+        return Some(if code == 1 { format!("\x1b[{n}~") } else { format!("\x1b[{n};{code}~") });
+    }
+    let seq = match key {
+        // Delete the word before the cursor.
+        Key::Backspace if mods.ctrl => "\x17",
+        Key::Backspace if mods.alt => "\x1b\x7f",
         Key::Backspace => "\x7f",
+        Key::Tab if mods.shift => "\x1b[Z",
+        _ if mods.ctrl || mods.alt => return None,
+        Key::Enter => "\r",
         Key::Tab => "\t",
         Key::Escape => "\x1b",
-        Key::ArrowUp => "\x1b[A",
-        Key::ArrowDown => "\x1b[B",
-        Key::ArrowRight => "\x1b[C",
-        Key::ArrowLeft => "\x1b[D",
-        Key::Home => "\x1b[H",
-        Key::End => "\x1b[F",
-        Key::Delete => "\x1b[3~",
-        Key::PageUp => "\x1b[5~",
-        Key::PageDown => "\x1b[6~",
         _ => return None,
-    })
+    };
+    Some(seq.to_owned())
 }
 
 fn ctrl_key_byte(key: Key) -> Option<u8> {
@@ -778,4 +801,19 @@ fn ctrl_key_byte(key: Key) -> Option<u8> {
         Key::Z => 26,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_keys_send_xterm_sequences() {
+        let seq = |k, m| special_key_seq(k, m).unwrap();
+        assert_eq!(seq(Key::ArrowLeft, Modifiers::NONE), "\x1b[D");
+        assert_eq!(seq(Key::ArrowLeft, Modifiers::CTRL), "\x1b[1;5D");
+        assert_eq!(seq(Key::End, Modifiers::SHIFT), "\x1b[1;2F");
+        assert_eq!(seq(Key::Delete, Modifiers::CTRL), "\x1b[3;5~");
+        assert_eq!(seq(Key::Backspace, Modifiers::CTRL), "\x17");
+    }
 }

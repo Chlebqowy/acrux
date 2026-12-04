@@ -68,7 +68,7 @@ pub fn build_with(config: Config, shell: Shell) -> App {
     for (name, root) in layouts() {
         app.layouts.entry(name).or_insert(root);
     }
-    app.set_focus(Some(Name::from_static("sidebar")));
+    app.set_focus(Some(Name::from_static("body")));
     app
 }
 
@@ -190,7 +190,15 @@ impl Component for Body {
                         };
                         // An open menu reads its keys before the composer does.
                         menus::keys(ui, acrux);
-                        let focus = std::mem::take(&mut acrux.focus_composer);
+                        let editing = cx.focused
+                            && acrux.overlay == Overlay::None
+                            && acrux.sidebar.menu.is_none()
+                            && ui.memory(|m| m.focused().is_none())
+                            && ui.input(|i| {
+                                use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Backspace, Delete};
+                                [ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Backspace, Delete].iter().any(|k| i.key_pressed(*k))
+                            });
+                        let focus = std::mem::take(&mut acrux.focus_composer) || editing;
                         let Some(tab) = acrux.tabs.get_mut(index) else { return };
                         // The conversation above, the composer at the bottom.
                         let area = ui.max_rect();

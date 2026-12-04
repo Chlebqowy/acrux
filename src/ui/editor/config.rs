@@ -483,6 +483,7 @@ impl Default for MicroBindings {
             ("Alt-Up", MicroAction::MoveLinesUp),
             ("Alt-Down", MicroAction::MoveLinesDown),
             ("Alt-/", MicroAction::ToggleComment),
+            ("Ctrl-/", MicroAction::ToggleComment),
             ("Alt-}", MicroAction::JumpToMatchingBrace),
             ("Alt-c", MicroAction::RemoveAllMultiCursors),
             ("Alt-z", MicroAction::ToggleSoftWrap),
