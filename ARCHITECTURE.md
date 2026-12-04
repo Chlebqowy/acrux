@@ -244,6 +244,9 @@ Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversati
 tabs, Ctrl+Shift+B sidebar, Ctrl+Shift+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
 Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
 
+Ctrl+. (`/fold`, every mode but a terminal) expands or collapses what is current: the
+inspector's selected tool or its cards, the sidebar's list, the conversation's part.
+
 In sidebar mode 1…8, ←/→ and Ctrl+arrows walk the eight parts.
 
 `mode::vim_keys` turns H J K L into arrow events before anything reads them (not in the composer,

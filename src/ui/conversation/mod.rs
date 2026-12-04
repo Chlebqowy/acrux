@@ -14,6 +14,7 @@ use egui::Id;
 pub use keys::keys;
 
 use super::Acrux;
+use super::mode::Mode;
 use super::tool;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, StreamItem, ToolCallRecord};
@@ -142,6 +143,21 @@ fn is_open(acrux: &Acrux, s: &AppState, part: Part) -> bool {
         (Kind::Thought, Some(StreamItem::Assistant { thought_expanded, .. })) => *thought_expanded,
         _ => !acrux.reading.folded.contains(&part.item),
     }
+}
+
+/// The global fold key: the cursor's part in conversation mode, otherwise the latest tool call
+/// or thinking. False without an agent tab or anything to fold.
+pub fn fold_current(acrux: &mut Acrux) -> bool {
+    let Some(s) = acrux.active_state() else { return false };
+    let list = parts(&s);
+    let at = if acrux.mode == Mode::Conversation {
+        acrux.reading.at(list.len())
+    } else {
+        list.iter().rposition(|p| matches!(p.kind, Kind::Tool(_) | Kind::Thought))
+    };
+    let Some(i) = at else { return false };
+    fold(acrux, &s, list[i], None);
+    true
 }
 
 /// Opens (`Some(true)`), closes (`Some(false)`) or toggles (`None`) a part.

@@ -488,6 +488,20 @@ fn toggle(acrux: &mut super::Acrux) {
     }
 }
 
+/// The global fold key in sidebar mode: opens or closes the chosen control's list. False when
+/// the chosen part has none.
+pub fn fold(acrux: &mut super::Acrux) -> bool {
+    let section = acrux.sidebar.section;
+    if acrux.sidebar.open.take().is_some() {
+        return true;
+    }
+    if section.picker().is_none() || acrux.active_state().is_none() {
+        return false;
+    }
+    focus_section(acrux, section, true);
+    true
+}
+
 /// The panel's area inside its side padding.
 fn padded(rect: Rect) -> Rect {
     Rect::from_min_max(pos2(rect.left() + PAD, rect.top()), pos2(rect.right() - 1.0 - PAD, rect.bottom()))

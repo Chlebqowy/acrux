@@ -192,6 +192,29 @@ pub fn toggle_card(acrux: &mut super::Acrux, section: Section) {
     }
 }
 
+/// The global fold key in inspector mode: the selected tool while the Tools card is open, else
+/// every card.
+pub fn fold(acrux: &mut super::Acrux) {
+    let state = acrux.active_state().filter(|_| !acrux.inspector.closed.contains(&Section::Tools));
+    let tool = state.as_ref().and_then(|s| {
+        let last = s.tools.len().checked_sub(1)?;
+        s.tools.get(acrux.inspector.tool.map_or(last, |i| i.min(last)))
+    });
+    match tool {
+        Some(tool) => {
+            acrux.send(Cmd::ToggleTool(tool.id.clone()));
+            acrux.inspector.reveal = true;
+        }
+        None => fold_cards(acrux),
+    }
+}
+
+/// Collapses every card, or expands them all when none is open.
+pub fn fold_cards(acrux: &mut super::Acrux) {
+    let any_open = Section::ALL.iter().any(|s| !acrux.inspector.closed.contains(s));
+    acrux.inspector.closed = if any_open { Section::ALL.to_vec() } else { Vec::new() };
+}
+
 /// Deck's inspector keys: ↑/↓ (k/j) pick a tool, Enter/Space opens or closes it; Acrux's C
 /// copies it, O opens its file.
 fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>) -> Vec<Act> {

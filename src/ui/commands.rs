@@ -28,6 +28,8 @@ pub const RUN: &str = "run-command";
 pub enum Run {
     /// Open or close the "Commands & keys" menu.
     Keys,
+    /// Expand or collapse whatever is current (`fold`).
+    Fold,
     Sidebar,
     Inspector,
     FocusComposer,
@@ -177,6 +179,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Editor mode", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
     cmd(SWITCH, "Settings mode", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
     cmd(GLOBAL, "Commands & keys", "/keys", "f1", Run::Keys),
+    cmd(GLOBAL, "Expand or collapse the current item", "/fold", "ctrl+period", Run::Fold),
     cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
     cmd(GLOBAL, "Show or hide the sidebar", "/sidebar", "ctrl+b", Run::Sidebar),
     cmd(GLOBAL, "Show or hide the inspector", "/inspector", "ctrl+i", Run::Inspector),
@@ -460,7 +463,7 @@ pub fn key_label(c: &Command) -> String {
     }
     KeySpec::parse(c.key).map_or_else(
         |_| String::new(),
-        |k| k.to_string().replace("Equals", "=").replace("Minus", "-").replace("Comma", ",").replace("Backtick", "`"),
+        |k| k.to_string().replace("Equals", "=").replace("Minus", "-").replace("Comma", ",").replace("Period", ".").replace("Backtick", "`"),
     )
 }
 
@@ -607,6 +610,21 @@ fn run_tab(acrux: &mut Acrux, cmd: TabCmd) {
     }
 }
 
+/// Expands or collapses what is current: the inspector's selected tool (or its cards), the
+/// sidebar's list, else the conversation's part (the cursor's in conversation mode, otherwise the
+/// latest tool call or thinking), else the inspector's cards.
+fn fold(acrux: &mut Acrux) {
+    match acrux.mode {
+        Mode::Inspector => inspector::fold(acrux),
+        Mode::Sidebar if sidebar::fold(acrux) => {}
+        _ => {
+            if !conversation::fold_current(acrux) {
+                inspector::fold_cards(acrux);
+            }
+        }
+    }
+}
+
 fn run(acrux: &mut Acrux, run: Run) {
     let ctx = acrux.ctx.clone();
     let state = acrux.active_state();
@@ -621,6 +639,7 @@ fn run(acrux: &mut Acrux, run: Run) {
                 acrux.sidebar.menu = Some(sidebar::menu::Menu::default());
             }
         }
+        Run::Fold => fold(acrux),
         Run::Sidebar => sidebar::apply(acrux, sidebar::Act::Collapse, &ctx),
         Run::Inspector => inspector::toggle(acrux),
         Run::FocusComposer => {
