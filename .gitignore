@@ -1,3 +1,6 @@
 /target
 /screenshots/
 screenshots/
+
+# Claude Code sub-agent git worktrees (live checkouts, not project files)
+.claude/worktrees/
