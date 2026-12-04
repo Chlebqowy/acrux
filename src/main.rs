@@ -63,6 +63,9 @@ fn main() -> ExitCode {
     // From here on panics are recorded and shown in the error popup. Panics nobody caught
     // (outside components and hooks) are printed after the window closes.
     panic::install();
+    if let Some(dir) = acrux::config_dir() {
+        acrux::crash::install(&dir);
+    }
     let outcome = std::panic::catch_unwind(|| run(config_path.as_deref()));
     for report in panic::drain() {
         eprintln!("{report}");

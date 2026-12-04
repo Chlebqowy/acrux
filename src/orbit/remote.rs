@@ -182,6 +182,7 @@ async fn handle_connection(
             "ok": true,
             "name": "agytui-remote",
             "version": env!("CARGO_PKG_VERSION"),
+            "peerCompat": crate::PEER_COMPAT,
             "host": s.host,
             "platform": if cfg!(target_os = "windows") { "win32" } else { std::env::consts::OS },
             "arch": std::env::consts::ARCH,
@@ -281,6 +282,7 @@ async fn run_ws_session(
         let s = snapshot.lock().await.clone();
         let hello = json!({
             "type": "bridge:hello",
+            "peerCompat": crate::PEER_COMPAT,
             "host": s.host,
             "platform": if cfg!(target_os = "windows") { "win32" } else { std::env::consts::OS },
             "agyAvailable": true,

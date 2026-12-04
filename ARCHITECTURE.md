@@ -118,6 +118,7 @@ src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/
 src/components/     Component trait + TextPanel
 src/palette.rs      user's chezmoi palette -> egui Visuals + Theme role keys (fallbacks)
 src/main.rs         CLI, panic capture, config + palette loading, window
+src/crash.rs        every panic -> ~/.config/acrux-ai/crash.log (mobile's crash.rs; Settings > About)
 src/*.rs, layout/, render/, error/   framework (see AGENTS.md "Mental model")
 docs/design/        renderers.md (CSS-pseudocode spec of the inspector + tool cards),
                     typography.md (all text: faces, roles, where, colours)
