@@ -248,8 +248,3 @@ impl KeyCard {
         }
     }
 }
-
-/// A single key guide card, shown while a keyboard mode is on.
-pub fn key_card(ui: &mut Ui, title: &str, rows: &[(&str, &str)], t: &Tokens) {
-    KeyCard::lay(ui, title, rows, KEY_CARD_W, t).show(ui, t);
-}

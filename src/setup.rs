@@ -198,7 +198,18 @@ impl Component for Body {
                             clock: acrux.sky_clock,
                         };
                         // An open menu reads its keys before the composer does.
+                        let prompt = composer::field_id(tab);
                         menus::keys(ui, acrux);
+                        if acrux.mode == Mode::Composer
+                            && acrux.overlay == Overlay::None
+                            && !state.turn_active
+                            && ui.memory(|memory| memory.has_focus(prompt))
+                            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                        {
+                            ui.memory_mut(|memory| memory.surrender_focus(prompt));
+                            acrux.focus_composer = false;
+                            acrux.read_conversation = true;
+                        }
                         for action in conversation::keys(ui, acrux) {
                             cx.emit(action);
                         }

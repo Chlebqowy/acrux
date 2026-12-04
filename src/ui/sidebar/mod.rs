@@ -25,7 +25,6 @@ use egui::{Key, Modifiers, Rect, Ui, pos2};
 use super::Shell;
 use super::cloud::CloudState;
 use super::commands;
-use super::mode::{Mode, card};
 use super::style::Tokens;
 use super::glass::{self, Edge};
 use crate::orbit::backend::{BackendKind, ResumeMode};
@@ -366,14 +365,6 @@ fn keys(
     acts
 }
 
-/// The card beside the sidebar while the keyboard drives it.
-fn guide(ui: &Ui, sidebar: Rect, t: &Tokens) {
-    egui::Area::new(egui::Id::unique("acrux-sidebar-guide"))
-        .order(egui::Order::Foreground)
-        .pivot(egui::Align2::LEFT_BOTTOM)
-        .fixed_pos(pos2(sidebar.right() + 8.0, sidebar.bottom() - 8.0))
-        .show(ui.ctx(), |ui| card(ui, Mode::Sidebar, "Sidebar mode", t));
-}
 
 /// The sidebar component: owns nothing but a handle to Acrux's shared state.
 pub struct Sidebar {
@@ -421,9 +412,6 @@ impl Component for Sidebar {
                 acts.extend(draw(ui, rect, &view));
             } else {
                 acts.extend(foot::rail(ui, rect, &view));
-            }
-            if mine && acrux.sidebar.keyboard && acrux.prefs.show_sidebar {
-                guide(ui, rect, &acrux.tokens);
             }
             acrux.sidebar.reveal = false;
             for act in acts {

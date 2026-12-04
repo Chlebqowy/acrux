@@ -41,6 +41,7 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> Vec<Action> {
         // The `i` must not be typed.
         ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         acrux.focus_composer = true;
+        acrux.read_conversation = false;
     }
     let list = parts(&s);
     if let Some(i) = acrux.reading.at(list.len()) {

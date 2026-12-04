@@ -12,6 +12,7 @@ use crate::ui::style::Tokens;
 const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::General, "Show the sidebar", "window panel"),
     (SettingsTab::General, "Show the inspector", "window panel"),
+    (SettingsTab::General, "Keep mode tips visible", "mode switch keyboard shortcuts guide always"),
     (SettingsTab::General, "Reopen last time's tabs and sessions", "startup restore"),
     (SettingsTab::General, "Copy on select", "selection clipboard"),
     (SettingsTab::General, "Dotfiles folder", "bashrc zshrc profile micro terminal editor"),
@@ -20,7 +21,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::Look, "Custom colours", "color background surface accent text"),
     (SettingsTab::Look, "Agent colours", "color gold per agent"),
     (SettingsTab::Look, "Font", "orbit system typography"),
-    (SettingsTab::Look, "Effects", "fast full animation blur performance"),
+    (SettingsTab::Look, "Effects", "fast full none flat gradient animation blur performance"),
     (SettingsTab::Agents, "Agent defaults", "model budget mode effort local ollama"),
     (SettingsTab::Accounts, "Accounts", "sign in login install claude codex antigravity"),
     (SettingsTab::Bridges, "Bridges", "phone link remote peer machine token url"),

@@ -573,6 +573,7 @@ fn toggled(mode: Mode, run: Run) -> Run {
 /// Closes whatever holds the keyboard, before another mode takes it.
 pub fn close_all(acrux: &mut Acrux) {
     acrux.overlay = Overlay::None;
+    acrux.read_conversation = false;
     acrux.sidebar.open = None;
     acrux.inspector.keyboard = false;
 }
@@ -661,10 +662,12 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::FocusConversation => {
             agent_tab(acrux);
             leave_text(acrux);
+            acrux.read_conversation = true;
         }
         Run::Touched => {
             agent_tab(acrux);
             leave_text(acrux);
+            acrux.read_conversation = true;
             if let Some(s) = acrux.active_state() {
                 conversation::panel::open(acrux, &s, true);
             }

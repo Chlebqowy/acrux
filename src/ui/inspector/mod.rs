@@ -20,7 +20,6 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 
 use super::Shell;
-use super::mode::{Mode, card};
 use super::fx::Fx;
 use super::glass::{self, Edge};
 use super::style::Tokens;
@@ -146,14 +145,6 @@ impl Component for Inspector {
             acrux.inspector.reveal = false;
             if acts.iter().any(|act| matches!(act, Act::Leave)) {
                 cx.emit(Action::Focus(Name::from_static("body")));
-            }
-            // The guide card beside the panel while the keyboard drives it.
-            if cx.focused && acrux.inspector.keyboard && acrux.overlay == super::Overlay::None {
-                egui::Area::new(egui::Id::unique("acrux-inspector-guide"))
-                    .order(egui::Order::Foreground)
-                    .pivot(egui::Align2::RIGHT_BOTTOM)
-                    .fixed_pos(pos2(rect.left() - 8.0, rect.bottom() - 8.0))
-                    .show(ui.ctx(), |ui| card(ui, Mode::Inspector, "Inspector mode", &acrux.tokens));
             }
             acts.into_iter().filter_map(|act| apply(acrux, act, &ctx).err()).collect::<Vec<_>>()
         })

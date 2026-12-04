@@ -1,16 +1,12 @@
 //! The app's modes: where the keyboard is, and therefore what a key means. A mode is read from
 //! the state each frame ([`update`]), so the mouse and the keys can't disagree. Which command
 //! keys work in which mode is decided by `commands::key_active`; each mode's own plain keys are
-//! read where that part is drawn (the conversation's in `ui::conversation`). The pill at the end
-//! of the tab strip names the mode and shows its guide.
+//! read where that part is drawn (the conversation's in `ui::conversation`). The tab strip hosts
+//! the single shared mode guide.
 
-use egui::{Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use egui::{Align2, Id, Key, Ui, pos2, vec2};
 
 use super::commands;
-use super::paint::{galley, text_left};
-use super::style::Tokens;
-use super::typography::CONTROL;
-use super::inspector;
 use super::widgets::KeyCard;
 use super::{Acrux, Overlay, composer};
 use crate::prelude::*;
@@ -73,7 +69,8 @@ fn current(acrux: &Acrux, ctx: &egui::Context, focus: Option<Name>) -> Mode {
         Some(t) if t.editor().is_some() => Mode::Editor,
         Some(t) if t.terminal().is_some() => Mode::Terminal,
         Some(t) if t.files().is_some() => Mode::Files,
-        Some(t) if t.agent().is_some() => Mode::Conversation,
+        Some(t) if t.agent().is_some() && acrux.read_conversation => Mode::Conversation,
+        Some(t) if t.agent().is_some() => Mode::Composer,
         _ => Mode::Usage,
     }
 }
@@ -92,6 +89,9 @@ pub fn update(acrux: &mut Acrux, ui: &Ui, focus: Option<Name>) -> Mode {
         }
     }
     acrux.mode = mode;
+    if mode == Mode::Composer {
+        acrux.read_conversation = false;
+    }
     vim_keys(ctx, acrux, mode);
     mode
 }
@@ -131,79 +131,73 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
     });
 }
 
-/// The guide card of `mode` (its rows in `commands::COMMANDS`), and how to change mode: side by
-/// side if both fit beside the docked panels, else stacked. A window too short for the stack
-/// gets them side by side over the panels, narrowed to fit the window.
-pub fn card(ui: &mut Ui, mode: Mode, title: &str, t: &Tokens) {
-    const CHANGE: &str = "Change mode · the same key leaves";
-    let mut rows = commands::guide(mode);
-    rows.push(("F1", "All keys and commands"));
-    let switches = commands::switch_guide();
-    let switches: Vec<(&str, &str)> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
-    let screen = ui.ctx().content_rect();
-    let gap = ui.spacing().item_spacing.x;
-    // The width between the sidebar and (in wide windows) the inspector.
-    let panels = if screen.width() >= inspector::MIN_WINDOW { 2.0 * PANEL_W } else { PANEL_W };
-    let room = screen.width() - panels;
-    let lay = |ui: &Ui, max_w: f32| {
-        [KeyCard::lay(ui, title, &rows, max_w, t), KeyCard::lay(ui, CHANGE, &switches, max_w, t)]
-    };
-    let mut cards = lay(ui, room);
-    let mut beside = cards[0].size.x + gap + cards[1].size.x <= room;
-    // Under the tab strip.
-    let stack_h = cards[0].size.y + ui.spacing().item_spacing.y + cards[1].size.y;
-    if !beside && stack_h > screen.height() - 56.0 {
-        cards = lay(ui, (screen.width() - 16.0 - gap) / 2.0);
-        beside = true;
-    }
-    let both = |ui: &mut Ui| {
-        for card in cards {
-            card.show(ui, t);
-        }
-    };
-    if beside {
-        ui.horizontal_top(both);
-    } else {
-        ui.vertical(both);
-    }
-}
-
-/// A docked panel's width.
-const PANEL_W: f32 = 300.0;
-
-/// Width the mode pill takes at the end of the tab strip.
-pub const PILL_W: f32 = 112.0;
-
-/// The pill naming the mode; hovering it shows the mode's guide, a click shows the keys in the sidebar.
-/// True when it was clicked.
-pub fn pill(ui: &mut Ui, rect: Rect, mode: Mode, t: &Tokens) -> bool {
-    let resp = ui.interact(rect, Id::unique("acrux-mode-pill"), Sense::click());
-    let label = format!("{} mode", mode.label());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    let radius = rect.height() / 2.0;
-    let fill = if resp.hovered() { t.hover } else { t.raised };
-    ui.painter().rect(rect, radius, fill, Stroke::new(1.0, t.line), StrokeKind::Inside);
-    let g = galley(ui, mode.label(), CONTROL, t.accent_strong);
-    let left = rect.center().x - g.size().x / 2.0;
-    text_left(ui.painter(), g, left, rect.center().y, t.accent_strong);
-    let clicked = resp.clicked();
-    resp.on_hover_ui(|ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
-        card(ui, mode, &label, t);
-    });
-    clicked
-}
-
-/// The card under the strip's right end while the keyboard reads the conversation.
-pub fn guide(ui: &Ui, acrux: &Acrux, strip: Rect) {
-    let busy = acrux.reading.panel.is_some() || acrux.reading.select.is_some();
-    if acrux.mode != Mode::Conversation || !acrux.mode_card || acrux.overlay != Overlay::None || busy {
+/// When tips are enabled the switch card stays, including in Composer. Each mode's own
+/// card follows keyboard entry. Portrait stacks the cards, and short windows scroll the
+/// details while leaving the switch shortcuts in view.
+pub fn guide(ui: &Ui, acrux: &Acrux) {
+    let details = acrux.mode_card
+        && !matches!(acrux.mode, Mode::Composer | Mode::Usage | Mode::Settings | Mode::Terminal | Mode::Editor)
+        && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. })
+        && acrux.reading.panel.is_none()
+        && acrux.reading.select.is_none();
+    if !details && !acrux.prefs.show_mode_tips {
         return;
     }
-    egui::Area::new(Id::unique("acrux-mode-card"))
+    let viewport = ui.ctx().content_rect().shrink(8.0);
+    let strip = ui.max_rect();
+    let top = strip.bottom() + 8.0;
+    let height = (viewport.bottom() - top).max(1.0);
+    let portrait = viewport.height() > viewport.width();
+    let gap = 8.0;
+    let switches = commands::switch_guide();
+    let switches: Vec<_> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
+    let t = &acrux.tokens;
+    let available = if portrait || !details {
+        (strip.width() - gap).max(140.0).min(viewport.width())
+    } else {
+        ((viewport.width() - gap) / 2.0).max(140.0)
+    };
+    let switch = KeyCard::lay(ui, "Change mode", &switches, available, t);
+    let detail = details.then(|| {
+        let title = format!("{} mode", acrux.mode.label());
+        let mut rows = commands::guide(acrux.mode);
+        rows.push(("F1", "All keys and commands"));
+        KeyCard::lay(ui, &title, &rows, available, t)
+    });
+    let beside = !portrait && detail.as_ref().is_some_and(|card| card.size.x + gap + switch.size.x <= viewport.width());
+    let width = detail.as_ref().map_or(switch.size.x, |card| {
+        if beside { card.size.x + gap + switch.size.x } else { card.size.x.max(switch.size.x) }
+    });
+    let right = strip.right().clamp(viewport.left() + width.min(viewport.width()), viewport.right());
+    let scroll = |ui: &mut Ui, card: KeyCard, height: f32, salt: &'static str| {
+        if card.size.y <= height {
+            card.show(ui, t);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt(salt)
+                .max_height(height.max(1.0))
+                .show(ui, |ui| card.show(ui, t));
+        }
+    };
+    egui::Area::new(Id::unique("acrux-mode-guide"))
         .order(egui::Order::Foreground)
-        .pivot(egui::Align2::RIGHT_TOP)
-        .fixed_pos(strip.right_bottom() + vec2(0.0, 8.0))
-        .interactable(false)
-        .show(ui.ctx(), |ui| card(ui, Mode::Conversation, "Conversation mode", &acrux.tokens));
+        .pivot(Align2::RIGHT_TOP)
+        .fixed_pos(pos2(right, top))
+        .show(ui.ctx(), |ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            if beside {
+                ui.horizontal_top(|ui| {
+                    if let Some(card) = detail {
+                        scroll(ui, card, height, "mode-detail");
+                    }
+                    scroll(ui, switch, height, "mode-switch");
+                });
+            } else {
+                let left = height - switch.size.y - gap;
+                scroll(ui, switch, height, "mode-switch");
+                if let Some(card) = detail.filter(|_| left > 0.0) {
+                    scroll(ui, card, left, "mode-detail");
+                }
+            }
+        });
 }

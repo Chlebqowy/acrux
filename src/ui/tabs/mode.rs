@@ -1,12 +1,10 @@
 //! Tab mode (Ctrl+Space): the keyboard works the strip. A cursor walks the tabs, which can be
 //! moved, closed and pinned, and one key opens a new one. The card under the strip is its guide.
 
-use egui::{Align2, Event, Key, Ui, vec2};
+use egui::{Event, Key, Ui};
 
 use super::{TabCmd, run};
-use crate::ui::style::Tokens;
 use crate::ui::terminal::Shell;
-use crate::ui::mode::{Mode, card};
 use crate::ui::{Acrux, Overlay};
 
 /// Opens tab mode on the active tab; asked again, leaves it.
@@ -26,7 +24,6 @@ pub fn enter(acrux: &mut Acrux) {
         }
     });
 }
-
 /// Git Bash on Windows; elsewhere the user's own shell.
 fn bash() -> Shell {
     Shell::available().into_iter().find(|s| *s == Shell::GitBash).unwrap_or_default()
@@ -126,15 +123,4 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
         acrux.tool_focused = None;
     }
     done
-}
-
-/// The guide card under the strip.
-pub fn guide(ui: &Ui, acrux: &Acrux, t: &Tokens) {
-    let Overlay::Tabs { .. } = acrux.overlay else { return };
-    let below = ui.max_rect().left_bottom() + vec2(0.0, 8.0);
-    egui::Area::new(egui::Id::unique("acrux-tab-mode"))
-        .order(egui::Order::Foreground)
-        .pivot(Align2::LEFT_TOP)
-        .fixed_pos(below)
-        .show(ui.ctx(), |ui| card(ui, Mode::Tabs, "Tab mode · Ctrl+1…8 jump to pinned tabs", t));
 }

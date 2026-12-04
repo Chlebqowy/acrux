@@ -54,6 +54,7 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
     let active = acrux.active.min(len - 1);
     acrux.overlay = Overlay::None;
     acrux.focus_composer = true;
+    acrux.read_conversation = false;
     match cmd {
         TabCmd::New(backend) => acrux.new_tab(backend),
         TabCmd::NewEditor => acrux.open_editor(None, None),
