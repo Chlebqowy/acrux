@@ -549,8 +549,13 @@ fn run(acrux: &mut Acrux, run: Run) {
             }
         }
         Run::Permission(kinds) => {
-            if state.as_ref().is_some_and(|s| s.pending_permission.is_some()) {
-                acrux.send(Cmd::Permission(kinds.to_vec()));
+            if let Some(req) = state.as_ref().and_then(|s| s.pending_permission.as_ref()) {
+                // On a question, "Allow" sends the picks.
+                let allows = kinds[0].starts_with("allow");
+                match acrux.menus.picks.answers(req) {
+                    Some(answers) if allows && !answers.is_empty() => acrux.send(Cmd::Answer(answers)),
+                    _ => acrux.send(Cmd::Permission(kinds.to_vec())),
+                }
             }
         }
         Run::Card(card) => {

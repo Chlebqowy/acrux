@@ -1606,6 +1606,9 @@ impl AppState {
             return loc.clone();
         }
         if let Some(req) = &self.pending_permission {
+            if !crate::orbit::question::questions(req).is_empty() || crate::orbit::question::is_choice(req) {
+                return "Waiting for your answer".to_string();
+            }
             return format!("Waiting for approval: {}", req.title);
         }
         if let Some(tc) = self

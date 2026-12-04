@@ -1,7 +1,8 @@
 //! The floating menus around the composer, copied from Orbit's egui app
 //! (`agy-pocket/android-egui`): the slash menu and the model / mode / effort / agent / session
 //! menus (`composer.rs` `menu`, [`list`]), Settings (`settings_ui.rs`, [`settings`]), the
-//! approval card (`permissions.rs`, [`approval`]) and the toast (`lib.rs`, [`toast`]). They sit
+//! approval and question
+//! card (`permissions.rs`, [`approval`]) and the toast (`lib.rs`, [`toast`]). They sit
 //! where mobile puts them: lists and the card hang just above the composer, Settings is a sheet
 //! over a scrim.
 //!
@@ -14,6 +15,7 @@
 
 mod approval;
 mod list;
+mod question;
 mod settings;
 mod skills;
 mod toast;
@@ -26,6 +28,7 @@ use super::sidebar::{Section, options, session_option};
 use super::{Acrux, Overlay, Tab};
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind, PickerOption};
+pub use question::Picks;
 pub use settings::Report;
 pub use settings::SettingsTab;
 pub use skills::toggle as toggle_skills;
@@ -60,6 +63,8 @@ pub struct MenuState {
     /// Height measured last frame (the surface is painted before its content).
     card_h: f32,
     last_permission: Option<crate::orbit::acp::PermissionRequest>,
+    /// The question card's picks.
+    pub picks: Picks,
     last_toast: String,
 }
 

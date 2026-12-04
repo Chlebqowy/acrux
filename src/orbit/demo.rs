@@ -11,6 +11,7 @@ pub enum DemoScenario {
     Populated,
     Streaming,
     Permission,
+    Question,
     Empty,
     Error,
     OutOfTokens,
@@ -22,6 +23,7 @@ impl DemoScenario {
             "populated" => Some(Self::Populated),
             "streaming" => Some(Self::Streaming),
             "permission" => Some(Self::Permission),
+            "question" => Some(Self::Question),
             "empty" => Some(Self::Empty),
             "error" => Some(Self::Error),
             "out-of-tokens" | "tokens" | "limit" => Some(Self::OutOfTokens),
@@ -128,6 +130,28 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
         }
         DemoScenario::Streaming => {
             populate_conversation(state, true);
+        }
+        DemoScenario::Question => {
+            populate_conversation(state, true);
+            state.pending_permission = Some(PermissionRequest {
+                rpc_id: json!(43),
+                session_id: "sess_01jb9k4m8x".to_string(),
+                tool_call_id: "AskUserQuestion".to_string(),
+                title: "AskUserQuestion".to_string(),
+                kind: ToolCallKind::Other,
+                summary: "AskUserQuestion".to_string(),
+                raw_input: json!({ "questions": [
+                    { "question": "Which storage engine should the collector use?", "header": "Storage", "options": [
+                        { "label": "SQLite", "description": "One file, no server" },
+                        { "label": "Postgres", "description": "Needs a running server" }
+                    ]},
+                    { "question": "Which checks should run after the change?", "header": "Checks", "multiSelect": true, "options": [
+                        { "label": "Tests" }, { "label": "Clippy" }
+                    ]}
+                ]})
+                .to_string(),
+                options: Vec::new(),
+            });
         }
         DemoScenario::Permission => {
             populate_conversation(state, true);
