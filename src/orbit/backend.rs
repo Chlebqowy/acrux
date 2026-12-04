@@ -210,6 +210,38 @@ pub struct ClaudeClient {
     next_req_id: AtomicU64,
     events_tx: mpsc::UnboundedSender<AcpEvent>,
     child: Arc<Mutex<Option<Child>>>,
+    suggestions: Suggestions,
+}
+
+/// Claude's `permission_suggestions` of the unanswered requests, by request id: "Always allow"
+/// sends them back as `updatedPermissions` (as `agy-pocket/bridge/server.mjs` does).
+type Suggestions = Arc<std::sync::Mutex<std::collections::HashMap<String, Value>>>;
+
+fn request_key(rpc_id: &Value) -> String {
+    rpc_id.as_str().map_or_else(|| rpc_id.to_string(), ToString::to_string)
+}
+
+fn remember_suggestions(msg: &Value, store: &Suggestions) {
+    if let (Some(id), Some(list)) = (msg.get("request_id"), msg.pointer("/request/permission_suggestions"))
+        && let Ok(mut store) = store.lock()
+    {
+        store.insert(request_key(id), list.clone());
+    }
+}
+
+/// The `response` of a `can_use_tool` control response.
+fn permission_response(option_id: Option<&str>, raw_input: &str, suggestions: Option<Value>) -> Value {
+    if !matches!(option_id, Some("allow_once" | "allow_always")) {
+        return json!({ "behavior": "deny", "message": "Denied by user in Acrux" });
+    }
+    let input: Value = serde_json::from_str(raw_input).unwrap_or_else(|_| json!({}));
+    let mut response = json!({ "behavior": "allow", "updatedInput": input });
+    if option_id == Some("allow_always")
+        && let Some(list) = suggestions
+    {
+        response["updatedPermissions"] = list;
+    }
+    response
 }
 
 /// Resume/continue mode when spawning a backend session.
@@ -313,6 +345,8 @@ impl ClaudeClient {
         // Stdout NDJSON reader task
         let out_tx = events_tx.clone();
         let saw_stream_deltas = Arc::new(AtomicBool::new(false));
+        let suggestions = Suggestions::default();
+        let seen = Arc::clone(&suggestions);
         tokio::spawn(async move {
             // Immediately announce connected so user can send first prompt (Claude emits `system/init` on first turn)
             let _ = out_tx.send(AcpEvent::Connected {
@@ -339,6 +373,7 @@ impl ClaudeClient {
                     payload: trimmed.to_string(),
                 }));
                 if let Ok(msg) = serde_json::from_str::<Value>(trimmed) {
+                    remember_suggestions(&msg, &seen);
                     dispatch_claude_message(&msg, &out_tx, &saw_stream_deltas);
                 }
             }
@@ -352,6 +387,7 @@ impl ClaudeClient {
             next_req_id: AtomicU64::new(1),
             events_tx,
             child: Arc::new(Mutex::new(Some(child))),
+            suggestions,
         })
     }
 
@@ -411,23 +447,9 @@ impl ClaudeClient {
         option_id: Option<&str>,
         raw_input: &str,
     ) -> Result<()> {
-        let request_id = rpc_id
-            .as_str()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| rpc_id.to_string());
-        let allow = matches!(option_id, Some("allow_once") | Some("allow_always"));
-        let response_body = if allow {
-            let updated_input: Value = serde_json::from_str(raw_input).unwrap_or_else(|_| json!({}));
-            json!({
-                "behavior": "allow",
-                "updatedInput": updated_input
-            })
-        } else {
-            json!({
-                "behavior": "deny",
-                "message": "Denied by user in agytui"
-            })
-        };
+        let request_id = request_key(&rpc_id);
+        let suggestions = self.suggestions.lock().ok().and_then(|mut s| s.remove(&request_id));
+        let response_body = permission_response(option_id, raw_input, suggestions);
         self.send_json(json!({
             "type": "control_response",
             "response": {
@@ -472,8 +494,8 @@ pub fn claude_default_modes() -> Vec<ModeOption> {
     vec![
         ModeOption {
             id: "default".to_string(),
-            name: "Default".to_string(),
-            description: "Prompt before risky tools".to_string(),
+            name: "Manual".to_string(),
+            description: "Ask before edits and commands".to_string(),
         },
         ModeOption {
             id: "acceptEdits".to_string(),
@@ -488,7 +510,7 @@ pub fn claude_default_modes() -> Vec<ModeOption> {
         ModeOption {
             id: "auto".to_string(),
             name: "Auto".to_string(),
-            description: "Autonomous tool approval".to_string(),
+            description: "Claude approves safe actions itself".to_string(),
         },
     ]
 }
@@ -2036,4 +2058,20 @@ pub async fn run_agy_subcommand(agy_bin: &str, cwd: &str, args: &[String]) -> Re
         combined = format!("(exit code {})", out.status.code().unwrap_or(0));
     }
     Ok(combined)
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn only_always_allow_returns_the_suggestions() {
+        let rules = json!([{ "type": "addRules" }]);
+        let reply = |id| permission_response(id, r#"{"command":"ls"}"#, Some(rules.clone()));
+        assert_eq!(reply(Some("allow_always"))["updatedPermissions"], rules);
+        assert_eq!(reply(Some("allow_once"))["updatedInput"]["command"], "ls");
+        assert!(reply(Some("allow_once")).get("updatedPermissions").is_none());
+        assert_eq!(reply(Some("reject_once"))["behavior"], "deny");
+        assert_eq!(reply(None)["behavior"], "deny");
+    }
 }

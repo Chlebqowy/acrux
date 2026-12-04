@@ -5,8 +5,8 @@
 //! where mobile puts them: lists and the card hang just above the composer, Settings is a sheet
 //! over a scrim.
 //!
-//! The lists are **frontend only** for now: choosing a model, mode, effort, agent, session or
-//! folder says so in a toast and sends nothing to the engine.
+//! Choosing a mode switches the agent's mode. The other lists are **frontend only** for now:
+//! choosing a model, effort, agent, session or folder says so in a toast.
 //!
 //! Keys (Orbit Deck's): Ctrl+, Settings, Ctrl+M model, Ctrl+O mode, Ctrl+E effort, Ctrl+G
 //! agent; in a menu ↑/↓ move, Enter chooses, Esc closes. Typing `/` opens the slash menu.
@@ -25,7 +25,7 @@ use super::fx::{Env, Fx, Motion, presence};
 use super::sidebar::{Section, options, session_option};
 use super::{Acrux, Overlay, Tab};
 use crate::orbit::core::Cmd;
-use crate::orbit::state::{AppState, PickerKind};
+use crate::orbit::state::{AppState, PickerKind, PickerOption};
 pub use settings::Report;
 pub use settings::SettingsTab;
 pub use skills::toggle as toggle_skills;
@@ -198,8 +198,14 @@ fn arrows(ui: &Ui, index: &mut usize, len: usize) -> bool {
     true
 }
 
-/// A choice in a list menu: nothing is wired to the engine yet.
-fn choose(acrux: &mut Acrux, kind: PickerKind, name: &str) {
+/// A choice in a list menu. Only modes are wired to the engine so far.
+fn choose(acrux: &mut Acrux, kind: PickerKind, key: &str, name: &str) {
+    if kind == PickerKind::Mode {
+        let opt = PickerOption { id: key.to_owned(), label: name.to_owned(), description: String::new(), active: false };
+        acrux.send(Cmd::Pick(kind, opt));
+        close(acrux);
+        return;
+    }
     let what = match kind {
         PickerKind::Model => "model",
         PickerKind::Mode => "mode",
@@ -267,7 +273,7 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
             if take(ui, Key::Enter)
                 && let Some(row) = rows.get(index)
             {
-                choose(acrux, kind, &row.name);
+                choose(acrux, kind, &row.key, &row.name);
             }
         }
         Overlay::Skills { mut index } => {
@@ -372,12 +378,12 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
             {
                 match menu.kind {
                     _ if picking_skill => skills::choose(acrux, i),
-                    Some(kind) => choose(acrux, kind, &row.name),
+                    Some(kind) => choose(acrux, kind, &row.key, &row.name),
                     None => run_slash(ui, acrux, &row.key),
                 }
             } else if let Some(id) = out.custom {
                 acrux.menus.custom_model.clear();
-                choose(acrux, PickerKind::Model, &id);
+                choose(acrux, PickerKind::Model, &id, &id);
             } else if out.outside && (picking_skill || menu.kind.is_some()) {
                 close(acrux);
             }
