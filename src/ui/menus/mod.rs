@@ -164,7 +164,8 @@ fn slash_rows(draft: &str, s: &AppState) -> Vec<list::Row> {
         return Vec::new();
     }
     let needle = draft[1..].to_ascii_lowercase();
-    s.slash_commands
+    let mut rows: Vec<list::Row> = s
+        .slash_commands
         .iter()
         .filter_map(|c| {
             let name = c.name.trim_start_matches('/');
@@ -175,7 +176,10 @@ fn slash_rows(draft: &str, s: &AppState) -> Vec<list::Row> {
                 selected: false,
             })
         })
-        .collect()
+        .collect();
+    // The command typed, then those starting like it, then those only describing it.
+    rows.sort_by_key(|row| (row.key != needle, !row.key.starts_with(&needle)));
+    rows
 }
 
 /// The focused tab's slash menu, unless Esc closed it for this draft.

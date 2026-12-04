@@ -24,6 +24,7 @@ use egui::{Key, Modifiers, Rect, Ui, pos2};
 use super::Shell;
 use super::cloud::CloudState;
 use super::commands;
+use super::mode::{Mode, card};
 use super::style::Tokens;
 use super::glass::{self, Edge};
 use crate::orbit::backend::{BackendKind, ResumeMode};
@@ -338,19 +339,11 @@ fn keys(
 
 /// The card beside the sidebar while the keyboard drives it.
 fn guide(ui: &Ui, sidebar: Rect, t: &Tokens) {
-    const KEYS: [(&str, &str); 6] = [
-        ("1 … 8", "Agents, folder, model, mode, effort, sessions, cloud, commands"),
-        ("← →", "Previous / next part"),
-        ("↑ ↓", "Choose a row"),
-        ("Enter", "Use it (open a conversation)"),
-        ("Shift + ↑ ↓", "Resize the pane"),
-        ("Esc", "Back to the tab"),
-    ];
     egui::Area::new(egui::Id::unique("acrux-sidebar-guide"))
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::LEFT_BOTTOM)
         .fixed_pos(pos2(sidebar.right() + 8.0, sidebar.bottom() - 8.0))
-        .show(ui.ctx(), |ui| super::widgets::key_card(ui, "Sidebar mode", &KEYS, t));
+        .show(ui.ctx(), |ui| card(ui, Mode::Sidebar, "Sidebar mode", t));
 }
 
 /// The sidebar component: owns nothing but a handle to Acrux's shared state.
@@ -423,7 +416,14 @@ impl Component for Sidebar {
                             }
                         }
                     }
-                    act => apply(acrux, act, &ctx),
+                    act => {
+                        // Esc hands the keyboard back to the tab, not just the composer.
+                        if matches!(act, Act::Leave | Act::CloseMenu) {
+                            acrux.tool_focused = None;
+                            cx.emit(Action::Focus(Name::from_static("body")));
+                        }
+                        apply(acrux, act, &ctx);
+                    }
                 }
             }
         });

@@ -142,7 +142,10 @@ fn keys_and_typed_commands_drive_the_tabs() {
     assert_eq!(w.count(), (3, 0));
     press(&mut w, Key::Num3, ctrl);
     assert_eq!(w.count(), (3, 2));
-    press(&mut w, Key::PageUp, ctrl_shift);
+    // Moving is tab mode's: Ctrl+Space, then Shift+arrow.
+    press(&mut w, Key::Space, ctrl);
+    press(&mut w, Key::ArrowLeft, Modifiers::SHIFT);
+    press(&mut w, Key::Enter, Modifiers::NONE);
     assert_eq!(w.count(), (3, 1));
     press(&mut w, Key::N, ctrl_shift);
     assert_eq!(w.count(), (4, 2));
@@ -155,6 +158,7 @@ fn keys_and_typed_commands_drive_the_tabs() {
     press(&mut w, Key::Enter, Modifiers::NONE);
     assert_eq!(w.title().as_deref(), Some("release notes"));
     assert_eq!(w.shell.with(&w.ctx, |a| a.focused().unwrap().draft.clone()), "");
-    press(&mut w, Key::F2, Modifiers::NONE);
+    press(&mut w, Key::Space, ctrl);
+    press(&mut w, Key::R, Modifiers::NONE);
     assert!(w.shell.with(&w.ctx, |a| matches!(a.overlay, acrux::ui::Overlay::Rename { .. })));
 }

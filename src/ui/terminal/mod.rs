@@ -11,7 +11,7 @@ pub use view::show;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use egui::{Color32, Key, Modifiers};
+use egui::Color32;
 
 use pty::{LocalPty, PtyMsg};
 
@@ -297,76 +297,6 @@ impl TerminalState {
         let text = lines.join("\n");
         (!text.trim().is_empty()).then_some(text)
     }
-
-    /// Whether the terminal should claim this key before Acrux's global keymap runs.
-    ///
-    /// Keeps Acrux's window/tab/panel shortcuts working (`F1..F12`, `Ctrl+Tab`, `Ctrl+F4`,
-    /// `Ctrl+1..9`, `Ctrl+,`, `Ctrl+B`, `Ctrl+I`, `Ctrl+T`, `Ctrl+Shift+N/T/F/PageUp/PageDown`)
-    /// while passing normal terminal keys (`Ctrl+C/D/L/R/G/M/O/E/N/S/Z/...`, `PageUp/PageDown`,
-    /// navigation, and typing) straight to the shell.
-    pub fn handles_key(&self, key: Key, mods: Modifiers) -> bool {
-        // Function keys belong to Acrux (F1..F12).
-        if matches!(
-            key,
-            Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12
-        ) {
-            return false;
-        }
-        // App & tab management chords stay with Acrux.
-        if mods.ctrl && !mods.alt {
-            if matches!(
-                key,
-                Key::Tab
-                    | Key::Space
-                    | Key::Comma
-                    | Key::Num1
-                    | Key::Num2
-                    | Key::Num3
-                    | Key::Num4
-                    | Key::Num5
-                    | Key::Num6
-                    | Key::Num7
-                    | Key::Num8
-                    | Key::Num9
-            ) {
-                return false;
-            }
-            if !mods.shift && matches!(key, Key::B | Key::I | Key::T) {
-                return false;
-            }
-            if mods.shift
-                && matches!(
-                    key,
-                    Key::B | Key::I | Key::T | Key::F | Key::N | Key::O | Key::E | Key::J | Key::P | Key::PageUp | Key::PageDown
-                )
-            {
-                return false;
-            }
-            // All other Ctrl chords (Ctrl+C/D/E/G/K/L/M/N/O/P/Q/R/S/U/V/W/X/Y/Z, Ctrl+Shift+C/V) go to the terminal.
-            return true;
-        }
-        // Plain navigation / editing keys (including PageUp/PageDown so conversation scroll doesn't steal them).
-        if !mods.ctrl && !mods.alt {
-            return matches!(
-                key,
-                Key::Enter
-                    | Key::Backspace
-                    | Key::Tab
-                    | Key::Escape
-                    | Key::ArrowUp
-                    | Key::ArrowDown
-                    | Key::ArrowLeft
-                    | Key::ArrowRight
-                    | Key::Home
-                    | Key::End
-                    | Key::Delete
-                    | Key::PageUp
-                    | Key::PageDown
-            );
-        }
-        // Alt word keys.
-        mods.alt && !mods.ctrl && matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::Backspace)
-    }
 }
 
 #[cfg(test)]
@@ -409,30 +339,5 @@ mod tests {
         assert_eq!(screen.contents(), "sixth\nseventh\nprompt");
         screen.set_scrollback(5);
         assert_eq!(screen.contents(), "first\nsecond\nthird");
-    }
-
-    #[test]
-    fn handles_key_preserves_app_shortcuts_and_claims_terminal_keys() {
-        let s = TerminalState::demo();
-        let ctrl = Modifiers::CTRL;
-        let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
-        // App shortcuts are NOT claimed:
-        assert!(!s.handles_key(Key::Tab, ctrl));
-        assert!(!s.handles_key(Key::F4, ctrl));
-        assert!(!s.handles_key(Key::F5, Modifiers::NONE));
-        assert!(!s.handles_key(Key::Comma, ctrl));
-        assert!(!s.handles_key(Key::B, ctrl));
-        assert!(!s.handles_key(Key::I, ctrl));
-        assert!(!s.handles_key(Key::T, ctrl));
-        assert!(!s.handles_key(Key::Num1, ctrl));
-        // Terminal keys ARE claimed:
-        assert!(s.handles_key(Key::C, ctrl));
-        assert!(s.handles_key(Key::L, ctrl));
-        assert!(s.handles_key(Key::R, ctrl));
-        assert!(s.handles_key(Key::D, ctrl));
-        assert!(s.handles_key(Key::C, ctrl_shift));
-        assert!(s.handles_key(Key::V, ctrl_shift));
-        assert!(s.handles_key(Key::PageUp, Modifiers::NONE));
-        assert!(s.handles_key(Key::Enter, Modifiers::NONE));
     }
 }

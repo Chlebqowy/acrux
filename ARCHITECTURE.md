@@ -112,6 +112,7 @@ src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status 
                     and inspector
 src/ui/typography.rs every text role (face/weight/size/tracking) + `Ink` colour roles; the
                     guide is docs/design/typography.md
+src/ui/mode.rs      the keyboard modes, the conversation's keys, the mode pill and guide cards
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/style.rs     Tokens: every colour from the theme + agent (ramps, sky mesh, glass, fills), fonts
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
@@ -225,6 +226,17 @@ panel); `ramp_ink` is the ramp for gradient text.
   layout edits. Its lists open as an `egui::Area` under the chip; keyboard and mouse share rows.
 * Filled controls use `Tokens::fill`: ramp stops scaled down (not blended to grey) until
   `on_fill` text reads at 4.5:1 after the linked hue shift; a test checks every world and hue.
+
+## Modes
+
+`ui::mode::Mode` says where the keyboard is (composer, conversation, tabs, sidebar, inspector,
+files, terminal, editor, settings, usage). It is derived every pass from the overlay, egui's and
+the app's focus and the tab kind (`mode::update`, called from the keymap filter), never set by
+hand. A command key works only in its section's modes (`commands::key_active`): globals
+everywhere, agent commands in composer/conversation/sidebar. A terminal gives up only the mode
+switches; the editor's and file manager's own keys still come first. Each mode reads its plain
+keys where that part is drawn. The pill at the end of the tab strip names the mode (hover: its
+guide, built from the table's `info` rows).
 
 ## Commands and keys
 

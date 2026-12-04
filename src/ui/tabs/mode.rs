@@ -7,18 +7,9 @@ use super::{TabCmd, run};
 use crate::orbit::backend::BackendKind;
 use crate::ui::style::Tokens;
 use crate::ui::terminal::Shell;
+use crate::ui::mode::{Mode, card};
 use crate::ui::widgets::key_card;
 use crate::ui::{Acrux, Overlay, sidebar};
-
-/// What the guide card lists: (keys, what they do).
-const GUIDE: [(&str, &str); 6] = [
-    ("← →  or  H L", "Choose a tab"),
-    ("Enter", "Go to it"),
-    ("Shift + ← →", "Move it"),
-    ("P  /  X", "Pin or unpin  /  close"),
-    ("A  B  F  N", "New: current agent, bash, files, menu"),
-    ("Esc", "Leave tab mode"),
-];
 
 const MENU: [(&str, &str); 9] = [
     ("1", "Antigravity"),
@@ -120,6 +111,18 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
                 let at = acrux.toggle_pin(cursor);
                 stay(acrux, at);
             }
+            Key::R | Key::D | Key::O | Key::E => {
+                acrux.select(cursor);
+                let cmd = match key {
+                    Key::R => TabCmd::Rename(None),
+                    Key::D => TabCmd::Duplicate,
+                    Key::O => TabCmd::CloseOthers,
+                    _ => TabCmd::CloseRight,
+                };
+                run(acrux, cmd);
+                // The name field keeps the keyboard.
+                done = key != Key::R;
+            }
             Key::X | Key::Delete => {
                 acrux.close_tab(cursor);
                 stay(acrux, cursor.min(acrux.tabs.len().saturating_sub(1)));
@@ -137,12 +140,16 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
 /// The guide card (or the new-tab menu) under the strip.
 pub fn guide(ui: &Ui, acrux: &Acrux, t: &Tokens) {
     let Overlay::Tabs { menu, .. } = acrux.overlay else { return };
-    let (title, rows): (&str, &[(&str, &str)]) =
-        if menu { ("New tab · Esc goes back", &MENU) } else { ("Tab mode · Ctrl+1…8 jump to pinned tabs", &GUIDE) };
     let below = ui.max_rect().left_bottom() + vec2(0.0, 8.0);
     egui::Area::new(egui::Id::unique("acrux-tab-mode"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_TOP)
         .fixed_pos(below)
-        .show(ui.ctx(), |ui| key_card(ui, title, rows, t));
+        .show(ui.ctx(), |ui| {
+            if menu {
+                key_card(ui, "New tab · Esc goes back", &MENU, t);
+            } else {
+                card(ui, Mode::Tabs, "Tab mode · Ctrl+1…8 jump to pinned tabs", t);
+            }
+        });
 }

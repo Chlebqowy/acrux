@@ -52,6 +52,12 @@ fn shown_reports<'a>(view: &dyn ErrorView, errors: &'a ErrorLog) -> Vec<&'a Repo
     view.min_severity().map_or_else(Vec::new, |min| errors.pending(min))
 }
 
+/// True for a key press the keymap must leave alone.
+pub type KeyTest = Box<dyn FnMut(egui::Key, egui::Modifiers) -> bool>;
+
+/// See [`App::with_keymap_filter`].
+type KeymapFilter = Box<dyn FnMut(&Ui, Option<Name>) -> KeyTest>;
+
 pub struct App {
     pub settings: AppSettings,
     pub window: WindowConfig,
@@ -66,7 +72,7 @@ pub struct App {
     renderer: Box<dyn Renderer>,
     error_view: Box<dyn ErrorView>,
     hooks: Vec<ActionHook>,
-    keymap_bypass: Option<Box<dyn FnMut(egui::Key, egui::Modifiers) -> bool>>,
+    keymap_filter: Option<KeymapFilter>,
     events: EventQueue,
     sender: EventSender,
     actions: VecDeque<Action>,
@@ -119,7 +125,7 @@ impl App {
             keymap: config.keymap,
             engine: Box::new(Solver::new()),
             hooks: Vec::new(),
-            keymap_bypass: None,
+            keymap_filter: None,
             events,
             sender,
             actions: VecDeque::new(),
@@ -164,12 +170,14 @@ impl App {
         self
     }
 
-    /// Skip the global keymap for keys where `bypass(key, modifiers)` returns true.
-    pub fn with_keymap_bypass(
+    /// Skip the keymap for chosen keys: `filter` is asked at the start of every pass (it may
+    /// read `ui` and the focused component) and returns a test that is true for keys to leave
+    /// alone. The test runs inside egui's input lock, so it must not touch the context.
+    pub fn with_keymap_filter(
         mut self,
-        bypass: impl FnMut(egui::Key, egui::Modifiers) -> bool + 'static,
+        filter: impl FnMut(&Ui, Option<Name>) -> KeyTest + 'static,
     ) -> Self {
-        self.keymap_bypass = Some(Box::new(bypass));
+        self.keymap_filter = Some(Box::new(filter));
         self
     }
 
@@ -346,7 +354,8 @@ impl App {
 
         let typing = ui.ctx().egui_wants_keyboard_input();
         let mut actions = Vec::new();
-        let (keymap, focus, bypass) = (&self.keymap, self.focus, &mut self.keymap_bypass);
+        let (keymap, focus) = (&self.keymap, self.focus);
+        let mut bypass = self.keymap_filter.as_mut().map(|filter| filter(ui, focus));
         ui.input_mut(|input| {
             keymap.take_actions_filtered(input, focus, typing, &mut actions, |k, m| {
                 bypass.as_mut().is_some_and(|f| f(k, m))

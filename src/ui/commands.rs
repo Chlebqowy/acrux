@@ -10,6 +10,7 @@ use egui::{Id, vec2};
 use super::inspector::{self, Section as Card};
 use super::sidebar::{self, Section};
 use super::menus::SettingsTab;
+use super::mode::Mode;
 use super::tabs::{self, TabCmd};
 use super::{Acrux, Overlay, Shell, cloud, home, menus};
 use crate::orbit::acp::SlashCommandInfo;
@@ -78,33 +79,32 @@ pub enum Run {
     Info,
 }
 
-/// The menu's headings, in order.
+/// A section of the keys menu, and where the keys listed in it work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
-    App,
-    Panels,
-    Tabs,
-    Agent,
-    Session,
-    Conversation,
-    Inspector,
-    Composer,
+    /// Everywhere (a terminal keeps all but the mode switches).
+    Global,
+    In(Mode),
 }
 
 impl Group {
-    pub const ALL: [Group; 8] =
-        [Group::App, Group::Panels, Group::Tabs, Group::Agent, Group::Session, Group::Conversation, Group::Inspector, Group::Composer];
+    pub const ALL: [Group; 10] = [
+        Group::Global,
+        Group::In(Mode::Composer),
+        Group::In(Mode::Conversation),
+        Group::In(Mode::Tabs),
+        Group::In(Mode::Sidebar),
+        Group::In(Mode::Inspector),
+        Group::In(Mode::Files),
+        Group::In(Mode::Terminal),
+        Group::In(Mode::Editor),
+        Group::In(Mode::Settings),
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Group::App => "App",
-            Group::Panels => "Panels",
-            Group::Tabs => "Tabs",
-            Group::Agent => "Agent",
-            Group::Session => "Session",
-            Group::Conversation => "Conversation",
-            Group::Inspector => "Inspector",
-            Group::Composer => "Composer & lists",
+            Group::Global => "Global",
+            Group::In(mode) => mode.label(),
         }
     }
 }
@@ -128,111 +128,195 @@ const fn info(group: Group, title: &'static str, key: &'static str) -> Command {
     cmd(group, title, "", key, Run::Info)
 }
 
-use Group as G;
+const GLOBAL: Group = Group::Global;
+const CHAT: Group = Group::In(Mode::Composer);
+const READ: Group = Group::In(Mode::Conversation);
+const TABS: Group = Group::In(Mode::Tabs);
+const SIDE: Group = Group::In(Mode::Sidebar);
+const LOOK: Group = Group::In(Mode::Inspector);
+const FILES: Group = Group::In(Mode::Files);
+const TERM: Group = Group::In(Mode::Terminal);
+const EDIT: Group = Group::In(Mode::Editor);
+const PREFS: Group = Group::In(Mode::Settings);
+
+pub const ALLOW: Run = Run::Permission(["allow_once", "allow_always"]);
+pub const ALWAYS: Run = Run::Permission(["allow_always", "allow_once"]);
+pub const DENY: Run = Run::Permission(["reject_once", "reject_always"]);
 
 pub const COMMANDS: &[Command] = &[
-    cmd(G::App, "Commands & keys", "/keys", "f1", Run::Keys),
-    cmd(G::App, "Settings", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
-    cmd(G::App, "Next theme", "/theme", "ctrl+t", Run::Theme(1)),
-    cmd(G::App, "Previous theme", "/theme prev", "ctrl+shift+t", Run::Theme(-1)),
-    cmd(G::App, "Usage", "/usage", "f3", Run::Usage),
-    info(G::App, "Open a Settings tab", "/settings <tab>"),
-    info(G::App, "Next / previous Settings tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
-    info(G::App, "Move between controls, use one", "Tab / Space"),
-    info(G::App, "Layout debug overlay", "F12"),
-    info(G::App, "Quit Acrux", "Ctrl+Q"),
-    cmd(G::Panels, "Show or hide the sidebar", "/sidebar", "ctrl+b", Run::Sidebar),
-    cmd(G::Panels, "Show or hide the inspector", "/inspector", "ctrl+i", Run::Inspector),
-    cmd(G::Panels, "Type in the composer", "/compose", "ctrl+l", Run::FocusComposer),
-    cmd(G::Panels, "Move to the sidebar", "/focus-sidebar", "ctrl+shift+b", Run::FocusSidebar),
-    cmd(G::Panels, "Move to the inspector", "/focus-inspector", "ctrl+shift+i", Run::FocusInspector),
-    cmd(G::Panels, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
-    cmd(G::Panels, "Taller session list", "/more-sessions", "alt+equals", Run::Split(0.08)),
-    cmd(G::Panels, "Taller command list", "/more-commands", "alt+minus", Run::Split(-0.08)),
-    info(G::Panels, "Next / previous panel", "F6 / Shift+F6"),
-    cmd(G::Tabs, "New tab", "/new-tab", "ctrl+shift+n", Run::Tab),
-    cmd(G::Tabs, "New editor tab", "/editor", "f4", Run::Editor),
-    cmd(G::Tabs, "New terminal tab", "/terminal", "f5", Run::Terminal),
-    cmd(G::Tabs, "New files tab", "/files", "alt+f", Run::Files),
-    cmd(G::Tabs, "New Antigravity tab", "/new-tab agy", "f7", Run::Tab),
-    cmd(G::Tabs, "New Claude Code tab", "/new-tab claude", "f8", Run::Tab),
-    cmd(G::Tabs, "New Codex tab", "/new-tab codex", "f9", Run::Tab),
-    cmd(G::Tabs, "New Local LLM tab", "/new-tab local", "f10", Run::Tab),
-    cmd(G::Tabs, "Tab mode (move, pin, close, new)", "/tab-mode", "ctrl+space", Run::Tab),
-    cmd(G::Tabs, "Pin or unpin tab", "/pin-tab", "", Run::Tab),
-    info(G::Tabs, "In tab mode: choose / move", "← → / Shift+← →"),
-    info(G::Tabs, "In tab mode: go, pin, close", "Enter, P, X"),
-    info(G::Tabs, "In tab mode: new agent, bash, files, menu", "A, B, F, N"),
-    cmd(G::Tabs, "Close tab", "/close-tab", "ctrl+f4", Run::Tab),
-    cmd(G::Tabs, "Next tab", "/next-tab", "ctrl+tab", Run::Tab),
-    cmd(G::Tabs, "Previous tab", "/prev-tab", "ctrl+shift+tab", Run::Tab),
-    info(G::Tabs, "Go to tab 1–8, pinned first (/tab <number>)", "Ctrl+1…8"),
-    cmd(G::Tabs, "Last tab", "/last-tab", "ctrl+9", Run::LastTab),
-    cmd(G::Tabs, "Move tab left", "/move-tab left", "ctrl+shift+pageup", Run::Tab),
-    cmd(G::Tabs, "Move tab right", "/move-tab right", "ctrl+shift+pagedown", Run::Tab),
-    cmd(G::Tabs, "Rename tab", "/rename-tab", "f2", Run::Tab),
-    cmd(G::Tabs, "Duplicate tab", "/duplicate-tab", "ctrl+shift+j", Run::Tab),
-    cmd(G::Tabs, "Close other tabs", "/close-other-tabs", "ctrl+shift+o", Run::Tab),
-    cmd(G::Tabs, "Close tabs to the right", "/close-tabs-right", "ctrl+shift+e", Run::Tab),
-    cmd(G::Agent, "Check for agents again", "/check-agents", "shift+f5", Run::CheckAgents),
-    cmd(G::Agent, "Choose agent", "/backend", "ctrl+g", Run::Menu(menus::BACKEND)),
-    cmd(G::Agent, "Antigravity", "/backend agy", "alt+1", Run::Agent(BackendKind::Agy)),
-    cmd(G::Agent, "Claude Code", "/backend claude", "alt+2", Run::Agent(BackendKind::Claude)),
-    cmd(G::Agent, "Codex", "/backend codex", "alt+3", Run::Agent(BackendKind::Codex)),
-    cmd(G::Agent, "Local LLM", "/backend local", "alt+4", Run::Agent(BackendKind::Local)),
-    cmd(G::Agent, "Skills", "/skills", "ctrl+shift+s", Run::Skills),
-    cmd(G::Agent, "Model", "/model", "ctrl+m", Run::Menu(menus::MODEL)),
-    cmd(G::Agent, "Mode", "/mode", "ctrl+o", Run::Menu(menus::MODE)),
-    cmd(G::Agent, "Reasoning effort", "/effort", "ctrl+e", Run::Menu(menus::EFFORT)),
-    cmd(G::Session, "Suggestion: map this repo", "/suggest-1", "shift+f1", Run::Suggest(0)),
-    cmd(G::Session, "Suggestion: run the tests", "/suggest-2", "shift+f2", Run::Suggest(1)),
-    cmd(G::Session, "Suggestion: review my diff", "/suggest-3", "shift+f3", Run::Suggest(2)),
-    cmd(G::Session, "Suggestion: plan a feature", "/suggest-4", "shift+f4", Run::Suggest(3)),
-    cmd(G::Session, "New session", "/new", "ctrl+n", Run::NewSession),
-    cmd(G::Session, "Resume a session", "/resume", "ctrl+s", Run::Sessions),
-    cmd(G::Session, "Switch workspace", "/workspace", "ctrl+d", Run::Workspace),
-    cmd(G::Session, "Open a folder", "/open-folder", "ctrl+shift+d", Run::OpenFolder),
-    cmd(G::Session, "Pause or resume all work", "/pause", "alt+z", Run::Pause),
-    cmd(G::Session, "Link or unlink phone", "/remote", "ctrl+shift+l", Run::Remote),
-    cmd(G::Session, "Copy the phone link URL", "/copy-url", "ctrl+shift+r", Run::CopyUrl),
-    cmd(G::Session, "Save to the cloud", "/cloud save", "alt+s", Run::CloudSave),
-    cmd(G::Session, "Sync cloud conversations", "/cloud sync", "ctrl+shift+g", Run::CloudSync),
-    cmd(G::Session, "Cloud repository status", "/cloud status", "alt+t", Run::CloudJob(cloud::Job::Status)),
-    cmd(G::Session, "Initialize the cloud repository", "/cloud init", "alt+i", Run::CloudJob(cloud::Job::Init)),
-    cmd(G::Session, "Next cloud location", "/cloud next", "alt+l", Run::CloudNext),
-    cmd(G::Conversation, "Scroll up", "/page-up", "pageup", Run::Scroll(-1.0)),
-    cmd(G::Conversation, "Scroll down", "/page-down", "pagedown", Run::Scroll(1.0)),
-    cmd(G::Conversation, "Jump to the top", "/top", "alt+pageup", Run::Scroll(-1e6)),
-    cmd(G::Conversation, "Jump to the latest", "/bottom", "alt+pagedown", Run::Scroll(1e6)),
-    cmd(G::Conversation, "Show or hide latest thinking", "/thought", "ctrl+r", Run::Thought),
-    cmd(G::Conversation, "Previous tool", "/prev-tool", "alt+k", Run::Tool(-1)),
-    cmd(G::Conversation, "Next tool", "/next-tool", "alt+j", Run::Tool(1)),
-    cmd(G::Conversation, "Open or close the tool", "/tool", "alt+o", Run::ToggleTool),
-    cmd(G::Conversation, "Copy the last reply", "/copy", "ctrl+shift+m", Run::CopyReply),
-    cmd(G::Conversation, "Allow once", "/allow", "alt+y", Run::Permission(["allow_once", "allow_always"])),
-    cmd(G::Conversation, "Always allow", "/always", "alt+a", Run::Permission(["allow_always", "allow_once"])),
-    cmd(G::Conversation, "Deny", "/deny", "alt+n", Run::Permission(["reject_once", "reject_always"])),
-    cmd(G::Inspector, "Steps card", "/card steps", "alt+5", Run::Card(Card::Steps)),
-    cmd(G::Inspector, "Tools card", "/card tools", "alt+6", Run::Card(Card::Tools)),
-    cmd(G::Inspector, "Subagents card", "/card subagents", "alt+7", Run::Card(Card::Subagents)),
-    cmd(G::Inspector, "Usage card", "/card usage", "alt+8", Run::Card(Card::Usage)),
-    cmd(G::Inspector, "Limits card", "/card limits", "alt+9", Run::Card(Card::Limits)),
-    cmd(G::Inspector, "Remote card", "/card remote", "alt+0", Run::Card(Card::Remote)),
-    cmd(G::Inspector, "Scroll inspector up", "/inspector-up", "shift+pageup", Run::ScrollInspector(-1.0)),
-    cmd(G::Inspector, "Scroll inspector down", "/inspector-down", "shift+pagedown", Run::ScrollInspector(1.0)),
-    info(G::Inspector, "Copy the selected tool / open its file (inspector focused)", "C / O"),
-    info(G::Composer, "Send, or queue while working", "Enter"),
-    info(G::Composer, "New line", "Shift+Enter"),
-    info(G::Composer, "Earlier / later prompts", "↑ / ↓"),
-    info(G::Composer, "Stop the turn", "Esc / Alt+X"),
-    info(G::Composer, "Resend unseen messages", "Alt+Enter"),
-    info(G::Panels, "In the sidebar: jump to a part / resize", "1…8 / Shift+↑↓"),
-    info(G::Panels, "In Settings: scroll / choose / use", "↑↓ / Tab, Shift+Tab / Space"),
-    info(G::Composer, "Move in a list or menu", "↑ / ↓ or K / J"),
-    info(G::Composer, "Previous / next sidebar section", "← / → or H / L"),
-    info(G::Composer, "Choose the row", "Enter"),
-    info(G::Composer, "Close a list, or back to the composer", "Esc"),
+    cmd(GLOBAL, "Commands & keys", "/keys", "f1", Run::Keys),
+    cmd(GLOBAL, "Settings", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
+    cmd(GLOBAL, "Type in the composer", "/compose", "ctrl+l", Run::FocusComposer),
+    cmd(GLOBAL, "Tab mode", "/tab-mode", "ctrl+space", Run::Tab),
+    cmd(GLOBAL, "Move to the sidebar", "/focus-sidebar", "ctrl+shift+b", Run::FocusSidebar),
+    cmd(GLOBAL, "Move to the inspector", "/focus-inspector", "ctrl+shift+i", Run::FocusInspector),
+    cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
+    cmd(GLOBAL, "Show or hide the sidebar", "/sidebar", "ctrl+b", Run::Sidebar),
+    cmd(GLOBAL, "Show or hide the inspector", "/inspector", "ctrl+i", Run::Inspector),
+    cmd(GLOBAL, "Next theme", "/theme", "ctrl+t", Run::Theme(1)),
+    cmd(GLOBAL, "Previous theme", "/theme prev", "ctrl+shift+t", Run::Theme(-1)),
+    cmd(GLOBAL, "Usage", "/usage", "f3", Run::Usage),
+    cmd(GLOBAL, "New tab", "/new-tab", "ctrl+shift+n", Run::Tab),
+    cmd(GLOBAL, "New editor tab", "/editor", "f4", Run::Editor),
+    cmd(GLOBAL, "New terminal tab", "/terminal", "f5", Run::Terminal),
+    cmd(GLOBAL, "New files tab", "/files", "alt+f", Run::Files),
+    cmd(GLOBAL, "New Antigravity tab", "/new-tab agy", "f7", Run::Tab),
+    cmd(GLOBAL, "New Claude Code tab", "/new-tab claude", "f8", Run::Tab),
+    cmd(GLOBAL, "New Codex tab", "/new-tab codex", "f9", Run::Tab),
+    cmd(GLOBAL, "New Local LLM tab", "/new-tab local", "f10", Run::Tab),
+    cmd(GLOBAL, "Close tab", "/close-tab", "ctrl+f4", Run::Tab),
+    cmd(GLOBAL, "Next tab", "/next-tab", "ctrl+tab", Run::Tab),
+    cmd(GLOBAL, "Previous tab", "/prev-tab", "ctrl+shift+tab", Run::Tab),
+    info(GLOBAL, "Go to tab 1–8, pinned first (/tab <number>)", "Ctrl+1…8"),
+    cmd(GLOBAL, "Last tab", "/last-tab", "ctrl+9", Run::LastTab),
+    info(GLOBAL, "Next / previous panel", "F6 / Shift+F6"),
+    info(GLOBAL, "Layout debug overlay", "F12"),
+    info(GLOBAL, "Quit Acrux", "Ctrl+Q"),
+    info(CHAT, "Send, or queue while working", "Enter"),
+    info(CHAT, "New line", "Shift+Enter"),
+    info(CHAT, "Earlier / later prompts", "↑ / ↓"),
+    info(CHAT, "Stop the turn, or leave to the conversation", "Esc"),
+    info(CHAT, "Stop the turn / resend unseen messages", "Alt+X / Alt+Enter"),
+    cmd(CHAT, "Choose agent", "/backend", "ctrl+g", Run::Menu(menus::BACKEND)),
+    cmd(CHAT, "Antigravity", "/backend agy", "alt+1", Run::Agent(BackendKind::Agy)),
+    cmd(CHAT, "Claude Code", "/backend claude", "alt+2", Run::Agent(BackendKind::Claude)),
+    cmd(CHAT, "Codex", "/backend codex", "alt+3", Run::Agent(BackendKind::Codex)),
+    cmd(CHAT, "Local LLM", "/backend local", "alt+4", Run::Agent(BackendKind::Local)),
+    cmd(CHAT, "Check for agents again", "/check-agents", "shift+f5", Run::CheckAgents),
+    cmd(CHAT, "Skills", "/skills", "ctrl+shift+s", Run::Skills),
+    cmd(CHAT, "Model", "/model", "ctrl+m", Run::Menu(menus::MODEL)),
+    cmd(CHAT, "Mode", "/mode", "ctrl+o", Run::Menu(menus::MODE)),
+    cmd(CHAT, "Reasoning effort", "/effort", "ctrl+e", Run::Menu(menus::EFFORT)),
+    cmd(CHAT, "Suggestion: map this repo", "/suggest-1", "shift+f1", Run::Suggest(0)),
+    cmd(CHAT, "Suggestion: run the tests", "/suggest-2", "shift+f2", Run::Suggest(1)),
+    cmd(CHAT, "Suggestion: review my diff", "/suggest-3", "shift+f3", Run::Suggest(2)),
+    cmd(CHAT, "Suggestion: plan a feature", "/suggest-4", "shift+f4", Run::Suggest(3)),
+    cmd(CHAT, "New session", "/new", "ctrl+n", Run::NewSession),
+    cmd(CHAT, "Resume a session", "/resume", "ctrl+s", Run::Sessions),
+    cmd(CHAT, "Switch workspace", "/workspace", "ctrl+d", Run::Workspace),
+    cmd(CHAT, "Open a folder", "/open-folder", "ctrl+shift+d", Run::OpenFolder),
+    cmd(CHAT, "Pause or resume all work", "/pause", "alt+z", Run::Pause),
+    cmd(CHAT, "Link or unlink phone", "/remote", "ctrl+shift+l", Run::Remote),
+    cmd(CHAT, "Copy the phone link URL", "/copy-url", "ctrl+shift+r", Run::CopyUrl),
+    cmd(CHAT, "Save to the cloud", "/cloud save", "alt+s", Run::CloudSave),
+    cmd(CHAT, "Sync cloud conversations", "/cloud sync", "ctrl+shift+g", Run::CloudSync),
+    cmd(CHAT, "Cloud repository status", "/cloud status", "alt+t", Run::CloudJob(cloud::Job::Status)),
+    cmd(CHAT, "Initialize the cloud repository", "/cloud init", "alt+i", Run::CloudJob(cloud::Job::Init)),
+    cmd(CHAT, "Next cloud location", "/cloud next", "alt+l", Run::CloudNext),
+    info(CHAT, "Move in a list or menu / choose / close", "↑ ↓ / Enter / Esc"),
+    info(READ, "Scroll / jump to the top or latest", "↑ ↓ / Home End"),
+    info(READ, "Back to the composer", "Enter, I or Esc"),
+    info(READ, "Copy the last reply / show thinking", "C / T"),
+    info(READ, "Previous / next / open tool", "[ / ] / O"),
+    info(READ, "Allow once / always / deny", "Y / A / N"),
+    cmd(READ, "Scroll up", "/page-up", "pageup", Run::Scroll(-1.0)),
+    cmd(READ, "Scroll down", "/page-down", "pagedown", Run::Scroll(1.0)),
+    cmd(READ, "Jump to the top", "/top", "alt+pageup", Run::Scroll(-1e6)),
+    cmd(READ, "Jump to the latest", "/bottom", "alt+pagedown", Run::Scroll(1e6)),
+    cmd(READ, "Show or hide latest thinking", "/thought", "ctrl+r", Run::Thought),
+    cmd(READ, "Previous tool", "/prev-tool", "alt+k", Run::Tool(-1)),
+    cmd(READ, "Next tool", "/next-tool", "alt+j", Run::Tool(1)),
+    cmd(READ, "Open or close the tool", "/tool", "alt+o", Run::ToggleTool),
+    cmd(READ, "Copy the last reply", "/copy", "ctrl+shift+m", Run::CopyReply),
+    cmd(READ, "Allow once", "/allow", "alt+y", ALLOW),
+    cmd(READ, "Always allow", "/always", "alt+a", ALWAYS),
+    cmd(READ, "Deny", "/deny", "alt+n", DENY),
+    info(TABS, "Choose a tab", "← →"),
+    info(TABS, "Go to it", "Enter"),
+    info(TABS, "Move it", "Shift + ← →"),
+    info(TABS, "Pin or unpin / close", "P / X"),
+    info(TABS, "Rename / duplicate", "R / D"),
+    info(TABS, "Close the others / those to the right", "O / E"),
+    info(TABS, "New: current agent, bash, files, menu", "A B F N"),
+    info(TABS, "Leave tab mode", "Esc"),
+    cmd(TABS, "Pin or unpin tab", "/pin-tab", "", Run::Tab),
+    cmd(TABS, "Move tab left", "/move-tab left", "", Run::Tab),
+    cmd(TABS, "Move tab right", "/move-tab right", "", Run::Tab),
+    cmd(TABS, "Rename tab", "/rename-tab", "", Run::Tab),
+    cmd(TABS, "Duplicate tab", "/duplicate-tab", "", Run::Tab),
+    cmd(TABS, "Close other tabs", "/close-other-tabs", "", Run::Tab),
+    cmd(TABS, "Close tabs to the right", "/close-tabs-right", "", Run::Tab),
+    info(SIDE, "Agents, folder, model, mode, effort, sessions, cloud, commands", "1 … 8"),
+    info(SIDE, "Previous / next part", "← →"),
+    info(SIDE, "Choose a row", "↑ ↓"),
+    info(SIDE, "Use it (open a conversation)", "Enter"),
+    info(SIDE, "Resize the pane", "Shift + ↑ ↓"),
+    info(SIDE, "Back to the tab", "Esc"),
+    cmd(SIDE, "Taller session list", "/more-sessions", "alt+equals", Run::Split(0.08)),
+    cmd(SIDE, "Taller command list", "/more-commands", "alt+minus", Run::Split(-0.08)),
+    info(LOOK, "Choose a tool", "↑ ↓"),
+    info(LOOK, "Open or close it", "Enter / Space"),
+    info(LOOK, "Copy it / open its file", "C / O"),
+    info(LOOK, "Open or close a card", "1 … 6"),
+    info(LOOK, "Back to the tab", "Esc"),
+    cmd(LOOK, "Steps card", "/card steps", "alt+5", Run::Card(Card::Steps)),
+    cmd(LOOK, "Tools card", "/card tools", "alt+6", Run::Card(Card::Tools)),
+    cmd(LOOK, "Subagents card", "/card subagents", "alt+7", Run::Card(Card::Subagents)),
+    cmd(LOOK, "Usage card", "/card usage", "alt+8", Run::Card(Card::Usage)),
+    cmd(LOOK, "Limits card", "/card limits", "alt+9", Run::Card(Card::Limits)),
+    cmd(LOOK, "Remote card", "/card remote", "alt+0", Run::Card(Card::Remote)),
+    cmd(LOOK, "Scroll inspector up", "/inspector-up", "shift+pageup", Run::ScrollInspector(-1.0)),
+    cmd(LOOK, "Scroll inspector down", "/inspector-down", "shift+pagedown", Run::ScrollInspector(1.0)),
+    info(FILES, "Choose a file", "↑ ↓"),
+    info(FILES, "Folder up / open", "← / → Enter"),
+    info(FILES, "Edit / default app / link to chat", "E / O / C"),
+    info(FILES, "New file / folder", "N / M"),
+    info(FILES, "Trash / refresh / path", "Del / R / /"),
+    info(TERM, "Every other key goes to the shell", "Any key"),
+    info(TERM, "Copy the selection / paste", "Ctrl+Shift+C / V"),
+    info(TERM, "Scroll back", "Shift+PageUp / Down"),
+    info(EDIT, "micro's keys (bindings.json)", "Ctrl+S, Ctrl+F …"),
+    info(PREFS, "Scroll / choose / use", "↑ ↓ / Tab / Space"),
+    info(PREFS, "Next / previous Settings tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
+    info(PREFS, "Search / open a tab by command", "/ / /settings <tab>"),
+    info(PREFS, "Close", "Esc"),
 ];
+
+/// Whether `c` only moves the keyboard to another mode.
+fn is_switch(c: &Command) -> bool {
+    matches!(c.run, Run::FocusComposer | Run::FocusSidebar | Run::FocusInspector | Run::Menu(menus::SETTINGS))
+        || c.slash == "/tab-mode"
+}
+
+/// Whether the key of `c` works in `mode`.
+fn active_in(c: &Command, mode: Mode) -> bool {
+    if mode == Mode::Terminal {
+        // The shell keeps Ctrl+L (clear).
+        return is_switch(c) && c.key != "ctrl+l";
+    }
+    match c.group {
+        Group::Global => true,
+        // The agent tab's commands, from anywhere that shows or drives it.
+        CHAT => matches!(mode, Mode::Composer | Mode::Conversation | Mode::Sidebar),
+        READ => matches!(mode, Mode::Composer | Mode::Conversation),
+        Group::In(own) => own == mode,
+    }
+}
+
+/// Whether the app's keymap may take this key press in `mode`. Keys the table doesn't list
+/// (F6, Ctrl+Q, a config file's own) work everywhere but in a terminal.
+pub fn key_active(key: egui::Key, mods: egui::Modifiers, mode: Mode) -> bool {
+    COMMANDS
+        .iter()
+        .filter(|c| c.run != Run::Info && !c.key.is_empty())
+        .find(|c| KeySpec::parse(c.key).is_ok_and(|k| k.matches(key, mods)))
+        .map_or(mode != Mode::Terminal, |c| active_in(c, mode))
+}
+
+/// The guide of `mode`: (keys, what they do).
+pub fn guide(mode: Mode) -> Vec<(&'static str, &'static str)> {
+    COMMANDS.iter().filter(|c| c.group == Group::In(mode) && c.run == Run::Info).map(|c| (c.key, c.title)).collect()
+}
+
+/// The action that runs the table's first command doing `run`.
+pub fn action_of(run: Run) -> Option<Action> {
+    COMMANDS.iter().find(|c| c.run == run).map(|c| action(c.slash))
+}
+
+/// Scrolls the conversation by `pages` on its next draw.
+pub fn scroll_by(ctx: &egui::Context, pages: f32) {
+    ctx.data_mut(|d| d.insert_temp(scroll_id(CONVERSATION), pages));
+}
 
 /// The table's entry for an exact `/command` (with its argument).
 pub fn find(line: &str) -> Option<&'static Command> {
@@ -517,9 +601,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             }
             None => acrux.set_toast("The phone link is off"),
         },
-        Run::Scroll(pages) => {
-            ctx.data_mut(|d| d.insert_temp(scroll_id(CONVERSATION), pages));
-        }
+        Run::Scroll(pages) => scroll_by(&ctx, pages),
         Run::ScrollInspector(pages) => {
             ctx.data_mut(|d| d.insert_temp(scroll_id(INSPECTOR), pages));
         }
@@ -643,6 +725,24 @@ mod tests {
             let moving = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown, Key::Home, Key::End];
             assert!(!moving.contains(&k.key), "{} moves the cursor", c.key);
         }
+    }
+
+    #[test]
+    fn keys_depend_on_the_mode() {
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let on = key_active;
+        // A terminal gives up only the mode switches.
+        assert!(on(Key::Space, ctrl, Mode::Terminal));
+        assert!(on(Key::Comma, ctrl, Mode::Terminal));
+        for (key, mods) in [(Key::L, ctrl), (Key::B, ctrl), (Key::Tab, ctrl), (Key::Q, ctrl), (Key::F5, Modifiers::NONE)] {
+            assert!(!on(key, mods, Mode::Terminal), "{key:?}");
+        }
+        // Chat commands belong to the agent's modes, cards to the inspector.
+        assert!(on(Key::M, ctrl, Mode::Composer) && !on(Key::M, ctrl, Mode::Files));
+        assert!(on(Key::Num5, Modifiers::ALT, Mode::Inspector) && !on(Key::Num5, Modifiers::ALT, Mode::Composer));
+        assert!(on(Key::PageUp, Modifiers::NONE, Mode::Conversation) && !on(Key::PageUp, Modifiers::NONE, Mode::Sidebar));
+        // Globals and keys the table doesn't know work in every other mode.
+        assert!(on(Key::B, ctrl, Mode::Files) && on(Key::Q, ctrl, Mode::Composer));
     }
 
     #[test]

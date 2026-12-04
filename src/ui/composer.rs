@@ -39,7 +39,7 @@ const MAX_W: f32 = 820.0;
 /// Space under the composer.
 const PAD_B: f32 = 4.0;
 
-fn field_id(tab: &Tab) -> Id {
+pub fn field_id(tab: &Tab) -> Id {
     Id::unique(("acrux-composer", tab.id))
 }
 
