@@ -12,6 +12,7 @@ pub mod config;
 pub mod core;
 pub mod demo;
 pub mod engine;
+pub mod question;
 pub mod remote;
 pub mod skills;
 pub mod state;

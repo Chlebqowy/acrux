@@ -29,6 +29,10 @@ pub enum Cmd {
     Halt,
     /// Answer the pending permission prompt with the first option of these kinds.
     Permission(Vec<&'static str>),
+    /// Answer the pending question card.
+    Answer(crate::orbit::question::Answers),
+    /// Answer the pending request with this option of its own.
+    Choose(String),
     /// A command-palette entry id (see `AppState::palette_items`).
     Palette(String),
     OpenPicker(PickerKind),
@@ -392,6 +396,8 @@ impl Core {
             Cmd::ResendUnseen => resend_unseen_messages(state, client, remote_srv).await,
             Cmd::Halt => halt_active_agent(state, client, sec_client).await,
             Cmd::Permission(kinds) => answer_permission(state, client, &kinds),
+            Cmd::Answer(answers) => answer_question(state, client, &answers),
+            Cmd::Choose(option_id) => choose_option(state, client, &option_id),
             Cmd::Palette(id) => {
                 run_palette_action(
                     &id, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx,

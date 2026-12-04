@@ -20,7 +20,9 @@ use crate::orbit::state::{
     SidebarSection, StreamItem,
 };
 use crate::orbit::{cloud, sync};
-use serde_json::json;
+use crate::orbit::acp::PermissionRequest;
+use crate::orbit::question;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 #[derive(Clone)]
@@ -526,6 +528,13 @@ pub(crate) fn answer_permission(
     client: &Option<AgentClient>,
     preferred_kinds: &[&str],
 ) {
+    // "Allow" can't answer a question: only the card's picks can.
+    if state.pending_permission.as_ref().is_some_and(|r| !question::questions(r).is_empty())
+        && preferred_kinds.first().is_some_and(|k| k.starts_with("allow"))
+    {
+        state.set_toast("Pick an answer in the question card");
+        return;
+    }
     let Some(req) = state.pending_permission.take() else {
         return;
     };
@@ -540,6 +549,34 @@ pub(crate) fn answer_permission(
         let _ = c.respond_permission(req.rpc_id, opt_id.as_deref(), &req.raw_input);
     }
     state.set_toast(format!("{}: {label}", req.title));
+    state.advance_permission_queue();
+}
+
+/// Answers the pending question with the picks made in its card.
+pub(crate) fn answer_question(state: &mut AppState, client: &Option<AgentClient>, answers: &[(String, Vec<String>)]) {
+    if state.pending_permission.as_ref().is_none_or(|r| question::questions(r).is_empty()) {
+        return;
+    }
+    let Some(req) = state.pending_permission.take() else {
+        return;
+    };
+    if let Some(c) = client.as_ref() {
+        let input = question::answered_input(&req.raw_input, answers);
+        let _ = c.respond_permission(req.rpc_id, Some("allow_once"), &input);
+    }
+    state.set_toast("Answers sent");
+    state.advance_permission_queue();
+}
+
+/// Answers the pending request with one of its own options (Antigravity's `ask_question`).
+pub(crate) fn choose_option(state: &mut AppState, client: &Option<AgentClient>, option_id: &str) {
+    let Some(req) = state.pending_permission.take() else {
+        return;
+    };
+    if let Some(c) = client.as_ref() {
+        let _ = c.respond_permission(req.rpc_id, Some(option_id), &req.raw_input);
+    }
+    state.set_toast("Answer sent");
     state.advance_permission_queue();
 }
 
@@ -1623,22 +1660,7 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         .iter()
         .map(|m| json!({ "modelId": m.id, "id": m.id, "name": m.name, "description": m.description }))
         .collect();
-    let pending_permissions = state
-        .pending_permission
-        .iter()
-        .map(|p| {
-            json!({
-                "rpcId": p.rpc_id,
-                "sessionId": p.session_id,
-                "toolCall": { "toolCallId": p.tool_call_id, "title": p.title, "kind": p.kind.label() },
-                "options": p.options.iter().map(|o| json!({
-                    "optionId": o.option_id,
-                    "name": o.name,
-                    "kind": o.kind
-                })).collect::<Vec<_>>()
-            })
-        })
-        .collect();
+    let pending_permissions = state.pending_permission.iter().map(permission_json).collect();
 
     RemoteSnapshot {
         host,
@@ -1721,19 +1743,7 @@ pub(crate) async fn mirror_event_to_remote(
             srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
         }
         AcpEvent::PermissionRequested(req) => {
-            srv.broadcast_json(json!({
-                "type": "acp:permission_request",
-                "permission": {
-                    "rpcId": req.rpc_id,
-                    "sessionId": req.session_id,
-                    "toolCall": { "toolCallId": req.tool_call_id, "title": req.title, "kind": req.kind.label() },
-                    "options": req.options.iter().map(|o| json!({
-                        "optionId": o.option_id,
-                        "name": o.name,
-                        "kind": o.kind
-                    })).collect::<Vec<_>>()
-                }
-            }));
+            srv.broadcast_json(json!({ "type": "acp:permission_request", "permission": permission_json(req) }));
         }
         AcpEvent::PromptFinished { stop_reason } => {
             srv.broadcast_json(json!({
@@ -1744,6 +1754,22 @@ pub(crate) async fn mirror_event_to_remote(
         }
         _ => {}
     }
+}
+
+/// A pending request as the phone link sends it.
+fn permission_json(p: &PermissionRequest) -> Value {
+    let mut value = json!({
+        "rpcId": p.rpc_id,
+        "sessionId": p.session_id,
+        "toolCall": { "toolCallId": p.tool_call_id, "title": p.title, "kind": p.kind.label() },
+        "options": p.options.iter().map(|o| json!({
+            "optionId": o.option_id,
+            "name": o.name,
+            "kind": o.kind
+        })).collect::<Vec<_>>()
+    });
+    question::describe(p, &mut value);
+    value
 }
 
 pub(crate) async fn handle_remote_command(
@@ -1803,9 +1829,15 @@ pub(crate) async fn handle_remote_command(
             rpc_id,
             option_id,
             cancelled,
+            answers,
         } => {
-            if let Some(req) = state.pending_permission.take() {
-                let chosen = if cancelled { None } else { option_id.as_deref() };
+            if let Some(mut req) = state.pending_permission.take() {
+                let mut chosen = if cancelled { None } else { option_id.as_deref() };
+                // Orbit answers a question with "answer" and the picked labels.
+                if let Some(answers) = answers.filter(|_| !cancelled) {
+                    req.raw_input = question::answered_input(&req.raw_input, &answers);
+                    chosen = Some("allow_once");
+                }
                 if let Some(c) = client.as_ref() {
                     let _ = c.respond_permission(req.rpc_id.clone(), chosen, &req.raw_input);
                 }

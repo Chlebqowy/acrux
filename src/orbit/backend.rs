@@ -189,7 +189,7 @@ impl AgentClient {
             Self::Agy(c) => c.respond_permission(rpc_id, option_id),
             Self::Claude(c) => c.respond_permission(rpc_id, option_id, raw_input),
             Self::Codex(_) | Self::Local(_) => Ok(()),
-            Self::RemotePhone(c) => c.respond_permission(rpc_id, option_id),
+            Self::RemotePhone(c) => c.respond_permission(rpc_id, option_id, raw_input),
         }
     }
 
@@ -232,7 +232,9 @@ fn remember_suggestions(msg: &Value, store: &Suggestions) {
 /// The `response` of a `can_use_tool` control response.
 fn permission_response(option_id: Option<&str>, raw_input: &str, suggestions: Option<Value>) -> Value {
     if !matches!(option_id, Some("allow_once" | "allow_always")) {
-        return json!({ "behavior": "deny", "message": "Denied by user in Acrux" });
+        let skipped = serde_json::from_str::<Value>(raw_input).is_ok_and(|v| v["questions"].is_array());
+        let message = if skipped { "The user skipped the question" } else { "Denied by user in Acrux" };
+        return json!({ "behavior": "deny", "message": message });
     }
     let input: Value = serde_json::from_str(raw_input).unwrap_or_else(|_| json!({}));
     let mut response = json!({ "behavior": "allow", "updatedInput": input });

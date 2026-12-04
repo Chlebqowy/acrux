@@ -35,6 +35,8 @@ pub enum RemoteCommand {
         rpc_id: Value,
         option_id: Option<String>,
         cancelled: bool,
+        /// Picks for a question card (question text -> labels, already comma-joined).
+        answers: Option<crate::orbit::question::Answers>,
     },
 }
 
@@ -379,7 +381,13 @@ async fn run_ws_session(
                                 .get("cancelled")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false);
+                            let answers = msg.get("answers").and_then(Value::as_object).map(|map| {
+                                map.iter()
+                                    .filter_map(|(q, a)| Some((q.clone(), vec![a.as_str()?.to_string()])))
+                                    .collect()
+                            });
                             let _ = cmd_tx.send(RemoteCommand::PermissionRespond {
+                                answers,
                                 rpc_id,
                                 option_id,
                                 cancelled,
@@ -816,13 +824,19 @@ impl RemotePhoneClient {
         }))
     }
 
-    pub fn respond_permission(&self, rpc_id: Value, option_id: Option<&str>) -> Result<()> {
-        self.send_json(json!({
+    pub fn respond_permission(&self, rpc_id: Value, option_id: Option<&str>, raw_input: &str) -> Result<()> {
+        let mut message = json!({
             "type": "permission:respond",
             "rpcId": rpc_id,
             "optionId": option_id,
-            "cancelled": option_id.is_none()
-        }))
+            "cancelled": option_id.is_none() || option_id == Some("reject_once")
+        });
+        let input: Value = serde_json::from_str(raw_input).unwrap_or(Value::Null);
+        if option_id.is_some() && input["answers"].is_object() {
+            message["optionId"] = json!("answer");
+            message["answers"] = input["answers"].clone();
+        }
+        self.send_json(message)
     }
 
     pub fn shutdown(&self) {
@@ -1021,6 +1035,12 @@ fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>
                             .collect()
                     })
                     .unwrap_or_default();
+                let questions = p.get("questions").filter(|q| q.is_array());
+                let title = if questions.is_some() {
+                    crate::orbit::question::CLAUDE_TITLE.to_string()
+                } else {
+                    title
+                };
                 let _ = tx.send(AcpEvent::PermissionRequested(PermissionRequest {
                     rpc_id,
                     session_id: p
@@ -1032,7 +1052,7 @@ fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>
                     title: title.clone(),
                     kind: ToolCallKind::Other,
                     summary: title,
-                    raw_input: String::new(),
+                    raw_input: questions.map(|q| json!({ "questions": q }).to_string()).unwrap_or_default(),
                     options,
                 }));
             }
