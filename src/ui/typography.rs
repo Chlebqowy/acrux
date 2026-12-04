@@ -24,8 +24,8 @@ pub const HERO: TextStyle = TextStyle::new(Display, W700, 26.0).tracking(-0.02);
 pub const HEADING: TextStyle = TextStyle::new(Display, W700, 16.0);
 /// A card's title ("Plan", "Tools", "Usage").
 pub const TITLE: TextStyle = TextStyle::new(Display, W700, 14.0);
-/// Uppercase section labels in the sidebar ("SESSIONS", "COMMANDS"). Upper-case the text.
-pub const LABEL: TextStyle = TextStyle::new(Display, W700, 11.5).tracking(0.06);
+/// Uppercase section labels in the sidebar ("SESSIONS", "CLOUD", "COMMANDS"). Upper-case the text.
+pub const LABEL: TextStyle = TextStyle::new(Display, W700, 12.0).tracking(0.06);
 /// A figure that is the point of its card ("37%").
 pub const NUMBER: TextStyle = TextStyle::new(Display, W700, 20.0);
 /// Markdown headings inside the conversation.

@@ -7,7 +7,7 @@ use super::{AGENTS, Act, View};
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, gradient_rect};
 
-use crate::ui::widgets::{Btn, R_CTRL, button, icon_button, interact};
+use crate::ui::widgets::{Btn, R_CTRL, icon_button, interact, sm_button};
 
 const FOOT_H: f32 = 54.0;
 const BTN_H: f32 = 34.0;
@@ -25,8 +25,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     theme_button(ui, theme, v, acts);
     let settings = Rect::from_center_size(pos2(rect.right() - BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
     settings_button(ui, settings, v, acts);
-    // The phone bridge (Ctrl+Shift+L), hosted by the focused tab.
-    let bridge = Rect::from_min_max(pos2(theme.right() + 6.0, settings.top()), pos2(settings.left() - 6.0, settings.bottom()));
+    // The phone bridge (Ctrl+Shift+L), hosted by the focused tab (Orbit mobile's .btn-secondary.btn-sm.foot-grow).
+    let bridge = Rect::from_min_max(pos2(theme.right() + 4.0, cy - 18.0), pos2(settings.left() - 4.0, cy + 18.0));
     let s = v.state.as_deref();
     let on = s.is_some_and(|s| s.remote_url.is_some());
     let (kind, label, hint) = match s {
@@ -38,7 +38,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         Some(_) => (Btn::Secondary, "Link phone".to_owned(), "Host the bridge for Orbit on your phone (Ctrl+Shift+L)".to_owned()),
         None => (Btn::Secondary, "Link phone".to_owned(), "Open an agent tab first".to_owned()),
     };
-    let r = button(ui, bridge, kind, R_CTRL, Some((Icon::Phone, 14.0)), &label, s.is_some(), t);
+    let r = sm_button(ui, bridge, kind, Some((Icon::Phone, 14.0)), &label, s.is_some(), t);
     let r = if s.is_some() { r.on_hover_text(hint) } else { r.on_disabled_hover_text(hint) };
     if r.clicked() {
         acts.push(Act::ToggleRemote);

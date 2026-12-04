@@ -11,7 +11,7 @@ use crate::orbit::state::{ConnectionState, PickerKind};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, galley, gradient_rect, hsl, one_line, path_tail, text_left};
 use crate::ui::style::Tokens;
-use crate::ui::widgets::{Btn, button, button_width, focus_ring, section_label, tag};
+use crate::ui::widgets::{Btn, focus_ring, section_label, tag, xs_button, xs_width};
 
 pub(super) const HEAD_H: f32 = 28.0;
 const SESSION_H: f32 = 54.0;
@@ -64,17 +64,17 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let sessions: &[SessionSummary] = s.map(|s| s.sessions.as_slice()).unwrap_or_default();
     let commands: &[SlashCommandInfo] = s.map(|s| s.slash_commands.as_slice()).unwrap_or_default();
 
-    // Sessions heading + New.
+    // Sessions heading + New (Orbit mobile's .section-row).
     let head = Rect::from_min_size(area.min, vec2(area.width(), HEAD_H));
-    let label = format!("Sessions  {}", sessions.len());
-    section_label(ui, head.left(), head.center().y, Some(Icon::Chat), &label, v.kb(Section::Sessions).is_some(), t);
-    let new_w = button_width(ui, Some(12.0), "New");
-    let new = Rect::from_min_max(pos2(head.right() - new_w, head.top() + 1.0), pos2(head.right(), head.bottom() - 1.0));
+    let label = format!("SESSIONS ({})", sessions.len());
+    section_label(ui, head.left(), head.center().y + 2.0, None, &label, v.kb(Section::Sessions).is_some(), t);
+    let new_w = xs_width(ui, Some(13.0), "New", Btn::Secondary);
+    let new = Rect::from_min_max(pos2(head.right() - new_w, head.top()), head.max);
     let hint = match s {
         Some(s) => format!("Start a new {} session in this tab", s.backend.label()),
         None => "Open a new agent tab".to_owned(),
     };
-    if button(ui, new, Btn::Secondary, 13.0, Some((Icon::Plus, 12.0)), "New", true, t).on_hover_text(hint).clicked() {
+    if xs_button(ui, new, Btn::Secondary, Some((Icon::Plus, 13.0)), "New", true, t).on_hover_text(hint).clicked() {
         acts.push(Act::NewSession);
     }
 
@@ -115,16 +115,16 @@ fn commands_pane(ui: &mut Ui, area: Rect, commands: &[SlashCommandInfo], v: &Vie
     let t = v.t;
     let head = Rect::from_min_size(area.min, vec2(area.width(), HEAD_H));
     let keys = v.nav.show_keys;
-    let label = format!("Commands  {}", commands.len());
-    section_label(ui, head.left(), head.center().y, Some(Icon::Slash), &label, v.kb(Section::Commands).is_some(), t);
+    let label = format!("COMMANDS ({})", commands.len());
+    section_label(ui, head.left(), head.center().y + 2.0, Some(Icon::Slash), &label, v.kb(Section::Commands).is_some(), t);
     let (icon, text, hint) = if keys {
         (Icon::Slash, "Commands", "Show the commands (B in Sidebar mode)")
     } else {
         (Icon::Menu, "Keys", "Show the keys (B in Sidebar mode, F1)")
     };
-    let w = button_width(ui, Some(12.0), text);
-    let switch = Rect::from_min_max(pos2(head.right() - w, head.top() + 1.0), pos2(head.right(), head.bottom() - 1.0));
-    if button(ui, switch, Btn::Secondary, 13.0, Some((icon, 12.0)), text, true, t).on_hover_text(hint).clicked() {
+    let w = xs_width(ui, Some(13.0), text, Btn::Secondary);
+    let switch = Rect::from_min_max(pos2(head.right() - w, head.top()), head.max);
+    if xs_button(ui, switch, Btn::Secondary, Some((icon, 13.0)), text, true, t).on_hover_text(hint).clicked() {
         acts.push(Act::ToggleKeys);
     }
     let list = Rect::from_min_max(pos2(area.left(), head.bottom() + 4.0), area.max);

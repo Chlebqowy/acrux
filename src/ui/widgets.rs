@@ -6,10 +6,11 @@
 
 use std::sync::Arc;
 
+use super::fonts::{Family, TextStyle, Weight};
 use super::typography::{CODE_LINE, CONTROL, LABEL, META, TAG, TEXT_BOLD};
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use super::fx::{self, Env, Floating, Fx};
+use super::fx::{self, Ease, Env, Floating, Fx};
 use super::icons::{Icon, paint_icon};
 use super::paint::{Gradient, galley, gradient_rect, one_line, text_left};
 use super::style::Tokens;
@@ -69,6 +70,46 @@ pub fn icon_button(ui: &Ui, rect: Rect, label: &str, icon: Icon, size: f32, enab
     r.on_hover_text(label)
 }
 
+/// Width of Orbit mobile's `.btn-xs` (padding 0 12, gap 4, 12px, +2px border).
+pub fn xs_width(ui: &Ui, icon: Option<f32>, label: &str, kind: Btn) -> f32 {
+    let g = xs_style(kind).galley(ui, label, Color32::WHITE);
+    12.0 + icon.map_or(0.0, |s| s + 4.0) + g.size().x + 12.0 + 2.0
+}
+
+/// Orbit mobile's `.btn-xs` (28 high, radius pill, 12px, gap 4).
+pub fn xs_button(
+    ui: &Ui,
+    rect: Rect,
+    kind: Btn,
+    icon: Option<(Icon, f32)>,
+    label: &str,
+    enabled: bool,
+    t: &Tokens,
+) -> Response {
+    let r = interact(ui, rect, label, label, enabled, None);
+    paint_button_styled(ui, &r, rect, kind, 14.0, icon, label, xs_style(kind), 4.0, enabled, t);
+    r
+}
+
+/// Orbit mobile's `.btn-sm` (36 high, radius 8, 12px 600, gap 8).
+pub fn sm_button(
+    ui: &Ui,
+    rect: Rect,
+    kind: Btn,
+    icon: Option<(Icon, f32)>,
+    label: &str,
+    enabled: bool,
+    t: &Tokens,
+) -> Response {
+    let r = interact(ui, rect, label, label, enabled, None);
+    paint_button_styled(ui, &r, rect, kind, R_CTRL, icon, label, CONTROL, 8.0, enabled, t);
+    r
+}
+
+fn xs_style(kind: Btn) -> TextStyle {
+    TextStyle::new(Family::Sans, if kind == Btn::Ghost { Weight::W500 } else { Weight::W600 }, 12.0)
+}
+
 /// A labelled button of `kind` with an optional icon, content centred; pressed shrinks to 96 %.
 #[allow(clippy::too_many_arguments)]
 pub fn button(
@@ -99,10 +140,27 @@ pub fn paint_button(
     enabled: bool,
     t: &Tokens,
 ) {
+    paint_button_styled(ui, r, rect, kind, radius, icon, label, CONTROL, 6.0, enabled, t);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_button_styled(
+    ui: &Ui,
+    r: &Response,
+    rect: Rect,
+    kind: Btn,
+    radius: f32,
+    icon: Option<(Icon, f32)>,
+    label: &str,
+    style: TextStyle,
+    gap: f32,
+    enabled: bool,
+    t: &Tokens,
+) {
     let o = if enabled { 1.0 } else { DISABLED };
     let hovered = r.hovered() && enabled;
     let pressed = r.is_pointer_button_down_on() && enabled && kind != Btn::Ghost;
-    let s = ui.ctx().animate_value_with_time(r.id.with("press"), if pressed { 0.96 } else { 1.0 }, 0.12);
+    let s = fx::tween(ui.ctx(), r.id.with("press"), if pressed { 0.96 } else { 1.0 }, 0.18, Ease::STANDARD);
     let rect = Rect::from_center_size(rect.center(), rect.size() * s);
     let p = ui.painter();
     let fg = match kind {
@@ -112,7 +170,7 @@ pub fn paint_button(
         }
         Btn::Ghost => {
             if hovered {
-                p.rect_filled(rect, radius, t.hover);
+                p.rect_filled(rect, radius, t.fx.surface_raised);
                 t.text
             } else {
                 t.text2
@@ -129,16 +187,16 @@ pub fn paint_button(
             t.danger
         }
     };
-    icon_label(ui, rect, icon, label, 6.0, fg.gamma_multiply(o));
+    icon_label_styled(ui, rect, icon, label, style, gap, fg.gamma_multiply(o));
 }
 
-/// The secondary control surface: raised glass swept towards the ramp, with a border
-/// (`hot` = hovered or open: brighter, stronger border). `o` is the opacity.
+/// The secondary control surface (Orbit mobile's `.btn-secondary`): raised glass swept towards
+/// the ramp, with a border (`hot` = hovered or open: brighter, stronger border). `o` is opacity.
 pub fn secondary_fill(p: &egui::Painter, rect: Rect, radius: f32, hot: bool, o: f32, t: &Tokens) {
     let (a, b, border) = if hot {
-        (t.hover, super::paint::mix(t.ramp[1], 0.16, t.raised), t.border_strong)
+        (t.fx.surface_hover, super::paint::mix(t.fx.agent[1], 0.16, t.fx.surface_raised), t.fx.border_strong)
     } else {
-        (t.raised, super::paint::mix(t.ramp[1], 0.08, t.raised), t.border)
+        (t.fx.surface_raised, super::paint::mix(t.fx.agent[1], 0.10, t.fx.surface), t.fx.border)
     };
     gradient_rect(p, rect, radius, &Gradient::even(120.0, &[a, b]).gamma_multiply(o));
     p.rect_stroke(rect, radius, Stroke::new(1.0, border.gamma_multiply(o)), StrokeKind::Inside);
@@ -151,8 +209,20 @@ pub fn button_width(ui: &Ui, icon: Option<f32>, label: &str) -> f32 {
 
 /// Icon + label ([`CONTROL`]) centred in `rect` (clipped to it).
 pub fn icon_label(ui: &Ui, rect: Rect, icon: Option<(Icon, f32)>, label: &str, gap: f32, fg: Color32) {
+    icon_label_styled(ui, rect, icon, label, CONTROL, gap, fg);
+}
+
+fn icon_label_styled(
+    ui: &Ui,
+    rect: Rect,
+    icon: Option<(Icon, f32)>,
+    label: &str,
+    style: TextStyle,
+    gap: f32,
+    fg: Color32,
+) {
     let icon_w = icon.map_or(0.0, |(_, s)| s + if label.is_empty() { 0.0 } else { gap });
-    let g = one_line(ui, label, CONTROL, fg, (rect.width() - 8.0 - icon_w).max(1.0));
+    let g = one_line(ui, label, style, fg, (rect.width() - 8.0 - icon_w).max(1.0));
     let total = icon_w + if label.is_empty() { 0.0 } else { g.size().x };
     let x = rect.center().x - total / 2.0;
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -171,7 +241,7 @@ pub fn section_label(ui: &Ui, left: f32, cy: f32, icon: Option<Icon>, text: &str
     let mut x = left;
     if let Some(icon) = icon {
         paint_icon(ui.painter(), icon, pos2(x + 6.0, cy), 12.0, colour);
-        x += 12.0 + 6.0;
+        x += 12.0 + 4.0;
     }
     let g = LABEL.galley(ui, &text.to_uppercase(), colour);
     text_left(ui.painter(), g, x, cy, colour);

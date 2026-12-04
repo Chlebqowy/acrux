@@ -8,7 +8,7 @@ use super::{Act, Section, View};
 use crate::ui::paint::{galley, gradient_rect, text_left};
 use crate::ui::typography::CONTROL;
 use crate::ui::icons::Icon;
-use crate::ui::widgets::{Btn, button, button_width, focus_ring, section_label};
+use crate::ui::widgets::{Btn, focus_ring, section_label, xs_button, xs_width};
 
 const PILL_H: f32 = 24.0;
 
@@ -19,23 +19,23 @@ pub fn show(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
     let ready = active.is_some_and(|l| l.enabled && !l.repo_url.is_empty());
 
     let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
-    let label = format!("Cloud  {}", rows.len());
-    section_label(ui, head.left(), head.center().y, Some(Icon::Globe), &label, v.kb(Section::Cloud).is_some(), t);
+    let label = format!("CLOUD ({})", rows.len());
+    section_label(ui, head.left(), head.center().y + 2.0, Some(Icon::Globe), &label, v.kb(Section::Cloud).is_some(), t);
 
     let (text, icon) = match (ready, v.cloud.busy) {
         (_, true) => ("…", None),
         (true, false) => ("Sync", Some((Icon::Refresh, 11.0))),
         (false, false) => ("Set up", None),
     };
-    let w = button_width(ui, icon.map(|i| i.1), text);
-    let second = Rect::from_min_max(pos2(head.right() - w, head.top() + 1.0), pos2(head.right(), head.bottom() - 1.0));
+    let w = xs_width(ui, icon.map(|i| i.1), text, Btn::Secondary);
+    let second = Rect::from_min_max(pos2(head.right() - w, head.top()), head.max);
     let hint = if ready { "Sync cloud conversations (/cloud sync)" } else { "Link a private Git repository" };
-    if button(ui, second, Btn::Secondary, 13.0, icon, text, !v.cloud.busy, t).on_hover_text(hint).clicked() {
+    if xs_button(ui, second, Btn::Secondary, icon, text, !v.cloud.busy, t).on_hover_text(hint).clicked() {
         acts.push(if ready { Act::CloudSync } else { Act::CloudSetUp });
     }
-    let w = button_width(ui, None, "Save");
-    let save = Rect::from_min_size(pos2(second.left() - 4.0 - w, second.top()), vec2(w, second.height()));
-    if button(ui, save, Btn::Ghost, 13.0, None, "Save", !v.cloud.busy, t)
+    let w = xs_width(ui, None, "Save", Btn::Ghost);
+    let save = Rect::from_min_max(pos2(second.left() - 4.0 - w, head.top()), pos2(second.left() - 4.0, head.bottom()));
+    if xs_button(ui, save, Btn::Ghost, None, "Save", !v.cloud.busy, t)
         .on_hover_text("Save this conversation to the cloud (/cloud save)")
         .clicked()
     {

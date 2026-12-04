@@ -324,6 +324,10 @@ pub struct Tokens {
     pub glass_grad: [Color32; 2],
     /// `--glass-strong-grad` (150deg) end colours.
     pub glass_strong_grad: [Color32; 2],
+    /// Orbit mobile's `--surface`, `--surface-raised`, `--surface-hover`.
+    pub surface: Color32,
+    pub surface_raised: Color32,
+    pub surface_hover: Color32,
     pub border: Color32,
     pub border_strong: Color32,
     pub scrim: Color32,
@@ -400,12 +404,46 @@ impl Tokens {
                 )
             }
         };
+        let (surface, surface_raised, surface_hover) = match theme {
+            ThemeMode::Dark => (
+                rgba(150, 165, 255, 0.055),
+                rgba(150, 165, 255, 0.1),
+                rgba(150, 165, 255, 0.16),
+            ),
+            ThemeMode::Light | ThemeMode::Laptop => (
+                rgba(255, 255, 255, 0.62),
+                rgba(255, 255, 255, 0.88),
+                rgba(225, 230, 250, 0.95),
+            ),
+            ThemeMode::LightColor => (
+                rgba(255, 255, 255, 0.56),
+                rgba(255, 255, 255, 0.82),
+                rgba(255, 255, 255, 0.94),
+            ),
+            ThemeMode::BlackHole => (
+                rgba(255, 255, 255, 0.045),
+                Color32::from_rgb(0x0e, 0x0e, 0x14),
+                Color32::from_rgb(0x17, 0x17, 0x21),
+            ),
+            ThemeMode::Slate => (
+                rgba(153, 158, 171, 0.08),
+                rgba(153, 158, 171, 0.14),
+                rgba(153, 158, 171, 0.21),
+            ),
+            ThemeMode::Custom => {
+                let text = Color32::from_rgb(0xf3, 0xef, 0xfa);
+                (alpha(text, 0.08), alpha(text, 0.14), alpha(text, 0.21))
+            }
+        };
         Self {
             agent,
             glass,
             glass_strong,
             glass_grad,
             glass_strong_grad,
+            surface,
+            surface_raised,
+            surface_hover,
             border,
             border_strong,
             scrim,
