@@ -59,9 +59,9 @@ fn keys_toggle_panels_and_cycle_themes_even_while_typing() {
     let sidebar = |w: &Window| w.acrux(|a| a.prefs.show_sidebar);
     assert!(sidebar(&w));
     // The composer has the keyboard (it is typing), and the shortcut still works.
-    w.press(Key::B, CTRL);
+    w.press(Key::B, CTRL_SHIFT);
     assert!(!sidebar(&w));
-    w.press(Key::B, CTRL);
+    w.press(Key::B, CTRL_SHIFT);
     assert!(sidebar(&w));
 
     let mode = |w: &Window| w.acrux(|a| a.theme.mode);
@@ -98,21 +98,21 @@ fn f1_shows_the_keys_pane_and_f1_again_hides_it() {
 #[test]
 fn the_menu_opens_even_with_the_sidebar_folded() {
     let mut w = Window::new();
-    w.press(Key::B, CTRL);
+    w.press(Key::B, CTRL_SHIFT);
     w.press(Key::F1, Modifiers::NONE);
     let width = w.app.layout().component(Name::new("sidebar")).unwrap().area.width();
     assert!(width > 250.0, "{width}");
 }
 
 #[test]
-fn page_keys_scroll_and_the_workspace_list_takes_the_keyboard() {
+fn page_keys_scroll_and_the_workspace_browser_takes_the_keyboard() {
     let mut w = Window::new();
     w.press(Key::PageDown, Modifiers::NONE);
     w.press(Key::PageUp, Modifiers { shift: true, ..Modifiers::NONE });
     w.press(Key::D, CTRL);
-    assert_eq!(w.acrux(|a| a.sidebar.open), Some(acrux::ui::sidebar::Section::Workspace));
+    assert_eq!(w.acrux(|a| a.overlay.clone()), acrux::ui::Overlay::Workspace);
     w.press(Key::Escape, Modifiers::NONE);
-    assert_eq!(w.acrux(|a| a.sidebar.open), None);
+    assert_eq!(w.acrux(|a| a.overlay.clone()), acrux::ui::Overlay::None);
 }
 
 #[test]

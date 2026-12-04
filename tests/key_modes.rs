@@ -90,7 +90,7 @@ fn escape_walks_between_the_composer_and_the_conversation_and_back_from_panels()
     assert_eq!(w.mode(), Mode::Composer);
     assert_eq!(w.acrux(|a| a.focused().unwrap().draft.clone()), "");
     for (key, mode) in [(Key::B, Mode::Sidebar), (Key::I, Mode::Inspector)] {
-        w.press(key, CTRL_SHIFT);
+        w.press(key, CTRL);
         assert_eq!(w.mode(), mode);
         w.key(Key::Escape);
         assert_eq!(w.mode(), Mode::Composer);
@@ -103,7 +103,7 @@ fn cards_toggle_by_number_only_in_the_inspector() {
     let closed = |w: &Window| w.acrux(|a| a.inspector.closed.len());
     w.press(Key::Num5, Modifiers::ALT);
     assert_eq!(closed(&w), 0);
-    w.press(Key::I, CTRL_SHIFT);
+    w.press(Key::I, CTRL);
     w.press(Key::Num5, Modifiers::ALT);
     assert_eq!(closed(&w), 1);
     w.key(Key::Num2);
@@ -151,7 +151,7 @@ fn hjkl_move_everywhere_but_the_composer() {
     w.press(Key::L, Modifiers::SHIFT);
     assert_eq!(w.cursor(), Some(1), "Shift moves the tab");
     w.key(Key::Escape);
-    w.press(Key::B, CTRL_SHIFT);
+    w.press(Key::B, CTRL);
     let section = w.acrux(|a| a.sidebar.section);
     w.key(Key::L);
     assert_ne!(w.acrux(|a| a.sidebar.section), section);

@@ -12,7 +12,7 @@ use crate::orbit::backend::BackendKind;
 use crate::orbit::state::{AppState, ConnectionState};
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, galley, gradient_rect, gradient_text, one_line, text_left};
-use crate::ui::style::{S1, Tokens};
+use crate::ui::style::{S1, S2, Tokens};
 use crate::ui::widgets::{R_CTRL, focus_ring, icon_button, interact};
 
 const HEAD_H: f32 = 44.0;
@@ -24,6 +24,7 @@ const GAP: f32 = 6.0;
 pub struct Layout {
     pub head: Rect,
     pub tiles: Rect,
+    pub selectors: Rect,
     pub workspace: Rect,
     pub model: Rect,
     pub mode: Rect,
@@ -35,14 +36,16 @@ pub struct Layout {
 pub fn layout(inner: Rect) -> Layout {
     let head = Rect::from_min_size(pos2(inner.left(), inner.top() + 10.0), vec2(inner.width(), HEAD_H));
     let tiles = Rect::from_min_size(pos2(inner.left(), head.bottom() + 10.0), vec2(inner.width(), 2.0 * TILE_H + GAP));
-    let row = |y: f32| Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), CHIP_H));
-    let workspace = row(tiles.bottom() + 12.0);
+    let selector_top = tiles.bottom() + 12.0;
+    let row = |y: f32| Rect::from_min_size(pos2(inner.left() + S2, y), vec2(inner.width() - 2.0 * S2, CHIP_H));
+    let workspace = row(selector_top + S1);
     let model = row(workspace.bottom() + GAP);
     let full = row(model.bottom() + GAP);
     let mode_w = ((full.width() - GAP) * 0.6).round();
     let mode = Rect::from_min_size(full.min, vec2(mode_w, CHIP_H));
     let effort = Rect::from_min_max(pos2(mode.right() + GAP, full.top()), full.max);
-    Layout { head, tiles, workspace, model, mode, effort, bottom: full.bottom() + 14.0 }
+    let selectors = Rect::from_min_max(pos2(inner.left(), selector_top), pos2(inner.right(), full.bottom() + S1));
+    Layout { head, tiles, selectors, workspace, model, mode, effort, bottom: selectors.bottom() + S2 }
 }
 
 impl Layout {
@@ -84,7 +87,7 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
     let at = pos2(head.left() + 30.0 + 12.0, head.center().y - g.size().y / 2.0);
     gradient_text(ui.painter(), at, g, &Gradient::even(120.0, &[t.ramp_ink[0], t.ramp_ink[2]]));
     let hide = Rect::from_center_size(pos2(head.right() - 15.0, head.center().y), vec2(32.0, 32.0));
-    if icon_button(ui, hide, "Hide sidebar (Ctrl+B)", Icon::Menu, 17.0, true, t).clicked() {
+    if icon_button(ui, hide, "Hide sidebar (Ctrl+Shift+B)", Icon::Menu, 17.0, true, t).clicked() {
         acts.push(Act::Collapse);
     }
 
@@ -106,6 +109,7 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
 
     // Workspace, then model / mode / effort.
     let l = l.fit(ui, s);
+    ui.painter().rect(l.selectors, R_CTRL, t.raised, egui::Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
     let cwd = s.map(|s| s.cwd.as_str()).unwrap_or("");
     let hint = if cwd.is_empty() { "Workspace: switch folder" } else { cwd };
     chip(ui, l.workspace, Section::Workspace, s.is_some(), hint, v, acts);

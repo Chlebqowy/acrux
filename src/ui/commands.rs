@@ -174,7 +174,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Composer mode (also Ctrl+L)", "/composer-mode", "ctrl+shift+space", Run::FocusComposer),
     cmd(SWITCH, "Conversation mode", "/conversation-mode", "ctrl+shift+m", Run::FocusConversation),
     cmd(SWITCH, "Tab mode", "/tab-mode", "ctrl+space", Run::Tab),
-    cmd(SWITCH, "Sidebar mode", "/sidebar-mode", "ctrl+shift+b", Run::FocusSidebar),
+    cmd(SWITCH, "Sidebar mode", "/sidebar-mode", "ctrl+b", Run::FocusSidebar),
     cmd(SWITCH, "Inspector mode", "/inspector-mode", "ctrl+i", Run::FocusInspector),
     cmd(SWITCH, "Files mode", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
     cmd(SWITCH, "Terminal mode", "/terminal-mode", "ctrl+backtick", Run::ModeTerminal),
@@ -183,7 +183,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Keys in the sidebar", "/keys", "f1", Run::Keys),
     cmd(GLOBAL, "Expand or collapse the current item", "/fold", "ctrl+period", Run::Fold),
     cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
-    cmd(GLOBAL, "Show or hide the sidebar", "/sidebar", "ctrl+b", Run::Sidebar),
+    cmd(GLOBAL, "Show or hide the sidebar", "/sidebar", "ctrl+shift+b", Run::Sidebar),
     cmd(GLOBAL, "Show or hide the inspector", "/inspector", "ctrl+shift+i", Run::Inspector),
     cmd(GLOBAL, "Next theme", "/theme", "ctrl+t", Run::Theme(1)),
     cmd(GLOBAL, "Previous theme", "/theme prev", "ctrl+shift+t", Run::Theme(-1)),
@@ -277,6 +277,7 @@ pub const COMMANDS: &[Command] = &[
     info(SIDE, "Agents, folder, model, mode, effort, sessions, cloud, commands", "1 … 8"),
     info(SIDE, "Previous / next part", "← →, H L, Tab / Shift+Tab"),
     info(SIDE, "Move to the part in that direction", "Ctrl+arrows"),
+    info(SIDE, "Move within the selector block", "Arrows / H J K L"),
     info(SIDE, "Choose a row", "↑ ↓ or K J"),
     info(SIDE, "Use it (open a conversation)", "Enter"),
     info(SIDE, "New session", "N"),
@@ -890,7 +891,8 @@ mod tests {
         // A terminal gives up only the mode switches.
         assert!(on(Key::Space, ctrl, Mode::Terminal));
         assert!(on(Key::Comma, ctrl, Mode::Terminal));
-        for (key, mods) in [(Key::L, ctrl), (Key::B, ctrl), (Key::Tab, ctrl), (Key::Q, ctrl), (Key::F5, Modifiers::NONE)] {
+        assert!(on(Key::B, ctrl, Mode::Terminal));
+        for (key, mods) in [(Key::L, ctrl), (Key::B, ctrl | Modifiers::SHIFT), (Key::Tab, ctrl), (Key::Q, ctrl), (Key::F5, Modifiers::NONE)] {
             assert!(!on(key, mods, Mode::Terminal), "{key:?}");
         }
         // Chat commands belong to the agent's modes, cards to the inspector.
@@ -898,7 +900,7 @@ mod tests {
         assert!(on(Key::Num5, Modifiers::ALT, Mode::Inspector) && !on(Key::Num5, Modifiers::ALT, Mode::Composer));
         assert!(on(Key::PageUp, Modifiers::NONE, Mode::Conversation) && !on(Key::PageUp, Modifiers::NONE, Mode::Sidebar));
         // Globals and keys the table doesn't know work in every other mode.
-        assert!(on(Key::B, ctrl, Mode::Files) && on(Key::Q, ctrl, Mode::Composer));
+        assert!(on(Key::B, ctrl | Modifiers::SHIFT, Mode::Files) && on(Key::Q, ctrl, Mode::Composer));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Acrux's left sidebar.
 //!
 //! * **UX from Orbit Deck** (`agytui/src/ui/sidebar.rs` and its keys in `main.rs`): the agent,
-//!   workspace, model / mode / effort, sessions and quick commands of the focused tab; Ctrl+B
+//!   workspace, model / mode / effort, sessions and quick commands of the focused tab; Ctrl+Shift+B
 //!   hides it; with the keyboard, ←/→ change section, ↑/↓ move (or h j k l, `ui::mode`), Enter uses the row,
 //!   Esc closes a list. Every action goes to the tab's engine as the same `Cmd` Deck used.
 //! * **UI from Orbit's egui drawer** (`agy-pocket/android-egui/src/drawer.rs`): the head with
@@ -81,6 +81,19 @@ impl Section {
     fn step(self, by: isize) -> Section {
         let i = Self::ORDER.iter().position(|s| *s == self).unwrap_or(0) as isize;
         Self::ORDER[(i + by).rem_euclid(Self::ORDER.len() as isize) as usize]
+    }
+
+    fn is_selector(self) -> bool {
+        matches!(self, Self::Workspace | Self::Model | Self::Mode | Self::Effort)
+    }
+
+    fn step_visible(self, by: isize, s: Option<&AppState>) -> Section {
+        let next = self.step(by);
+        if next == Self::Effort && !s.is_some_and(|s| !options(Self::Effort, s).is_empty()) {
+            next.step(by)
+        } else {
+            next
+        }
     }
 
     /// Sections whose rows open as a list under their control.
@@ -292,11 +305,11 @@ fn keys(
     let direction = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight]
         .into_iter()
         .find(|key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, *key)));
-    let direction = direction.and_then(|key| neighbor(ui, rect, nav, s, split, key));
+    let direction = direction.and_then(|key| neighbor(ui, rect, nav, s, split, key, false));
     let tabbed = ui.input_mut(|i| {
         let reverse = i.modifiers.shift;
         if i.consume_key(if reverse { Modifiers::SHIFT } else { Modifiers::NONE }, Key::Tab) {
-            Some(nav.section.step(if reverse { -1 } else { 1 }))
+            Some(nav.section.step_visible(if reverse { -1 } else { 1 }, s))
         } else {
             None
         }
@@ -306,6 +319,19 @@ fn keys(
         nav.index = entry_index(nav.section, s);
         nav.open = None;
         moved = true;
+    }
+    if nav.section.is_selector() && nav.open.is_none() {
+        let within = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight]
+            .into_iter()
+            .find(|key| {
+                ui.input_mut(|input| !input.modifiers.shift && input.consume_key(Modifiers::NONE, *key))
+            })
+            .and_then(|key| neighbor(ui, rect, nav, s, split, key, true));
+        if let Some(section) = within {
+            nav.section = section;
+            nav.index = entry_index(section, s);
+            moved = true;
+        }
     }
     // Shift+↑/↓ moves the border of the chosen pane (read first: plain arrows accept Shift).
     let resize = |key| ui.input_mut(|i| i.modifiers.shift && i.consume_key(Modifiers::SHIFT, key));
@@ -327,7 +353,7 @@ fn keys(
         0
     };
     if across != 0 {
-        nav.section = nav.section.step(across);
+        nav.section = nav.section.step_visible(across, s);
         nav.index = entry_index(nav.section, s);
         nav.open = None;
         moved = true;
@@ -503,7 +529,7 @@ fn list_area(rect: Rect, y: f32) -> Rect {
     Rect::from_min_max(pos2(inner.left(), y + 10.0), pos2(inner.right(), foot::top(rect)))
 }
 
-fn neighbor(ui: &Ui, rect: Rect, nav: &SidebarState, s: Option<&AppState>, split: (f32, f32), direction: Key) -> Option<Section> {
+fn neighbor(ui: &Ui, rect: Rect, nav: &SidebarState, s: Option<&AppState>, split: (f32, f32), direction: Key, within_selectors: bool) -> Option<Section> {
     let top = top::layout(padded(rect)).fit(ui, s);
     let [sessions, cloud, commands] = lists::part_bounds(list_area(rect, top.bottom), split, nav.section == Section::Cloud);
     let rects = [
@@ -514,6 +540,9 @@ fn neighbor(ui: &Ui, rect: Rect, nav: &SidebarState, s: Option<&AppState>, split
     let horizontal = matches!(direction, Key::ArrowLeft | Key::ArrowRight);
     let sign = if matches!(direction, Key::ArrowUp | Key::ArrowLeft) { -1.0 } else { 1.0 };
     Section::ORDER.into_iter().zip(rects)
+        .filter(|(section, _)| {
+            if within_selectors { section.is_selector() } else { !nav.section.is_selector() || !section.is_selector() }
+        })
         .filter_map(|(section, target)| {
             let target = target?;
             let delta = target.center() - current.center();

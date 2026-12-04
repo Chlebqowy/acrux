@@ -52,7 +52,7 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let x = rect.center().x - 0.5;
     paint_acrux_mark(ui.painter(), pos2(x, rect.top() + 32.0), 28.0, t);
     let show = Rect::from_center_size(pos2(x, rect.top() + 72.0), vec2(36.0, 36.0));
-    if icon_button(ui, show, "Show sidebar (Ctrl+B)", Icon::Sidebar, 17.0, true, t).clicked() {
+    if icon_button(ui, show, "Show sidebar (Ctrl+Shift+B)", Icon::Sidebar, 17.0, true, t).clicked() {
         acts.push(Act::Collapse);
     }
     let s = v.state.as_deref();
