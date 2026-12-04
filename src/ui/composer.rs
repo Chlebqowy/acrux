@@ -35,7 +35,6 @@ const MAX_ROWS: f32 = 8.0;
 const FIELD_PAD: f32 = 22.0;
 /// Mobile's `.tui-main` gap, between the conversation and the composer.
 const GAP: f32 = 12.0;
-const MAX_W: f32 = 820.0;
 /// Space under the composer.
 const PAD_B: f32 = 4.0;
 
@@ -43,9 +42,9 @@ fn field_id(tab: &Tab) -> Id {
     Id::unique(("acrux-composer", tab.id))
 }
 
-/// The composer's width inside an area `width` wide.
-fn width(area: f32) -> f32 {
-    (area - 4.0).clamp(120.0, MAX_W)
+/// The composer's width inside an area `width` wide: all of it, at any window size.
+pub fn width(area: f32) -> f32 {
+    (area - 4.0).max(120.0)
 }
 
 /// Height of the text field for `draft`.

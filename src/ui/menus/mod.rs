@@ -339,8 +339,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
         launching: false,
         fx: Fx::at(acrux.sky_clock, Fx::mode(&ctx)),
     };
-    // The composer's width (`composer::width`).
-    let composer_w = (area.width() - 4.0).clamp(120.0, 820.0);
+    let composer_w = super::composer::width(area.width());
 
     // The approval card, then the lists over it.
     let cmds = approval::show(&ctx, &mut acrux.menus, &state, &t, &env, (area.center().x, composer_w, composer_top));
