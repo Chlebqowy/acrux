@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Acrux AI: the desktop home for coding agents</title>
+<meta name="description" content="Acrux AI is a desktop app for Antigravity, Claude Code, Codex and local LLMs, with tabs, an inspector, an editor, terminals and files, on Linux, macOS and Windows.">
+<meta name="theme-color" content="#0b0d1c">
+<link rel="icon" href="acrux-ai.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+<div class="sky" aria-hidden="true"></div>
+<main>
+  <header class="hero">
+    <img class="icon" src="acrux-ai.png" alt="" width="96" height="96">
+    <h1><span class="wordmark">Acrux AI</span></h1>
+    <p class="lede">The desktop home for coding agents. Antigravity, Claude Code, Codex and local LLMs in tabs, over an animated sky, with everything they do in view.</p>
+    <ul class="badges">
+      <li class="chip warn"><span class="dot" style="background:var(--warning)"></span>Not released yet</li>
+      <li class="chip">Linux · macOS · Windows</li>
+      <li class="chip">x86_64 and aarch64</li>
+      <li class="chip">MIT licence</li>
+    </ul>
+    <div class="composer" aria-hidden="true"><div class="hairline"></div><div class="row"><b>›</b> Message agy<span class="cursor"></span></div></div>
+    <figure class="shot">
+      <img src="shots/chat.webp" width="1440" height="900" alt="Acrux with an Antigravity tab open: the sidebar with agents, sessions, cloud conversations and commands; a conversation with a code block and a files-modified summary; and the inspector with the plan, active sessions, usage limits and the phone link.">
+      <figcaption><b>One window:</b> sidebar, tabbed conversation, inspector.</figcaption>
+    </figure>
+  </header>
+
+  <section id="views">
+    <span class="label">A look inside</span>
+    <h2>Built for watching agents work</h2>
+    <ul class="shots">
+      <li><figure><img src="shots/home.webp" width="1440" height="900" loading="lazy" alt="A fresh Antigravity tab: a ringed planet, the agent's name and model, and four suggestion pills."><figcaption><b>Start</b> from an agent's home</figcaption></figure></li>
+      <li><figure><img src="shots/approve.webp" width="1440" height="900" loading="lazy" alt="An approval card for a cargo test command with Allow once, Always allow and Deny, while the plan in the inspector shows step 3 running."><figcaption><b>Approve</b> each action</figcaption></figure></li>
+      <li><figure><img src="shots/question.webp" width="1440" height="900" loading="lazy" alt="A question card from the agent with single and multiple choice options, Send answers and Skip."><figcaption><b>Answer</b> the agent's questions</figcaption></figure></li>
+    </ul>
+  </section>
+
+  <section id="features">
+    <span class="label warn">What it does</span>
+    <h2>Features</h2>
+    <ul class="features">
+      <li><h3>Four kinds of agent, one window</h3><p>Antigravity, Claude Code, Codex and local LLMs, each through its own official tool and your own sign-in. The window takes the colours of the agent you're looking at.</p></li>
+      <li><h3>Tabs for everything</h3><p>Agent sessions, a code editor, terminals and a file manager side by side. Pin, reorder, rename, and jump with <kbd>Ctrl+1…8</kbd>.</p></li>
+      <li><h3>An inspector for what the agent is doing</h3><p>Plan steps with progress, active sessions, tool calls with diffs, sub-agents, and your 5-hour and 7-day usage limits.</p></li>
+      <li><h3>A conversation made for reading</h3><p>Markdown with highlighted code, collapsible thinking, tools and skills used, and the files each turn changed, with line counts.</p></li>
+      <li><h3>Keyboard first</h3><p>Every action is a command with a key and a <code>/name</code>. Modes for the composer, conversation, tabs, sidebar and inspector, with their keys always on screen.</p></li>
+      <li><h3>Your phone as a remote</h3><p>Share a session to <b>Orbit</b> on Android with <kbd>Ctrl+Shift+L</kbd>, and approve or reply from the couch.</p></li>
+      <li><h3>Conversations in your own Git repo</h3><p>Save and sync conversations to one or more private repositories, and keep Acrux's settings on a branch.</p></li>
+      <li><h3>Themes and a terminal sibling</h3><p>Orbit, Black Hole, Starlight, Aurora Light, Slate, Paper or your own colours. <b>Meissa</b>, the terminal app, runs the same engine with the same config.</p></li>
+    </ul>
+  </section>
+
+  <section id="keys">
+    <div class="split">
+      <div>
+        <span class="label vio">Keys</span>
+        <h2>A few to start with</h2>
+        <p class="muted">Press <kbd>F1</kbd> in Acrux for every key and command.</p>
+        <table>
+          <tbody>
+            <tr><td>New Antigravity / Claude / Codex / local tab</td><td><kbd>F7 F8 F9 F10</kbd></td></tr>
+            <tr><td>New editor / terminal tab</td><td><kbd>F4 F5</kbd></td></tr>
+            <tr><td>Next / previous tab</td><td><kbd>Ctrl+Tab</kbd></td></tr>
+            <tr><td>Choose agent, model, mode, effort</td><td><kbd>Ctrl+G M O E</kbd></td></tr>
+            <tr><td>Resume a session</td><td><kbd>Ctrl+S</kbd></td></tr>
+            <tr><td>Switch workspace</td><td><kbd>Ctrl+D</kbd></td></tr>
+            <tr><td>Quick commands</td><td><kbd>Ctrl+Shift+P</kbd></td></tr>
+            <tr><td>Show or hide sidebar / inspector</td><td><kbd>Ctrl+Shift+B / I</kbd></td></tr>
+            <tr><td>Next theme</td><td><kbd>Ctrl+T</kbd></td></tr>
+            <tr><td>Settings</td><td><kbd>Ctrl+,</kbd></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <aside class="card" aria-label="Quick facts">
+        <span class="label">Facts</span>
+        <dl>
+          <dt>Status</dt><dd class="stat">not released yet</dd>
+          <dt>Version</dt><dd>3.0.0-b</dd>
+          <dt>Kind</dt><dd>desktop app (Rust, egui)</dd>
+          <dt>Systems</dt><dd>Linux, macOS, Windows</dd>
+          <dt>Config</dt><dd><code>~/.config/acrux-ai</code></dd>
+          <dt>Licence</dt><dd>MIT</dd>
+        </dl>
+        <span class="label warn">Agents</span>
+        <ul class="agents">
+          <li><span class="dot" style="background:var(--ramp-agy-a)"></span>Antigravity</li>
+          <li><span class="dot" style="background:var(--ramp-claude-a)"></span>Claude Code</li>
+          <li><span class="dot" style="background:var(--ramp-codex-a)"></span>Codex</li>
+          <li><span class="dot" style="background:var(--ramp-local-a)"></span>Local LLMs</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <section id="install">
+    <span class="label pur">Install</span>
+    <h2>Getting started</h2>
+    <p><strong>Acrux isn't released yet.</strong> There are no downloads or packages. For now, install it from a checkout of the source; the installers fetch the build tools they need (they ask first).</p>
+    <div class="install">
+      <div>
+        <h3>Linux and macOS</h3>
+<pre><span class="c"># Arch, Debian, Fedora, openSUSE, Void, Alpine, Gentoo, macOS</span>
+<span class="p">$ </span>./install.sh
+<span class="p">$ </span>./install.sh --dry-run   <span class="c"># only show what it would do</span></pre>
+        <p class="muted">NixOS: <code>nix/default.nix</code>. Immutable systems: use a Distrobox container.</p>
+      </div>
+      <div>
+        <h3>Windows 10 and 11</h3>
+<pre><span class="c"># offers the MSVC build tools and Rust through winget</span>
+<span class="p">&gt; </span>powershell -ExecutionPolicy Bypass -File install.ps1</pre>
+        <p class="muted">Then sign in to each agent from Settings › Agents, with your own account.</p>
+      </div>
+    </div>
+    <p class="muted">On a phone? Acrux is for desktops. Use <b>Orbit</b>, the Android app, which can also control Acrux.</p>
+  </section>
+
+  <footer>
+    <p>Acrux is α Crucis, the brightest star of the Southern Cross. Part of the Acrux, Meissa and Orbit family.</p>
+    <p>Acrux is mostly written with AI coding agents. It isn't affiliated with Anthropic, OpenAI or Google. Claude is a trademark of Anthropic, Codex of OpenAI, and Antigravity and Gemini of Google.</p>
+    <p>Fonts: Inter and Space Grotesk, <a href="fonts/INTER_OFL.txt">SIL Open Font License</a>.</p>
+  </footer>
+</main>
+
+<div class="status" role="contentinfo">
+  <span class="tag engine">Acrux</span>
+  <span class="tag warn">● not released yet</span>
+  <span class="hints"><kbd>F1</kbd> keys · <kbd>Ctrl+Shift+P</kbd> commands<span class="hide-narrow"> · <kbd>F7</kbd> agy tab · <kbd>Ctrl+G</kbd> agent · <kbd>Ctrl+T</kbd> theme</span></span>
+</div>
+</body>
+</html>

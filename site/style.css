@@ -1,0 +1,213 @@
+/*
+ * UI brief (UI/UX guide section 2, Appendix D)
+ * 1. User: a developer on Linux, macOS or Windows deciding whether to try Acrux.
+ * 2. Primary task: see what Acrux looks like and does, then how to install it.
+ * 3. Secondary: scan the features and keys; read the facts (agents, platforms, status).
+ * 4. Main screen: the Orbit site's centred hero and sections, widened for landscape screenshots,
+ *    with Meissa's touches: coloured section labels, coloured feature rules, prompt-style code,
+ *    agent dots and a one-line status bar.
+ * 5. Static, opens from file://, no network requests. One motion: the composer hairline
+ *    (off under prefers-reduced-motion). "Not released yet" is stated in the hero and install.
+ */
+
+@font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(fonts/inter-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url(fonts/inter-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Space Grotesk"; font-weight: 700; font-display: swap; src: url(fonts/space-grotesk-latin-700-normal.woff2) format("woff2"); }
+
+:root {
+  /* Orbit "deep space" theme with the agy ramp (src/orbit/theme.rs, as in meissa/site) */
+  --bg: #0b0d1c;
+  --bg-1: #0c1a3e;
+  --bg-2: #07303f;
+  --bg-3: #221358;
+  --surface: #161939;
+  --raised: #1d2147;
+  --code: #141734;
+  --border: rgba(150, 165, 255, 0.14);
+  --border-strong: #4a5088;
+  --text: #e4e8ff;
+  --text-secondary: #bcc4e4;
+  --muted: #a3aad4;
+  --accent: #36bdd8;
+  --success: #5ad08a;
+  --warning: #f0b35e;
+  --purple: #d179ca;
+  --violet: #8f7dff;
+  --blue: #7aa2ff;
+  --ramp-agy-a: #36bdd8;
+  --ramp-agy-m: #42a5eb;
+  --ramp-agy-b: #4f8dff;
+  --ramp-claude-a: #f0a35e;
+  --ramp-codex-a: #c084fc;
+  --ramp-local-a: #34d399;
+  --fill-grad: linear-gradient(135deg, #17739f, #1f5fcc 55%, #5240d6);
+  --glass: color-mix(in srgb, var(--bg-1) 62%, transparent);
+  --hairline: color-mix(in srgb, var(--border-strong) 55%, transparent);
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 72px;
+  --radius: 4px; --radius-control: 10px; --radius-card: 14px; --radius-pill: 999px;
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Space Grotesk", var(--font-sans);
+  --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --fs-meta: 12px; --fs-small: 14px; --fs-body: 16px; --fs-lede: 18px; --fs-head: 24px;
+  --column: 1040px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; min-height: 100vh; color: var(--text); font: 400 var(--fs-body)/1.6 var(--font-sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius); }
+code, kbd { font-family: var(--font-mono); font-size: 0.9em; }
+code { color: var(--accent); }
+kbd { background: var(--raised); color: var(--text); padding: 0 var(--s2); border-radius: var(--radius); white-space: nowrap; }
+
+/* ---------- sky: the app's own (no planets), approximated with gradients ---------- */
+.backdrop {
+  position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background:
+    radial-gradient(70% 45% at 85% 5%, color-mix(in srgb, var(--violet) 30%, transparent), transparent 70%),
+    radial-gradient(60% 40% at 0% 95%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 72%),
+    radial-gradient(90% 30% at 50% 55%, color-mix(in srgb, var(--ramp-agy-b) 12%, transparent), transparent 70%),
+    linear-gradient(165deg, var(--bg-1), var(--bg) 45%, var(--bg-3));
+}
+.sky { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.sky::before {
+  content: ""; position: absolute; inset: 0; opacity: 0.55;
+  background:
+    radial-gradient(1.2px 1.2px at 12% 18%, var(--text), transparent),
+    radial-gradient(1px 1px at 78% 12%, var(--text), transparent),
+    radial-gradient(1.4px 1.4px at 64% 38%, var(--text), transparent),
+    radial-gradient(1px 1px at 30% 64%, var(--text), transparent),
+    radial-gradient(1.2px 1.2px at 88% 72%, var(--text), transparent),
+    radial-gradient(1px 1px at 8% 86%, var(--text), transparent),
+    radial-gradient(1px 1px at 46% 90%, var(--text), transparent),
+    radial-gradient(1.3px 1.3px at 92% 40%, var(--text), transparent),
+    radial-gradient(1px 1px at 22% 40%, var(--text), transparent),
+    radial-gradient(1.1px 1.1px at 56% 8%, var(--text), transparent);
+}
+/* The Southern Cross, faint, behind the hero (Acrux is its brightest star). */
+.sky::after {
+  content: ""; position: absolute; left: 50%; top: 40px; width: 220px; height: 300px; margin-left: 260px; opacity: 0.5;
+  background:
+    radial-gradient(3px 3px at 50% 92%, #fff, transparent),
+    radial-gradient(2.4px 2.4px at 50% 8%, #fff, transparent),
+    radial-gradient(2.2px 2.2px at 8% 48%, #fff, transparent),
+    radial-gradient(1.8px 1.8px at 88% 42%, #fff, transparent),
+    radial-gradient(1.2px 1.2px at 64% 60%, #fff, transparent);
+}
+
+/* ---------- page ---------- */
+main { max-width: var(--column); margin: 0 auto; padding: var(--s7) var(--s5) var(--s8); }
+header.hero { text-align: center; }
+.icon { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 30%, transparent); }
+h1 { font: 700 clamp(40px, 8vw, 60px)/1.05 var(--font-display); margin: var(--s5) 0 var(--s3); letter-spacing: -0.01em; }
+.wordmark { background: linear-gradient(110deg, var(--ramp-agy-a), var(--ramp-agy-m) 50%, var(--ramp-agy-b) 75%, var(--violet)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lede { font-size: var(--fs-lede); color: var(--text-secondary); margin: 0 auto; max-width: 36em; }
+.badges { display: flex; flex-wrap: wrap; gap: var(--s2); justify-content: center; margin: var(--s5) 0 0; padding: 0; list-style: none; }
+
+.chip { display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s3); border-radius: var(--radius-pill); background: var(--glass); border: 1px solid var(--border); color: var(--text-secondary); font-size: var(--fs-small); }
+.chip.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+/* Meissa's section label: small, spaced, coloured, above the heading */
+.label { display: block; margin: 0 0 var(--s2); font: 700 var(--fs-meta)/1.4 var(--font-display); letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent); }
+.label.warn { color: var(--warning); }
+.label.pur { color: var(--purple); }
+.label.vio { color: var(--violet); }
+.label.ok { color: var(--success); }
+section { margin-top: var(--s8); }
+h2 { font: 700 var(--fs-head)/1.25 var(--font-display); margin: 0 0 var(--s4); }
+h3 { font: 600 var(--fs-body)/1.4 var(--font-sans); margin: 0 0 var(--s1); }
+p { margin: 0 0 var(--s4); }
+.muted { color: var(--muted); }
+
+/* screenshots */
+.shot { margin: var(--s6) 0 0; }
+.shot img, .shots img {
+  display: block; width: 100%; height: auto; border-radius: var(--radius-card); background: var(--code);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 0 0 5px color-mix(in srgb, var(--bg) 55%, transparent);
+}
+figure { margin: 0; }
+figcaption { margin-top: var(--s3); text-align: center; color: var(--muted); font-size: var(--fs-small); }
+figcaption b { color: var(--text); font-weight: 600; }
+.shots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s5) var(--s4); }
+
+/* the composer, with its breathing hairline (Meissa's one motion) */
+.composer { max-width: 640px; margin: var(--s6) auto 0; background: var(--raised); border-radius: var(--radius-card); overflow: hidden; border: 1px solid var(--border); text-align: left; }
+.hairline {
+  height: 2px;
+  background: linear-gradient(90deg, var(--ramp-agy-a), var(--ramp-agy-m), var(--ramp-agy-b), var(--ramp-agy-m), var(--ramp-agy-a));
+  background-size: 200% 100%;
+  animation: breathe 3.6s ease-in-out infinite alternate;
+}
+@keyframes breathe { from { background-position: 0% 0; opacity: 0.45; } to { background-position: 100% 0; opacity: 1; } }
+.composer .row { padding: var(--s3) var(--s4); color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-small); }
+.composer .row b { color: var(--success); font-weight: 400; }
+.cursor { display: inline-block; width: 1ch; height: 1.1em; background: var(--muted); vertical-align: text-bottom; margin-left: 2px; }
+
+/* features: Meissa's coloured left rules, in two columns */
+.features { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s5) var(--s6); }
+.features li { padding-left: var(--s4); border-left: 3px solid var(--accent); }
+.features li:nth-child(4n+2) { border-left-color: var(--violet); }
+.features li:nth-child(4n+3) { border-left-color: var(--success); }
+.features li:nth-child(4n) { border-left-color: var(--warning); }
+.features p { margin: 0; color: var(--text-secondary); font-size: 15px; }
+
+/* two-column block: keys table + facts card */
+.split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s6); align-items: start; }
+.card { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius-card); padding: var(--s4) var(--s5); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+td { padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--hairline); color: var(--text-secondary); vertical-align: top; }
+td:last-child { text-align: right; padding-right: 0; }
+tr:last-child td { border-bottom: 0; }
+dl { margin: 0 0 var(--s5); display: grid; grid-template-columns: auto 1fr; gap: var(--s2) var(--s4); font-size: 15px; }
+dt { color: var(--muted); }
+dd { margin: 0; text-align: right; }
+.stat { color: var(--warning); }
+.agents { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); font-size: 15px; }
+.agents li { display: flex; align-items: center; gap: var(--s2); }
+
+/* prompt-style code (Meissa) */
+pre {
+  margin: 0 0 var(--s4); padding: var(--s3) var(--s4); overflow-x: auto;
+  background: var(--code); border-left: 3px solid var(--border-strong); border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  font: 14px/1.7 var(--font-mono); color: var(--text);
+}
+pre code { color: inherit; font-size: inherit; }
+pre .c { color: var(--muted); }
+pre .p { color: var(--success); user-select: none; }
+.install { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s5); }
+
+footer { margin-top: var(--s8); color: var(--muted); font-size: 13px; }
+footer p { margin: 0 0 var(--s2); }
+
+/* Meissa's one-line status bar, fixed at the bottom */
+.status {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
+  display: flex; gap: var(--s3); align-items: center; padding: var(--s1) var(--s3);
+  background: color-mix(in srgb, var(--surface) 92%, transparent); border-top: 1px solid var(--hairline);
+  font: var(--fs-meta)/1.8 var(--font-mono); color: var(--muted); white-space: nowrap; overflow: hidden;
+}
+.status .tag { padding: 0 var(--s2); border-radius: var(--radius); background: var(--raised); }
+.status .tag.engine { background: var(--ramp-agy-a); color: var(--bg); font-weight: 700; }
+.status .tag.warn { color: var(--warning); }
+.status .hints { margin-left: auto; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.status kbd { background: none; padding: 0; }
+main { padding-bottom: calc(var(--s8) + 24px); }
+
+/* ---------- responsive ---------- */
+@media (max-width: 860px) {
+  .shots { grid-template-columns: 1fr; }
+  .split, .install { grid-template-columns: 1fr; }
+  .sky::after { display: none; }
+}
+@media (max-width: 640px) {
+  main { padding: var(--s6) var(--s4) calc(var(--s7) + 24px); }
+  .features { grid-template-columns: 1fr; }
+  .status .hide-narrow { display: none; }
+  .status .hints { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .hairline { animation: none; } }

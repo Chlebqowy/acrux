@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Renders the website's screenshots (site/shots/*.webp) from Acrux's demo mode.
+#
+#   bash site/render-shots.sh
+#
+# Every shot is an agy tab with the Orbit palette (--no-palette), no phone-link tint and the agy
+# sky, so the colours match each other and the page. Editor, terminal and files tabs are left out:
+# they use their own "work" palette. Converted to WebP with ImageMagick (`magick`).
+set -eu
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+OUT=$ROOT/site/shots
+TMP=$ROOT/site/.shots
+mkdir -p "$OUT" "$TMP"
+cargo build --example screenshot
+BIN=$ROOT/target/debug/examples/screenshot
+[ -f "$BIN.exe" ] && BIN=$BIN.exe
+
+# name demo-scenario tabs
+SHOTS=(
+  "chat populated agy,editor,terminal,files"
+  "home empty agy,agy"
+  "approve permission agy,agy"
+  "question question agy,agy"
+)
+for shot in "${SHOTS[@]}"; do
+  read -r name demo tabs <<< "$shot"
+  echo "== $name"
+  ACRUX_DEMO=$demo ACRUX_DEMO_TABS=$tabs ACRUX_DEMO_ACTIVE=0 ACRUX_DEMO_LINKED=0 ACRUX_SKY_WORLD=agy \
+    ACRUX_SKY_CLOCK=12.5 "$BIN" --out "$TMP/$name.png" --size 1440x900 --no-palette
+  magick "$TMP/$name.png" -quality 84 -define webp:method=6 "$OUT/$name.webp"
+done
+ls -la "$OUT"
