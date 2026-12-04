@@ -132,7 +132,7 @@ install_linux_deps() {
                 wayland-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel fontconfig-devel mesa-libGL \
                 mesa-libEGL vulkan-loader mesa-vulkan-drivers xdg-desktop-portal ;;
         suse)
-            as_root zypper --non-interactive install gcc gcc-c++ make pkg-config curl git libxkbcommon-devel \
+            as_root zypper --non-interactive install gcc gcc-c++ make pkgconf-pkg-config curl git libxkbcommon-devel \
                 libxkbcommon-x11-0 wayland-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel \
                 fontconfig-devel Mesa-libGL1 Mesa-libEGL1 libvulkan1 xdg-desktop-portal ;;
         void)
