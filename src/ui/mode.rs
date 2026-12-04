@@ -141,9 +141,10 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
 /// card follows keyboard entry. Portrait stacks the cards, and short windows scroll the
 /// details while leaving the switch shortcuts in view.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
-    let details = acrux.mode_card
-        && !matches!(acrux.mode, Mode::Composer | Mode::Usage | Mode::Settings | Mode::Terminal | Mode::Editor)
-        && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. })
+    let settings = acrux.mode == Mode::Settings;
+    let details = (acrux.mode_card || settings)
+        && !matches!(acrux.mode, Mode::Composer | Mode::Usage | Mode::Terminal | Mode::Editor)
+        && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. } | Overlay::Settings)
         && acrux.reading.panel.is_none()
         && acrux.reading.select.is_none();
     if !details && !acrux.prefs.show_mode_tips {
@@ -186,9 +187,10 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
         }
     };
     egui::Area::new(Id::unique("acrux-mode-guide"))
-        .order(egui::Order::Foreground)
+        .order(if settings { egui::Order::Tooltip } else { egui::Order::Foreground })
         .pivot(Align2::RIGHT_TOP)
         .fixed_pos(pos2(right, top))
+        .interactable(!settings)
         .show(ui.ctx(), |ui| {
             ui.spacing_mut().item_spacing = vec2(gap, gap);
             if beside {
