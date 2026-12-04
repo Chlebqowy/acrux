@@ -56,6 +56,8 @@ pub enum AcpEvent {
     PromptFinished {
         stop_reason: String,
     },
+    /// Claude echoed a mid-turn steered user message (`isReplay: true`, `uuid`).
+    QueuedDelivered(String),
     LocalStatus(String),
     RpcError {
         context: String,
@@ -304,13 +306,15 @@ impl AcpClient {
     }
 
     pub async fn session_set_mode(&self, session_id: &str, mode_id: &str) -> Result<()> {
+        let orbit_mode = crate::orbit::modes::normalize_orbit_mode(mode_id);
+        let acp_mode = crate::orbit::modes::map_agy_acp_mode(orbit_mode);
         self.send_request(
             "session/set_mode",
             json!({
                 "sessionId": session_id,
-                "modeId": mode_id
+                "modeId": acp_mode
             }),
-            PendingKind::SetMode(mode_id.to_string()),
+            PendingKind::SetMode(orbit_mode.to_string()),
         )
         .await?;
         Ok(())
@@ -499,32 +503,11 @@ fn emit_session_ready(
         .or(fallback_id)
         .unwrap_or_else(|| "session".to_string());
 
-    let mut modes = Vec::new();
-    let current_mode = result
-        .pointer("/modes/currentModeId")
-        .and_then(Value::as_str)
-        .map(ToString::to_string);
-    if let Some(arr) = result
-        .pointer("/modes/availableModes")
-        .and_then(Value::as_array)
-    {
-        for m in arr {
-            let id = m.get("id").and_then(Value::as_str).unwrap_or_default();
-            if id.is_empty() {
-                continue;
-            }
-            let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
-            let description = m
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            modes.push(ModeOption {
-                id: id.to_string(),
-                name: name.to_string(),
-                description: description.to_string(),
-            });
-        }
-    }
+    // Orbit's standard four modes are the source of truth (same as agy-pocket/bridge/server.mjs):
+    // `agy` runs in `default` for both `auto` and `manual`, so raw ACP mode IDs must not overwrite
+    // the session's Orbit mode.
+    let modes = crate::orbit::modes::standard_orbit_modes();
+    let current_mode = None;
 
     let mut models = Vec::new();
     let current_model = result
@@ -744,11 +727,18 @@ fn parse_permission_request(rpc_id: Value, params: Option<&Value>) -> Option<Per
         .and_then(Value::as_str)
         .unwrap_or("tool")
         .to_string();
-    let title = tc
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("Tool call")
-        .to_string();
+    let tc_name = tc.get("name").and_then(Value::as_str);
+    let title = if let Some(name) = tc_name
+        .filter(|n| n.eq_ignore_ascii_case("ask_question") || n.eq_ignore_ascii_case("askuserquestion"))
+    {
+        name.to_string()
+    } else {
+        tc.get("title")
+            .or(tc.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("Tool call")
+            .to_string()
+    };
     let kind = ToolCallKind::from_str_opt(tc.get("kind").and_then(Value::as_str));
     let raw_input = tc
         .get("rawInput")

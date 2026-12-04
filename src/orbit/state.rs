@@ -395,6 +395,15 @@ impl SecondaryPane {
     }
 }
 
+/// A prompt queued while a turn is running (matches `agy-pocket/bridge/server.mjs` `_enqueue`
+/// and `android-egui/src/chat.rs` `model.queued`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedPrompt {
+    pub id: String,
+    pub text: String,
+    pub steered: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarSection {
     Workspaces,
@@ -430,6 +439,7 @@ pub struct AppState {
 
     // Conversation & live state
     pub items: Vec<StreamItem>,
+    pub queued_prompts: Vec<QueuedPrompt>,
     pub tools: Vec<ToolCallRecord>,
     pub plan: Vec<PlanEntry>,
     pub subagents: Vec<SubagentTask>,
@@ -553,7 +563,12 @@ impl AppState {
 
         let slash_commands = default_slash_commands();
         let backend = config.backend;
-        let initial_mode = config.saved_mode_for(backend).unwrap_or_else(|| "code".to_string());
+        let modes = crate::orbit::modes::modes_for(backend);
+        let initial_mode = config
+            .saved_mode_for(backend)
+            .map(|m| crate::orbit::modes::normalize_mode(backend, &m))
+            .unwrap_or_else(|| crate::orbit::modes::default_mode_for(backend))
+            .to_string();
 
         Self {
             config,
@@ -567,23 +582,7 @@ impl AppState {
             cwd,
             workspaces,
             sessions: Vec::new(),
-            modes: vec![
-                ModeOption {
-                    id: "code".to_string(),
-                    name: "Code".to_string(),
-                    description: "Full read/edit/run tools".to_string(),
-                },
-                ModeOption {
-                    id: "plan".to_string(),
-                    name: "Plan".to_string(),
-                    description: "Read-only research and planning".to_string(),
-                },
-                ModeOption {
-                    id: "ask".to_string(),
-                    name: "Ask".to_string(),
-                    description: "Quick Q&A without edits".to_string(),
-                },
-            ],
+            modes,
             current_mode: initial_mode,
             models: vec![
                 ModelOption {
@@ -604,6 +603,7 @@ impl AppState {
             effort_idx,
             slash_commands,
             items: Vec::new(),
+            queued_prompts: Vec::new(),
             tools: Vec::new(),
             plan: Vec::new(),
             subagents: Vec::new(),
@@ -1769,7 +1769,15 @@ impl AppState {
                 self.plan = entries;
             }
             AcpEvent::ModeChanged(mode_id) => {
-                self.current_mode = mode_id;
+                let is_std = matches!(self.backend, BackendKind::Agy | BackendKind::Claude);
+                if is_std
+                    && mode_id.eq_ignore_ascii_case("default")
+                    && matches!(self.current_mode.as_str(), "auto" | "manual")
+                {
+                    // Both `auto` and `manual` run `agy` / `claude` in `default`; Orbit's mode is the source of truth.
+                } else {
+                    self.current_mode = crate::orbit::modes::normalize_mode(self.backend, &mode_id).to_string();
+                }
             }
             AcpEvent::ModelChanged(model_id) => {
                 self.current_model = model_id;
@@ -1857,6 +1865,7 @@ impl AppState {
                     self.error_banner = Some(reason);
                 }
             }
+            AcpEvent::QueuedDelivered(_) => {}
         }
     }
 

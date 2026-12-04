@@ -104,11 +104,25 @@ fn history(tab: &mut Tab, sent: &[String], older: bool) -> bool {
     true
 }
 
+/// Hands queued messages back to the composer on Stop instead of losing them
+/// (copied from Orbit mobile `android-egui/src/lib.rs` `stop_turn`).
+fn restore_queued_to_draft(tab: &mut Tab, s: &AppState) {
+    if !s.queued_prompts.is_empty() && tab.draft.trim().is_empty() {
+        tab.draft = s
+            .queued_prompts
+            .iter()
+            .map(|q| q.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+}
+
 /// Reads the composer's keys before the field sees them.
 fn keys(ui: &Ui, tab: &mut Tab, s: &AppState, cmds: &mut Vec<Cmd>, submit: &mut bool) {
     let id = field_id(tab);
     // Stopping works wherever the focus is (Esc also leaves a text field on its own).
     if s.turn_active && (take_key(ui, Key::Escape, plain) || take_key(ui, Key::X, alt)) {
+        restore_queued_to_draft(tab, s);
         cmds.push(Cmd::Halt);
     }
     if !ui.memory(|m| m.has_focus(id)) {
@@ -214,6 +228,7 @@ pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens
     if s.turn_active {
         let button = send_button(ui, t, stop_rect, id.with("stop"), "Stop generation", true, true);
         if button.on_hover_text("Cancel current turn").clicked() {
+            restore_queued_to_draft(tab, s);
             cmds.push(Cmd::Halt);
         }
         if queueing {

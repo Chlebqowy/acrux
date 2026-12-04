@@ -291,12 +291,27 @@ pub fn conversation(
                 super::commands::scroll_conversation(ui);
                 ui.add_space(S4);
                 problems(ui, s, t, guide);
-                if s.items.is_empty() {
+                if s.items.is_empty() && s.queued_prompts.is_empty() {
                     cmds.extend(home::show(ui, s, t));
                 }
                 stream_parts(ui, s, t, reading, reading_mode, guide, &mut cmds);
                 if waiting(s) {
                     avoid_guide(ui, guide, |ui| line(ui, s.thinking_label(), t.ink(Ink::Muted)));
+                }
+                // Queued prompts (copied from Orbit mobile `android-egui/src/chat.rs`).
+                for (q_idx, queued) in s.queued_prompts.iter().enumerate() {
+                    ui.push_id(("queued", q_idx), |ui| {
+                        avoid_guide(ui, guide, |ui| {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                show_user_message(ui, &queued.text, t);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                    ui.label(META.rich("Queued").color(t.ink(Ink::Muted)));
+                                });
+                            });
+                        });
+                    });
+                    ui.add_space(S3);
                 }
                 ui.add_space(S2);
             });

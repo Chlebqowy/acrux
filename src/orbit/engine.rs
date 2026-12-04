@@ -16,10 +16,11 @@ use crate::orbit::checkpoint::{
 use crate::orbit::remote::{RemoteCommand, RemotePhoneClient, RemoteServer, RemoteSnapshot};
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::state::{
-    AppState, ConnectionState, FocusPane, PickerKind, PickerOption, RolloverPhase, SecondaryPane,
-    SidebarSection, StreamItem,
+    AppState, ConnectionState, FocusPane, PickerKind, PickerOption, QueuedPrompt, RolloverPhase,
+    SecondaryPane, SidebarSection, StreamItem,
 };
-use crate::orbit::{cloud, sync};
+use std::sync::atomic::{AtomicU64, Ordering};
+use crate::orbit::{cloud, modes, sync};
 use crate::orbit::acp::PermissionRequest;
 use crate::orbit::question;
 use serde_json::{Value, json};
@@ -59,6 +60,13 @@ pub(crate) async fn start_backend_session(
     state.connection = ConnectionState::Connecting;
     state.error_banner = None;
     state.agent_name = state.backend.label().to_string();
+    let initial_mode = state
+        .config
+        .saved_mode_for(state.backend)
+        .map(|m| modes::normalize_mode(state.backend, &m))
+        .unwrap_or_else(|| modes::default_mode_for(state.backend));
+    state.modes = modes::modes_for(state.backend);
+    state.current_mode = initial_mode.to_string();
 
     match state.backend {
         BackendKind::Agy => match AcpClient::spawn(&bins.agy, cwd, acp_tx) {
@@ -79,7 +87,7 @@ pub(crate) async fn start_backend_session(
                 None
             }
         },
-        BackendKind::Claude => match ClaudeClient::spawn(&bins.claude, cwd, None, None, resume, acp_tx) {
+        BackendKind::Claude => match ClaudeClient::spawn(&bins.claude, cwd, None, Some(initial_mode), resume, acp_tx) {
             Ok(c) => {
                 state.sessions = discover_claude_sessions(cwd, 30);
                 Some(AgentClient::Claude(c))
@@ -97,6 +105,7 @@ pub(crate) async fn start_backend_session(
             let codex = CodexClient::start(
                 bins.codex.clone(),
                 cwd.to_string(),
+                Some(initial_mode),
                 resume,
                 acp_tx,
             );
@@ -110,6 +119,7 @@ pub(crate) async fn start_backend_session(
             let local = LocalClient::start(
                 state.config.ollama_url.clone(),
                 cwd.to_string(),
+                Some(initial_mode),
                 resume,
                 acp_tx,
             );
@@ -131,7 +141,10 @@ pub(crate) async fn switch_backend(
 ) {
     let was_local = matches!(client.as_ref(), Some(AgentClient::Local(_)));
     if let Some(old) = client.take() {
-        old.shutdown().await;
+        match old {
+            AgentClient::Claude(c) => c.shutdown_quietly().await,
+            other => other.shutdown().await,
+        }
     }
     if was_local && target != BackendKind::Local {
         if bins.local_rt.release().await {
@@ -145,6 +158,7 @@ pub(crate) async fn switch_backend(
     state.config.backend = target;
     state.config.save();
     state.items.clear();
+    state.queued_prompts.clear();
     state.tools.clear();
     state.plan.clear();
     state.subagents.clear();
@@ -204,6 +218,7 @@ pub(crate) async fn open_secondary_tile(
         BackendKind::Codex => Some(AgentClient::Codex(CodexClient::start(
             bins.codex.clone(),
             cwd,
+            None,
             resume,
             sec_acp_tx,
         ))),
@@ -212,6 +227,7 @@ pub(crate) async fn open_secondary_tile(
             Some(AgentClient::Local(LocalClient::start(
                 state.config.ollama_url.clone(),
                 cwd,
+                None,
                 resume,
                 sec_acp_tx,
             )))
@@ -272,6 +288,7 @@ pub(crate) async fn halt_active_agent(
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
         let _ = c.session_cancel(sid);
     }
+    let _ = clear_queued_prompts(state, client, &None);
     if let Some(req) = state.pending_permission.take()
         && let Some(c) = client.as_ref() {
             let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
@@ -326,6 +343,7 @@ pub(crate) async fn pause_all_work(
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
         let _ = c.session_cancel(sid);
     }
+    let _ = clear_queued_prompts(state, client, &None);
     if let Some(req) = state.pending_permission.take()
         && let Some(c) = client.as_ref() {
             let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
@@ -439,12 +457,114 @@ pub(crate) async fn resume_paused_work(
     state.set_toast("Resumed paused workspace");
 }
 
+static NEXT_QUEUE_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn broadcast_queue(state: &AppState, remote_srv: &Option<RemoteServer>) {
+    if let Some(srv) = remote_srv.as_ref() {
+        let queued: Vec<&str> = state.queued_prompts.iter().map(|q| q.text.as_str()).collect();
+        srv.broadcast_json(json!({
+            "type": "acp:queue",
+            "sessionId": state.session_id.as_deref().unwrap_or("live"),
+            "queued": queued,
+        }));
+    }
+}
+
+/// Queues a prompt sent while a turn is running (1:1 with `agy-pocket/bridge/server.mjs` `_enqueue`).
+/// Claude takes a steered message in after its current step without stopping; other agents wait
+/// until the current turn finishes and then drain the queue in FIFO order.
+pub(crate) fn enqueue_prompt(
+    text: String,
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+) {
+    let id = format!("q_{}", NEXT_QUEUE_ID.fetch_add(1, Ordering::Relaxed));
+    let mut steered = false;
+    let all_steered = state.queued_prompts.iter().all(|q| q.steered);
+    if state.backend == BackendKind::Claude
+        && all_steered
+        && let Some(AgentClient::Claude(c)) = client.as_ref()
+        && c.replays_user_messages()
+        && c.send_steered_message(&id, &text).is_ok()
+    {
+        steered = true;
+    }
+    state.queued_prompts.push(QueuedPrompt { id, text, steered });
+    broadcast_queue(state, remote_srv);
+}
+
+/// Claude echoed a steered message (`isReplay: true`): move it from the queue into the transcript.
+pub(crate) async fn deliver_queued_prompt(
+    id: &str,
+    state: &mut AppState,
+    remote_srv: &Option<RemoteServer>,
+) {
+    let Some(pos) = state.queued_prompts.iter().position(|q| q.id == id) else {
+        return;
+    };
+    let item = state.queued_prompts.remove(pos);
+    state.push_user_message(item.text.clone());
+    broadcast_queue(state, remote_srv);
+    if let Some(srv) = remote_srv.as_ref() {
+        srv.push_history(json!({
+            "sessionUpdate": "user_message",
+            "content": { "type": "text", "text": item.text }
+        }))
+        .await;
+        srv.broadcast_json(json!({
+            "type": "acp:prompt_started",
+            "sessionId": state.session_id.as_deref().unwrap_or("live"),
+            "text": item.text
+        }));
+    }
+}
+
+/// Starts the next queued prompt after a turn ends (`server.mjs` `_drainQueue`).
+pub(crate) async fn drain_queued_prompt(
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+) {
+    if state.turn_active || state.queued_prompts.is_empty() {
+        return;
+    }
+    let next = state.queued_prompts.remove(0);
+    broadcast_queue(state, remote_srv);
+    send_prompt_to_active_backend(next.text, state, client, remote_srv).await;
+}
+
+/// Drops all queued prompts (Stop / Halt). Marks Claude for restart if it already held a steered
+/// message (`server.mjs` `_clearQueue`).
+pub(crate) fn clear_queued_prompts(
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+) -> bool {
+    if state.queued_prompts.is_empty() {
+        return false;
+    }
+    let had_steered = state.queued_prompts.iter().any(|q| q.steered);
+    state.queued_prompts.clear();
+    if had_steered
+        && let Some(AgentClient::Claude(c)) = client.as_ref()
+    {
+        c.mark_restart_after_turn();
+    }
+    broadcast_queue(state, remote_srv);
+    had_steered
+}
+
 pub(crate) async fn send_prompt_to_active_backend(
     text: String,
     state: &mut AppState,
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) {
+    if state.turn_active {
+        enqueue_prompt(text, state, client, remote_srv);
+        return;
+    }
     state.push_user_message(text.clone());
     if let Some(srv) = remote_srv.as_ref() {
         srv.push_history(json!({
@@ -723,7 +843,7 @@ pub(crate) async fn apply_picker_choice(
             if let Some(opt) = chosen {
                 match kind {
                     PickerKind::Model => apply_model_selection(&opt.id, &opt.label, state, client).await,
-                    PickerKind::Mode => apply_mode_selection(&opt.id, &opt.label, state, client).await,
+                    PickerKind::Mode => apply_mode_selection(&opt.id, &opt.label, state, client, bins, acp_tx).await,
                     PickerKind::Effort => {
                         state.set_effort(&opt.label);
                     }
@@ -857,20 +977,128 @@ pub(crate) async fn apply_model_selection(
     state.set_toast(format!("Model: {model_name} (effort: {})", state.current_effort()));
 }
 
+/// Immediately approves a non-question permission request when the session is in an Orbit
+/// auto-approve mode (`server.mjs` `session/request_permission` + `can_use_tool`). Returns true
+/// when handled so the caller skips queuing an approval card.
+pub(crate) fn try_auto_approve_permission(
+    req: &PermissionRequest,
+    state: &AppState,
+    client: &Option<AgentClient>,
+) -> bool {
+    if modes::is_question_permission(req) || !modes::is_auto_approve_mode(&state.current_mode) {
+        return false;
+    }
+    match client.as_ref() {
+        Some(AgentClient::Claude(c)) => {
+            let _ = c.respond_permission(req.rpc_id.clone(), Some("allow_once"), &req.raw_input);
+            true
+        }
+        Some(AgentClient::Agy(c)) => {
+            let Some(opt) = modes::pick_auto_allow_option(&req.options) else {
+                return false;
+            };
+            let _ = c.respond_permission(req.rpc_id.clone(), Some(&opt.option_id));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Approves any already-pending non-question permission requests after switching into `auto`
+/// (`server.mjs` `_autoApprovePendingPermissions`).
+pub(crate) fn auto_approve_pending_permissions(
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+) {
+    if !modes::is_auto_approve_mode(&state.current_mode) {
+        return;
+    }
+    let mut queued = std::collections::VecDeque::new();
+    if let Some(req) = state.pending_permission.take() {
+        queued.push_back(req);
+    }
+    queued.append(&mut state.permission_queue);
+    let mut kept = std::collections::VecDeque::new();
+    for req in queued {
+        if !try_auto_approve_permission(&req, state, client) {
+            kept.push_back(req);
+        }
+    }
+    state.pending_permission = kept.pop_front();
+    state.permission_queue = kept;
+}
+
+/// Restarts the persistent Claude worker with the current Orbit mode & model, resuming its
+/// Claude session if one has started (Claude only allows `bypassPermissions` from launch).
+pub(crate) async fn restart_claude_worker(
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    let resume = match client.as_ref() {
+        Some(AgentClient::Claude(c)) => match c.claude_session_id() {
+            Some(sid) if !sid.is_empty() && sid != "claude-live" => ResumeMode::ResumeId(sid),
+            _ => ResumeMode::Fresh,
+        },
+        _ => ResumeMode::Fresh,
+    };
+    if let Some(old) = client.take() {
+        match old {
+            AgentClient::Claude(c) => c.shutdown_quietly().await,
+            other => other.shutdown().await,
+        }
+    }
+    let model = (!state.current_model.is_empty()).then_some(state.current_model.as_str());
+    let mode = Some(state.current_mode.as_str());
+    match ClaudeClient::spawn(&bins.claude, &state.cwd, model, mode, &resume, acp_tx.clone()) {
+        Ok(c) => {
+            *client = Some(AgentClient::Claude(c));
+        }
+        Err(e) => {
+            state.connection = ConnectionState::Error;
+            state.error_banner = Some(format!("Failed to restart Claude Code: {e}"));
+        }
+    }
+}
+
 pub(crate) async fn apply_mode_selection(
     mode_id: &str,
     mode_name: &str,
     state: &mut AppState,
-    client: &Option<AgentClient>,
+    client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
-    state.current_mode = mode_id.to_string();
+    let next_mode = modes::normalize_mode(state.backend, mode_id);
+    let label = if mode_name.is_empty() || mode_name.eq_ignore_ascii_case(mode_id) {
+        modes::mode_label(state.backend, next_mode)
+    } else {
+        mode_name.to_string()
+    };
+    state.current_mode = next_mode.to_string();
     if state.config.persist_agent_mode {
-        state.config.set_saved_mode(state.backend, mode_id);
+        state.config.set_saved_mode(state.backend, next_mode);
     }
-    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
-        let _ = c.session_set_mode(sid, mode_id).await;
+    let claude_bypass_change = matches!(
+        client.as_ref(),
+        Some(AgentClient::Claude(c)) if c.needs_bypass_restart(next_mode)
+    );
+    if claude_bypass_change && !state.turn_active {
+        // Claude only allows `bypassPermissions` from launch: restart the worker while idle.
+        restart_claude_worker(state, client, bins, acp_tx).await;
+    } else {
+        if claude_bypass_change
+            && let Some(AgentClient::Claude(c)) = client.as_ref()
+        {
+            c.mark_restart_after_turn();
+        }
+        if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+            let _ = c.session_set_mode(sid, next_mode).await;
+        }
     }
-    state.set_toast(format!("Mode: {mode_name}"));
+    auto_approve_pending_permissions(state, client);
+    state.set_toast(format!("Mode: {label}"));
 }
 
 pub(crate) async fn execute_slash_command(
@@ -938,6 +1166,7 @@ pub(crate) async fn execute_slash_command(
         }
         "/new" => {
             state.items.clear();
+            state.queued_prompts.clear();
             state.tools.clear();
             state.plan.clear();
             state.subagents.clear();
@@ -1164,7 +1393,7 @@ pub(crate) async fn execute_slash_command(
                     acp_tx,
                 )
                 .await;
-                apply_mode_selection("coder-verify", "Coder Verified", state, client).await;
+                apply_mode_selection("code", "Code", state, client, bins, acp_tx).await;
                 apply_model_selection("coder", "Qwen2.5-Coder 14B", state, client).await;
             } else {
                 state.push_user_message(format!("/coder {prompt}"));
@@ -1467,7 +1696,7 @@ pub(crate) async fn execute_slash_command(
                 }) {
                     let id = found.id.clone();
                     let name = found.name.clone();
-                    apply_mode_selection(&id, &name, state, client).await;
+                    apply_mode_selection(&id, &name, state, client, bins, acp_tx).await;
                 } else {
                     state.open_picker(PickerKind::Mode);
                     state.picker_query = wanted.clone();
@@ -1823,7 +2052,7 @@ pub(crate) async fn handle_remote_command(
             }
         }
         RemoteCommand::SetMode { mode_id } => {
-            apply_mode_selection(&mode_id, &mode_id, state, client).await;
+            apply_mode_selection(&mode_id, &mode_id, state, client, bins, acp_tx).await;
         }
         RemoteCommand::SetModel { model_id } => {
             apply_model_selection(&model_id, &model_id, state, client).await;
@@ -1982,4 +2211,74 @@ pub fn show_cloud_conversation(state: &mut AppState, conv: &cloud::CloudConversa
         });
     }
     state.set_toast(format!("Loaded cloud conversation: {}", conv.title));
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    use crate::orbit::config::AppConfig;
+
+    #[tokio::test]
+    async fn queues_during_active_turn_and_drains_in_fifo_order() {
+        let mut state = AppState::new(".".to_string(), AppConfig::default());
+        state.turn_active = true;
+        let client: Option<AgentClient> = None;
+        let remote: Option<RemoteServer> = None;
+
+        send_prompt_to_active_backend("first".to_string(), &mut state, &client, &remote).await;
+        send_prompt_to_active_backend("second".to_string(), &mut state, &client, &remote).await;
+
+        assert!(state.items.is_empty());
+        assert_eq!(state.queued_prompts.len(), 2);
+        assert_eq!(state.queued_prompts[0].text, "first");
+        assert_eq!(state.queued_prompts[1].text, "second");
+
+        // Turn finishes -> drain pops "first" and pushes it as a user message.
+        state.turn_active = false;
+        drain_queued_prompt(&mut state, &client, &remote).await;
+        assert_eq!(state.queued_prompts.len(), 1);
+        assert_eq!(state.queued_prompts[0].text, "second");
+        assert!(matches!(state.items.last(), Some(StreamItem::User { text, .. }) if text == "first"));
+
+        // Second turn finishes -> drain pops "second".
+        state.turn_active = false;
+        drain_queued_prompt(&mut state, &client, &remote).await;
+        assert!(state.queued_prompts.is_empty());
+        assert!(matches!(state.items.last(), Some(StreamItem::User { text, .. }) if text == "second"));
+    }
+
+    #[tokio::test]
+    async fn deliver_queued_moves_steered_message_into_transcript() {
+        let mut state = AppState::new(".".to_string(), AppConfig::default());
+        state.turn_active = true;
+        state.queued_prompts.push(QueuedPrompt {
+            id: "q_42".to_string(),
+            text: "steered follow-up".to_string(),
+            steered: true,
+        });
+        let remote: Option<RemoteServer> = None;
+
+        deliver_queued_prompt("q_42", &mut state, &remote).await;
+        assert!(state.queued_prompts.is_empty());
+        assert!(matches!(
+            state.items.last(),
+            Some(StreamItem::User { text, .. }) if text == "steered follow-up"
+        ));
+    }
+
+    #[test]
+    fn clear_queued_drops_all_items_and_reports_steered() {
+        let mut state = AppState::new(".".to_string(), AppConfig::default());
+        state.queued_prompts.push(QueuedPrompt {
+            id: "q_1".to_string(),
+            text: "hello".to_string(),
+            steered: true,
+        });
+        let client: Option<AgentClient> = None;
+        let remote: Option<RemoteServer> = None;
+
+        assert!(clear_queued_prompts(&mut state, &client, &remote));
+        assert!(state.queued_prompts.is_empty());
+        assert!(!clear_queued_prompts(&mut state, &client, &remote));
+    }
 }

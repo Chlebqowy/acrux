@@ -5,6 +5,7 @@ use crate::orbit::acp::{
     PlanStatus, RawDirection, RawLogEntry, SessionSummary, SlashCommandInfo, ToolCallKind,
     ToolCallStatus,
 };
+use crate::orbit::modes;
 use crate::orbit::remote::RemotePhoneClient;
 use anyhow::{Context, Result};
 use chrono::Local;
@@ -211,6 +212,10 @@ pub struct ClaudeClient {
     events_tx: mpsc::UnboundedSender<AcpEvent>,
     child: Arc<Mutex<Option<Child>>>,
     suggestions: Suggestions,
+    perm_mode: Arc<std::sync::Mutex<String>>,
+    claude_session_id: Arc<std::sync::Mutex<Option<String>>>,
+    restart_after_turn: Arc<AtomicBool>,
+    suppress_disconnect: Arc<AtomicBool>,
 }
 
 /// Claude's `permission_suggestions` of the unanswered requests, by request id: "Always allow"
@@ -275,6 +280,7 @@ impl ClaudeClient {
             "--include-partial-messages",
             "--permission-prompts",
             "host",
+            "--replay-user-messages",
         ]);
         match resume {
             ResumeMode::Fresh => {}
@@ -285,11 +291,13 @@ impl ClaudeClient {
                 cmd.args(["--resume", id]);
             }
         }
+        let orbit_mode = modes::normalize_orbit_mode(mode.unwrap_or("auto"));
+        let perm_mode = modes::map_claude_permission_mode(orbit_mode);
         if let Some(m) = model.filter(|s| !s.is_empty()) {
             cmd.args(["--model", m]);
         }
-        if let Some(pm) = mode.filter(|s| !s.is_empty()) {
-            cmd.args(["--permission-mode", pm]);
+        if perm_mode != "default" {
+            cmd.args(["--permission-mode", perm_mode]);
         }
         cmd.current_dir(cwd)
             .stdin(Stdio::piped())
@@ -349,6 +357,19 @@ impl ClaudeClient {
         let saw_stream_deltas = Arc::new(AtomicBool::new(false));
         let suggestions = Suggestions::default();
         let seen = Arc::clone(&suggestions);
+        let claude_session_id: Arc<std::sync::Mutex<Option<String>>> =
+            Arc::new(std::sync::Mutex::new(match resume {
+                ResumeMode::ResumeId(id) => Some(id.clone()),
+                _ => None,
+            }));
+        let sid_store = Arc::clone(&claude_session_id);
+        let suppress_disconnect = Arc::new(AtomicBool::new(false));
+        let suppress_clone = Arc::clone(&suppress_disconnect);
+        let initial_orbit_mode = orbit_mode.to_string();
+        let initial_model = model
+            .filter(|s| !s.is_empty())
+            .unwrap_or("sonnet")
+            .to_string();
         tokio::spawn(async move {
             // Immediately announce connected so user can send first prompt (Claude emits `system/init` on first turn)
             let _ = out_tx.send(AcpEvent::Connected {
@@ -358,9 +379,9 @@ impl ClaudeClient {
             let _ = out_tx.send(AcpEvent::SessionReady {
                 session_id: "claude-live".to_string(),
                 modes: claude_default_modes(),
-                current_mode: Some("default".to_string()),
+                current_mode: Some(initial_orbit_mode),
                 models: claude_default_models(),
-                current_model: Some("sonnet".to_string()),
+                current_model: Some(initial_model),
             });
 
             let mut reader = BufReader::new(stdout).lines();
@@ -375,13 +396,21 @@ impl ClaudeClient {
                     payload: trimmed.to_string(),
                 }));
                 if let Ok(msg) = serde_json::from_str::<Value>(trimmed) {
+                    if let Some(sid) = msg.get("session_id").and_then(Value::as_str)
+                        && !sid.is_empty()
+                        && let Ok(mut guard) = sid_store.lock()
+                    {
+                        *guard = Some(sid.to_string());
+                    }
                     remember_suggestions(&msg, &seen);
                     dispatch_claude_message(&msg, &out_tx, &saw_stream_deltas);
                 }
             }
-            let _ = out_tx.send(AcpEvent::Disconnected(
-                "Claude Code process exited".to_string(),
-            ));
+            if !suppress_clone.load(Ordering::Relaxed) {
+                let _ = out_tx.send(AcpEvent::Disconnected(
+                    "Claude Code process exited".to_string(),
+                ));
+            }
         });
 
         Ok(Self {
@@ -390,6 +419,10 @@ impl ClaudeClient {
             events_tx,
             child: Arc::new(Mutex::new(Some(child))),
             suggestions,
+            perm_mode: Arc::new(std::sync::Mutex::new(perm_mode.to_string())),
+            claude_session_id,
+            restart_after_turn: Arc::new(AtomicBool::new(false)),
+            suppress_disconnect,
         })
     }
 
@@ -410,6 +443,23 @@ impl ClaudeClient {
         }))
     }
 
+    /// Mid-turn steer: sends a user message tagged with `uuid` so Claude's `--replay-user-messages`
+    /// echo confirms when it took it in (`server.mjs` `_enqueue`).
+    pub fn send_steered_message(&self, uuid: &str, text: &str) -> Result<()> {
+        self.send_json(json!({
+            "type": "user",
+            "uuid": uuid,
+            "message": {
+                "role": "user",
+                "content": text
+            }
+        }))
+    }
+
+    pub fn replays_user_messages(&self) -> bool {
+        true
+    }
+
     pub fn send_interrupt(&self) -> Result<()> {
         let id = self.next_req_id.fetch_add(1, Ordering::Relaxed);
         self.send_json(json!({
@@ -419,14 +469,40 @@ impl ClaudeClient {
         }))
     }
 
+    pub fn needs_bypass_restart(&self, next_mode: &str) -> bool {
+        let next_perm = modes::map_claude_permission_mode(next_mode);
+        let cur_perm = self
+            .perm_mode
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        (cur_perm == "bypassPermissions") != (next_perm == "bypassPermissions")
+    }
+
+    pub fn claude_session_id(&self) -> Option<String> {
+        self.claude_session_id.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn mark_restart_after_turn(&self) {
+        self.restart_after_turn.store(true, Ordering::Relaxed);
+    }
+
+    pub fn take_restart_after_turn(&self) -> bool {
+        self.restart_after_turn.swap(false, Ordering::Relaxed)
+    }
+
     pub fn set_permission_mode(&self, mode: &str) -> Result<()> {
+        let next_perm = modes::map_claude_permission_mode(mode);
+        if let Ok(mut guard) = self.perm_mode.lock() {
+            *guard = next_perm.to_string();
+        }
         let id = self.next_req_id.fetch_add(1, Ordering::Relaxed);
         self.send_json(json!({
             "type": "control_request",
             "request_id": format!("req_{id}"),
             "request": {
                 "subtype": "set_permission_mode",
-                "mode": mode
+                "mode": next_perm
             }
         }))
     }
@@ -462,7 +538,17 @@ impl ClaudeClient {
         }))
     }
 
+    /// Stops the child without emitting `Disconnected` (used when restarting the worker to
+    /// change launch-only flags like `--permission-mode bypassPermissions`).
+    pub async fn shutdown_quietly(&self) {
+        self.suppress_disconnect.store(true, Ordering::Relaxed);
+        if let Some(mut child) = self.child.lock().await.take() {
+            let _ = child.kill().await;
+        }
+    }
+
     pub async fn shutdown(&self) {
+        self.suppress_disconnect.store(true, Ordering::Relaxed);
         if let Some(mut child) = self.child.lock().await.take() {
             let _ = child.kill().await;
         }
@@ -496,28 +582,7 @@ pub fn claude_default_models() -> Vec<ModelOption> {
 }
 
 pub fn claude_default_modes() -> Vec<ModeOption> {
-    vec![
-        ModeOption {
-            id: "default".to_string(),
-            name: "Manual".to_string(),
-            description: "Ask before edits and commands".to_string(),
-        },
-        ModeOption {
-            id: "acceptEdits".to_string(),
-            name: "Accept Edits".to_string(),
-            description: "Auto-approve file edits".to_string(),
-        },
-        ModeOption {
-            id: "plan".to_string(),
-            name: "Plan".to_string(),
-            description: "Read-only planning mode".to_string(),
-        },
-        ModeOption {
-            id: "auto".to_string(),
-            name: "Auto".to_string(),
-            description: "Claude approves safe actions itself".to_string(),
-        },
-    ]
+    modes::standard_orbit_modes()
 }
 
 fn dispatch_claude_message(
@@ -544,19 +609,17 @@ fn dispatch_claude_message(
                     .get("model")
                     .and_then(Value::as_str)
                     .map(ToString::to_string);
-                let mode = msg
-                    .get("permissionMode")
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string);
 
                 let _ = tx.send(AcpEvent::Connected {
                     agent_name: "Claude Code".to_string(),
                     agent_version: version,
                 });
+                // Orbit's mode is the source of truth ("auto" may run Claude as "default" or
+                // "bypassPermissions"), so don't overwrite it with Claude's raw permissionMode.
                 let _ = tx.send(AcpEvent::SessionReady {
                     session_id,
                     modes: claude_default_modes(),
-                    current_mode: mode,
+                    current_mode: None,
                     models: claude_default_models(),
                     current_model: model,
                 });
@@ -688,6 +751,14 @@ fn dispatch_claude_message(
         }
 
         "user" => {
+            if msg.get("isReplay").and_then(Value::as_bool) == Some(true) {
+                if let Some(uuid) = msg.get("uuid").and_then(Value::as_str)
+                    && !uuid.is_empty()
+                {
+                    let _ = tx.send(AcpEvent::QueuedDelivered(uuid.to_string()));
+                }
+                return;
+            }
             if let Some(blocks) = msg.pointer("/message/content").and_then(Value::as_array) {
                 for b in blocks {
                     if b.get("type").and_then(Value::as_str) == Some("tool_result") {
@@ -1071,6 +1142,7 @@ impl CodexClient {
     pub fn start(
         codex_bin: String,
         cwd: String,
+        mode: Option<&str>,
         resume: &ResumeMode,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Self {
@@ -1082,6 +1154,11 @@ impl CodexClient {
         let sid_label = initial_thread
             .clone()
             .unwrap_or_else(|| "codex-live".to_string());
+        let initial_mode = modes::normalize_mode(
+            BackendKind::Codex,
+            mode.unwrap_or_else(|| modes::default_mode_for(BackendKind::Codex)),
+        )
+        .to_string();
 
         let _ = events_tx.send(AcpEvent::Connected {
             agent_name: "Codex".to_string(),
@@ -1090,7 +1167,7 @@ impl CodexClient {
         let _ = events_tx.send(AcpEvent::SessionReady {
             session_id: sid_label,
             modes: codex_default_modes(),
-            current_mode: Some("workspace-write".to_string()),
+            current_mode: Some(initial_mode.clone()),
             models: codex_default_models(),
             current_model: Some("o4-mini".to_string()),
         });
@@ -1099,7 +1176,7 @@ impl CodexClient {
             codex_bin,
             cwd,
             model: Arc::new(Mutex::new("o4-mini".to_string())),
-            mode: Arc::new(Mutex::new("workspace-write".to_string())),
+            mode: Arc::new(Mutex::new(initial_mode)),
             thread_id: Arc::new(Mutex::new(initial_thread)),
             events_tx,
             active_task: Arc::new(std::sync::Mutex::new(None)),
@@ -1120,7 +1197,7 @@ impl CodexClient {
     }
 
     pub async fn set_mode(&self, m: &str) {
-        *self.mode.lock().await = m.to_string();
+        *self.mode.lock().await = modes::normalize_mode(BackendKind::Codex, m).to_string();
     }
 
     pub fn cancel(&self) {
@@ -1142,8 +1219,10 @@ impl CodexClient {
         let prompt = text.to_string();
 
         let handle = tokio::spawn(async move {
+            let sandbox_mode = modes::map_codex_sandbox_mode(&mode);
             let mut cmd = Command::new(&bin);
-            cmd.arg("exec");
+            // Resume accepts its own flags, but --sandbox belongs to the parent exec command.
+            cmd.args(["exec", "--sandbox", sandbox_mode]);
             if let Some(tid) = &existing_tid {
                 cmd.arg("resume");
                 if tid == "--last" {
@@ -1152,9 +1231,12 @@ impl CodexClient {
                     cmd.arg(tid);
                 }
             }
-            cmd.args(["--json", "--sandbox", &mode]);
-            if !model.is_empty() {
+            cmd.args(["--json", "--skip-git-repo-check"]);
+            if !model.is_empty() && model != "default" {
                 cmd.args(["-m", &model]);
+            }
+            if sandbox_mode == "danger-full-access" {
+                cmd.args(["-c", "tools.web_search=true"]);
             }
             cmd.arg(&prompt)
                 .current_dir(&cwd)
@@ -1166,7 +1248,7 @@ impl CodexClient {
             let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
                 timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                 direction: RawDirection::Tx,
-                payload: format!("{bin} exec --json -m {model} --sandbox {mode} \"{prompt}\""),
+                payload: format!("{bin} exec --sandbox {sandbox_mode} --json -m {model} \"{prompt}\""),
             }));
 
             let mut child = match cmd.spawn() {
@@ -1389,23 +1471,7 @@ pub fn codex_default_models() -> Vec<ModelOption> {
 }
 
 pub fn codex_default_modes() -> Vec<ModeOption> {
-    vec![
-        ModeOption {
-            id: "workspace-write".to_string(),
-            name: "Workspace Write".to_string(),
-            description: "Edit files inside workspace".to_string(),
-        },
-        ModeOption {
-            id: "read-only".to_string(),
-            name: "Read Only".to_string(),
-            description: "Inspect code without writes".to_string(),
-        },
-        ModeOption {
-            id: "danger-full-access".to_string(),
-            name: "Full Access".to_string(),
-            description: "Unrestricted command execution".to_string(),
-        },
-    ]
+    modes::codex_orbit_modes()
 }
 
 pub fn discover_codex_sessions(limit: usize) -> Vec<SessionSummary> {
@@ -1604,12 +1670,18 @@ impl LocalClient {
     pub fn start(
         ollama_addr: String,
         cwd: String,
+        mode: Option<&str>,
         resume: &ResumeMode,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Self {
         let mut initial_model = "gemma4:12b".to_string();
         let mut initial_name = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
         let mut initial_history: Vec<Value> = Vec::new();
+        let initial_mode = modes::normalize_mode(
+            BackendKind::Local,
+            mode.unwrap_or_else(|| modes::default_mode_for(BackendKind::Local)),
+        )
+        .to_string();
 
         match resume {
             ResumeMode::ContinueLatest => {
@@ -1637,7 +1709,7 @@ impl LocalClient {
         let _ = events_tx.send(AcpEvent::SessionReady {
             session_id: initial_name.clone(),
             modes: local_default_modes(),
-            current_mode: Some("chat".to_string()),
+            current_mode: Some(initial_mode.clone()),
             models: local_default_models(),
             current_model: Some(initial_model.clone()),
         });
@@ -1660,7 +1732,7 @@ impl LocalClient {
             ollama_addr,
             cwd,
             model: Arc::new(Mutex::new(initial_model)),
-            mode: Arc::new(Mutex::new("chat".to_string())),
+            mode: Arc::new(Mutex::new(initial_mode)),
             session_name: Arc::new(Mutex::new(initial_name)),
             history: Arc::new(Mutex::new(initial_history)),
             events_tx,
@@ -1702,7 +1774,7 @@ impl LocalClient {
     }
 
     pub async fn set_mode(&self, mode: &str) {
-        *self.mode.lock().await = mode.to_string();
+        *self.mode.lock().await = modes::normalize_mode(BackendKind::Local, mode).to_string();
     }
 
     pub fn cancel(&self) {
@@ -1730,7 +1802,7 @@ impl LocalClient {
 
         let handle = tokio::spawn(async move {
             let _ = tx.send(AcpEvent::LocalStatus("Launching / loading model…".to_string()));
-            if mode == "coder-verify" {
+            if modes::is_local_code_mode(&mode, &model) {
                 let _ = tx.send(AcpEvent::LocalStatus("Computing (coder verified)…".to_string()));
                 let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
                     timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
@@ -1929,18 +2001,7 @@ pub fn local_default_models() -> Vec<ModelOption> {
 }
 
 pub fn local_default_modes() -> Vec<ModeOption> {
-    vec![
-        ModeOption {
-            id: "chat".to_string(),
-            name: "Local Chat".to_string(),
-            description: "Streaming multi-turn Ollama chat (auto-saved)".to_string(),
-        },
-        ModeOption {
-            id: "coder-verify".to_string(),
-            name: "Coder Verified".to_string(),
-            description: "coder ask with automatic anti-hallucination checks".to_string(),
-        },
-    ]
+    modes::local_orbit_modes()
 }
 
 fn local_chats_dir() -> Option<std::path::PathBuf> {

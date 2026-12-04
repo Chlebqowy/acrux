@@ -276,10 +276,41 @@ impl Core {
         last_auto_sync: &mut Option<Instant>,
     ) {
         let state = &mut self.state;
+        // Orbit "auto": approve non-question permission requests immediately without showing a card.
+        if let AcpEvent::PermissionRequested(ref req) = ev
+            && try_auto_approve_permission(req, state, client)
+        {
+            return;
+        }
+        // Claude echoed a mid-turn steered message: move it from the queue into the transcript.
+        if let AcpEvent::QueuedDelivered(ref id) = ev {
+            deliver_queued_prompt(id, state, remote_srv).await;
+            return;
+        }
+        // A steered message Claude hasn't taken in yet runs right after this result: same turn.
+        if let AcpEvent::PromptFinished { ref stop_reason } = ev
+            && state.backend == BackendKind::Claude
+            && state.queued_prompts.iter().any(|q| q.steered)
+        {
+            if stop_reason != "error" {
+                return;
+            }
+            let _ = clear_queued_prompts(state, client, remote_srv);
+        }
+        if matches!(ev, AcpEvent::Disconnected(_)) {
+            for q in &mut state.queued_prompts {
+                q.steered = false;
+            }
+        }
+
         let agy_connected_now = matches!(ev, AcpEvent::Connected { .. }) && state.backend == BackendKind::Agy;
         let got_session_list = matches!(ev, AcpEvent::SessionList(_));
         let got_session_ready = matches!(ev, AcpEvent::SessionReady { .. });
-        let prompt_done = matches!(ev, AcpEvent::PromptFinished { .. });
+        let prompt_stop_reason = match &ev {
+            AcpEvent::PromptFinished { stop_reason } => Some(stop_reason.clone()),
+            _ => None,
+        };
+        let prompt_done = prompt_stop_reason.is_some();
 
         mirror_event_to_remote(&ev, state, remote_srv).await;
         state.handle_acp_event(ev);
@@ -289,7 +320,7 @@ impl Core {
             if let RolloverPhase::WaitingNewSession { handoff_path, model, mode } = state.rollover.clone() {
                 state.rollover = RolloverPhase::Idle;
                 apply_model_selection(&model, &model, state, client).await;
-                apply_mode_selection(&mode, &mode, state, client).await;
+                apply_mode_selection(&mode, &mode, state, client, bins, acp_tx).await;
                 let pickup_cmd = match handoff_path {
                     Some(p) => format!("/pickup {p}"),
                     None => "/pickup".to_string(),
@@ -300,16 +331,37 @@ impl Core {
                 let fresh = AppConfig::load();
                 state.config.persist_agent_mode = fresh.persist_agent_mode;
                 state.config.default_modes = fresh.default_modes;
-                if let Some(saved_mode) = state.config.saved_mode_for(state.backend)
-                    && saved_mode != state.current_mode
-                    && (state.modes.is_empty() || state.modes.iter().any(|m| m.id == saved_mode))
+                let desired = state
+                    .config
+                    .saved_mode_for(state.backend)
+                    .map(|m| crate::orbit::modes::normalize_mode(state.backend, &m))
+                    .unwrap_or_else(|| crate::orbit::modes::normalize_mode(state.backend, &state.current_mode));
+                let changed = desired != state.current_mode;
+                state.current_mode = desired.to_string();
+                let sync_agy = state.backend == BackendKind::Agy;
+                if (changed || sync_agy)
+                    && let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref())
                 {
-                    state.current_mode = saved_mode.clone();
-                    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
-                        let _ = c.session_set_mode(sid, &saved_mode).await;
-                    }
+                    let _ = c.session_set_mode(sid, desired).await;
                 }
             }
+        }
+
+        // If Claude switched into/out of `bypassPermissions` mid-turn, restart it now that the turn ended.
+        if prompt_done
+            && matches!(client.as_ref(), Some(AgentClient::Claude(c)) if c.take_restart_after_turn())
+        {
+            restart_claude_worker(state, client, bins, acp_tx).await;
+        }
+
+        // Drain the next queued prompt once a normal turn finishes (`server.mjs` `_drainQueue`).
+        if let Some(ref reason) = prompt_stop_reason
+            && reason != "error"
+            && matches!(state.rollover, RolloverPhase::Idle)
+            && !state.turn_active
+            && !state.queued_prompts.is_empty()
+        {
+            drain_queued_prompt(state, client, remote_srv).await;
         }
 
         // Phase 2 of /rollover: handoff written -> stop old session and create a fresh one.
