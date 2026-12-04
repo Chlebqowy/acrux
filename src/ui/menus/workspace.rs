@@ -2,16 +2,18 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Align, Id, Key, Layout, Modifiers, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::emath::TSTransform;
+use egui::{Align, Id, Key, Layout, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
 use super::settings::kit::{self, Input};
 use crate::orbit::state::{PickerKind, PickerOption};
 use crate::ui::file_manager::{CreateKind, FileManagerState};
 use crate::ui::fx::{self, Env, Floating, Motion};
 use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::paint::{one_line, text_left};
 use crate::ui::style::{S2, S3, Tokens};
-use crate::ui::typography::{TEXT, TEXT_BOLD};
-use crate::ui::widgets::{self, Btn};
+use crate::ui::typography::{HEADING, ITEM, TEXT};
+use crate::ui::widgets::{self, Btn, focus_ring};
 use crate::ui::{Acrux, Overlay};
 
 pub(in crate::ui) fn open(acrux: &mut Acrux) {
@@ -84,20 +86,26 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, recent: &[String], env: &Env<'_>)
         close(acrux);
         return;
     }
-    let intent = egui::Area::new(Id::unique("acrux-workspace"))
+    let area_id = Id::unique("acrux-workspace");
+    let intent = egui::Area::new(area_id)
         .order(egui::Order::Foreground)
         .fixed_pos(panel.min)
         .constrain(false)
         .fade_in(false)
         .show(ctx, |ui| {
+            ctx.set_transform_layer(ui.layer_id(), p.transform(panel));
             ui.set_opacity(p.opacity);
             ui.interact(panel, Id::unique("acrux-workspace-hit"), Sense::click());
             fx::floating(ui.painter(), panel, Floating::WorkspacePopover, env);
-            let mut child = ui.new_child(UiBuilder::new().max_rect(panel.shrink(S3)));
+            let mut child = ui.new_child(UiBuilder::new().max_rect(panel.shrink(14.0)));
             child.set_clip_rect(panel.intersect(ctx.content_rect()));
+            child.spacing_mut().item_spacing = vec2(6.0, 6.0);
             draw(&mut child, &mut browser, recent, t)
         })
         .inner;
+    if !p.animating {
+        ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, area_id), TSTransform::IDENTITY);
+    }
     match intent {
         Intent::Close => {
             close(acrux);
@@ -149,9 +157,9 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, recent: &[String], env: &Env<'_>)
 fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Tokens) -> Intent {
     let mut result = Intent::None;
     ui.horizontal(|ui| {
-        let (icon, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-        paint_icon(ui.painter(), Icon::Folder, icon.center(), 15.0, t.accent);
-        ui.label(egui::RichText::new("Workspace folder").font(TEXT_BOLD.font_id()).color(t.text));
+        let (icon, _) = ui.allocate_exact_size(vec2(18.0, 22.0), Sense::hover());
+        paint_icon(ui.painter(), Icon::Folder, icon.center(), 15.0, t.fx.agent[0]);
+        ui.label(HEADING.rich("Workspace folder").color(t.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
             if widgets::icon_button(ui, r, "Close workspace picker", Icon::Close, 15.0, true, t)
@@ -181,12 +189,12 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
     });
     ui.horizontal_wrapped(|ui| {
         if let Some(home) = &browser.home
-            && kit::pill(ui, Some(Icon::Folder), "Home", false, t)
+            && kit::pill(ui, Some(Icon::Folder), "~ Home", false, t)
         {
             result = Intent::Browse(home.to_string_lossy().into_owned());
         }
         if let Some(parent) = &browser.parent
-            && kit::pill(ui, None, "Up", false, t)
+            && kit::pill(ui, None, ".. Up", false, t)
         {
             result = Intent::Browse(parent.to_string_lossy().into_owned());
         }
@@ -203,7 +211,7 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
     });
     if browser.creating.is_some() {
         ui.horizontal(|ui| {
-            let width = (ui.available_width() - 152.0).max(56.0);
+            let width = (ui.available_width() - 140.0).max(56.0);
             let name = kit::input_w(
                 ui,
                 width,
@@ -217,12 +225,12 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
                 name.request_focus();
             }
             let enabled = !browser.new_name.trim().is_empty();
-            if kit::button(ui, Btn::Secondary, None, "Create", enabled, t)
+            if kit::button(ui, Btn::Primary, None, "Create", enabled, t)
                 || enabled && name.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
             {
                 result = Intent::Create(browser.new_name.clone());
             }
-            if kit::button(ui, Btn::Ghost, None, "Cancel creation", true, t) {
+            if kit::button(ui, Btn::Ghost, None, "Cancel", true, t) {
                 browser.creating = None;
                 browser.new_name.clear();
             }
@@ -256,41 +264,51 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
         }
     }
     if usable > 0.0 {
-        egui::ScrollArea::vertical()
-            .id_salt("workspace-folders")
-            .max_height(usable)
-            .auto_shrink([false, false])
+        egui::Frame::new()
+            .fill(t.fx.surface)
+            .stroke(Stroke::new(1.0, t.fx.border))
+            .corner_radius(12)
+            .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
-                if browser.dirs.is_empty() {
-                    kit::hint(ui, "No subfolders here.", t);
-                }
-                for (i, dir) in browser.dirs.iter().enumerate() {
-                    let (r, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-                    let selected = i == browser.selected_idx;
-                    let kind = if selected { Btn::Secondary } else { Btn::Ghost };
-                    let response = ui
-                        .push_id(i, |ui| {
-                            widgets::button(
-                                ui,
-                                r,
-                                kind,
-                                8.0,
-                                Some((Icon::Folder, 13.0)),
-                                &dir.name,
-                                true,
-                                t,
-                            )
-                        })
-                        .inner;
-                    if selected && browser.reveal {
-                        response.scroll_to_me(Some(Align::Center));
-                    }
-                    if response.clicked() {
-                        result = Intent::Browse(dir.path.clone());
-                    }
-                }
-                browser.reveal = false;
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .id_salt("workspace-folders")
+                    .max_height((usable - 18.0).max(40.0))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        if browser.dirs.is_empty() {
+                            kit::hint(ui, "No subfolders here.", t);
+                        }
+                        for (i, dir) in browser.dirs.iter().enumerate() {
+                            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+                            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &dir.name));
+                            let selected = i == browser.selected_idx;
+                            let p = ui.painter();
+                            let (fill, border) = if selected {
+                                (t.soft[0], t.line)
+                            } else if resp.hovered() {
+                                (t.fx.surface_hover, t.fx.border_strong)
+                            } else {
+                                (t.fx.surface, t.fx.border)
+                            };
+                            p.rect(r, 8.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+                            let cy = r.center().y;
+                            paint_icon(p, Icon::Folder, pos2(r.left() + 16.0, cy), 13.0, t.fx.agent[0]);
+                            let g = one_line(ui, &dir.name, ITEM, t.text, (r.width() - 38.0).max(16.0));
+                            text_left(p, g, r.left() + 28.0, cy, t.text);
+                            if selected {
+                                focus_ring(ui, r.shrink(1.5), 8.0, t);
+                                if browser.reveal {
+                                    resp.scroll_to_me(Some(Align::Center));
+                                }
+                            }
+                            if resp.clicked() {
+                                result = Intent::Browse(dir.path.clone());
+                            }
+                        }
+                        browser.reveal = false;
+                    });
             });
     }
     ui.horizontal(|ui| {
