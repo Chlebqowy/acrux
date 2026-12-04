@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "acrux-ai"
-version = "2.0.0-b"
+version = "2.1.0-b"
 dependencies = [
  "anyhow",
  "chrono",
