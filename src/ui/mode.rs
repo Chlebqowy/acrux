@@ -137,7 +137,7 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
     });
 }
 
-/// When tips are enabled the switch card stays, including in Composer. Each mode's own
+/// The switch card ("Change mode") stays visible on screen at all times. Each mode's own
 /// card follows keyboard entry. Portrait stacks the cards, and short windows scroll the
 /// details while leaving the switch shortcuts in view.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
@@ -147,9 +147,6 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
         && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. } | Overlay::Settings)
         && acrux.reading.panel.is_none()
         && acrux.reading.select.is_none();
-    if !details && !acrux.prefs.show_mode_tips {
-        return;
-    }
     let viewport = ui.ctx().content_rect().shrink(8.0);
     let strip = ui.max_rect();
     let top = strip.bottom() + 8.0;

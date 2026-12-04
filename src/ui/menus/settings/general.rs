@@ -20,7 +20,6 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
     section(ui, Category::Read, Icon::Sidebar, "Window", "Which panels are docked", t, |ui| {
         changed |= checkbox(ui, &mut prefs.show_sidebar, "Show the sidebar (Ctrl+Shift+B)", t);
         changed |= checkbox(ui, &mut prefs.show_inspector, "Show the inspector (Ctrl+Shift+I)", t);
-        changed |= checkbox(ui, &mut prefs.show_mode_tips, "Keep mode tips visible", t);
         hint(ui, "The inspector also hides in windows narrower than 1100 points.", t);
     });
     section(ui, Category::Exec, Icon::Refresh, "Startup", "What Acrux opens with", t, |ui| {

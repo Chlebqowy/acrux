@@ -50,7 +50,7 @@ impl Default for Prefs {
             restore_tabs: true,
             show_sidebar: true,
             show_inspector: true,
-            show_mode_tips: false,
+            show_mode_tips: true,
             sidebar_split: 0.45,
             cloud_split: 0.5,
             system_font: false,
