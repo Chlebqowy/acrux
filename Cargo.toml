@@ -7,6 +7,12 @@ description = "Acrux AI: desktop home for Antigravity, Claude Code, Codex and lo
 publish = false
 
 # Outside the app it is "acrux-ai" (binary, app id, config folder); in code the library is `acrux`.
+# Meissa (`meissa/`), the terminal sibling, links this crate's engine. `android/` has its own
+# workspace.
+[workspace]
+members = [".", "meissa"]
+exclude = ["android"]
+
 [lib]
 name = "acrux"
 
