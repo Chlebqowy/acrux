@@ -986,10 +986,12 @@ impl Acrux {
             .as_ref()
             .map(|s| s.turn_active || s.local_status.is_some())
             .unwrap_or(false);
-        let target = if busy_target { 1.0 } else { 0.0 };
         // Ease in ~0.6 s, out ~1.2 s, so the sky settles gently into its still frame.
         let rate = if busy_target { 1.7 } else { 0.85 };
-        self.busy = (self.busy + (target - self.busy).signum() * rate * dt as f32).clamp(0.0, 1.0);
+        // Not `(target - busy).signum()`: `0.0.signum()` is 1, so an idle app bounced just above 0,
+        // advanced the sky clock on every uneven frame (resizing) and made the panels' ribbons jump.
+        let step = rate * dt as f32;
+        self.busy = if busy_target { (self.busy + step).min(1.0) } else { (self.busy - step).max(0.0) };
         if !self.prefs.fast_effects {
             self.sky_clock += dt * self.busy as f64;
         }
