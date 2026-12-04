@@ -317,6 +317,7 @@ impl TerminalState {
             if matches!(
                 key,
                 Key::Tab
+                    | Key::Space
                     | Key::Comma
                     | Key::Num1
                     | Key::Num2

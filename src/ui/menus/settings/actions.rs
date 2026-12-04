@@ -8,6 +8,7 @@ use egui::Context;
 use super::form::{Form, pairing_link};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::{AppConfig, ThemeMode};
+use crate::orbit::config_host;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::AppState;
 use crate::orbit::theme::{Theme, save_custom_colours};
@@ -30,6 +31,8 @@ pub(crate) enum Ask {
     Cloud(shared::Job),
     ConfigSync,
     ConfigStatus,
+    /// Upload (`false`) or download (`true`) Acrux's own config.
+    HostConfig(bool),
 }
 
 /// The last sync's output, shared with the thread that runs it.
@@ -109,7 +112,7 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             let report = acrux.menus.form.report.clone();
             shared::job(acrux, job, form.active_location(), Some(report));
         }
-        Ask::ConfigSync | Ask::ConfigStatus if demo => {
+        Ask::ConfigSync | Ask::ConfigStatus | Ask::HostConfig(_) if demo => {
             acrux.set_toast("Not in the demo");
         }
         Ask::ConfigSync => {
@@ -122,6 +125,19 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             background(ctx, acrux, "Syncing configs…", move || {
                 let report = sync::sync_all(&config);
                 (report.ok, format!("{}\n{}", report.summary, report.details))
+            });
+        }
+        Ask::HostConfig(download) => {
+            acrux.prefs.save();
+            let prefs = acrux.prefs.clone();
+            let dotfiles = crate::ui::dotfiles::folder();
+            let doing = if download { "Downloading the config…" } else { "Uploading the config…" };
+            background(ctx, acrux, doing, move || {
+                let run = if download { config_host::pull } else { config_host::push };
+                match run(&prefs, dotfiles) {
+                    Ok(text) => (true, text),
+                    Err(e) => (false, e),
+                }
             });
         }
         Ask::ConfigStatus => background(ctx, acrux, "Reading the config repositories…", || (true, config_status())),

@@ -189,3 +189,22 @@ pub fn tag(ui: &Ui, right: f32, cy: f32, text: &str, grad: &Gradient, ink: Color
     text_left(ui.painter(), g, rect.left() + 6.0, cy, ink);
     rect
 }
+
+/// A key guide: a titled card of (keys, what they do), shown while a keyboard mode is on.
+pub fn key_card(ui: &mut Ui, title: &str, rows: &[(&str, &str)], t: &Tokens) {
+    egui::Frame::new()
+        .fill(t.overlay)
+        .stroke(Stroke::new(1.0, t.line))
+        .corner_radius(14)
+        .inner_margin(14)
+        .show(ui, |ui| {
+            ui.label(super::typography::TEXT_BOLD.rich(title).color(t.accent));
+            egui::Grid::new(title).spacing(egui::vec2(16.0, 4.0)).show(ui, |ui| {
+                for (key, what) in rows {
+                    ui.label(super::typography::CODE_LINE.rich(*key).color(t.accent_strong));
+                    ui.label(super::typography::META.rich(*what).color(t.text2));
+                    ui.end_row();
+                }
+            });
+        });
+}

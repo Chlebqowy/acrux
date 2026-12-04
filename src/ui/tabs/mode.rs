@@ -1,0 +1,148 @@
+//! Tab mode (Ctrl+Space): the keyboard works the strip. A cursor walks the tabs, which can be
+//! moved, closed and pinned, and one key opens a new one. The card under the strip is its guide.
+
+use egui::{Align2, Event, Key, Ui, vec2};
+
+use super::{TabCmd, run};
+use crate::orbit::backend::BackendKind;
+use crate::ui::style::Tokens;
+use crate::ui::terminal::Shell;
+use crate::ui::widgets::key_card;
+use crate::ui::{Acrux, Overlay, sidebar};
+
+/// What the guide card lists: (keys, what they do).
+const GUIDE: [(&str, &str); 6] = [
+    ("← →  or  H L", "Choose a tab"),
+    ("Enter", "Go to it"),
+    ("Shift + ← →", "Move it"),
+    ("P  /  X", "Pin or unpin  /  close"),
+    ("A  B  F  N", "New: current agent, bash, files, menu"),
+    ("Esc", "Leave tab mode"),
+];
+
+const MENU: [(&str, &str); 9] = [
+    ("1", "Antigravity"),
+    ("2", "Claude Code"),
+    ("3", "Codex"),
+    ("4", "Local LLM"),
+    ("A", "Current agent"),
+    ("E", "Editor"),
+    ("T", "Terminal"),
+    ("B", "Bash"),
+    ("F", "Files"),
+];
+
+/// Opens tab mode on the active tab.
+pub fn enter(acrux: &mut Acrux) {
+    acrux.overlay = Overlay::Tabs { cursor: acrux.active, menu: false };
+    acrux.focus_composer = false;
+    acrux.ctx.memory_mut(|m| {
+        if let Some(id) = m.focused() {
+            m.surrender_focus(id);
+        }
+    });
+}
+
+/// Git Bash on Windows; elsewhere the user's own shell.
+fn bash() -> Shell {
+    Shell::available().into_iter().find(|s| *s == Shell::GitBash).unwrap_or_default()
+}
+
+/// The command a one-key "new tab" shortcut stands for.
+fn new_tab(key: Key, menu: bool) -> Option<TabCmd> {
+    Some(match key {
+        Key::A => TabCmd::New(None),
+        Key::B => TabCmd::NewTerminal(bash()),
+        Key::F => TabCmd::NewFiles,
+        Key::E if menu => TabCmd::NewEditor,
+        Key::T if menu => TabCmd::NewTerminal(Shell::Default),
+        Key::Num1 if menu => TabCmd::New(Some(sidebar::AGENTS[0])),
+        Key::Num2 if menu => TabCmd::New(Some(BackendKind::Claude)),
+        Key::Num3 if menu => TabCmd::New(Some(BackendKind::Codex)),
+        Key::Num4 if menu => TabCmd::New(Some(BackendKind::Local)),
+        _ => return None,
+    })
+}
+
+/// Reads tab mode's keys before anything else sees them. True when the mode ended on a tab, so
+/// the body should take the keyboard.
+pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
+    if !matches!(acrux.overlay, Overlay::Tabs { .. }) {
+        return false;
+    }
+    let mut pressed = Vec::new();
+    ui.input_mut(|input| {
+        input.events.retain(|e| match e {
+            Event::Key { key, pressed: true, modifiers, .. } if !modifiers.ctrl => {
+                pressed.push((*key, modifiers.shift));
+                false
+            }
+            Event::Text(_) | Event::Paste(_) => false,
+            _ => true,
+        });
+    });
+    let mut done = false;
+    for (key, shift) in pressed {
+        let Overlay::Tabs { cursor, menu } = acrux.overlay else { break };
+        let len = acrux.tabs.len();
+        let cursor = cursor.min(len.saturating_sub(1));
+        let stay = |acrux: &mut Acrux, cursor: usize| acrux.overlay = Overlay::Tabs { cursor, menu: false };
+        if let Some(cmd) = new_tab(key, menu) {
+            run(acrux, cmd);
+            done = true;
+            continue;
+        }
+        match key {
+            Key::Escape if menu => stay(acrux, cursor),
+            Key::Escape => {
+                acrux.overlay = Overlay::None;
+                done = true;
+            }
+            Key::N => acrux.overlay = Overlay::Tabs { cursor, menu: true },
+            Key::ArrowLeft | Key::H | Key::ArrowRight | Key::L => {
+                let by: isize = if matches!(key, Key::ArrowLeft | Key::H) { -1 } else { 1 };
+                if shift {
+                    let to = cursor.saturating_add_signed(by).min(len - 1);
+                    // Pinned and unpinned tabs each stay in their own group.
+                    if acrux.tabs[to].pinned == acrux.tabs[cursor].pinned {
+                        acrux.move_tab(cursor, to);
+                        stay(acrux, to);
+                    }
+                } else {
+                    stay(acrux, (cursor as isize + by).rem_euclid(len as isize) as usize);
+                }
+            }
+            Key::Enter => {
+                run(acrux, TabCmd::Select(cursor));
+                done = true;
+            }
+            Key::P => {
+                let at = acrux.toggle_pin(cursor);
+                stay(acrux, at);
+            }
+            Key::X | Key::Delete => {
+                acrux.close_tab(cursor);
+                stay(acrux, cursor.min(acrux.tabs.len().saturating_sub(1)));
+            }
+            _ => {}
+        }
+    }
+    if done {
+        // A tool tab takes the keyboard again, even the one that was already in front.
+        acrux.tool_focused = None;
+    }
+    done
+}
+
+/// The guide card (or the new-tab menu) under the strip.
+pub fn guide(ui: &Ui, acrux: &Acrux, t: &Tokens) {
+    let Overlay::Tabs { menu, .. } = acrux.overlay else { return };
+    let (title, rows): (&str, &[(&str, &str)]) =
+        if menu { ("New tab · Esc goes back", &MENU) } else { ("Tab mode · Ctrl+1…8 jump to pinned tabs", &GUIDE) };
+    let below = ui.max_rect().left_bottom() + vec2(0.0, 8.0);
+    egui::Area::new(egui::Id::unique("acrux-tab-mode"))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::LEFT_TOP)
+        .fixed_pos(below)
+        .show(ui.ctx(), |ui| key_card(ui, title, rows, t));
+}

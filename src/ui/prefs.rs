@@ -22,6 +22,9 @@ pub struct Prefs {
     pub system_font: bool,
     /// Dotfiles used only inside Acrux (`ui::dotfiles`); empty = the usual ones.
     pub dotfiles: String,
+    /// Where the whole config is hosted (`orbit::config_host`); empty = the agent setup repo.
+    pub config_repo: String,
+    pub config_branch: String,
     /// Still sky and decoration, no frost: for slower machines.
     pub fast_effects: bool,
     /// The chosen terminal editor (stored for the file cards, which don't exist yet).
@@ -46,6 +49,8 @@ impl Default for Prefs {
             cloud_split: 0.5,
             system_font: false,
             dotfiles: String::new(),
+            config_repo: String::new(),
+            config_branch: crate::orbit::config_host::DEFAULT_BRANCH.to_owned(),
             fast_effects: false,
             editor: "auto".to_owned(),
             peers: Vec::new(),
@@ -77,6 +82,7 @@ pub struct SavedTab {
     pub session_id: Option<String>,
     pub path: Option<String>,
     pub title: Option<String>,
+    pub pinned: bool,
 }
 
 impl Prefs {

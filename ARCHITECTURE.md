@@ -43,6 +43,7 @@ The inspector is hidden below 1100 pt, so portrait shows it only when pinched ou
 
 ```
 src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
+src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
                     core.rs runs one tab on tokio and publishes AppState snapshots
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
@@ -51,7 +52,8 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
                     (mobile's `.settings-tab` pills above the body: agent dot that pulses while busy,
                     warns on a permission prompt and rings when unread, close button, "+", drag to
                     reorder, middle click closes, right-click menus, inline rename = `Overlay::Rename`).
-                    Keys and `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
+                    Tab mode (Ctrl+Space, `tabs/mode.rs`, with its key guide) moves,
+                    pins and closes tabs; pinned tabs sort first (`Acrux::order_pinned`). Keys and `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
                     No tiling yet (`Acrux::split` is unused by the UI)
 src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [path]`, F4, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`), with local

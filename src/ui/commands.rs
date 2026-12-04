@@ -158,10 +158,15 @@ pub const COMMANDS: &[Command] = &[
     cmd(G::Tabs, "New Claude Code tab", "/new-tab claude", "f8", Run::Tab),
     cmd(G::Tabs, "New Codex tab", "/new-tab codex", "f9", Run::Tab),
     cmd(G::Tabs, "New Local LLM tab", "/new-tab local", "f10", Run::Tab),
+    cmd(G::Tabs, "Tab mode (move, pin, close, new)", "/tab-mode", "ctrl+space", Run::Tab),
+    cmd(G::Tabs, "Pin or unpin tab", "/pin-tab", "", Run::Tab),
+    info(G::Tabs, "In tab mode: choose / move", "← → / Shift+← →"),
+    info(G::Tabs, "In tab mode: go, pin, close", "Enter, P, X"),
+    info(G::Tabs, "In tab mode: new agent, bash, files, menu", "A, B, F, N"),
     cmd(G::Tabs, "Close tab", "/close-tab", "ctrl+f4", Run::Tab),
     cmd(G::Tabs, "Next tab", "/next-tab", "ctrl+tab", Run::Tab),
     cmd(G::Tabs, "Previous tab", "/prev-tab", "ctrl+shift+tab", Run::Tab),
-    info(G::Tabs, "Go to tab 1–8 (/tab <number>)", "Ctrl+1…8"),
+    info(G::Tabs, "Go to tab 1–8, pinned first (/tab <number>)", "Ctrl+1…8"),
     cmd(G::Tabs, "Last tab", "/last-tab", "ctrl+9", Run::LastTab),
     cmd(G::Tabs, "Move tab left", "/move-tab left", "ctrl+shift+pageup", Run::Tab),
     cmd(G::Tabs, "Move tab right", "/move-tab right", "ctrl+shift+pagedown", Run::Tab),
@@ -221,6 +226,8 @@ pub const COMMANDS: &[Command] = &[
     info(G::Composer, "Earlier / later prompts", "↑ / ↓"),
     info(G::Composer, "Stop the turn", "Esc / Alt+X"),
     info(G::Composer, "Resend unseen messages", "Alt+Enter"),
+    info(G::Panels, "In the sidebar: jump to a part / resize", "1…8 / Shift+↑↓"),
+    info(G::Panels, "In Settings: scroll / choose / use", "↑↓ / Tab, Shift+Tab / Space"),
     info(G::Composer, "Move in a list or menu", "↑ / ↓ or K / J"),
     info(G::Composer, "Previous / next sidebar section", "← / → or H / L"),
     info(G::Composer, "Choose the row", "Enter"),
@@ -624,6 +631,9 @@ mod tests {
         for c in COMMANDS.iter().filter(|c| c.run != Run::Info) {
             assert!(!c.slash.is_empty() && !slashes.contains(&c.slash), "{}", c.title);
             slashes.push(c.slash);
+            if c.key.is_empty() {
+                continue;
+            }
             let k = KeySpec::parse(c.key).unwrap();
             assert!(!keys.contains(&k), "{} is bound twice", c.key);
             keys.push(k);

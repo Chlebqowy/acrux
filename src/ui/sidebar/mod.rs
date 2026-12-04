@@ -254,13 +254,41 @@ pub fn session_option(x: &crate::orbit::acp::SessionSummary) -> PickerOption {
 }
 
 /// Deck's sidebar keys, read while the sidebar has focus and no text field does.
-fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>, cloud: &[(String, String)]) -> Vec<Act> {
+fn keys(
+    ui: &Ui,
+    nav: &mut SidebarState,
+    s: Option<&AppState>,
+    cloud: &[(String, String)],
+    split: (f32, f32),
+) -> Vec<Act> {
     if ui.ctx().egui_wants_keyboard_input() {
         return Vec::new();
     }
     let pressed = |keys: &[Key]| ui.input_mut(|i| keys.iter().any(|k| i.consume_key(Modifiers::NONE, *k)));
     let mut acts = Vec::new();
     let mut moved = false;
+    // 1…8 jump to a part.
+    let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
+    for (key, section) in digits.into_iter().zip(Section::ORDER) {
+        if pressed(&[key]) {
+            nav.section = section;
+            nav.index = entry_index(section, s);
+            nav.open = None;
+            moved = true;
+        }
+    }
+    // Shift+↑/↓ moves the border of the chosen pane (read first: plain arrows accept Shift).
+    let resize = |key| ui.input_mut(|i| i.modifiers.shift && i.consume_key(Modifiers::SHIFT, key));
+    let grow = if resize(Key::ArrowDown) { 0.08 } else if resize(Key::ArrowUp) { -0.08 } else { 0.0 };
+    if grow != 0.0 {
+        let share = |v: f32| (v + grow).clamp(0.1, 0.9);
+        match nav.section {
+            Section::Cloud => acts.push(Act::SetCloudSplit(share(split.1))),
+            Section::Commands => acts.push(Act::SetCloudSplit((split.1 - grow).clamp(0.1, 0.9))),
+            _ => acts.push(Act::SetSplit(share(split.0))),
+        }
+        moved = true;
+    }
     let across = if pressed(&[Key::ArrowLeft, Key::H]) {
         -1
     } else if pressed(&[Key::ArrowRight, Key::L]) {
@@ -308,6 +336,23 @@ fn keys(ui: &Ui, nav: &mut SidebarState, s: Option<&AppState>, cloud: &[(String,
     acts
 }
 
+/// The card beside the sidebar while the keyboard drives it.
+fn guide(ui: &Ui, sidebar: Rect, t: &Tokens) {
+    const KEYS: [(&str, &str); 6] = [
+        ("1 … 8", "Agents, folder, model, mode, effort, sessions, cloud, commands"),
+        ("← →", "Previous / next part"),
+        ("↑ ↓", "Choose a row"),
+        ("Enter", "Use it (open a conversation)"),
+        ("Shift + ↑ ↓", "Resize the pane"),
+        ("Esc", "Back to the tab"),
+    ];
+    egui::Area::new(egui::Id::unique("acrux-sidebar-guide"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(pos2(sidebar.right() + 8.0, sidebar.bottom() - 8.0))
+        .show(ui.ctx(), |ui| super::widgets::key_card(ui, "Sidebar mode", &KEYS, t));
+}
+
 /// The sidebar component: owns nothing but a handle to Acrux's shared state.
 pub struct Sidebar {
     pub shell: Shell,
@@ -333,7 +378,7 @@ impl Component for Sidebar {
                 .iter()
                 .map(|e| (e.id.clone(), e.location_id.clone()))
                 .collect();
-            let mut acts = if mine { keys(ui, &mut acrux.sidebar, state.as_deref(), &rows) } else { Vec::new() };
+            let mut acts = if mine { keys(ui, &mut acrux.sidebar, state.as_deref(), &rows, (acrux.prefs.sidebar_split, acrux.prefs.cloud_split)) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
                 acrux.sidebar.keyboard = false;
             }
@@ -358,6 +403,9 @@ impl Component for Sidebar {
                 acts.extend(draw(ui, rect, &view));
             } else {
                 acts.extend(foot::rail(ui, rect, &view));
+            }
+            if mine && menu.is_none() && acrux.sidebar.keyboard && acrux.prefs.show_sidebar {
+                guide(ui, rect, &acrux.tokens);
             }
             acrux.sidebar.menu = menu;
             acrux.sidebar.reveal = false;

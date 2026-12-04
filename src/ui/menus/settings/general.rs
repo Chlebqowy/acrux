@@ -3,15 +3,19 @@
 
 use egui::Ui;
 
-use super::kit::{Input, checkbox, hint, input, pair, section, wip_row};
+use super::Ask;
+use super::kit::{Input, button, checkbox, hint, input, pair, pre, row, section, wip_row};
 use crate::ui::Acrux;
 use crate::ui::commands::{self, COMMANDS, Group};
 use crate::ui::icons::Icon;
 use crate::ui::style::Tokens;
 use crate::ui::tool::Category;
+use crate::ui::widgets::Btn;
 
-pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) {
+pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
     let mut changed = false;
+    let mut asked = None;
+    let report = super::actions::read(&acrux.menus.form.report);
     let prefs = &mut acrux.prefs;
     section(ui, Category::Read, Icon::Sidebar, "Window", "Which panels are docked", t, |ui| {
         changed |= checkbox(ui, &mut prefs.show_sidebar, "Show the sidebar (Ctrl+B)", t);
@@ -40,9 +44,26 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) {
             t,
         );
     });
+    section(ui, Category::Web, Icon::Globe, "Acrux config in Git", "Settings, themes and dotfiles", t, |ui| {
+        changed |= input(ui, "Config repository", &mut prefs.config_repo, "The ~/.claude repository when blank", Input::Code, t).changed();
+        changed |= input(ui, "Config branch", &mut prefs.config_branch, "acrux-config", Input::Code, t).changed();
+        row(ui, |ui| {
+            if button(ui, Btn::Secondary, None, "Upload", true, t) {
+                asked = Some(Ask::HostConfig(false));
+            }
+            if button(ui, Btn::Ghost, None, "Download and apply", true, t) {
+                asked = Some(Ask::HostConfig(true));
+            }
+        });
+        hint(ui, "Use a private repository. Bridge tokens, tabs and files that look like secrets are not uploaded.", t);
+        if !report.is_empty() {
+            pre(ui, &report, t);
+        }
+    });
     if changed && acrux.demo.is_none() {
         acrux.prefs.save();
     }
+    asked
 }
 
 /// The shortcuts, from `ui::commands` (the sidebar's menu shows the same table).

@@ -8,7 +8,7 @@ use crate::ui::terminal;
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Color32, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
-use super::{TabCmd, rename, run, start_rename};
+use super::{TabCmd, mode, rename, run, start_rename};
 use crate::orbit::backend::BackendKind;
 use crate::prelude::*;
 use crate::ui::fx::{self, Fx};
@@ -36,7 +36,12 @@ pub struct TabStrip {
 impl Component for TabStrip {
     fn ui(&mut self, ui: &mut Ui, cx: &mut ComponentCx<'_>) -> Result<()> {
         let ctx = ui.ctx().clone();
-        let focus_body = self.shell.with(&ctx, |acrux| strip(ui, acrux));
+        let focus_body = self.shell.with(&ctx, |acrux| {
+            let left = mode::keys(ui, acrux);
+            let clicked = strip(ui, acrux);
+            mode::guide(ui, acrux, &acrux.tokens);
+            left || clicked
+        });
         if focus_body {
             cx.emit(Action::Focus(Name::from_static("body")));
         }
@@ -58,6 +63,8 @@ struct Chip {
     terminal: bool,
     files: bool,
     dirty: bool,
+    /// The Ctrl+number of a pinned tab.
+    pin: Option<usize>,
 }
 
 fn chips(acrux: &Acrux) -> Vec<Chip> {
@@ -65,7 +72,8 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
     acrux
         .tabs
         .iter()
-        .map(|tab| {
+        .enumerate()
+        .map(|(index, tab)| {
             let state = tab.state();
             let s = state.as_deref();
             let own = s.map(|s| acrux.agent_tokens(s.backend).ramp[1]);
@@ -83,6 +91,7 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
                 terminal,
                 files,
                 dirty: editor.is_some_and(|ed| ed.is_dirty()),
+                pin: tab.pinned.then_some(index + 1),
             }
         })
         .collect()
@@ -124,7 +133,11 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
     // Bring the active tab into view when it changes (or the strip's width does).
     let shown_id = Id::unique("acrux-tabs-shown");
     let active_id = acrux.tabs.get(acrux.active).map(|tab| tab.id);
-    let key = (active_id, chips.len(), room.round() as i32);
+    let cursor = match acrux.overlay {
+        Overlay::Tabs { cursor, .. } => Some(cursor),
+        _ => None,
+    };
+    let key = (active_id, chips.len() * 1000 + cursor.map_or(0, |c| c + 1), room.round() as i32);
     let reveal = ui.data(|d| d.get_temp::<(Option<u64>, usize, i32)>(shown_id)) != Some(key);
     ui.data_mut(|d| d.insert_temp(shown_id, key));
 
@@ -145,10 +158,13 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
                 let x = all.left() + index as f32 * (width + GAP);
                 let rect = Rect::from_min_size(pos2(x, all.top()), vec2(width, HEIGHT));
                 let active = index == acrux.active;
-                if active && reveal {
+                if index == cursor.unwrap_or(acrux.active) && reveal {
                     ui.scroll_to_rect(rect, None);
                 }
                 pill(ui, acrux, &t, rect, index, chip, active, &mut acts);
+                if cursor == Some(index) {
+                    ui.painter().rect_stroke(rect, RADIUS, Stroke::new(2.0, t.accent), StrokeKind::Inside);
+                }
             }
         });
 
@@ -242,7 +258,11 @@ fn pill(
     let closable = active || hovered;
     let right = rect.right() - if closable { CLOSE + 8.0 } else { 10.0 };
     let fg = if active || hovered { t.text } else { t.text2 };
-    let galley = one_line(ui, &chip.label, CONTROL, fg, right - rect.left() - LABEL_X);
+    let label = match chip.pin {
+        Some(n) => format!("{n} · {}", chip.label),
+        None => chip.label.clone(),
+    };
+    let galley = one_line(ui, &label, CONTROL, fg, right - rect.left() - LABEL_X);
     text_left(ui.painter(), galley, rect.left() + LABEL_X, rect.center().y, fg);
 
     // Registered after the pill, so it takes its own clicks.
@@ -292,6 +312,7 @@ fn menu(resp: &Response, index: usize, acts: &mut Vec<Act>) {
             acts.push(Act::Rename(index));
         }
         let items = [
+            ("Pin or unpin", TabCmd::Pin),
             ("Duplicate", TabCmd::Duplicate),
             ("Move left", TabCmd::Move(-1)),
             ("Move right", TabCmd::Move(1)),

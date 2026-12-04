@@ -22,6 +22,11 @@ pub fn set(text: &str) {
     }
 }
 
+/// The folder itself, if set (it may not exist yet).
+pub fn folder() -> Option<PathBuf> {
+    DIR.read().ok()?.clone()
+}
+
 /// `name` inside the dotfiles folder, if the folder is set and has it.
 pub fn find(name: &str) -> Option<PathBuf> {
     let path = DIR.read().ok()?.as_ref()?.join(name);

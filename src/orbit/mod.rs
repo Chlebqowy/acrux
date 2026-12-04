@@ -3,6 +3,7 @@
 //! `core` runs one agent tab on tokio and publishes snapshots to the egui UI.
 #![allow(dead_code)]
 
+pub mod config_host;
 pub mod acp;
 pub mod agents;
 pub mod backend;

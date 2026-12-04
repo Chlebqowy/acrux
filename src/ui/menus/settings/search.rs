@@ -1,0 +1,93 @@
+//! Search over the settings: a field in the header; while it has text, the page lists the
+//! matching settings and picking one opens its tab. `/` or Ctrl+F focuses it, Enter takes the
+//! first result.
+
+use egui::{Id, Key, Modifiers, Rect, Ui, UiBuilder};
+
+use super::SettingsTab;
+use super::kit::{Input, hint, input, pill};
+use crate::ui::style::Tokens;
+
+/// (tab, setting, other words it is found by). Add a row with every new setting.
+const INDEX: &[(SettingsTab, &str, &str)] = &[
+    (SettingsTab::General, "Show the sidebar", "window panel"),
+    (SettingsTab::General, "Show the inspector", "window panel"),
+    (SettingsTab::General, "Reopen last time's tabs and sessions", "startup restore"),
+    (SettingsTab::General, "Copy on select", "selection clipboard"),
+    (SettingsTab::General, "Dotfiles folder", "bashrc zshrc profile micro terminal editor"),
+    (SettingsTab::General, "Acrux config in Git", "cloud host backup upload download branch sync repository"),
+    (SettingsTab::Look, "Color theme", "colour dark light appearance"),
+    (SettingsTab::Look, "Custom colours", "color background surface accent text"),
+    (SettingsTab::Look, "Agent colours", "color gold per agent"),
+    (SettingsTab::Look, "Font", "orbit system typography"),
+    (SettingsTab::Look, "Effects", "fast full animation blur performance"),
+    (SettingsTab::Agents, "Agent defaults", "model budget mode effort local ollama"),
+    (SettingsTab::Accounts, "Accounts", "sign in login install claude codex antigravity"),
+    (SettingsTab::Bridges, "Bridges", "phone link remote peer machine token url"),
+    (SettingsTab::Editor, "Editor", "micro open files external"),
+    (SettingsTab::Sync, "Sync", "cloud git repository location"),
+    (SettingsTab::Keys, "Keyboard shortcuts", "keys bindings commands guide"),
+    (SettingsTab::About, "About", "version crash log folder data"),
+];
+
+fn matches(query: &str) -> Vec<(SettingsTab, &'static str)> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    INDEX
+        .iter()
+        .filter(|(tab, name, more)| {
+            let text = format!("{} {name} {more}", tab.label()).to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        })
+        .map(|(tab, name, _)| (*tab, *name))
+        .collect()
+}
+
+/// The field, in `rect`. Enter opens the first result.
+pub fn field(ui: &mut Ui, rect: Rect, query: &mut String, tab: &mut SettingsTab, t: &Tokens) {
+    let typing = ui.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
+    let asked = ui.input_mut(|i| {
+        i.consume_key(Modifiers::COMMAND, Key::F) || (!typing && i.consume_key(Modifiers::NONE, Key::Slash))
+    });
+    if asked {
+        // The `/` itself must not land in the field.
+        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+    }
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt(Id::unique("acrux-settings-search")));
+    let response = input(&mut child, "Search settings", query, "Search settings ( / )", Input::Text, t);
+    if asked {
+        response.request_focus();
+    }
+    if response.lost_focus()
+        && ui.input(|i| i.key_pressed(Key::Enter))
+        && let Some((first, _)) = matches(query).first()
+    {
+        *tab = *first;
+        query.clear();
+    }
+}
+
+/// The result list, in place of the tab's page.
+pub fn results(ui: &mut Ui, query: &mut String, tab: &mut SettingsTab, t: &Tokens) {
+    let found = matches(query);
+    if found.is_empty() {
+        hint(ui, "No setting matches.", t);
+    }
+    for (target, name) in found {
+        if pill(ui, None, &format!("{} › {name}", target.label()), false, t) {
+            *tab = target;
+            query.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_finds_settings_by_any_word() {
+        assert_eq!(matches("agent colours")[0].0, SettingsTab::Look);
+        assert!(matches("DOTFILES").iter().any(|(tab, _)| *tab == SettingsTab::General));
+        assert!(matches("zzzz").is_empty());
+    }
+}

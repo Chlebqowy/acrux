@@ -118,6 +118,8 @@ pub struct Tab {
     /// Items seen while this tab was in front; more arriving in the background = unread.
     pub seen_items: usize,
     pub unread: bool,
+    /// Kept at the front of the strip, so Ctrl+1…8 always finds it.
+    pub pinned: bool,
 }
 
 impl Tab {
@@ -206,6 +208,8 @@ pub enum Overlay {
     Picker { kind: PickerKind, query: String, index: usize },
     NewTab { index: usize },
     Rename { tab: u64, text: String },
+    /// Tab mode (`tabs::mode`): the strip's cursor, and whether its new-tab menu is open.
+    Tabs { cursor: usize, menu: bool },
     Settings,
     /// The skills menu and its keyboard row.
     Skills { index: usize },
@@ -375,7 +379,9 @@ impl Acrux {
             return;
         }
         if self.prefs.restore_tabs && !self.prefs.tabs.is_empty() {
-            for saved in self.prefs.tabs.clone() {
+            let saved_tabs = self.prefs.tabs.clone();
+            let pins: Vec<bool> = saved_tabs.iter().map(|t| t.pinned).collect();
+            for saved in saved_tabs {
                 if saved.kind == "usage" {
                     self.open_usage(ctx);
                     self.tabs.last_mut().unwrap().title = saved.title;
@@ -412,6 +418,9 @@ impl Acrux {
                 let resume = saved.session_id.clone().map(ResumeMode::ResumeId).unwrap_or(ResumeMode::Fresh);
                 self.open_agent(backend, cwd, resume, None, saved.title);
             }
+            for (tab, pinned) in self.tabs.iter_mut().zip(pins) {
+                tab.pinned = pinned;
+            }
             self.active = self.prefs.active.min(self.tabs.len().saturating_sub(1));
         } else {
             self.open_agent(self.config.backend, cwd, ResumeMode::Fresh, None, None);
@@ -444,6 +453,7 @@ impl Acrux {
             stash: String::new(),
             seen_items: 0,
             unread: false,
+            pinned: false,
         });
         self.focus_composer = true;
         self.tabs.len() - 1
@@ -468,6 +478,7 @@ impl Acrux {
             stash: String::new(),
             seen_items: 0,
             unread: false,
+            pinned: false,
         });
         self.active = self.tabs.len() - 1;
     }
@@ -509,6 +520,7 @@ impl Acrux {
             stash: String::new(),
             seen_items: 0,
             unread: false,
+            pinned: false,
         };
         let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
         self.tabs.insert(at, tab);
@@ -528,6 +540,7 @@ impl Acrux {
             stash: String::new(),
             seen_items: 0,
             unread: false,
+            pinned: false,
         });
     }
 
@@ -559,6 +572,7 @@ impl Acrux {
             stash: String::new(),
             seen_items: 0,
             unread: false,
+            pinned: false,
         };
         let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
         self.tabs.insert(at, tab);
@@ -578,6 +592,7 @@ impl Acrux {
             stash: String::new(),
             seen_items: 0,
             unread: false,
+            pinned: false,
         });
     }
 
@@ -603,6 +618,7 @@ impl Acrux {
             stash: String::new(),
             seen_items: 0,
             unread: false,
+            pinned: false,
         };
         let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
         self.tabs.insert(at, tab);
@@ -622,6 +638,7 @@ impl Acrux {
             stash: String::new(),
             seen_items: 0,
             unread: false,
+            pinned: false,
         });
     }
 
@@ -708,20 +725,27 @@ impl Acrux {
     pub fn close_others(&mut self, keep: usize) {
         let keep_id = self.tabs[keep].id;
         for tab in &self.tabs {
-            if tab.id != keep_id {
+            if tab.id != keep_id && !tab.pinned {
                 tab.send(Cmd::Shutdown);
             }
         }
-        self.tabs.retain(|t| t.id == keep_id);
-        self.active = 0;
+        self.tabs.retain(|t| t.id == keep_id || t.pinned);
+        self.active = self.tabs.iter().position(|t| t.id == keep_id).unwrap_or(0);
         self.split = None;
         self.save_tabs();
     }
 
     pub fn close_to_right(&mut self, index: usize) {
-        for tab in self.tabs.drain(index + 1..) {
-            tab.send(Cmd::Shutdown);
-        }
+        // Pinned tabs survive; they are all at the front anyway.
+        let mut position = 0;
+        self.tabs.retain(|tab| {
+            let keep = position <= index || tab.pinned;
+            position += 1;
+            if !keep {
+                tab.send(Cmd::Shutdown);
+            }
+            keep
+        });
         if self.split.is_some_and(|id| !self.tabs.iter().any(|t| t.id == id)) {
             self.split = None;
         }
@@ -806,14 +830,31 @@ impl Acrux {
         }
     }
 
+    /// Pins or unpins tab `index`; returns where it went.
+    pub fn toggle_pin(&mut self, index: usize) -> usize {
+        let Some(tab) = self.tabs.get_mut(index) else { return index };
+        tab.pinned = !tab.pinned;
+        let id = tab.id;
+        self.save_tabs();
+        self.tabs.iter().position(|t| t.id == id).unwrap_or(index)
+    }
+
+    /// Pinned tabs go first, keeping their order and the active tab.
+    fn order_pinned(&mut self) {
+        let Some(active) = self.tabs.get(self.active).map(|t| t.id) else { return };
+        self.tabs.sort_by_key(|t| !t.pinned);
+        self.active = self.tabs.iter().position(|t| t.id == active).unwrap_or(0);
+    }
+
     pub fn save_tabs(&mut self) {
+        self.order_pinned();
         if self.demo.is_some() {
             return;
         }
         self.prefs.tabs = self
             .tabs
             .iter()
-            .map(|t| match &t.kind {
+            .map(|t| SavedTab { pinned: t.pinned, ..match &t.kind {
                 TabKind::Usage => SavedTab { kind: "usage".into(), title: t.title.clone(), ..Default::default() },
                 TabKind::Editor(ed) => SavedTab {
                     kind: "editor".into(),
@@ -837,6 +878,7 @@ impl Acrux {
                 TabKind::Agent(h) => {
                     let s = h.state();
                     SavedTab {
+                        pinned: false,
                         kind: "agent".into(),
                         backend: s.backend.short_label().to_ascii_lowercase(),
                         cwd: s.cwd.clone(),
@@ -845,7 +887,7 @@ impl Acrux {
                         title: t.title.clone(),
                     }
                 }
-            })
+            } })
             .collect();
         self.prefs.active = self.active;
         self.prefs.save();
@@ -903,6 +945,14 @@ impl Acrux {
             self.set_toast(t);
         }
         cloud::poll(self);
+        if crate::orbit::config_host::take_pulled() {
+            self.config = AppConfig::load();
+            self.prefs = Prefs::load();
+            self.theme = Theme::load(self.config.theme_mode);
+            dotfiles::set(&self.prefs.dotfiles);
+            self.install_fonts(ctx);
+            self.apply_config();
+        }
         // Tabs whose agent asked to quit (/exit) close themselves.
         if let Some(i) = self.tabs.iter().position(|t| t.state().is_some_and(|s| s.should_quit)) {
             self.close_tab(i);

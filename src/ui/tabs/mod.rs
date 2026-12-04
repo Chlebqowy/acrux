@@ -3,6 +3,7 @@
 //!
 //! Everything goes through [`run`]. [`parse`] reads the command form ([`USAGE`]).
 
+mod mode;
 mod strip;
 
 pub use strip::{HEIGHT, TabStrip};
@@ -34,10 +35,14 @@ pub enum TabCmd {
     Move(i32),
     /// `None` opens the editor in the strip; an empty name goes back to the derived one.
     Rename(Option<String>),
+    /// Tab mode (`mode`).
+    Mode,
+    /// Pin or unpin the active tab.
+    Pin,
 }
 
 pub const USAGE: &str = "/new-tab [claude|agy|codex|local], /close-tab, /close-other-tabs, /close-tabs-right, \
-                         /duplicate-tab, /next-tab, /prev-tab, /tab <number>, /move-tab left|right, /rename-tab [name]";
+                         /duplicate-tab, /tab-mode, /pin-tab, /next-tab, /prev-tab, /tab <number>, /move-tab left|right, /rename-tab [name]";
 
 /// Applies `cmd` to the active tab. An open menu closes: it belonged to the tab in front.
 pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
@@ -67,6 +72,10 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
         }
         TabCmd::Rename(Some(name)) => rename(acrux, active, &name),
         TabCmd::Rename(None) => start_rename(acrux, active),
+        TabCmd::Mode => mode::enter(acrux),
+        TabCmd::Pin => {
+            acrux.toggle_pin(active);
+        }
     }
 }
 
@@ -109,6 +118,8 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
         "/close-other-tabs" => bare(TabCmd::CloseOthers),
         "/close-tabs-right" => bare(TabCmd::CloseRight),
         "/duplicate-tab" => bare(TabCmd::Duplicate),
+        "/tab-mode" => bare(TabCmd::Mode),
+        "/pin-tab" => bare(TabCmd::Pin),
         "/next-tab" => bare(TabCmd::Next),
         "/prev-tab" => bare(TabCmd::Prev),
         "/tab" => match arg.parse::<usize>() {

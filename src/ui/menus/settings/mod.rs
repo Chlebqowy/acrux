@@ -15,10 +15,11 @@ mod form;
 mod general;
 mod kit;
 mod look;
+mod search;
 mod sync;
 
 use egui::emath::TSTransform;
-use egui::{Context, Id, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Context, Id, Key, Modifiers, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use crate::ui::fx::{self, Env, Floating, Motion};
 use crate::ui::icons::{Icon, paint_icon};
@@ -101,6 +102,8 @@ pub struct SettingsState {
     draft: Option<Form>,
     /// Why the form can't be saved, or what is wrong on the Bridges tab.
     error: String,
+    /// The search field's text; while set, the page lists matches.
+    query: String,
     /// The last sync's output, filled by a background thread.
     report: actions::Report,
 }
@@ -118,7 +121,15 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
     }
     let mut draft = match acrux.menus.form.draft.take() {
         Some(draft) => draft,
-        None => actions::draft(acrux, state),
+        None => {
+            // Opening: the composer (or editor) gives up the keyboard.
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            actions::draft(acrux, state)
+        }
     };
     let report = actions::read(&acrux.menus.form.report);
     let t = acrux.tokens.clone();
@@ -160,6 +171,11 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
             let header = Rect::from_min_size(rect.min, vec2(w, HEADER_H));
             fx::sheet_header(ui.painter(), header, env);
             close |= title_bar(ui, header, &t);
+            let field = Rect::from_min_max(
+                pos2(header.left() + RAIL_W + S4, header.center().y - 17.0),
+                pos2(header.right() - 56.0, header.center().y + 17.0),
+            );
+            search::field(ui, field, &mut acrux.menus.form.query, &mut acrux.menus.tab, &t);
 
             let rail = Rect::from_min_max(pos2(rect.left(), header.bottom()), pos2(rect.left() + RAIL_W, rect.bottom()));
             tabs(ui, rail, &mut acrux.menus.tab, &t);
@@ -176,8 +192,12 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                     ui.set_width(body.width() - S3);
                     ui.spacing_mut().item_spacing = vec2(S2, S2);
                     ui.add_space(S3);
+                    if !acrux.menus.form.query.trim().is_empty() {
+                        search::results(ui, &mut acrux.menus.form.query, &mut acrux.menus.tab, &t);
+                        return;
+                    }
                     match tab {
-                        SettingsTab::General => general::general(ui, acrux, &t),
+                        SettingsTab::General => asked = general::general(ui, acrux, &t),
                         SettingsTab::Look => look::show(ui, acrux, &mut draft, &t),
                         SettingsTab::Agents => agents::defaults(ui, &mut draft, &t),
                         SettingsTab::Accounts => asked = agents::accounts(ui, state, &t),
@@ -190,9 +210,24 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                         SettingsTab::About => asked = about::show(ui, state, &t),
                     }
                     ui.add_space(S4);
+                    let now = ui.memory(|m| m.focused());
+                    let last = Id::unique("acrux-settings-focus");
+                    if ui.data(|d| d.get_temp::<Option<Id>>(last)) != Some(now) {
+                        ui.data_mut(|d| d.insert_temp(last, now));
+                        let chosen = now.and_then(|id| ui.ctx().read_response(id));
+                        if let Some(resp) = chosen.filter(|r| r.layer_id == ui.layer_id() && r.rect.x_range().intersects(body.x_range())) {
+                            ui.scroll_to_rect(resp.rect, None);
+                        }
+                    }
+                    if open {
+                        scroll_keys(ui, body.height());
+                    }
                 });
 
             (save, close) = footer_bar(ui, footer, close, &acrux.menus.form.error, &t);
+            if open {
+                focus_mark(ui, &t);
+            }
         });
     if !p.animating {
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, area_id), TSTransform::IDENTITY);
@@ -213,8 +248,40 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
     if close && open {
         acrux.menus.form.draft = None;
         acrux.menus.form.error.clear();
+        acrux.menus.form.query.clear();
         super::close(acrux);
         ctx.request_repaint();
+    }
+}
+
+/// ↑/↓ and PageUp/PageDown scroll the page, unless a text field has the keyboard. Tab and
+/// Shift+Tab (egui's own) choose a control; Space or Enter uses it.
+fn scroll_keys(ui: &mut Ui, page: f32) {
+    let focused = ui.memory(|m| m.focused());
+    if focused.is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some()) {
+        return;
+    }
+    if let Some(id) = focused {
+        // Arrows scroll; they don't walk the focus.
+        let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+    }
+    let by = ui.input_mut(|i| {
+        [(Key::ArrowUp, 48.0), (Key::ArrowDown, -48.0), (Key::PageUp, page), (Key::PageDown, -page)]
+            .into_iter()
+            .map(|(key, step)| step * i.count_and_consume_key(Modifiers::NONE, key) as f32)
+            .sum::<f32>()
+    });
+    if by != 0.0 {
+        ui.scroll_with_delta(vec2(0.0, by));
+    }
+}
+
+/// Rings the control the keyboard is on (Acrux's painted controls don't draw their own).
+fn focus_mark(ui: &mut Ui, t: &Tokens) {
+    let Some(id) = ui.memory(|m| m.focused()) else { return };
+    if let Some(resp) = ui.ctx().read_response(id) {
+        crate::ui::widgets::focus_ring(ui, resp.rect.intersect(resp.interact_rect.expand(4.0)), 10.0, t);
     }
 }
 
@@ -252,6 +319,11 @@ fn footer_bar(ui: &mut Ui, rect: Rect, close: bool, error: &str, t: &Tokens) -> 
         let width = (rect.width() - 280.0).max(80.0);
         let g = crate::ui::typography::TEXT.galley_ellipsized(ui, error, t.danger, width);
         text_left(ui.painter(), g, rect.left() + S4, rect.center().y, t.danger);
+    } else {
+        let guide = "↑↓ scroll · Tab / Shift+Tab choose · Space use · / search";
+        let width = (rect.width() - 280.0).max(80.0);
+        let g = crate::ui::typography::META.galley_ellipsized(ui, guide, t.muted, width);
+        text_left(ui.painter(), g, rect.left() + S4, rect.center().y, t.muted);
     }
     let row = rect.shrink2(vec2(S4, 0.0));
     let mut ui = ui.new_child(
