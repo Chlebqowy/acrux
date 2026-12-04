@@ -3,11 +3,9 @@
 ## Acrux project rules (read first)
 
 Acrux is the desktop sibling of the Orbit apps (named after α Crucis, the brightest star of the
-Southern Cross). Each part has one source app to copy from:
+Southern Cross). Its behaviour (features, keys, flows, the engine in `src/orbit/`) is its own;
+its look has one source app to copy from:
 
-* **UX (behaviour, features, keys, flows)** comes from **Orbit Deck** (`~/Projects/agytui`,
-  ratatui). That includes its sections, focus model, shortcuts and what each action does. The
-  engine is already lifted into `src/orbit/`.
 * **UI (look, components, sizes, rows, controls)** comes from **Orbit's mobile egui app**
   (`~/Projects/agy-pocket/android-egui`). **Follow the mobile app as closely as possible and do
   not make your own stylistic decisions at all.** Always inspect the corresponding file in
@@ -21,9 +19,8 @@ Southern Cross). Each part has one source app to copy from:
 * **Acrux keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop (nebula,
   mesh, decor blobs). Panels use Orbit's own surface effects (glass, ribbons, sheen, flowing
   edge; `src/ui/glass.rs`) over Acrux's sky.
-* **Copy code 1:1 freely** from those projects — prefer direct 1:1 copying over rewriting or
-  reinterpreting. Orbit Deck stops being maintained once Acrux is done, so copy the code; don't
-  share a crate. Note in the commit message what was copied from where.
+* **Copy code 1:1 freely** from the mobile app — prefer direct 1:1 copying over rewriting or
+  reinterpreting; don't share a crate. Note in the commit message what was copied from where.
 * **Commit with every feature.** Commit (and push) immediately after finishing each feature,
   before starting the next one — never batch multiple features into one commit or leave a
   finished feature uncommitted. Include yourself as co-author.

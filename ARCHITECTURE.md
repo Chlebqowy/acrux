@@ -1,8 +1,8 @@
 # ARCHITECTURE.md
 
 **Purpose:** Acrux AI (called just "Acrux" inside the app), the desktop home for coding agents (Antigravity, Claude Code, Codex, local
-LLMs): tabs of agent sessions over an animated sky, plus usage tracking. Behaviour comes from
-Orbit Deck (`~/Projects/agytui`), looks from Orbit's egui app (`agy-pocket/android-egui`);
+LLMs): tabs of agent sessions over an animated sky, plus usage tracking. Looks come from
+Orbit's egui app (`agy-pocket/android-egui`);
 see the rules at the top of `AGENTS.md`.
 
 Built from `~/Projects/egui-template` (eframe/egui 0.37). `AGENTS.md` holds the framework's
@@ -21,6 +21,8 @@ cargo run --example screenshot -- --out screenshots/main.png [--size 960x640] [-
     [--palette other-theme.toml | --no-palette] [--config file.ron]
     [--frames N --step-dt S]     # stop N frames after the last step (animations mid-way)
 cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit them
+cargo run --example icon -- --meissa   # Meissa's icon (meissa/assets/meissa.png)
+cargo run -p meissa          # the terminal sibling (meissa/)
 ```
 
 ## Android preview (`android/`)
@@ -42,6 +44,9 @@ The inspector is hidden below 1100 pt, so portrait shows it only when pinched ou
 ## Directory map
 
 ```
+meissa/             Meissa, the terminal sibling (ratatui): a workspace member that runs this
+                    crate's engine (`acrux::orbit::core`); see meissa/ARCHITECTURE.md. Keep the
+                    engine's public API (Cmd, AppState, spawn_tab) compiling for it
 src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
