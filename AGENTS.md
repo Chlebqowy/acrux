@@ -42,7 +42,8 @@ General rules (shared with agy-pocket):
   `PEER_COMPAT` in `src/lib.rs` **and** `PEER_COMPAT` in Orbit's
   `android-egui/src/version.rs` (`agy-pocket` repo) to the same number, and commit and push
   both. Never change one side only.
-* Commit regularly, once per feature, with yourself as co-author.
+* Commit regularly, once per feature, with yourself as co-author. Commit (and push)
+  with every finished feature, before starting the next; never let several pile up.
 * Everything must be legal and follow the agents' terms of service (Claude Code, Antigravity,
   Codex).
 
