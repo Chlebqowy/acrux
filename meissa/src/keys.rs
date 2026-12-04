@@ -367,6 +367,13 @@ impl Keys<'_> {
                 s.sidebar_section = order[(at + step) % order.len()];
                 s.sidebar_index = 0;
             }
+            // Meissa's command list is filtered (`App::refresh`), so run commands by name.
+            KeyCode::Enter if s.sidebar_section == S::Commands => {
+                if let Some(c) = s.slash_commands.get(s.sidebar_index) {
+                    let line = format!("/{}", c.name);
+                    self.slash(&line);
+                }
+            }
             KeyCode::Enter => {
                 let (section, index) = (s.sidebar_section, s.sidebar_index);
                 self.cmd(Cmd::Sidebar(section, index));
