@@ -7,7 +7,7 @@
 use egui::Color32;
 
 use super::fx;
-use super::paint::{Gradient, fade};
+use super::paint::{Gradient, fade, mix};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
 use crate::orbit::theme::{Theme, blend, contrast_ratio, shift_hue};
@@ -225,6 +225,40 @@ fn with_alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0).round() as u8)
 }
 
+/// Orbit mobile's `--user-grad` ("You" bubble, 135deg; `agy-pocket/android-egui/src/theme.rs`).
+fn user_grad(mode: ThemeMode, accent: Color32, shift: impl Fn(Rgb) -> Color32) -> Gradient {
+    let s = |c: Color32| shift((c.r(), c.g(), c.b()));
+    match mode {
+        ThemeMode::Slate => Gradient::even(135.0, &[shift(hex(0x3246b8)), shift(hex(0x4b3fb5))]),
+        ThemeMode::Custom => Gradient::even(
+            135.0,
+            &[
+                s(mix(accent, 0.84, c32(hex(0x4f46e5)))),
+                s(mix(accent, 0.64, c32(hex(0x312e81)))),
+            ],
+        ),
+        _ => Gradient::new(
+            135.0,
+            &[(0.0, shift(hex(0x3b36d9))), (0.55, shift(hex(0x5a3fd0))), (1.0, shift(hex(0x7d3fbf)))],
+        ),
+    }
+}
+
+fn lerp_grad(a: Gradient, b: Gradient, t: f32) -> Gradient {
+    if t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+    let c = |x: Color32, y: Color32| x.lerp_to_gamma(y, t);
+    let angle = a.angle + (b.angle - a.angle) * t;
+    Gradient::new(
+        angle,
+        &[(0.0, c(a.at(0.0), b.at(0.0))), (0.55, c(a.at(0.55), b.at(0.55))), (1.0, c(a.at(1.0), b.at(1.0)))],
+    )
+}
+
 /// Every colour the UI uses for one frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tokens {
@@ -278,6 +312,8 @@ pub struct Tokens {
     pub line: Color32,
     pub danger_tint: Color32,
     pub sky: SkyPalette,
+    /// Orbit mobile's `--user-grad` ("You" bubble, 135deg).
+    pub user_grad: Gradient,
     /// Orbit mobile's effect tokens (`ui::fx`: glass, borders, agent colours, per-theme
     /// ribbon/sheen strengths), for the panels and every mobile surface.
     pub fx: fx::Tokens,
@@ -370,6 +406,7 @@ impl Tokens {
             line: fade(l(ramp[1]), 0.45),
             danger_tint: fade(l(r(theme.danger)), 0.15),
             sky: sky_pal,
+            user_grad: user_grad(mode, c32(r(theme.accent)), l),
             fx: fx::Tokens::resolve(
                 mode,
                 sky_pal.mesh,
@@ -434,6 +471,7 @@ impl Tokens {
             line: c(self.line, to.line),
             danger_tint: c(self.danger_tint, to.danger_tint),
             sky: self.sky.lerp(&to.sky, t),
+            user_grad: lerp_grad(self.user_grad, to.user_grad, t),
             fx: fx_lerp(&self.fx, &to.fx, t),
         }
     }
@@ -606,5 +644,22 @@ mod tests {
         }
         let orbit = Theme::load(ThemeMode::Dark);
         assert_ne!(Tokens::build(&orbit, Some(BackendKind::Claude), 0.0, 1.0), Tokens::build(&orbit, None, 0.0, 1.0));
+    }
+
+    #[test]
+    fn user_grad_matches_orbit_mobile() {
+        let dark = Tokens::build(&Theme::load(ThemeMode::Dark), Some(BackendKind::Claude), 0.0, 1.0);
+        assert_eq!(dark.user_grad.angle, 135.0);
+        assert_eq!(dark.user_grad.stops().len(), 3);
+        assert_eq!(dark.user_grad.first(), c32(hex(0x3b36d9)));
+        assert_eq!(dark.user_grad.last(), c32(hex(0x7d3fbf)));
+
+        let slate = Tokens::build(&Theme::load(ThemeMode::Slate), Some(BackendKind::Agy), 0.0, 1.0);
+        assert_eq!(slate.user_grad.angle, 135.0);
+        assert_eq!(slate.user_grad.stops().len(), 2);
+        assert_eq!(slate.user_grad.first(), c32(hex(0x3246b8)));
+        assert_eq!(slate.user_grad.last(), c32(hex(0x4b3fb5)));
+        assert_eq!(dark.lerp(&slate, 0.0).user_grad, dark.user_grad);
+        assert_eq!(dark.lerp(&slate, 1.0).user_grad, slate.user_grad);
     }
 }

@@ -137,6 +137,13 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
     });
 }
 
+const GUIDE_RECT: &str = "acrux-mode-guide-rect";
+
+/// Screen rectangle of the floating mode-guide card(s) painted this frame.
+pub fn guide_rect(ctx: &egui::Context) -> Option<egui::Rect> {
+    ctx.data(|d| d.get_temp::<egui::Rect>(Id::unique(GUIDE_RECT)))
+}
+
 /// The switch card ("Change mode") stays visible on screen at all times. Each mode's own
 /// card follows keyboard entry. Portrait stacks the cards, and short windows scroll the
 /// details while leaving the switch shortcuts in view.
@@ -183,7 +190,7 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
                 .show(ui, |ui| card.show(ui, t));
         }
     };
-    egui::Area::new(Id::unique("acrux-mode-guide"))
+    let area = egui::Area::new(Id::unique("acrux-mode-guide"))
         .order(if settings { egui::Order::Tooltip } else { egui::Order::Foreground })
         .pivot(Align2::RIGHT_TOP)
         .fixed_pos(pos2(right, top))
@@ -205,4 +212,11 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
                 }
             }
         });
+    ui.ctx().data_mut(|d| {
+        if settings {
+            d.remove::<egui::Rect>(Id::unique(GUIDE_RECT));
+        } else {
+            d.insert_temp(Id::unique(GUIDE_RECT), area.response.rect);
+        }
+    });
 }
