@@ -529,6 +529,8 @@ pub struct EditorState {
     pub shell_output: Option<String>,
     pub help_open: bool,
     pub want_close_tab: bool,
+    /// Whether the app's focus is on this tab, so the hex grid may read keys.
+    pub keyboard: bool,
     next_pane_id: u64,
 }
 
@@ -548,6 +550,7 @@ impl EditorState {
             shell_output: None,
             help_open: false,
             want_close_tab: false,
+            keyboard: true,
             next_pane_id: 2,
         }
     }
@@ -607,6 +610,10 @@ impl EditorState {
     pub fn handles_key(&self, key: Key, mods: Modifiers) -> bool {
         // When command/shell bar is open, Escape/Enter belong to the editor.
         if self.cmd_bar.is_some() && matches!(key, Key::Escape | Key::Enter) {
+            return true;
+        }
+        // The hex grid pages itself; the global keymap would scroll a conversation instead.
+        if self.active().mode == EditorMode::Hex && matches!(key, Key::PageUp | Key::PageDown) && !mods.alt && !mods.ctrl {
             return true;
         }
         self.bindings.lookup(key, mods).is_some_and(|a| !self.is_text_key(a))
@@ -671,6 +678,26 @@ impl EditorState {
 
     /// Executes a micro action on the active pane; returns an optional toast message.
     pub fn apply_action(&mut self, action: MicroAction, ctx: &egui::Context, demo: bool) -> Option<String> {
+        if self.active().mode == EditorMode::Hex {
+            let overlay_open = self.cmd_bar.is_some() || self.help_open;
+            let hex = &mut self.active_mut().hex;
+            match action {
+                // Line editing would change the hidden text draft.
+                MicroAction::CutLine
+                | MicroAction::DuplicateLine
+                | MicroAction::DeleteLine
+                | MicroAction::MoveLinesUp
+                | MicroAction::MoveLinesDown
+                | MicroAction::IndentSelection
+                | MicroAction::ToggleComment => return None,
+                MicroAction::OutdentSelection => {
+                    hex.toggle_side();
+                    return None;
+                }
+                MicroAction::Escape if !overlay_open && hex.clear_selection() => return None,
+                _ => {}
+            }
+        }
         match action {
             MicroAction::Save => match self.active_mut().save_file(demo) {
                 Ok(p) => Some(format!("Saved {}", leaf_name(&p))),

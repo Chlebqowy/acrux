@@ -242,6 +242,7 @@ impl Component for Body {
                         let mut close_tab = false;
                         let mut toast = None;
                         if let Some(ed) = acrux.tabs.get_mut(index).and_then(|t| t.editor_mut()) {
+                            ed.keyboard = cx.focused && acrux.overlay == Overlay::None && acrux.sidebar.menu.is_none();
                             toast = editor::show(ui, ed, &t, frost, tab_id, demo);
                             close_tab = ed.want_close_tab;
                         }

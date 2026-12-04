@@ -339,15 +339,15 @@ pub fn show(
             if TuiKey::new("Redo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_redo).show(ui, t).on_hover_text("Redo (Ctrl+Y)").clicked() {
                 ed.active_mut().redo();
             }
-            if TuiKey::new("Indent", KeyLook::Tone(t.muted)).enabled(!locked).show(ui, t).on_hover_text("Indent line").clicked() {
+            if TuiKey::new("Indent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Indent line").clicked() {
                 let ts = ed.settings.tabsize_for(&ed.active().filetype());
                 ed.active_mut().indent_lines(false, ts);
             }
-            if TuiKey::new("Dedent", KeyLook::Tone(t.muted)).enabled(!locked).show(ui, t).on_hover_text("Dedent line (Shift+Tab)").clicked() {
+            if TuiKey::new("Dedent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Dedent line (Shift+Tab)").clicked() {
                 let ts = ed.settings.tabsize_for(&ed.active().filetype());
                 ed.active_mut().indent_lines(true, ts);
             }
-            if TuiKey::new("Dup", KeyLook::Tone(t.muted)).enabled(!locked).show(ui, t).on_hover_text("Duplicate active line").clicked() {
+            if TuiKey::new("Dup", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Duplicate active line").clicked() {
                 ed.active_mut().duplicate_lines();
             }
             if TuiKey::new("Split", toggle(ed.panes.len() > 1)).show(ui, t).on_hover_text("Vertical split (Ctrl+A / Ctrl+D switch splits)").clicked() {
@@ -477,6 +477,7 @@ pub fn show(
     let split_vertical = ed.split_vertical;
     let settings = ed.settings.clone();
     let active_pane = ed.active_pane;
+    let keyboard = ed.keyboard;
     let mut clicked_pane: Option<usize> = None;
 
     for (idx, pane) in ed.panes.iter_mut().enumerate() {
@@ -484,7 +485,7 @@ pub fn show(
         let is_active = idx == active_pane;
         let mut child = ui.new_child(UiBuilder::new().max_rect(pane_rect).id_salt((base_id, "pane", pane.id)));
         child.set_clip_rect(pane_rect.intersect(ui.clip_rect()));
-        if show_pane(&mut child, pane, pane_rect, t, frost, &settings, is_active, pane_count > 1) {
+        if show_pane(&mut child, pane, pane_rect, t, frost, &settings, is_active, keyboard, pane_count > 1) {
             clicked_pane = Some(idx);
         }
     }
@@ -666,6 +667,7 @@ fn show_pane(
     frost: Option<fx::Frost>,
     settings: &super::config::MicroSettings,
     is_active: bool,
+    keyboard: bool,
     multi_pane: bool,
 ) -> bool {
     let border = if multi_pane && is_active { t.line } else { t.border };
@@ -689,7 +691,8 @@ fn show_pane(
 
     let font_size = pane.font_size;
     if pane.mode == EditorMode::Hex {
-        return pane.hex.show(&mut inner_ui, t, inner.height(), font_size, pane.id, false);
+        let keys = (keyboard && is_active).then(|| std::mem::take(&mut pane.focus_editor));
+        return pane.hex.show(&mut inner_ui, t, inner.height(), font_size, pane.id, keys);
     }
     let diff_marks = if settings.diffgutter { pane.diff_marks() } else { Vec::new() };
     let ft = pane.filetype();

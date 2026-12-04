@@ -5,7 +5,7 @@
 //! synchronized ASCII column (`0x00` and non-printable bytes render as `.`), direct keyboard
 //! navigation/typing, and a compact selected-byte edit bar.
 
-use egui::{CornerRadius, Id, Key, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{CornerRadius, Id, Key, Modifiers, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::ui::fonts::{self, Family, TextStyle, Weight};
 use crate::ui::fx;
@@ -51,6 +51,10 @@ pub struct HexEditorState {
     pub cursor: usize,
     /// Pending high nibble when typing a hex byte directly on the grid.
     pending_nibble: Option<u8>,
+    /// Where a Shift selection started; it runs from here to the cursor.
+    anchor: Option<usize>,
+    /// Scroll the cursor's row into view on the next frame.
+    reveal: bool,
     /// Whether the ASCII side (right column) currently owns focus; both sides still highlight.
     pub focus_ascii: bool,
     hex_input: String,
@@ -65,6 +69,8 @@ impl HexEditorState {
         self.history = vec![bytes];
         self.history_idx = 0;
         self.cursor = 0;
+        self.anchor = None;
+        self.reveal = true;
         self.pending_nibble = None;
         self.focus_ascii = false;
         self.synced_cursor = None;
@@ -77,11 +83,127 @@ impl HexEditorState {
         self.history.clear();
         self.history_idx = 0;
         self.cursor = 0;
+        self.anchor = None;
         self.pending_nibble = None;
         self.focus_ascii = false;
         self.hex_input.clear();
         self.ascii_input.clear();
         self.synced_cursor = None;
+    }
+
+    /// The selected bytes: from the anchor to the cursor, or just the cursor.
+    pub fn selection(&self) -> std::ops::RangeInclusive<usize> {
+        let anchor = self.anchor.unwrap_or(self.cursor);
+        anchor.min(self.cursor)..=anchor.max(self.cursor)
+    }
+
+    /// Drops a multi-byte selection; `false` if there was none.
+    pub fn clear_selection(&mut self) -> bool {
+        self.anchor.take().is_some_and(|a| a != self.cursor)
+    }
+
+    pub fn toggle_side(&mut self) {
+        self.focus_ascii = !self.focus_ascii;
+        self.pending_nibble = None;
+    }
+
+    /// Moves the cursor (clamped), growing the selection when `extend`.
+    fn move_to(&mut self, index: usize, extend: bool) {
+        let anchor = extend.then(|| self.anchor.unwrap_or(self.cursor));
+        self.select(index, self.focus_ascii);
+        self.anchor = anchor;
+        self.reveal = true;
+    }
+
+    fn select_all(&mut self) {
+        self.move_to(0, false);
+        self.move_to(usize::MAX, true);
+    }
+
+    /// The selection as text: hex pairs, or characters on the ASCII side.
+    fn selected_text(&self) -> String {
+        let Some(bytes) = self.bytes.get(self.selection()) else { return String::new() };
+        if self.focus_ascii {
+            bytes.iter().map(|&b| byte_to_ascii(b)).collect()
+        } else {
+            bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
+        }
+    }
+
+    /// Writes a typed byte at the cursor and steps to the next one.
+    fn overwrite(&mut self, value: u8) {
+        self.set_byte(self.cursor, value);
+        self.move_to(self.cursor + 1, false);
+    }
+
+    fn type_char(&mut self, ch: char, cols: usize) {
+        if self.focus_ascii {
+            if ch == ' ' || ch.is_ascii_graphic() {
+                self.overwrite(ch as u8);
+            }
+        } else if let Some(nibble) = parse_hex_nibble(ch) {
+            match self.pending_nibble.take() {
+                Some(high) => self.overwrite((high << 4) | nibble),
+                None => {
+                    self.anchor = None;
+                    self.reveal = true;
+                    self.pending_nibble = Some(nibble);
+                }
+            }
+        } else {
+            // h j k l aren't hex digits, so they move; with Shift they select.
+            let to = match ch.to_ascii_lowercase() {
+                'h' => self.cursor.saturating_sub(1),
+                'j' => self.cursor + cols,
+                'k' => self.cursor.saturating_sub(cols),
+                'l' => self.cursor + 1,
+                _ => return,
+            };
+            self.move_to(to, ch.is_ascii_uppercase());
+        }
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers, cols: usize, page: usize) {
+        let command = modifiers.command || modifiers.ctrl;
+        if modifiers.alt || (command && !matches!(key, Key::Home | Key::End | Key::A)) {
+            return;
+        }
+        let (at, last) = (self.cursor, self.bytes.len() - 1);
+        let row = at - at % cols;
+        let to = match key {
+            Key::A if command => return self.select_all(),
+            Key::Tab => return self.toggle_side(),
+            Key::Delete => return self.delete_selected(),
+            Key::Backspace if self.pending_nibble.take().is_some() => return,
+            Key::ArrowLeft | Key::Backspace => at.saturating_sub(1),
+            Key::ArrowRight => at + 1,
+            Key::ArrowUp => at.checked_sub(cols).unwrap_or(at),
+            Key::ArrowDown if at + cols <= last => at + cols,
+            Key::ArrowDown => at,
+            Key::PageUp => at.checked_sub(page).unwrap_or(at % cols),
+            Key::PageDown => (at + page).min(last),
+            Key::Home if command => 0,
+            Key::Home => row,
+            Key::End if command => last,
+            Key::End => row + cols - 1,
+            _ => return,
+        };
+        self.move_to(to, modifiers.shift);
+    }
+
+    /// Applies this frame's key presses, typed text and copy to the grid.
+    fn keyboard(&mut self, ui: &Ui, cols: usize, page: usize) {
+        for event in ui.input(|i| i.events.clone()) {
+            if self.bytes.is_empty() {
+                return;
+            }
+            match event {
+                egui::Event::Key { key, pressed: true, modifiers, .. } => self.key(key, modifiers, cols, page),
+                egui::Event::Text(text) => text.chars().for_each(|ch| self.type_char(ch, cols)),
+                egui::Event::Copy => ui.ctx().copy_text(self.selected_text()),
+                _ => {}
+            }
+        }
     }
 
     pub fn mark_saved(&mut self) {
@@ -105,6 +227,8 @@ impl HexEditorState {
             self.history_idx -= 1;
             self.bytes = self.history[self.history_idx].clone();
             self.clamp_cursor();
+            self.anchor = None;
+            self.reveal = true;
             self.pending_nibble = None;
             self.synced_cursor = None;
             self.sync_inputs();
@@ -116,6 +240,8 @@ impl HexEditorState {
             self.history_idx += 1;
             self.bytes = self.history[self.history_idx].clone();
             self.clamp_cursor();
+            self.anchor = None;
+            self.reveal = true;
             self.pending_nibble = None;
             self.synced_cursor = None;
             self.sync_inputs();
@@ -154,6 +280,8 @@ impl HexEditorState {
     pub fn append_byte(&mut self, value: u8) {
         self.bytes.push(value);
         self.cursor = self.bytes.len() - 1;
+        self.anchor = None;
+        self.reveal = true;
         self.pending_nibble = None;
         self.record_history();
         self.synced_cursor = None;
@@ -162,7 +290,11 @@ impl HexEditorState {
 
     pub fn delete_selected(&mut self) {
         if self.cursor < self.bytes.len() {
-            self.bytes.remove(self.cursor);
+            let range = self.selection();
+            self.cursor = *range.start();
+            self.bytes.drain(range);
+            self.anchor = None;
+            self.reveal = true;
             self.clamp_cursor();
             self.pending_nibble = None;
             self.record_history();
@@ -178,6 +310,7 @@ impl HexEditorState {
             self.cursor = index.min(self.bytes.len() - 1);
         }
         self.focus_ascii = ascii_side;
+        self.anchor = None;
         self.pending_nibble = None;
         self.sync_inputs();
     }
@@ -201,6 +334,7 @@ impl HexEditorState {
     }
 
     /// Renders the virtualized hex + ASCII table and the compact selected-byte edit bar.
+    /// `keys` is `None` when the keyboard belongs elsewhere; `Some(true)` also takes egui's focus.
     /// Returns `true` if the user interacted with this pane.
     pub fn show(
         &mut self,
@@ -209,7 +343,7 @@ impl HexEditorState {
         inner_h: f32,
         font_size: f32,
         pane_id: u64,
-        locked: bool,
+        keys: Option<bool>,
     ) -> bool {
         self.clamp_cursor();
         self.sync_inputs();
@@ -236,61 +370,29 @@ impl HexEditorState {
         let cols: usize = if avail_w >= needed_16 { 16 } else { 8 };
         let mid_col = cols / 2;
 
-        // Keyboard navigation & direct typing when the grid has focus.
+        // The grid is a widget of its own: egui drops the focus of an id no widget claims.
         let grid_id = Id::unique(("acrux-hex-grid", pane_id));
-        let grid_focused = ui.memory(|m| m.has_focus(grid_id));
-        if !locked && grid_focused && !self.bytes.is_empty() {
-            let events = ui.input(|i| i.events.clone());
-            for ev in events {
-                match ev {
-                    egui::Event::Key { key, pressed: true, modifiers, .. }
-                        if !modifiers.command && !modifiers.ctrl && !modifiers.alt =>
-                    {
-                        match key {
-                            Key::ArrowLeft => self.select(self.cursor.saturating_sub(1), self.focus_ascii),
-                            Key::ArrowRight => {
-                                self.select((self.cursor + 1).min(self.bytes.len() - 1), self.focus_ascii);
-                            }
-                            Key::ArrowUp => self.select(self.cursor.saturating_sub(cols), self.focus_ascii),
-                            Key::ArrowDown => {
-                                self.select((self.cursor + cols).min(self.bytes.len() - 1), self.focus_ascii);
-                            }
-                            Key::Tab => {
-                                self.focus_ascii = !self.focus_ascii;
-                                self.pending_nibble = None;
-                            }
-                            Key::Backspace if self.pending_nibble.take().is_none() => {
-                                self.select(self.cursor.saturating_sub(1), self.focus_ascii);
-                            }
-                            _ => {}
-                        }
-                    }
-                    egui::Event::Text(text) => {
-                        for ch in text.chars() {
-                            if self.focus_ascii {
-                                if ch.is_ascii() && (0x20..=0x7E).contains(&(ch as u8)) {
-                                    let idx = self.cursor;
-                                    self.set_byte(idx, ch as u8);
-                                    if self.cursor + 1 < self.bytes.len() {
-                                        self.select(self.cursor + 1, true);
-                                    }
-                                }
-                            } else if let Some(nib) = parse_hex_nibble(ch) {
-                                if let Some(hi) = self.pending_nibble.take() {
-                                    let idx = self.cursor;
-                                    self.set_byte(idx, (hi << 4) | nib);
-                                    if self.cursor + 1 < self.bytes.len() {
-                                        self.select(self.cursor + 1, false);
-                                    }
-                                } else {
-                                    self.pending_nibble = Some(nib);
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
+        let grid_rect = egui::Rect::from_min_size(ui.cursor().min, vec2(avail_w, grid_h));
+        let grid_resp = ui.interact(grid_rect, grid_id, Sense::click());
+        match keys {
+            Some(grab) => {
+                // With nothing focused (after a toolbar click), typing belongs to the grid.
+                let orphaned = ui.memory(|m| m.focused().is_none())
+                    && ui.input(|i| {
+                        i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Key { pressed: true, .. }))
+                    });
+                if grab || orphaned || grid_resp.clicked() {
+                    ui.memory_mut(|m| m.request_focus(grid_id));
                 }
             }
+            None => ui.memory_mut(|m| m.surrender_focus(grid_id)),
+        }
+        if keys.is_some() && ui.memory(|m| m.has_focus(grid_id)) {
+            // Arrows, Tab and Escape are the grid's, not egui's focus navigation.
+            let filter = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
+            ui.memory_mut(|m| m.set_focus_lock_filter(grid_id, filter));
+            let page = ((grid_h / row_h) as usize).saturating_sub(1).max(1) * cols;
+            self.keyboard(ui, cols, page);
         }
 
         // Virtualized row table (no syntax highlighting).
@@ -303,7 +405,11 @@ impl HexEditorState {
         let content_w = (hex_pad_l + offset_w + hex_block_w + div_gap + ascii_block_w + 10.0).max(avail_w);
 
         let mut clicked: Option<(usize, bool)> = None;
+        let reveal = std::mem::take(&mut self.reveal);
+        let selection = self.selection();
 
+        // Rows are exactly `row_h` apart, which scrolling to the cursor relies on.
+        ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
             .id_salt(("acrux-hex-scroll", pane_id))
             .max_height(grid_h)
@@ -319,6 +425,12 @@ impl HexEditorState {
                 }
 
                 let selected_row = self.cursor / cols;
+                if reveal {
+                    let top = ui.cursor().top() + (selected_row as f32 - row_range.start as f32) * row_h;
+                    let x = ui.clip_rect().x_range();
+                    let row = egui::Rect::from_x_y_ranges(x, top..=top + row_h);
+                    ui.scroll_to_rect_animation(row, None, egui::style::ScrollAnimation::none());
+                }
                 for row in row_range {
                     let base = row * cols;
                     let (rect, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
@@ -371,6 +483,11 @@ impl HexEditorState {
                             clicked = Some((idx, true));
                         }
 
+                        if !is_selected && selection.contains(&idx) {
+                            p.rect_filled(hrect, CornerRadius::same(4), fade(t.ramp[1], 0.22));
+                            p.rect_filled(arect, CornerRadius::same(4), fade(t.ramp[1], 0.22));
+                        }
+
                         // Synchronized highlight on BOTH the hex cell and the ASCII letter cell.
                         if is_selected {
                             let (h_fill, h_stroke) = if !self.focus_ascii {
@@ -387,7 +504,7 @@ impl HexEditorState {
                             p.rect_stroke(hrect, CornerRadius::same(4), Stroke::new(1.0, h_stroke), StrokeKind::Inside);
                             p.rect_filled(arect, CornerRadius::same(4), a_fill);
                             p.rect_stroke(arect, CornerRadius::same(4), Stroke::new(1.0, a_stroke), StrokeKind::Inside);
-                        } else if hresp.hovered() || aresp.hovered() {
+                        } else if !selection.contains(&idx) && (hresp.hovered() || aresp.hovered()) {
                             p.rect_filled(hrect, CornerRadius::same(4), fade(t.hover, 0.7));
                             p.rect_filled(arect, CornerRadius::same(4), fade(t.hover, 0.7));
                         }
@@ -426,7 +543,12 @@ impl HexEditorState {
 
         let mut interacted = false;
         if let Some((idx, ascii_side)) = clicked {
-            self.select(idx, ascii_side);
+            if ui.input(|i| i.modifiers.shift) {
+                self.move_to(idx, true);
+                self.focus_ascii = ascii_side;
+            } else {
+                self.select(idx, ascii_side);
+            }
             ui.memory_mut(|m| m.request_focus(grid_id));
             interacted = true;
         }
@@ -446,7 +568,7 @@ impl HexEditorState {
                         let off_label = format!("0x{:04X}", self.cursor);
                         ui.label(egui::RichText::new(off_label).font(fonts::mono(Weight::W700, 11.5)).color(t.accent));
 
-                        if !locked {
+                        {
                             let hex_resp = ui.add_sized(
                                 vec2(42.0, 24.0),
                                 egui::TextEdit::singleline(&mut self.hex_input)
@@ -490,7 +612,10 @@ impl HexEditorState {
                         }
 
                         ui.label(
-                            egui::RichText::new(format!("dec {b} · {} B", self.bytes.len()))
+                            egui::RichText::new(match self.selection().count() {
+                                1 => format!("dec {b} · {} B", self.bytes.len()),
+                                n => format!("{n} selected · {} B", self.bytes.len()),
+                            })
                                 .font(fonts::mono(Weight::W400, 11.0))
                                 .color(t.muted),
                         );
@@ -500,14 +625,14 @@ impl HexEditorState {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                        if !locked && !self.bytes.is_empty() {
+                        if !self.bytes.is_empty() {
                             let (r, _) = ui.allocate_exact_size(vec2(46.0, 24.0), Sense::hover());
                             if widgets::button(ui, r, Btn::Ghost, R_CTRL, None, "Del", true, t).clicked() {
                                 self.delete_selected();
                                 interacted = true;
                             }
                         }
-                        if !locked {
+                        {
                             let (r, _) = ui.allocate_exact_size(vec2(52.0, 24.0), Sense::hover());
                             if widgets::button(ui, r, Btn::Secondary, R_CTRL, None, "+00", true, t).clicked() {
                                 self.append_byte(0);
@@ -517,6 +642,10 @@ impl HexEditorState {
                     });
                 });
             });
+        // Del and +00 hand the keyboard back to the grid.
+        if interacted {
+            ui.memory_mut(|m| m.request_focus(grid_id));
+        }
 
         interacted
     }
