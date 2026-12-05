@@ -50,6 +50,11 @@ pub struct Prefs {
     pub peers: Vec<Peer>,
     /// Recently opened files shown in the file manager toolbar.
     pub recent_files: Vec<String>,
+    /// Commands app tabs started, newest first (the app picker offers them again).
+    pub recent_apps: Vec<String>,
+    /// Linux: Acrux's window on X11 (XWayland), so app tabs can hold other apps' windows.
+    /// Read at startup.
+    pub run_on_x11: bool,
     pub tabs: Vec<SavedTab>,
     pub active: usize,
 }
@@ -80,6 +85,8 @@ impl Default for Prefs {
             editor: "auto".to_owned(),
             peers: Vec::new(),
             recent_files: Vec::new(),
+            recent_apps: Vec::new(),
+            run_on_x11: false,
             tabs: Vec::new(),
             active: 0,
         }
@@ -100,7 +107,8 @@ pub struct Peer {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedTab {
-    /// `agent`, `usage`, `editor`, `terminal`, or `files`.
+    /// `agent`, `usage`, `editor`, `terminal`, `files`, or `app` (its command line in `path`,
+    /// its folder in `cwd`).
     pub kind: String,
     pub backend: String,
     pub cwd: String,

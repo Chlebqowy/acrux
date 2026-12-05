@@ -187,7 +187,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> (bool, f32, Rect) {
                     Overlay::NewTab { return_to, .. } => return_to,
                     _ => None,
                 };
-                new_tab::open(acrux, return_to, true);
+                new_tab::open(acrux, return_to, true, false);
             }
             Act::Move(from, to) => {
                 acrux.move_tab(from, to);

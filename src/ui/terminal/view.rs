@@ -18,16 +18,20 @@ use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{CODE, CODE_LINE, CONTROL};
 
-const GAP: f32 = 8.0;
-const KEY_H: f32 = 30.0;
+/// Gap between the `.tui-toolbar` and the `.tui-window` (shared with the app tab).
+pub(crate) const GAP: f32 = 8.0;
+/// `.tui-key` height.
+pub(crate) const KEY_H: f32 = 30.0;
 
+/// `.tui-key`'s two looks: the agent gradient, or glass tinted with a tone.
 #[derive(Debug, Clone, Copy)]
-enum KeyLook {
+pub(crate) enum KeyLook {
     Agent,
     Tone(Color32),
 }
 
-struct TuiKey<'a> {
+/// A `.tui-key` (copied from Orbit mobile's `terminal.rs`); the app tab's toolbar uses it too.
+pub(crate) struct TuiKey<'a> {
     label: &'a str,
     look: KeyLook,
     icon: Option<(Icon, f32)>,
@@ -36,21 +40,21 @@ struct TuiKey<'a> {
 }
 
 impl<'a> TuiKey<'a> {
-    fn new(label: &'a str, look: KeyLook) -> Self {
+    pub(crate) fn new(label: &'a str, look: KeyLook) -> Self {
         Self { label, look, icon: None, enabled: true, clickable: true }
     }
 
-    fn icon(mut self, icon: Icon, size: f32) -> Self {
+    pub(crate) fn icon(mut self, icon: Icon, size: f32) -> Self {
         self.icon = Some((icon, size));
         self
     }
 
-    fn enabled(mut self, yes: bool) -> Self {
+    pub(crate) fn enabled(mut self, yes: bool) -> Self {
         self.enabled = yes;
         self
     }
 
-    fn static_label(mut self) -> Self {
+    pub(crate) fn static_label(mut self) -> Self {
         self.clickable = false;
         self
     }
@@ -63,12 +67,12 @@ impl<'a> TuiKey<'a> {
         }
     }
 
-    fn width(&self, ui: &Ui) -> f32 {
+    pub(crate) fn width(&self, ui: &Ui) -> f32 {
         let g = CONTROL.galley(ui, self.label, Color32::WHITE);
         (26.0 + self.lead() + g.size().x).max(KEY_H).ceil()
     }
 
-    fn show(self, ui: &mut Ui, t: &Tokens) -> Response {
+    pub(crate) fn show(self, ui: &mut Ui, t: &Tokens) -> Response {
         let w = self.width(ui);
         let sense = if self.enabled && self.clickable { Sense::click() } else { Sense::hover() };
         let (rect, resp) = ui.allocate_exact_size(vec2(w, KEY_H), sense);
@@ -145,7 +149,7 @@ impl<'a> TuiKey<'a> {
 }
 
 /// `.tui-toolbar`: horizontal scroll on the left with a pinned right-aligned action.
-fn toolbar<R>(
+pub(crate) fn toolbar<R>(
     ui: &mut Ui,
     id: Id,
     right_w: f32,
@@ -555,7 +559,8 @@ fn show_window(
     toast
 }
 
-fn empty_hint(ui: &Ui, rect: Rect, text: &str, color: Color32) {
+/// A centred mono hint inside an empty `.tui-window`.
+pub(crate) fn empty_hint(ui: &Ui, rect: Rect, text: &str, color: Color32) {
     let style = CODE.line_height(1.6);
     let mut job = style.job(text, color, (rect.width() - 48.0).max(40.0));
     job.halign = Align::Center;

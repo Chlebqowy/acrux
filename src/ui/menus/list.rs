@@ -64,6 +64,8 @@ pub struct List {
     /// Optional height cap in points. Defaults to the model picker's cap.
     pub max_height: Option<f32>,
     pub hide_close: bool,
+    /// The custom row's placeholder; `None` = "Other model ID…".
+    pub custom_hint: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -256,7 +258,7 @@ pub fn show(
                     if list.custom && !picker {
                         let (r, _) = ui.allocate_exact_size(vec2(view.width(), CUSTOM_ROW_H), Sense::hover());
                         let row = Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom()));
-                        out.custom = custom_row(ui, t, row, custom);
+                        out.custom = custom_row(ui, t, row, custom, list.custom_hint.unwrap_or("Other model ID…"));
                     }
                     if !picker {
                         ui.add_space(S1);
@@ -264,7 +266,7 @@ pub fn show(
                 });
             if list.custom && picker {
                 let row = Rect::from_min_max(pos2(pr.left() + SIDE, view.bottom()), pos2(pr.right() - SIDE, view.bottom() + CUSTOM_ROW_H));
-                out.custom = custom_row(ui, t, row, custom);
+                out.custom = custom_row(ui, t, row, custom, list.custom_hint.unwrap_or("Other model ID…"));
             }
         });
     if !p.animating {
@@ -357,7 +359,7 @@ fn card_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, card: &Card, resp:
 
 /// `.model-custom-row` (copied from Orbit mobile's `composer.rs` `custom_row`): border-top,
 /// a mono `.text-input` and a `.btn-secondary .btn-xs` "Use". Returns the submitted ID.
-fn custom_row(ui: &mut Ui, t: &Tokens, row: Rect, value: &mut String) -> Option<String> {
+fn custom_row(ui: &mut Ui, t: &Tokens, row: Rect, value: &mut String, hint: &str) -> Option<String> {
     let painter = ui.painter().clone();
     let border_y = row.top() + S1;
     painter.rect_filled(Rect::from_min_max(pos2(row.left(), border_y), pos2(row.right(), border_y + 1.0)), 0.0, t.fx.border);
@@ -380,7 +382,7 @@ fn custom_row(ui: &mut Ui, t: &Tokens, row: Rect, value: &mut String) -> Option<
         .id(custom_id())
         .font(CODE_LINE.font_id())
         .text_color(t.text)
-        .hint_text(egui::RichText::new("Other model ID…").font(CODE_LINE.font_id()).color(t.muted))
+        .hint_text(egui::RichText::new(hint).font(CODE_LINE.font_id()).color(t.muted))
         .frame(egui::Frame::NONE)
         .margin(egui::Margin::ZERO)
         .desired_width(field.width());

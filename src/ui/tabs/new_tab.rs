@@ -1,8 +1,9 @@
-//! The new-tab picker used by Tab mode and the plus button.
+//! The new-tab picker used by Tab mode and the plus button. Its "App" row turns it to a second
+//! page (`apps`): what an app tab should hold.
 
 use egui::{Event, Id, Key, Rect, Ui};
 
-use super::{TabCmd, run};
+use super::{TabCmd, apps, run};
 use crate::ui::fx::{self, Env, Fx, Motion};
 use crate::ui::menus::MENU_MAX_W;
 use crate::ui::menus::list::{self, List, Place, Row};
@@ -42,12 +43,17 @@ fn choices() -> Vec<Choice> {
         command: TabCmd::NewTerminal(shell),
     }));
     rows.push(Choice { name: "Files", shortcut: Some((Key::F, "F")), command: TabCmd::NewFiles });
+    rows.push(Choice { name: "App", shortcut: Some((Key::P, "P")), command: TabCmd::PickApp });
     rows
 }
 
-pub(super) fn open(acrux: &mut Acrux, return_to: Option<usize>, from_plus: bool) {
+/// Opens the picker; `apps`: on its app page.
+pub(super) fn open(acrux: &mut Acrux, return_to: Option<usize>, from_plus: bool, apps: bool) {
     crate::ui::commands::close_all(acrux);
-    acrux.overlay = Overlay::NewTab { index: 0, return_to, from_plus };
+    acrux.overlay = Overlay::NewTab { index: 0, return_to, from_plus, apps };
+    if apps {
+        apps::reset(&acrux.ctx);
+    }
     acrux.focus_composer = false;
     acrux.ctx.memory_mut(|m| {
         if let Some(id) = m.focused() {
@@ -70,8 +76,54 @@ fn close(acrux: &mut Acrux, return_to: Option<usize>) -> bool {
     }
 }
 
+/// Runs a choice of the first page; "App" turns to the second instead.
+fn choose(acrux: &mut Acrux, command: TabCmd) -> bool {
+    if command == TabCmd::PickApp
+        && let Overlay::NewTab { return_to, from_plus, .. } = acrux.overlay
+    {
+        acrux.overlay = Overlay::NewTab { index: 0, return_to, from_plus, apps: true };
+        apps::reset(&acrux.ctx);
+        acrux.ctx.data_mut(|d| d.remove::<usize>(reveal_id()));
+        return false;
+    }
+    run(acrux, command);
+    true
+}
+
 pub(super) fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
-    let Overlay::NewTab { mut index, return_to, from_plus } = acrux.overlay else { return false };
+    let Overlay::NewTab { apps: true, .. } = acrux.overlay else { return page_keys(ui, acrux) };
+    app_keys(ui, acrux)
+}
+
+/// The app page: ↑/↓ and Enter work the rows, Escape goes back; the rest is the command field's.
+fn app_keys(ui: &Ui, acrux: &mut Acrux) -> bool {
+    let Overlay::NewTab { mut index, return_to, from_plus, .. } = acrux.overlay else { return false };
+    let take = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+    if take(Key::Escape) {
+        acrux.overlay = Overlay::NewTab { index: 0, return_to, from_plus, apps: false };
+        return false;
+    }
+    let picks = apps::picks(acrux);
+    let len = picks.len().max(1);
+    if take(Key::ArrowUp) {
+        index = (index + len - 1) % len;
+    } else if take(Key::ArrowDown) {
+        index = (index + 1) % len;
+    }
+    let typing = ui.memory(|m| m.has_focus(list::custom_id())) && !apps::typed(ui.ctx()).trim().is_empty();
+    if !typing
+        && take(Key::Enter)
+        && let Some(pick) = picks.get(index)
+    {
+        run(acrux, pick.command.clone());
+        return true;
+    }
+    acrux.overlay = Overlay::NewTab { index, return_to, from_plus, apps: true };
+    false
+}
+
+fn page_keys(ui: &Ui, acrux: &mut Acrux) -> bool {
+    let Overlay::NewTab { mut index, return_to, from_plus, .. } = acrux.overlay else { return false };
     let rows = choices();
     index = index.min(rows.len() - 1);
     let mut keys = Vec::new();
@@ -104,11 +156,12 @@ pub(super) fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
         } else {
             rows.iter().find(|row| row.shortcut.is_some_and(|(direct, _)| direct == key))
         } {
-            run(acrux, choice.command.clone());
-            return true;
+            return choose(acrux, choice.command.clone());
         }
     }
-    acrux.overlay = Overlay::NewTab { index, return_to, from_plus };
+    if let Overlay::NewTab { apps: false, .. } = acrux.overlay {
+        acrux.overlay = Overlay::NewTab { index, return_to, from_plus, apps: false };
+    }
     false
 }
 
@@ -119,8 +172,9 @@ fn reveal_id() -> Id {
 pub(super) fn show(ui: &Ui, acrux: &mut Acrux, tab_anchor: f32, plus: Rect) -> bool {
     let open = matches!(acrux.overlay, Overlay::NewTab { .. });
     let p = fx::presence(ui.ctx(), Id::unique("acrux-new-tab"), open, Motion::Float);
-    let Overlay::NewTab { index, return_to, from_plus } = acrux.overlay else { return false };
+    let Overlay::NewTab { index, return_to, from_plus, apps } = acrux.overlay else { return false };
     let choices = choices();
+    let picks = if apps { apps::picks(acrux) } else { Vec::new() };
     let state = acrux.active_state();
     let active_agent = state.as_ref().map(|state| state.backend);
     let rows = choices
@@ -147,12 +201,18 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, tab_anchor: f32, plus: Rect) -> b
         .collect();
     let viewport = ui.ctx().content_rect().shrink(S2);
     let top = plus.bottom() + S2;
-    let menu = List {
-        rows,
-        lit: Some(index),
-        title: Some("New tab"),
-        max_height: Some(viewport.bottom() - top),
-        ..Default::default()
+    let menu = if apps {
+        List {
+            rows: picks.iter().map(|pick| pick.row.clone()).collect(),
+            lit: (!picks.is_empty()).then_some(index),
+            title: Some("New app tab"),
+            max_height: Some(viewport.bottom() - top),
+            custom: true,
+            custom_hint: Some("Command to run, e.g. notepad"),
+            ..Default::default()
+        }
+    } else {
+        List { rows, lit: Some(index), title: Some("New tab"), max_height: Some(viewport.bottom() - top), ..Default::default() }
     };
     let reveal = ui.data_mut(|data| {
         let changed = data.get_temp::<usize>(reveal_id()) != Some(index);
@@ -166,10 +226,22 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, tab_anchor: f32, plus: Rect) -> b
     let anchor = if from_plus { plus.left() } else { tab_anchor };
     let left = anchor.clamp(viewport.left(), viewport.right() - width);
     let place = (left, width, Place::Below(top));
-    let out = list::show(ui, "new-tab", t, &env, p, place, &menu, reveal, &mut String::new());
-    if let Some(choice) = out.clicked.and_then(|selected| choices.get(selected)) {
-        run(acrux, choice.command.clone());
+    if apps && apps::take_focus(ui.ctx()) {
+        ui.memory_mut(|m| m.request_focus(list::custom_id()));
+    }
+    let mut typed = if apps { apps::typed(ui.ctx()) } else { String::new() };
+    let out = list::show(ui, if apps { "new-app-tab" } else { "new-tab" }, t, &env, p, place, &menu, reveal, &mut typed);
+    if apps {
+        apps::set_typed(ui.ctx(), typed);
+    }
+    if let Some(command) = out.custom.as_deref().and_then(apps::run_line) {
+        run(acrux, command);
         true
+    } else if let Some(pick) = out.clicked.filter(|_| apps).and_then(|selected| picks.get(selected)) {
+        run(acrux, pick.command.clone());
+        true
+    } else if let Some(choice) = out.clicked.filter(|_| !apps).and_then(|selected| choices.get(selected)) {
+        choose(acrux, choice.command.clone())
     } else if out.close
         || (out.outside
             && !ui.input(|input| input.pointer.interact_pos().is_some_and(|point| plus.contains(point))))

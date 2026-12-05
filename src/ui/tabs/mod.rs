@@ -3,6 +3,7 @@
 //!
 //! Everything goes through [`run`]. [`parse`] reads the command form ([`USAGE`]).
 
+mod apps;
 mod mode;
 mod new_tab;
 mod strip;
@@ -22,6 +23,10 @@ pub enum TabCmd {
     NewTerminal(super::terminal::Shell),
     /// A new file manager tab.
     NewFiles,
+    /// The new-tab picker's app list: a command to run or an open window to take over.
+    PickApp,
+    /// A tab holding another app's window.
+    NewApp(crate::ui::app_tab::Source),
     Close,
     CloseOthers,
     CloseRight,
@@ -42,7 +47,7 @@ pub enum TabCmd {
     Pin,
 }
 
-pub const USAGE: &str = "/new-tab [claude|agy|codex|local], /close-tab, /close-other-tabs, /close-tabs-right, \
+pub const USAGE: &str = "/new-tab [claude|agy|codex|local|app [command]], /close-tab, /close-other-tabs, /close-tabs-right, \
                          /duplicate-tab, /tab-mode, /pin-tab, /next-tab, /prev-tab, /tab <number>, /move-tab left|right, /rename-tab [name]";
 
 /// Applies `cmd` to the active tab. An open menu closes: it belonged to the tab in front.
@@ -60,6 +65,8 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
         TabCmd::NewEditor => acrux.open_editor(None, None),
         TabCmd::NewTerminal(shell) => acrux.open_terminal(None, shell),
         TabCmd::NewFiles => acrux.open_files(None),
+        TabCmd::PickApp => new_tab::open(acrux, None, false, true),
+        TabCmd::NewApp(source) => acrux.open_app(source),
         TabCmd::Close => acrux.close_tab(active),
         TabCmd::CloseOthers => acrux.close_others(active),
         TabCmd::CloseRight => acrux.close_to_right(active),
@@ -112,9 +119,16 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
         "/new-tab" if arg.eq_ignore_ascii_case("files") || arg.eq_ignore_ascii_case("fm") => {
             Ok(TabCmd::NewFiles)
         }
+        "/new-tab" if arg.eq_ignore_ascii_case("app") => Ok(TabCmd::PickApp),
+        "/new-tab" if arg.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("app ")) => {
+            match apphost::Launch::parse(&arg[4..]) {
+                Some(launch) => Ok(TabCmd::NewApp(crate::ui::app_tab::Source::Launch(launch))),
+                None => usage("/new-tab app [command]"),
+            }
+        }
         "/new-tab" => match BackendKind::parse(arg) {
             Some(kind) => Ok(TabCmd::New(Some(kind))),
-            None => usage("/new-tab [claude|agy|codex|local|editor|terminal|files]"),
+            None => usage("/new-tab [claude|agy|codex|local|editor|terminal|files|app [command]]"),
         },
         "/close-tab" | "/close" => bare(TabCmd::Close),
         "/close-other-tabs" => bare(TabCmd::CloseOthers),

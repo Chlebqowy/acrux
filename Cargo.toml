@@ -46,6 +46,9 @@ pulldown-cmark = { version = "0.13", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 # Opens tool-call files in the system's default app (inspector, later the conversation)
 open = "5"
+# App tabs: other applications' windows held inside Acrux (`apphost/`, its own crate for the
+# platform calls' `unsafe`)
+apphost = { path = "apphost", package = "acrux-apphost" }
 # VT100 terminal emulator for the terminal tab (copied from agy-pocket/android-egui)
 vt100 = "0.16.2"
 

@@ -24,6 +24,9 @@ pub struct WindowConfig {
     pub vsync: bool,
     /// egui zoom factor (1.0 = the system scale).
     pub zoom: f32,
+    /// Linux: open on X11 (XWayland on a Wayland desktop), so app tabs can hold other apps'
+    /// windows. Ignored elsewhere.
+    pub x11: bool,
 }
 
 impl Default for WindowConfig {
@@ -41,6 +44,7 @@ impl Default for WindowConfig {
             app_id: None,
             vsync: true,
             zoom: 1.0,
+            x11: false,
         }
     }
 }
@@ -70,6 +74,13 @@ impl WindowConfig {
             viewport = viewport.with_icon(std::sync::Arc::new(icon));
         }
         let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+        if self.x11 {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            options.event_loop_builder = Some(Box::new(|builder| {
+                builder.with_x11();
+            }));
+        }
         // eframe 0.37 keeps vsync in the renderer's options. With the `glow` renderer (see
         // Cargo.toml) set `options.glow_options.vsync = self.vsync` instead.
         options.wgpu_options.surface.present_mode = if self.vsync {
@@ -79,6 +90,24 @@ impl WindowConfig {
         };
         options
     }
+}
+
+fn parent_id() -> egui::Id {
+    egui::Id::unique("acrux-native-window")
+}
+
+/// Notes the native window (each frame, from `eframe::App::ui`), for app tabs that hold other
+/// apps' windows inside it.
+pub fn remember_parent(ctx: &egui::Context, frame: &eframe::Frame) {
+    let parent = apphost::Parent::of(frame);
+    if ctx.data(|d| d.get_temp::<apphost::Parent>(parent_id())) != Some(parent) {
+        ctx.data_mut(|d| d.insert_temp(parent_id(), parent));
+    }
+}
+
+/// The native window (`Unknown` headless, in tests and screenshots).
+pub fn parent(ctx: &egui::Context) -> apphost::Parent {
+    ctx.data(|d| d.get_temp(parent_id())).unwrap_or_default()
 }
 
 /// Open the window and run `app` until it quits.

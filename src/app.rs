@@ -245,7 +245,8 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        crate::window::remember_parent(ui.ctx(), frame);
         self.frame_ui(ui);
     }
 

@@ -51,6 +51,9 @@ site/               Acrux's one-page website (static, opens from file://, not de
 meissa/             Meissa, the terminal sibling (ratatui): a workspace member that runs this
                     crate's engine (`acrux::orbit::core`); see meissa/ARCHITECTURE.md. Keep the
                     engine's public API (Cmd, AppState, spawn_tab) compiling for it
+apphost/            `acrux-apphost`: holds other apps' windows (Win32 `SetParent` into a frameless child
+                    container, X11/XWayland `ReparentWindow` via x11rb, macOS Accessibility docking over
+                    the tab). Its own crate because those calls need `unsafe`, which acrux forbids
 src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
@@ -75,6 +78,11 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     (`vsplit`/`hsplit`), multi-cursors, command (`>`) and shell (`$`) bars, and
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
                     `view.rs`, `mod.rs`)
+src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [command]`): another app's
+                    window inside the terminal's `.tui-toolbar`/`.tui-window` look (`terminal::view`
+                    widgets). Starts on first show; hidden in background tabs (`hide_background`),
+                    while an overlay is open and clear of the mode guide; started apps close with the
+                    tab, taken-over windows are given back. The picker's app page is `tabs/apps.rs`
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
@@ -339,4 +347,10 @@ owns are taken in `setup.rs` before they reach the engine; the rest go to the ag
   does (`fonts::sans/display/mono`), never `FontId::monospace` for UI text. Glyphs the bundled
   faces lack fall back to Noto Emoji, then Windows' Segoe UI Symbol.
 * `TextPanel::wrap(false)` lets long lines run out of the box; add `.truncate(true)` for "…".
+* App tabs: the hosted window is native, so it is drawn over everything egui paints. Anything
+  floating over the body must either be an `Overlay` (the app steps aside) or stay clear of it
+  (the mode guide is cut out). Toasts and notice cards still go under it. The window handle
+  comes from `eframe::Frame` each frame (`window::remember_parent`); headless runs get
+  `Parent::Unknown` and never embed. On Linux the X11 pref (`Prefs::run_on_x11` ->
+  `WindowConfig::x11`) is read only at startup.
 * Errors are also printed to stderr (`AppSettings::log_errors`); the screenshot run shows them.

@@ -76,7 +76,7 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
                 acrux.overlay = Overlay::None;
                 done = true;
             }
-            Key::N => super::new_tab::open(acrux, Some(cursor), false),
+            Key::N => super::new_tab::open(acrux, Some(cursor), false, false),
             Key::ArrowLeft | Key::ArrowRight | Key::Tab => {
                 let by: isize = if key == Key::ArrowLeft || (key == Key::Tab && shift) { -1 } else { 1 };
                 if shift && key != Key::Tab {

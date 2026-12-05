@@ -53,6 +53,16 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
         }
         hint(ui, "The timer waits while a card is hovered or Acrux isn't focused. The newest card answers Alt+Shift+G (go to it), Alt+Shift+D (dismiss) and, for approvals, Alt+Shift+Y / Alt+Shift+N.", t);
     });
+    section(ui, Category::Exec, Icon::Laptop, "App tabs", "Other apps' windows inside Acrux", t, |ui| {
+        if cfg!(all(unix, not(target_os = "macos"))) {
+            changed |= checkbox(ui, &mut prefs.run_on_x11, "Run on X11 (XWayland)", t);
+            hint(ui, "Wayland doesn't let one app hold another's window. On X11 apps open inside their tabs. Restart Acrux to apply.", t);
+        } else if cfg!(target_os = "macos") {
+            hint(ui, "macOS keeps apps in their own windows: Acrux docks them over the tab. Allow Acrux under Privacy & Security > Accessibility.", t);
+        } else {
+            hint(ui, "New tab > App starts a command or takes over an open window. Apps running as administrator can't be held.", t);
+        }
+    });
     section(ui, Category::Exec, Icon::Folder, "Dotfiles", "A separate set for Acrux only", t, |ui| {
         if input(ui, "Dotfiles folder", &mut prefs.dotfiles, "Optional, e.g. ~/acrux-dotfiles", Input::Code, t).changed() {
             crate::ui::dotfiles::set(&prefs.dotfiles);

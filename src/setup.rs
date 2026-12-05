@@ -16,7 +16,7 @@ use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, notices, sidebar, stream, tabs, terminal};
+use crate::ui::{Overlay, Shell, TabKind, app_tab, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, notices, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -28,6 +28,9 @@ pub fn config() -> Config {
 }
 
 pub fn build(config: Config) -> App {
+    let mut config = config;
+    // App tabs need X11 on a Wayland desktop (Settings > General > App tabs).
+    config.window.x11 |= crate::ui::prefs::Prefs::load().run_on_x11;
     build_with(config, Shell::from_env())
 }
 
@@ -177,6 +180,9 @@ impl Component for Body {
         self.shell.with(&ctx, |acrux| {
                 let t = acrux.tokens.clone();
                 let index = acrux.focused_index();
+                // Other apps' windows in background tabs step out of sight.
+                let front = acrux.tabs.get(index).map(|tab| tab.id);
+                app_tab::hide_background(&ctx, &mut acrux.tabs, front);
                 let Some(tab) = acrux.tabs.get(index) else { return };
                 // A newly shown editor, terminal or file manager takes the keyboard.
                 let tool = (tab.editor().is_some() || tab.terminal().is_some() || tab.files().is_some()).then_some(tab.id);
@@ -304,6 +310,25 @@ impl Component for Body {
                         }
                         if close_tab {
                             acrux.close_tab(index);
+                        }
+                        menus::show_without_agent(ui, acrux);
+                    }
+                    TabKind::App(_) => {
+                        let frost = acrux.frost;
+                        // A menu or dialog over the body: the app's window steps aside.
+                        let covered = acrux.overlay != Overlay::None;
+                        let tab_id = tab.id;
+                        let actions = acrux
+                            .tabs
+                            .get_mut(index)
+                            .and_then(|tab| tab.app_mut())
+                            .map(|app| app_tab::show(ui, app, &t, frost, tab_id, covered))
+                            .unwrap_or_default();
+                        for action in actions {
+                            match action {
+                                app_tab::AppAction::CloseTab => acrux.close_tab(index),
+                                app_tab::AppAction::Toast(text) => acrux.set_toast(text),
+                            }
                         }
                         menus::show_without_agent(ui, acrux);
                     }

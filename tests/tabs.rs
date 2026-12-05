@@ -142,20 +142,52 @@ fn tab_mode_n_and_plus_open_the_full_picker() {
     w.tab(TabCmd::Mode);
     w.run(vec![key(Key::ArrowRight)]);
     w.run(vec![key(Key::N)]);
-    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: Some(1), from_plus: false });
+    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: Some(1), from_plus: false, apps: false });
     w.run(vec![key(Key::Escape)]);
     assert_eq!(overlay(&w), Overlay::Tabs { cursor: 1 });
     w.click(plus, PointerButton::Primary);
     assert_eq!(w.count(), (3, 0));
-    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: Some(1), from_plus: true });
+    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: Some(1), from_plus: true, apps: false });
     w.run(vec![key(Key::Escape)]);
     assert_eq!(overlay(&w), Overlay::Tabs { cursor: 1 });
     w.run(vec![key(Key::Escape)]);
     w.click(plus, PointerButton::Primary);
-    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: None, from_plus: true });
+    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: None, from_plus: true, apps: false });
     w.run(vec![key(Key::E)]);
     assert_eq!(w.count(), (4, 1));
     assert!(w.shell.with(&w.ctx, |a| a.focused().is_some_and(|tab| tab.editor().is_some())));
+}
+
+#[test]
+fn the_picker_opens_app_tabs_from_a_typed_command() {
+    let mut w = Window::new();
+    let plus = w.pill(2) + vec2(122.0, 0.0);
+    let overlay = |w: &Window| w.shell.with(&w.ctx, |a| a.overlay.clone());
+    w.click(plus, PointerButton::Primary);
+    w.run(vec![key(Key::P)]);
+    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: None, from_plus: true, apps: true });
+    // Escape goes back a page, P comes back to it with the command field focused.
+    w.run(vec![key(Key::Escape)]);
+    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: None, from_plus: true, apps: false });
+    w.run(vec![key(Key::P)]);
+    w.run(Vec::new());
+    w.run(vec![Event::Text("notepad".to_owned())]);
+    w.run(vec![key(Key::Enter)]);
+    w.run(Vec::new());
+    assert_eq!(overlay(&w), Overlay::None);
+    assert_eq!(w.count(), (4, 1));
+    // Demo app tabs start nothing; the strip names the program.
+    assert!(w.shell.with(&w.ctx, |a| a.focused().is_some_and(|tab| tab.app().is_some() && tab.label() == "notepad")));
+}
+
+#[test]
+fn new_tab_app_takes_a_command_line() {
+    let parsed = tabs::parse(r#"/new-tab app code --new-window "C:/My Projects""#).unwrap().unwrap();
+    let TabCmd::NewApp(acrux::ui::app_tab::Source::Launch(launch)) = parsed else { panic!("{parsed:?}") };
+    assert_eq!(launch.program, "code");
+    assert_eq!(launch.args, ["--new-window", "C:/My Projects"]);
+    assert_eq!(tabs::parse("/new-tab app").unwrap(), Ok(TabCmd::PickApp));
+    assert!(tabs::parse("/new-tab app   ").unwrap().is_ok());
 }
 
 fn chord(key: Key, modifiers: Modifiers) -> Event {

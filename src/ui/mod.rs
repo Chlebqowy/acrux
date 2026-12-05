@@ -1,6 +1,7 @@
 //! Acrux's shell: tabs (agent sessions and the usage view), the shared frame state, and the
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
+pub mod app_tab;
 pub mod chat_files;
 pub mod chat_fold;
 pub mod chat_subagents;
@@ -110,6 +111,8 @@ pub enum TabKind {
     Editor(Box<editor::EditorState>),
     Terminal(Box<terminal::TerminalState>),
     Files(Box<file_manager::FileManagerState>),
+    /// Another application's window (`app_tab`).
+    App(Box<app_tab::AppTab>),
 }
 
 pub struct Tab {
@@ -133,7 +136,7 @@ impl Tab {
     pub fn agent(&self) -> Option<&TabHandle> {
         match &self.kind {
             TabKind::Agent(h) => Some(h),
-            TabKind::Usage | TabKind::Editor(_) | TabKind::Terminal(_) | TabKind::Files(_) => None,
+            TabKind::Usage | TabKind::Editor(_) | TabKind::Terminal(_) | TabKind::Files(_) | TabKind::App(_) => None,
         }
     }
 
@@ -179,6 +182,20 @@ impl Tab {
         }
     }
 
+    pub fn app(&self) -> Option<&app_tab::AppTab> {
+        match &self.kind {
+            TabKind::App(app) => Some(app),
+            _ => None,
+        }
+    }
+
+    pub fn app_mut(&mut self) -> Option<&mut app_tab::AppTab> {
+        match &mut self.kind {
+            TabKind::App(app) => Some(app),
+            _ => None,
+        }
+    }
+
     pub fn state(&self) -> Option<Arc<AppState>> {
         self.agent().map(TabHandle::state)
     }
@@ -199,6 +216,7 @@ impl Tab {
             TabKind::Editor(ed) => ed.tab_label(),
             TabKind::Terminal(term) => term.tab_label(),
             TabKind::Files(fm) => fm.tab_label(),
+            TabKind::App(app) => app.tab_label(),
             TabKind::Agent(h) => {
                 let s = h.state();
                 format!("{} · {}", s.backend.short_label(), s.workspace_short_name())
@@ -213,7 +231,8 @@ pub enum Overlay {
     None,
     Palette { query: String, index: usize },
     Picker { kind: PickerKind, query: String, index: usize },
-    NewTab { index: usize, return_to: Option<usize>, from_plus: bool },
+    /// The new-tab picker; `apps`: its second page, the app list (`tabs::new_tab`).
+    NewTab { index: usize, return_to: Option<usize>, from_plus: bool, apps: bool },
     Rename { tab: u64, text: String },
     /// Tab mode (`tabs::mode`): the strip's cursor.
     Tabs { cursor: usize },
@@ -399,6 +418,10 @@ impl Acrux {
                     self.open_files_demo();
                     continue;
                 }
+                if name == "app" {
+                    self.push_tab(TabKind::App(Box::new(app_tab::AppTab::demo())));
+                    continue;
+                }
                 let backend = BackendKind::parse(name).unwrap_or(BackendKind::Claude);
                 self.open_agent(backend, cwd.clone(), ResumeMode::Fresh, Some(demo.clone()), None);
             }
@@ -439,6 +462,14 @@ impl Acrux {
                     };
                     self.open_files(dir);
                     self.tabs.last_mut().unwrap().title = saved.title;
+                    continue;
+                }
+                if saved.kind == "app" {
+                    if let Some(mut launch) = saved.path.as_deref().and_then(apphost::Launch::parse) {
+                        launch.cwd = Some(std::path::PathBuf::from(&saved.cwd)).filter(|d| d.is_dir());
+                        self.push_tab(TabKind::App(Box::new(app_tab::AppTab::launch(launch))));
+                        self.tabs.last_mut().unwrap().title = saved.title;
+                    }
                     continue;
                 }
                 let backend = BackendKind::parse(&saved.backend).unwrap_or(self.config.backend);
@@ -671,6 +702,53 @@ impl Acrux {
             unread: false,
             pinned: false,
         });
+    }
+
+    /// A tab of another app, next to the active tab: a command it starts (in the active tab's
+    /// folder unless it names one), or an open window it takes over.
+    pub fn open_app(&mut self, source: app_tab::Source) {
+        let app = match source {
+            app_tab::Source::Launch(mut launch) => {
+                if launch.cwd.is_none() {
+                    launch.cwd = self.active_state().map(|s| std::path::PathBuf::from(&s.cwd)).filter(|d| d.is_dir());
+                }
+                let line = launch.line();
+                self.prefs.recent_apps.retain(|l| *l != line);
+                self.prefs.recent_apps.insert(0, line);
+                self.prefs.recent_apps.truncate(8);
+                app_tab::AppTab::launch(launch)
+            }
+            app_tab::Source::Window { id, title, program } => {
+                app_tab::AppTab::attach(&apphost::WindowInfo { id, title, pid: 0, program })
+            }
+        };
+        let app = if self.demo.is_some() { app_tab::AppTab::demo() } else { app };
+        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        let id = self.take_id();
+        self.tabs.insert(at, Self::blank_tab(id, TabKind::App(Box::new(app))));
+        self.active = at;
+        self.focus_composer = false;
+        self.save_tabs();
+    }
+
+    /// Appends a tab of `kind` (restoring and demos).
+    fn push_tab(&mut self, kind: TabKind) {
+        let id = self.take_id();
+        self.tabs.push(Self::blank_tab(id, kind));
+    }
+
+    fn blank_tab(id: u64, kind: TabKind) -> Tab {
+        Tab {
+            id,
+            kind,
+            title: None,
+            draft: String::new(),
+            history_pos: None,
+            stash: String::new(),
+            seen_items: 0,
+            unread: false,
+            pinned: false,
+        }
     }
 
     /// Records a recently opened file (newest first, up to 10 entries) for the file manager toolbar.
@@ -978,9 +1056,12 @@ impl Acrux {
         if self.demo.is_some() {
             return;
         }
+        // Taken-over windows can't come back after a restart, so they aren't saved.
+        let kept = |t: &Tab| t.app().is_none_or(|app| app.command_line().is_some());
         self.prefs.tabs = self
             .tabs
             .iter()
+            .filter(|t| kept(t))
             .map(|t| SavedTab { pinned: t.pinned, ..match &t.kind {
                 TabKind::Usage => SavedTab { kind: "usage".into(), title: t.title.clone(), ..Default::default() },
                 TabKind::Editor(ed) => SavedTab {
@@ -1002,6 +1083,13 @@ impl Acrux {
                     title: t.title.clone(),
                     ..Default::default()
                 },
+                TabKind::App(app) => SavedTab {
+                    kind: "app".into(),
+                    path: app.command_line(),
+                    cwd: app.cwd().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
+                    title: t.title.clone(),
+                    ..Default::default()
+                },
                 TabKind::Agent(h) => {
                     let s = h.state();
                     SavedTab {
@@ -1016,7 +1104,7 @@ impl Acrux {
                 }
             } })
             .collect();
-        self.prefs.active = self.active;
+        self.prefs.active = self.tabs.iter().take(self.active).filter(|t| kept(t)).count();
         self.prefs.save();
     }
 
