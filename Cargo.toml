@@ -1,6 +1,6 @@
 [package]
 name = "acrux-ai"
-version = "3.2.0"
+version = "3.2.0-b"
 edition = "2024"
 rust-version = "1.95"
 description = "Acrux AI: desktop home for Antigravity, Claude Code, Codex and local LLM agents, with tabs and usage tracking"

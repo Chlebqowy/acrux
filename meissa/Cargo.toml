@@ -1,6 +1,6 @@
 [package]
 name = "meissa"
-version = "3.2.0"
+version = "3.2.0-b"
 edition = "2024"
 rust-version = "1.95"
 description = "Meissa: Acrux's terminal sibling, a lighter TUI for Antigravity, Claude Code, Codex and local LLM agents"
