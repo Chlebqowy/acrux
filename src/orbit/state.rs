@@ -232,7 +232,7 @@ impl SecondaryPane {
         let (default_model, default_mode) = match backend {
             BackendKind::Agy => ("gemini-2.5-pro", "code"),
             BackendKind::Claude => ("sonnet", "default"),
-            BackendKind::Codex => ("o4-mini", "workspace-write"),
+            BackendKind::Codex => (crate::orbit::backend::CODEX_DEFAULT_MODEL, "workspace-write"),
             BackendKind::Local => ("gemma4:12b", "chat"),
         };
         Self {

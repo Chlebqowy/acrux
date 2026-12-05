@@ -103,9 +103,11 @@ pub(crate) async fn start_backend_session(
         },
         BackendKind::Codex => {
             state.sessions = listed_sessions(BackendKind::Codex, cwd, 30);
+            let initial_model = state.config.default_model_for(BackendKind::Codex);
             let codex = CodexClient::start(
                 bins.codex.clone(),
                 cwd.to_string(),
+                initial_model.as_deref(),
                 Some(initial_mode),
                 resume,
                 acp_tx,
@@ -216,13 +218,17 @@ pub(crate) async fn open_secondary_tile(
                 None
             }
         },
-        BackendKind::Codex => Some(AgentClient::Codex(CodexClient::start(
-            bins.codex.clone(),
-            cwd,
-            None,
-            resume,
-            sec_acp_tx,
-        ))),
+        BackendKind::Codex => {
+            let initial_model = state.config.default_model_for(BackendKind::Codex);
+            Some(AgentClient::Codex(CodexClient::start(
+                bins.codex.clone(),
+                cwd,
+                initial_model.as_deref(),
+                None,
+                resume,
+                sec_acp_tx,
+            )))
+        }
         BackendKind::Local => {
             let _ = bins.local_rt.acquire().await;
             Some(AgentClient::Local(LocalClient::start(

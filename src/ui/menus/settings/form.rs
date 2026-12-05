@@ -17,7 +17,7 @@ pub const INHERIT: &str = "Inherit";
 pub const MODEL_PICKS: [&[&str]; 4] = [
     &["gemini-2.5-pro", "gemini-2.5-flash"],
     &["sonnet", "opus", "haiku"],
-    &["o4-mini", "o3", "gpt-5-codex"],
+    crate::orbit::backend::CODEX_MODEL_IDS,
     &["gemma4:12b", "coder"],
 ];
 /// The smallest usage budget (Deck's).

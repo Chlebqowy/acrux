@@ -27,7 +27,9 @@ pub(super) fn agent_caption(
         return short_label(&choice.label, &choice.id);
     }
     let options = fallback(backend);
-    let id = config.default_model_for(backend);
+    let id = config
+        .default_model_for(backend)
+        .filter(|m| backend != BackendKind::Codex || !crate::orbit::backend::is_unsupported_codex_model(m));
     let id = id.as_deref().unwrap_or(options[0].0);
     let label = options
         .iter()
@@ -99,15 +101,7 @@ fn fallback(backend: BackendKind) -> &'static [(&'static str, &'static str)] {
             ("claude-fable-5-2", "Fable (latest)"),
             ("claude-mythos-5-2", "Mythos (latest, verified organizations only)"),
         ],
-        BackendKind::Codex => &[
-            ("default", "Codex default"),
-            ("gpt-6.2-sol", "GPT-6.2 Sol"),
-            ("gpt-6.2-astra", "GPT-6.2 Astra"),
-            ("gpt-6.1-terra", "GPT-6.1 Terra"),
-            ("o4-mini", "o4-mini"),
-            ("o3", "o3"),
-            ("gpt-5-codex", "GPT-5 Codex"),
-        ],
+        BackendKind::Codex => crate::orbit::backend::CODEX_MODELS,
         BackendKind::Local => &[("coder", "Qwen2.5-Coder 14B"), ("gemma4:12b", "Gemma 4")],
     }
 }
@@ -276,4 +270,65 @@ pub(super) fn mode_options(state: &AppState) -> Vec<PickerOption> {
         order.iter().position(|ids| ids.contains(&row.id.as_str())).unwrap_or(order.len())
     });
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbit::backend::{CODEX_DEFAULT_MODEL, CODEX_MODELS, codex_default_models};
+
+    fn codex_state(current_model: &str, live: Vec<ModelOption>) -> AppState {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.backend = BackendKind::Codex;
+        state.connection = ConnectionState::Connected;
+        state.session_id = Some("codex-live".into());
+        state.current_model = current_model.into();
+        state.models = live;
+        state
+    }
+
+    #[test]
+    fn codex_models_match_mobile_modern_list_without_unsupported_legacy() {
+        let expected: Vec<(&str, &str)> = vec![
+            ("default", "Codex default"),
+            ("gpt-6.2-sol", "GPT-6.2 Sol"),
+            ("gpt-6.2-astra", "GPT-6.2 Astra"),
+            ("gpt-6.1-terra", "GPT-6.1 Terra"),
+        ];
+        assert_eq!(CODEX_MODELS, expected.as_slice());
+
+        let live = codex_default_models();
+        let pairs: Vec<(&str, &str)> = live.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+        assert_eq!(pairs, expected);
+
+        for legacy in ["o4-mini", "o3", "gpt-5-codex"] {
+            assert!(!live.iter().any(|m| m.id == legacy), "unsupported model {legacy} should be removed");
+            assert!(!fallback(BackendKind::Codex).iter().any(|&(id, _)| id == legacy));
+        }
+    }
+
+    #[test]
+    fn codex_model_options_and_caption_default_and_modern_selection() {
+        let state = codex_state(CODEX_DEFAULT_MODEL, codex_default_models());
+        let opts = model_options(&state);
+        assert_eq!(opts.len(), 4);
+        assert!(opts[0].active && opts[0].id == "default" && opts[0].label == "Codex default");
+        assert_eq!(agent_caption(&AppConfig::default(), Some(&state), BackendKind::Codex), "Codex default");
+
+        let selected = codex_state("gpt-6.2-sol", codex_default_models());
+        let opts = model_options(&selected);
+        assert!(opts.iter().any(|o| o.id == "gpt-6.2-sol" && o.active));
+        assert_eq!(agent_caption(&AppConfig::default(), Some(&selected), BackendKind::Codex), "GPT-6.2 Sol");
+
+        let mut legacy_cfg = AppConfig::default();
+        legacy_cfg.default_models.insert("codex".into(), "o4-mini".into());
+        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Codex), "Codex default");
+    }
+
+    #[test]
+    fn codex_efforts_match_mobile() {
+        let state = codex_state(CODEX_DEFAULT_MODEL, codex_default_models());
+        let efforts: Vec<String> = effort_options(&state).into_iter().map(|o| o.id).collect();
+        assert_eq!(efforts, ["low", "medium", "high"]);
+    }
 }

@@ -555,7 +555,7 @@ pub fn render_settings_modal(frame: &mut Frame, area: Rect, state: &AppState) {
         (
             "Default model (Codex)".to_string(),
             cfg.default_model_for(BackendKind::Codex)
-                .unwrap_or_else(|| "o4-mini".to_string()),
+                .unwrap_or_else(|| crate::backend::CODEX_DEFAULT_MODEL.to_string()),
             "←/→ · Enter edit",
         ),
         (

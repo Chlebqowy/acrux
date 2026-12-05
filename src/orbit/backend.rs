@@ -1168,6 +1168,7 @@ impl CodexClient {
     pub fn start(
         codex_bin: String,
         cwd: String,
+        model: Option<&str>,
         mode: Option<&str>,
         resume: &ResumeMode,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
@@ -1185,6 +1186,11 @@ impl CodexClient {
             mode.unwrap_or_else(|| modes::default_mode_for(BackendKind::Codex)),
         )
         .to_string();
+        let initial_model = model
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !is_unsupported_codex_model(s))
+            .unwrap_or(CODEX_DEFAULT_MODEL)
+            .to_string();
 
         let _ = events_tx.send(AcpEvent::Connected {
             agent_name: "Codex".to_string(),
@@ -1195,13 +1201,13 @@ impl CodexClient {
             modes: codex_default_modes(),
             current_mode: Some(initial_mode.clone()),
             models: codex_default_models(),
-            current_model: Some("o4-mini".to_string()),
+            current_model: Some(initial_model.clone()),
         });
 
         Self {
             codex_bin,
             cwd,
-            model: Arc::new(Mutex::new("o4-mini".to_string())),
+            model: Arc::new(Mutex::new(initial_model)),
             mode: Arc::new(Mutex::new(initial_mode)),
             thread_id: Arc::new(Mutex::new(initial_thread)),
             events_tx,
@@ -1271,10 +1277,15 @@ impl CodexClient {
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
 
+            let model_flag = if !model.is_empty() && model != "default" {
+                format!(" -m {model}")
+            } else {
+                String::new()
+            };
             let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
                 timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                 direction: RawDirection::Tx,
-                payload: format!("{bin} exec --sandbox {sandbox_mode} --json -m {model} \"{prompt}\""),
+                payload: format!("{bin} exec --sandbox {sandbox_mode} --json{model_flag} \"{prompt}\""),
             }));
 
             let mut child = match cmd.spawn() {
@@ -1475,27 +1486,44 @@ async fn dispatch_codex_event(
     }
 }
 
+/// Default Codex model id (`"default"` omits `-m`, letting Codex CLI pick its own default),
+/// copied from Orbit mobile `android-egui/src/composer.rs` `fallback_models_for(Backend::Codex)`.
+pub const CODEX_DEFAULT_MODEL: &str = "default";
+
+/// Supported modern Codex models, copied from Orbit mobile `android-egui/src/composer.rs`
+/// `fallback_models_for(Backend::Codex)` / `bridge/server.mjs` `CODEX_DEFAULT_MODELS`,
+/// with unsupported legacy models (`o4-mini`, `o3`, `gpt-5-codex`) removed.
+pub const CODEX_MODELS: &[(&str, &str)] = &[
+    ("default", "Codex default"),
+    ("gpt-6.2-sol", "GPT-6.2 Sol"),
+    ("gpt-6.2-astra", "GPT-6.2 Astra"),
+    ("gpt-6.1-terra", "GPT-6.1 Terra"),
+];
+
+/// Model ids matching [`CODEX_MODELS`], for settings pickers and cycling.
+pub const CODEX_MODEL_IDS: &[&str] = &[
+    "default",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+    "gpt-6.1-terra",
+];
+
+pub fn is_unsupported_codex_model(model: &str) -> bool {
+    model.eq_ignore_ascii_case("o4-mini")
+        || model.eq_ignore_ascii_case("o3")
+        || model.eq_ignore_ascii_case("gpt-5-codex")
+}
+
 pub fn codex_default_models() -> Vec<ModelOption> {
-    vec![
-        ModelOption {
-            id: "o4-mini".to_string(),
-            name: "o4-mini".to_string(),
-            description: "Fast reasoning & coding".to_string(),
+    CODEX_MODELS
+        .iter()
+        .map(|&(id, name)| ModelOption {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: String::new(),
             ..ModelOption::default()
-        },
-        ModelOption {
-            id: "o3".to_string(),
-            name: "o3".to_string(),
-            description: "Deep reasoning model".to_string(),
-            ..ModelOption::default()
-        },
-        ModelOption {
-            id: "gpt-5-codex".to_string(),
-            name: "GPT-5 Codex".to_string(),
-            description: "Agentic software engineering".to_string(),
-            ..ModelOption::default()
-        },
-    ]
+        })
+        .collect()
 }
 
 pub fn codex_default_modes() -> Vec<ModeOption> {

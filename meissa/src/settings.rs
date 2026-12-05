@@ -117,7 +117,7 @@ pub fn key(key: KeyEvent, state: &mut AppState) {
                 state.settings_edit_buf = state
                     .config
                     .default_model_for(BackendKind::Codex)
-                    .unwrap_or_else(|| "o4-mini".to_string());
+                    .unwrap_or_else(|| crate::backend::CODEX_DEFAULT_MODEL.to_string());
                 state.settings_editing = true;
             }
             5 => {
@@ -209,8 +209,8 @@ fn adjust_setting_step(state: &mut AppState, forward: bool) {
             let cur = state
                 .config
                 .default_model_for(BackendKind::Codex)
-                .unwrap_or_else(|| "o4-mini".to_string());
-            let next = cycle_list(&cur, &["o4-mini", "o3", "gpt-5-codex"]);
+                .unwrap_or_else(|| crate::backend::CODEX_DEFAULT_MODEL.to_string());
+            let next = cycle_list(&cur, crate::backend::CODEX_MODEL_IDS);
             state.config.set_default_model(BackendKind::Codex, next);
         }
         5 => {
