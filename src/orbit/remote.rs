@@ -1,8 +1,7 @@
 #![allow(dead_code)]
-use crate::orbit::acp::protocol::ToolUpdatePayload;
 use crate::orbit::acp::{
-    AcpEvent, ModeOption, ModelOption, PermissionOption, PermissionRequest, PlanEntry, PlanStatus,
-    RawDirection, RawLogEntry, SessionSummary, ToolCallKind, ToolCallStatus,
+    AcpEvent, ModeOption, ModelOption, PermissionOption, PermissionRequest,
+    RawDirection, RawLogEntry, SessionSummary, ToolCallKind,
 };
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -991,103 +990,8 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
             let Some(u) = msg.get("update") else {
                 return;
             };
-            match u
-                .get("sessionUpdate")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-            {
-                "user_message_chunk" => {
-                    if let Some(text) = u.pointer("/content/text").and_then(Value::as_str) {
-                        let _ = tx.send(AcpEvent::UserMessageChunk(text.to_owned()));
-                    }
-                }
-                "agent_message_chunk" => {
-                    if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
-                        let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));
-                    }
-                }
-                "agent_thought_chunk" => {
-                    if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
-                        let _ = tx.send(AcpEvent::AgentThoughtChunk(t.to_string()));
-                    }
-                }
-                "tool_call" | "tool_call_update" => {
-                    let id = u
-                        .get("toolCallId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("tool")
-                        .to_string();
-                    let title = u
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .map(ToString::to_string);
-                    let kind = u
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .map(|s| ToolCallKind::from_str_opt(Some(s)));
-                    let status = u
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .map(|s| ToolCallStatus::from_str_opt(Some(s)));
-                    let parent_id = u
-                        .get("parentToolCallId")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(ToString::to_string);
-                    let raw_input = u.get("rawInput").map(|v| {
-                        v.as_str().map(ToString::to_string).unwrap_or_else(|| v.to_string())
-                    });
-                    let payload = ToolUpdatePayload {
-                        tool_call_id: id,
-                        title,
-                        kind,
-                        status,
-                        raw_input,
-                        raw_output: u
-                            .get("rawOutput")
-                            .and_then(Value::as_str)
-                            .map(ToString::to_string),
-                        diff_preview: None,
-                        locations: Vec::new(),
-                        parent_id,
-                    };
-                    if u.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call") {
-                        let _ = tx.send(AcpEvent::ToolCall(payload));
-                    } else {
-                        let _ = tx.send(AcpEvent::ToolCallUpdate(payload));
-                    }
-                }
-                "subagent_message" => {
-                    let parent_id = u
-                        .get("parentToolCallId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    let text = u
-                        .pointer("/content/text")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    if !parent_id.is_empty() && !text.is_empty() {
-                        let _ = tx.send(AcpEvent::SubagentMessage { parent_id, text });
-                    }
-                }
-                "plan" => {
-                    if let Some(arr) = u.get("entries").and_then(Value::as_array) {
-                        let entries = arr
-                            .iter()
-                            .filter_map(|e| {
-                                let content = e.get("content")?.as_str()?.to_string();
-                                let status = PlanStatus::from_str_opt(
-                                    e.get("status").and_then(Value::as_str),
-                                );
-                                Some(PlanEntry { content, status })
-                            })
-                            .collect();
-                        let _ = tx.send(AcpEvent::PlanUpdate(entries));
-                    }
-                }
-                _ => {}
+            if let Some(event) = super::acp::transcript::decode(u) {
+                let _ = tx.send(event);
             }
         }
         "acp:permission_request" => {

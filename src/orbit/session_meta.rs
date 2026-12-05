@@ -1,11 +1,7 @@
-//! Acrux's own edits to the session lists: custom titles and removed sessions, kept in
-//! `sessions.json` in the Acrux state directory. Like Orbit's bridge (`renameSession` / `deleteSession` in
-//! `agy-pocket/bridge/server.mjs`), a rename or delete only changes Acrux's list; the agent CLI's
-//! own history (Claude's `.jsonl`, Antigravity's brain folder, Codex logs, local chats) is never
-//! touched.
+//! Sidebar title overrides and removed sessions, kept beside the Orbit-format transcript store.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,10 +23,6 @@ fn key(backend: BackendKind, id: &str) -> String {
     format!("{}:{id}", format!("{backend:?}").to_ascii_lowercase())
 }
 
-fn path() -> Option<PathBuf> {
-    crate::state_dir().map(|dir| dir.join("sessions.json"))
-}
-
 /// Whitespace collapsed to single spaces, trimmed, at most [`MAX_TITLE`] characters.
 pub fn clean_title(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TITLE).collect()
@@ -41,6 +33,7 @@ impl SessionMeta {
         std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
     }
 
+    #[cfg(test)]
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -51,12 +44,7 @@ impl SessionMeta {
 
     /// The user's file (empty when there is none or it can't be read).
     pub fn load() -> Self {
-        path().map(|p| Self::load_from(&p)).unwrap_or_default()
-    }
-
-    fn save(&self) -> std::io::Result<()> {
-        let path = path().ok_or_else(|| std::io::Error::other("no home folder"))?;
-        self.save_to(&path)
+        super::session_store::metadata()
     }
 
     /// Give a session a title; an empty title is refused.
@@ -103,17 +91,16 @@ pub fn apply(backend: BackendKind, list: &mut Vec<SessionSummary>) {
 
 /// Renames a session in the user's file. Returns the title as stored.
 pub fn rename(backend: BackendKind, id: &str, title: &str) -> Result<String, String> {
-    let mut meta = SessionMeta::load();
-    let title = meta.rename(backend, id, title)?;
-    meta.save().map_err(|e| format!("Couldn't save the session title: {e}"))?;
-    Ok(title)
+    super::session_store::edit_metadata(|meta| meta.rename(backend, id, title))
+        .map_err(|error| format!("Couldn't save the session title: {error}"))
 }
 
 /// Removes a session from Acrux's list in the user's file.
 pub fn remove(backend: BackendKind, id: &str) -> Result<(), String> {
-    let mut meta = SessionMeta::load();
-    meta.remove(backend, id);
-    meta.save().map_err(|e| format!("Couldn't save the session list: {e}"))
+    super::session_store::edit_metadata(|meta| {
+        meta.remove(backend, id);
+        Ok(())
+    }).map_err(|error| format!("Couldn't save the session list: {error}"))
 }
 
 #[cfg(test)]

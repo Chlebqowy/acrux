@@ -160,17 +160,20 @@ src/ui/notices/     the in-app side of `orbit/notify.rs`: stacked cards in the c
                     (Settings > General > Notifications; paused while hovered, hidden or unfocused). Only
                     the bottom (newest) card takes the global keys (`Group::Notices`, also in a terminal):
                     Alt+Shift+G open, D dismiss, Y / N allow / deny
-src/orbit/session_meta.rs  sidebar renames and removals, kept in `sessions.json` in the state directory per
-                    engine, applied to a shared catalog. A background task scans saved history
-                    on launch and once per minute. Tabs and /resume reuse the catalog and show
-                    the selected session above the remaining rows, which are ordered by update time.
-                    Open and New reuse the current chat tab. Work and drafts displaced from that
-                    tab stay available in Active Sessions. Phone tabs use the peer's session list
-                    and its existing new/history/rename/delete messages.
-src/orbit/history.rs  reads saved Claude and Codex messages, thinking, and used tools/skills/sub-agents
-                    from their JSONL session files into `AcpEvent`s and replays them into `AppState`
-                    the same way as direct streaming while the CLI resumes model context. Antigravity
-                    and Local replay history through their own clients.
+src/orbit/session_store.rs  local transcripts in the state directory using Orbit's versioned `sessions.json` envelope and
+                    `events: [{ts, update}]` format. A file lock serializes writers and a synced
+                    temporary file replaces the live file. Legacy title overrides and removals
+                    move to `session-meta.json` with a `sessions.metadata-v0.json` backup.
+src/orbit/session_journal.rs  batches live transcript updates per tab and replays stored history
+                    through the same app state handlers. `acp/transcript.rs` encodes and decodes
+                    the Orbit update objects. The shared catalog scans native history and saved
+                    rows on launch and once per minute. Tabs and /resume show the selected session above rows
+                    ordered by update time. Open and New reuse the current chat tab. Displaced work
+                    and drafts stay in Active Sessions. Phone tabs use the peer's session list and
+                    history messages.
+src/orbit/history.rs  backfills older Claude and Codex transcripts from their JSONL files.
+                    Antigravity and Local hand their native replay to the same history path.
+                    Native session IDs and transcripts still restore the agent's model context.
 src/ui/dotfiles.rs  optional Acrux-only dotfiles folder (`Prefs::dotfiles`) for terminals and editor;
                     program settings use the platform config directory (`config_dir()`)
 src/ui/files.rs         tool-call file locations (`path[:line]`) opened in the system's default app (`open`);

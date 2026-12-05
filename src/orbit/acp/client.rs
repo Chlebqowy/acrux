@@ -39,6 +39,7 @@ pub enum AcpEvent {
         current_model: Option<String>,
     },
     SessionList(Vec<SessionSummary>),
+    LocalHistory { id: String, events: Vec<AcpEvent> },
     BackgroundTask { id: String, running: bool },
     PeerCreated(SessionSummary),
     PeerHistory { id: String, events: Vec<AcpEvent>, streaming: bool },
@@ -79,7 +80,7 @@ pub enum AcpEvent {
 enum PendingKind {
     Initialize,
     SessionNew,
-    SessionLoad(String),
+    SessionLoad { id: String, history: Vec<AcpEvent> },
     SessionList,
     SessionPrompt,
     SetMode(String),
@@ -292,7 +293,7 @@ impl AcpClient {
                 "cwd": cwd,
                 "mcpServers": []
             }),
-            PendingKind::SessionLoad(session_id.to_string()),
+            PendingKind::SessionLoad { id: session_id.to_string(), history: Vec::new() },
         )
         .await?;
         Ok(())
@@ -382,6 +383,17 @@ async fn dispatch_incoming(
     if let Some(method) = has_method {
         if method == "session/update"
             && let Some(params) = msg.get("params") {
+                if let Some(id) = params.get("sessionId").and_then(Value::as_str)
+                    && let Some(history) = pending.lock().await.values_mut().find_map(|request| match request {
+                        PendingKind::SessionLoad { id: loading, history } if loading == id => Some(history),
+                        _ => None,
+                    })
+                    && let Some(update) = params.get("update")
+                    && let Some(event) = super::transcript::decode(update)
+                {
+                    history.push(event);
+                    return;
+                }
                 handle_session_update(params, events_tx);
             }
         return;
@@ -402,7 +414,7 @@ async fn dispatch_incoming(
             let ctx = match kind {
                 Some(PendingKind::Initialize) => "initialize",
                 Some(PendingKind::SessionNew) => "session/new",
-                Some(PendingKind::SessionLoad(_)) => "session/load",
+                Some(PendingKind::SessionLoad { .. }) => "session/load",
                 Some(PendingKind::SessionList) => "session/list",
                 Some(PendingKind::SessionPrompt) => "session/prompt",
                 Some(PendingKind::SetMode(_)) => "session/set_mode",
@@ -440,8 +452,9 @@ async fn dispatch_incoming(
             Some(PendingKind::SessionNew) => {
                 emit_session_ready(None, result, events_tx);
             }
-            Some(PendingKind::SessionLoad(sid)) => {
-                emit_session_ready(Some(sid), result, events_tx);
+            Some(PendingKind::SessionLoad { id, history }) => {
+                let _ = events_tx.send(AcpEvent::LocalHistory { id: id.clone(), events: history });
+                emit_session_ready(Some(id), result, events_tx);
             }
             Some(PendingKind::SessionList) => {
                 let mut sessions = Vec::new();
@@ -569,75 +582,12 @@ fn handle_session_update(params: &Value, events_tx: &mpsc::UnboundedSender<AcpEv
     let Some(update) = params.get("update") else {
         return;
     };
-    let kind = update
-        .get("sessionUpdate")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-
+    if let Some(event) = super::transcript::decode(update) {
+        let _ = events_tx.send(event);
+        return;
+    }
+    let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default();
     match kind {
-        "agent_message_chunk" => {
-            if let Some(content) = update.get("content") {
-                let text = extract_content_text(content);
-                if !text.is_empty() {
-                    let _ = events_tx.send(AcpEvent::AgentMessageChunk(text));
-                }
-            }
-        }
-        "agent_thought_chunk" => {
-            if let Some(content) = update.get("content") {
-                let text = extract_content_text(content);
-                if !text.is_empty() {
-                    let _ = events_tx.send(AcpEvent::AgentThoughtChunk(text));
-                }
-            }
-        }
-        "user_message_chunk" => {
-            if let Some(content) = update.get("content") {
-                let text = extract_content_text(content);
-                if !text.is_empty() {
-                    let _ = events_tx.send(AcpEvent::UserMessageChunk(text));
-                }
-            }
-        }
-        "tool_call" => {
-            let payload = parse_tool_payload(update);
-            let _ = events_tx.send(AcpEvent::ToolCall(payload));
-        }
-        "tool_call_update" => {
-            let payload = parse_tool_payload(update);
-            let _ = events_tx.send(AcpEvent::ToolCallUpdate(payload));
-        }
-        "subagent_message" => {
-            let parent_id = update
-                .get("parentToolCallId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let text = update
-                .get("content")
-                .map(extract_content_text)
-                .unwrap_or_default();
-            if !parent_id.is_empty() && !text.is_empty() {
-                let _ = events_tx.send(AcpEvent::SubagentMessage { parent_id, text });
-            }
-        }
-        "plan" => {
-            let mut entries = Vec::new();
-            if let Some(arr) = update.get("entries").and_then(Value::as_array) {
-                for item in arr {
-                    let content = item
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    let status = PlanStatus::from_str_opt(item.get("status").and_then(Value::as_str));
-                    if !content.is_empty() {
-                        entries.push(PlanEntry { content, status });
-                    }
-                }
-            }
-            let _ = events_tx.send(AcpEvent::PlanUpdate(entries));
-        }
         "current_mode_update" => {
             if let Some(mode_id) = update.get("currentModeId").and_then(Value::as_str) {
                 let _ = events_tx.send(AcpEvent::ModeChanged(mode_id.to_string()));
@@ -686,7 +636,7 @@ fn handle_session_update(params: &Value, events_tx: &mpsc::UnboundedSender<AcpEv
     }
 }
 
-fn parse_tool_payload(update: &Value) -> ToolUpdatePayload {
+pub(super) fn parse_tool_payload(update: &Value) -> ToolUpdatePayload {
     let tool_call_id = update
         .get("toolCallId")
         .and_then(Value::as_str)
@@ -704,9 +654,9 @@ fn parse_tool_payload(update: &Value) -> ToolUpdatePayload {
         .get("status")
         .and_then(Value::as_str)
         .map(|s| ToolCallStatus::from_str_opt(Some(s)));
-    let raw_input = update.get("rawInput").map(pretty_json_compact);
+    let raw_input = update.get("rawInput").filter(|value| !value.is_null()).map(pretty_json_compact);
 
-    let mut raw_output = update.get("rawOutput").map(pretty_json_compact);
+    let mut raw_output = update.get("rawOutput").filter(|value| !value.is_null()).map(pretty_json_compact);
     let mut diff_preview = None;
     if let Some(content) = update.get("content") {
         let extracted = extract_content_text(content);

@@ -1241,6 +1241,13 @@ impl CodexClient {
     pub async fn reset_thread(&self) {
         self.cancel();
         *self.thread_id.lock().await = None;
+        let _ = self.events_tx.send(AcpEvent::SessionReady {
+            session_id: "codex-live".to_owned(),
+            modes: Vec::new(),
+            current_mode: None,
+            models: Vec::new(),
+            current_model: None,
+        });
     }
 
     pub async fn set_thread_id(&self, tid: Option<String>) {
@@ -1773,6 +1780,20 @@ pub struct LocalClient {
     active_task: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
 }
 
+fn local_history_events(messages: &[Value]) -> Vec<AcpEvent> {
+    messages.iter().filter_map(|message| {
+        let text = message.get("content")?.as_str()?.to_owned();
+        if text.is_empty() {
+            return None;
+        }
+        match message.get("role")?.as_str()? {
+            "user" => Some(AcpEvent::UserMessageChunk(text)),
+            "assistant" => Some(AcpEvent::AgentMessageChunk(text)),
+            _ => None,
+        }
+    }).collect()
+}
+
 impl LocalClient {
     pub fn start(
         ollama_addr: String,
@@ -1800,9 +1821,9 @@ impl LocalClient {
                     }
             }
             ResumeMode::ResumeId(id) => {
-                if let Some((m, msgs)) = load_local_chat_file(id) {
+                initial_name.clone_from(id);
+                if let Some((m, msgs)) = load_local_chat_file(id).or_else(|| super::session_store::local_context(id)) {
                     initial_model = m;
-                    initial_name = id.clone();
                     initial_history = msgs;
                 }
             }
@@ -1813,6 +1834,12 @@ impl LocalClient {
             agent_name: "Local LLM".to_string(),
             agent_version: "Ollama / coder".to_string(),
         });
+        if !matches!(resume, ResumeMode::Fresh) {
+            let _ = events_tx.send(AcpEvent::LocalHistory {
+                id: initial_name.clone(),
+                events: local_history_events(&initial_history),
+            });
+        }
         let _ = events_tx.send(AcpEvent::SessionReady {
             session_id: initial_name.clone(),
             modes: local_default_modes(),
@@ -1820,20 +1847,6 @@ impl LocalClient {
             models: local_default_models(),
             current_model: Some(initial_model.clone()),
         });
-
-        // Replay loaded local conversation into the stream
-        for msg in &initial_history {
-            let role = msg.get("role").and_then(Value::as_str).unwrap_or_default();
-            let content = msg.get("content").and_then(Value::as_str).unwrap_or_default();
-            if role == "user" && !content.is_empty() {
-                let _ = events_tx.send(AcpEvent::UserMessageChunk(content.to_string()));
-            } else if role == "assistant" && !content.is_empty() {
-                let _ = events_tx.send(AcpEvent::AgentMessageChunk(content.to_string()));
-                let _ = events_tx.send(AcpEvent::PromptFinished {
-                    stop_reason: "end_turn".to_string(),
-                });
-            }
-        }
 
         Self {
             ollama_addr,
@@ -1849,29 +1862,33 @@ impl LocalClient {
 
     pub async fn reset_session(&self) {
         self.cancel();
-        *self.session_name.lock().await = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+        let name = chrono::Local::now().format("%Y-%m-%d_%H%M%S%.9f").to_string();
+        *self.session_name.lock().await = name.clone();
         self.history.lock().await.clear();
+        let _ = self.events_tx.send(AcpEvent::SessionReady {
+            session_id: name,
+            modes: Vec::new(),
+            current_mode: None,
+            models: Vec::new(),
+            current_model: None,
+        });
     }
 
     pub async fn load_chat(&self, name: &str) -> Result<()> {
         self.cancel();
-        if let Some((m, msgs)) = load_local_chat_file(name) {
-            *self.model.lock().await = m.clone();
+        if let Some((model, messages)) = load_local_chat_file(name).or_else(|| super::session_store::local_context(name)) {
+            *self.model.lock().await = model.clone();
             *self.session_name.lock().await = name.to_string();
-            *self.history.lock().await = msgs.clone();
-            let _ = self.events_tx.send(AcpEvent::ModelChanged(m));
-            for msg in &msgs {
-                let role = msg.get("role").and_then(Value::as_str).unwrap_or_default();
-                let content = msg.get("content").and_then(Value::as_str).unwrap_or_default();
-                if role == "user" && !content.is_empty() {
-                    let _ = self.events_tx.send(AcpEvent::UserMessageChunk(content.to_string()));
-                } else if role == "assistant" && !content.is_empty() {
-                    let _ = self.events_tx.send(AcpEvent::AgentMessageChunk(content.to_string()));
-                    let _ = self.events_tx.send(AcpEvent::PromptFinished {
-                        stop_reason: "end_turn".to_string(),
-                    });
-                }
-            }
+            let events = local_history_events(&messages);
+            *self.history.lock().await = messages;
+            let _ = self.events_tx.send(AcpEvent::LocalHistory { id: name.to_owned(), events });
+            let _ = self.events_tx.send(AcpEvent::SessionReady {
+                session_id: name.to_owned(),
+                modes: Vec::new(),
+                current_mode: None,
+                models: Vec::new(),
+                current_model: Some(model),
+            });
         }
         Ok(())
     }
@@ -2175,6 +2192,9 @@ pub fn discover_local_sessions(limit: usize) -> Vec<SessionSummary> {
 }
 
 fn load_local_chat_file(name: &str) -> Option<(String, Vec<Value>)> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || matches!(name, "." | "..") {
+        return None;
+    }
     let dir = local_chats_dir()?;
     let txt = std::fs::read_to_string(dir.join(format!("{name}.json"))).ok()?;
     let v: Value = serde_json::from_str(&txt).ok()?;

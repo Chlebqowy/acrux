@@ -451,6 +451,7 @@ pub struct AppState {
     pub agent_name: String,
     pub agent_version: String,
     pub session_id: Option<String>,
+    pub(super) session_journal: Option<super::session_journal::Journal>,
     pub cwd: String,
     pub workspaces: Vec<String>,
     pub sessions: Vec<SessionSummary>,
@@ -608,6 +609,7 @@ impl AppState {
             agent_name: backend.label().to_string(),
             agent_version: String::new(),
             session_id: None,
+            session_journal: None,
             cwd,
             workspaces,
             sessions: Vec::new(),
@@ -2007,7 +2009,7 @@ impl AppState {
                     }
                 }
             }
-            AcpEvent::PeerUpdate { .. } | AcpEvent::QueuedDelivered(_) => {}
+            AcpEvent::PeerUpdate { .. } | AcpEvent::LocalHistory { .. } | AcpEvent::QueuedDelivered(_) => {}
         }
     }
 

@@ -115,6 +115,7 @@ pub(crate) fn spawn_tab_with_settings(
 ) -> TabHandle {
     let mut state = AppState::new(spec.cwd.clone(), config);
     state.backend = spec.backend;
+    state.session_journal = spec.demo.is_none().then(Default::default);
     state.new_session_settings = settings;
     if let ResumeMode::ResumeId(id) = &spec.resume {
         state.opening_session_id = Some(id.clone());
@@ -230,6 +231,9 @@ impl Core {
                 self.publish();
                 client = start_backend_session(&bins, &cwd, &initial_resume, acp_tx.clone(), &mut self.state).await;
             } else {
+                if let ResumeMode::ResumeId(id) = &initial_resume {
+                    super::session_journal::restore(&mut self.state, id, Vec::new());
+                }
                 self.state.connection = crate::orbit::state::ConnectionState::Error;
                 self.state.error_banner =
                     Some(format!("{} is unavailable. Run /check-agents after installing or signing in.", self.state.backend.label()));
@@ -242,8 +246,11 @@ impl Core {
         self.publish();
 
         let mut ticker = tokio::time::interval(Duration::from_millis(120));
+        let mut save_tick = tokio::time::interval(Duration::from_millis(600));
+        save_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                _ = save_tick.tick(), if !self.demo => super::session_journal::flush(&mut self.state),
                 _ = ticker.tick() => {
                     self.state.tick = self.state.tick.wrapping_add(1);
                     // Linked-mode hue target (as in Orbit Deck / the phone app): only while a phone is
@@ -303,6 +310,7 @@ impl Core {
                     if matches!(cmd, Cmd::Shutdown) {
                         break;
                     }
+                    super::session_journal::flush(&mut self.state);
                     self.preview_switch(&cmd);
                     self.on_cmd(cmd, &mut client, &mut sec_client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &sec_acp_tx, &remote_tx).await;
                     self.publish();
@@ -310,6 +318,7 @@ impl Core {
             }
         }
 
+        super::session_journal::flush(&mut self.state);
         // Clean exit (Orbit Deck's shutdown path).
         if !self.demo && (self.state.config.auto_sync_cloud || self.state.config.auto_cloud()) && !self.state.items.is_empty() {
             let _ = cloud::save_current_conversation(&self.state, None, &self.state.config.active_location());
@@ -337,6 +346,10 @@ impl Core {
     ) {
         let state = &mut self.state;
         let ev = match ev {
+            AcpEvent::LocalHistory { id, events } => {
+                super::session_journal::restore(state, &id, events);
+                return;
+            }
             AcpEvent::PeerUpdate { id, event } => {
                 if state.session_id.as_deref() != Some(&id) {
                     return;
@@ -407,8 +420,12 @@ impl Core {
             _ => {}
         }
 
+        super::session_journal::record(state, &ev);
         mirror_event_to_remote(&ev, state, remote_srv).await;
         state.handle_acp_event(ev);
+        if prompt_done || got_session_ready {
+            super::session_journal::flush(state);
+        }
 
         if got_session_ready {
             if !self.demo && !state.remote_peer

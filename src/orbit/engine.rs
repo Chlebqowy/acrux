@@ -78,12 +78,13 @@ pub(crate) async fn start_backend_session(
     }
     state.order_sessions();
     let backend = state.backend;
-    if matches!(backend, BackendKind::Claude | BackendKind::Codex)
-        && let ResumeMode::ResumeId(id) = resume
-    {
-        let id = id.clone();
-        if let Ok(history) = tokio::task::spawn_blocking(move || crate::orbit::history::load(backend, &id)).await {
-            crate::orbit::history::apply(state, history);
+    if let ResumeMode::ResumeId(id) = resume {
+        super::session_journal::restore(state, id, Vec::new());
+        if matches!(backend, BackendKind::Claude | BackendKind::Codex) && state.items.is_empty() {
+            let native_id = id.clone();
+            if let Ok(history) = tokio::task::spawn_blocking(move || super::history::load(backend, &native_id)).await {
+                super::session_journal::restore(state, id, history);
+            }
         }
     }
 
@@ -171,6 +172,7 @@ pub(crate) async fn switch_backend(
         // Re-acquiring below; release the old slot first without shutting down if another pane holds it
         let _ = bins.local_rt.release().await;
     }
+    super::session_journal::reset(state);
     state.backend = target;
     state.config.backend = target;
     state.config.save();
@@ -531,6 +533,7 @@ pub(crate) async fn deliver_queued_prompt(
     };
     let item = state.queued_prompts.remove(pos);
     state.push_user_message(item.text.clone());
+    super::session_journal::record(state, &AcpEvent::UserMessageChunk(item.text.clone()));
     broadcast_queue(state, remote_srv);
     if let Some(srv) = remote_srv.as_ref() {
         srv.push_history(json!({
@@ -609,6 +612,9 @@ pub(crate) async fn send_prompt_to_active_backend(
             state.mark_last_user_undelivered();
             state.error_banner = Some(format!("Failed to send prompt: {e}"));
             state.turn_active = false;
+        } else {
+            super::session_journal::record(state, &AcpEvent::UserMessageChunk(text));
+            super::session_journal::flush(state);
         }
     } else {
         state.mark_last_user_undelivered();
@@ -660,6 +666,8 @@ pub(crate) async fn resend_unseen_messages(
         state.error_banner = Some(format!("Failed to resend: {e}"));
         state.turn_active = false;
     } else {
+        super::session_journal::record(state, &AcpEvent::UserMessageChunk(combined));
+        super::session_journal::flush(state);
         let n = indices.len();
         state.set_toast(format!(
             "Sent {} unseen message{}",
@@ -915,6 +923,17 @@ pub(crate) fn listed_sessions() -> Vec<SessionSummary> {
         metadata.apply(backend, &mut sessions);
         list.extend(sessions);
     }
+    match super::session_store::catalog() {
+        Ok(stored) => {
+            for row in stored {
+                if !list.iter().any(|session| session.matches(row.backend, Some(&row.id))) {
+                    list.push(row);
+                }
+            }
+        }
+        Err(error) => eprintln!("Couldn't load saved Acrux sessions: {error}"),
+    }
+    metadata.apply_all(&mut list);
     list.sort_by_key(|s| std::cmp::Reverse(s.updated_ms));
     list
 }
@@ -1273,6 +1292,7 @@ pub(crate) async fn execute_slash_command(
             state.set_toast("Closed 2nd tiled pane");
         }
         "/new" => {
+            super::session_journal::reset(state);
             state.items.clear();
             state.queued_prompts.clear();
             state.tools.clear();
@@ -1317,9 +1337,9 @@ pub(crate) async fn execute_slash_command(
             let sid = rest_args.first().cloned().unwrap_or_default();
             if sid.is_empty() {
                 state.open_picker(PickerKind::Session);
-            } else if state.backend == BackendKind::Claude {
+            } else if matches!(state.backend, BackendKind::Claude | BackendKind::Codex) {
                 switch_backend(
-                    BackendKind::Claude,
+                    state.backend,
                     &ResumeMode::ResumeId(sid.clone()),
                     state,
                     client,
@@ -1327,11 +1347,12 @@ pub(crate) async fn execute_slash_command(
                     acp_tx,
                 )
                 .await;
-                state.set_toast(format!("Resuming Claude session {sid}"));
+                state.set_toast(format!("Resuming {} session {sid}", state.backend.label()));
             } else if let Some(c) = client.as_ref() {
+                super::session_journal::reset(state);
                 state.items.clear();
                 let _ = c.session_load(&sid, &state.cwd).await;
-                state.set_toast(format!("Resuming Antigravity session {sid}"));
+                state.set_toast(format!("Resuming {} session {sid}", state.backend.label()));
             }
         }
         "/exit" | "/quit" => {

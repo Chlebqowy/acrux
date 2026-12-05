@@ -1,0 +1,459 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::acp::SessionSummary;
+use super::backend::BackendKind;
+use super::session_meta::SessionMeta;
+use super::state::AppState;
+
+const SESSIONS: &str = "sessions.json";
+const METADATA: &str = "session-meta.json";
+const BACKUP: &str = "sessions.metadata-v0.json";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct StoredEvent {
+    pub ts: i64,
+    pub update: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SessionFile {
+    version: u32,
+    saved_at: i64,
+    sessions: Vec<Value>,
+}
+
+impl Default for SessionFile {
+    fn default() -> Self {
+        Self { version: 1, saved_at: 0, sessions: Vec::new() }
+    }
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn directory() -> io::Result<PathBuf> {
+    crate::state_dir().ok_or_else(|| io::Error::other("no home folder"))
+}
+
+fn read(path: &Path) -> io::Result<Option<Value>> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn atomic_write(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut out = options.open(&tmp)?;
+    serde_json::to_writer_pretty(&mut out, value).map_err(io::Error::other)?;
+    out.write_all(b"\n")?;
+    out.sync_all()?;
+    drop(out);
+    fs::rename(tmp, path)
+}
+
+fn load_locked(dir: &Path) -> io::Result<(File, SessionFile, SessionMeta)> {
+    fs::create_dir_all(dir)?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("sessions.lock"))?;
+    lock.lock()?;
+    let path = dir.join(SESSIONS);
+    let meta_path = dir.join(METADATA);
+    let existing_meta =
+        read(&meta_path)?.map(serde_json::from_value).transpose().map_err(io::Error::other)?;
+    let needs_metadata = existing_meta.is_none();
+    let mut meta = existing_meta.unwrap_or_default();
+    let mut store = SessionFile::default();
+    match read(&path)? {
+        Some(value) if value.is_array() => {
+            store.sessions = serde_json::from_value(value).map_err(io::Error::other)?;
+        }
+        Some(value) if value.get("sessions").is_some() => {
+            store = serde_json::from_value(value).map_err(io::Error::other)?;
+            if store.version != 1 {
+                return Err(io::Error::other(format!(
+                    "unsupported session file version {}",
+                    store.version
+                )));
+            }
+        }
+        Some(value)
+            if value.get("titles").is_some()
+                || value.get("removed").is_some()
+                || value.as_object().is_some_and(|fields| fields.is_empty()) =>
+        {
+            meta = serde_json::from_value(value.clone()).map_err(io::Error::other)?;
+            let backup = dir.join(BACKUP);
+            if !backup.exists() {
+                atomic_write(&backup, &value)?;
+            }
+            atomic_write(&meta_path, &meta)?;
+            save(&path, &mut store)?;
+        }
+        Some(_) => return Err(io::Error::other("unrecognized session file")),
+        None => {}
+    }
+    if needs_metadata && !meta_path.exists() {
+        atomic_write(&meta_path, &meta)?;
+    }
+    Ok((lock, store, meta))
+}
+
+fn save(path: &Path, store: &mut SessionFile) -> io::Result<()> {
+    store.saved_at = now();
+    store
+        .sessions
+        .sort_by_key(|row| std::cmp::Reverse(row["updatedAt"].as_i64().unwrap_or_default()));
+    atomic_write(path, store)
+}
+
+pub(super) fn metadata() -> SessionMeta {
+    let Ok(dir) = directory() else { return SessionMeta::default() };
+    // Atomic replacements make this read safe without locking or reading all transcripts.
+    match read(&dir.join(METADATA)) {
+        Ok(Some(value)) => serde_json::from_value(value).unwrap_or_default(),
+        _ => SessionMeta::load_from(&dir.join(SESSIONS)),
+    }
+}
+
+pub(super) fn edit_metadata<T>(
+    edit: impl FnOnce(&mut SessionMeta) -> Result<T, String>,
+) -> Result<T, String> {
+    let dir = directory().map_err(|error| error.to_string())?;
+    let (_lock, mut store, mut meta) = load_locked(&dir).map_err(|error| error.to_string())?;
+    let result = edit(&mut meta)?;
+    atomic_write(&dir.join(METADATA), &meta).map_err(|error| error.to_string())?;
+    for row in &mut store.sessions {
+        if let Some(summary) = summary(row)
+            && let Some(title) = meta.titles.get(&summary.key())
+        {
+            row["title"] = json!(title);
+            row["customTitle"] = json!(true);
+        }
+    }
+    store.sessions.retain(|row| summary(row).is_none_or(|row| !meta.removed.contains(&row.key())));
+    save(&dir.join(SESSIONS), &mut store).map_err(|error| error.to_string())?;
+    Ok(result)
+}
+
+fn summary(row: &Value) -> Option<SessionSummary> {
+    let backend = BackendKind::parse(row.get("backend")?.as_str()?)?;
+    let native_key = match backend {
+        BackendKind::Claude => "claudeSessionId",
+        BackendKind::Codex => "codexThreadId",
+        _ => "id",
+    };
+    let id = row
+        .get(native_key)
+        .and_then(Value::as_str)
+        .or_else(|| row.get("id").and_then(Value::as_str))?;
+    let updated_ms = row["updatedAt"].as_i64().unwrap_or_default();
+    let updated_at = chrono::DateTime::from_timestamp_millis(updated_ms)
+        .map(|time| time.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    Some(SessionSummary {
+        backend,
+        id: id.to_owned(),
+        title: row["title"].as_str().unwrap_or("Session").to_owned(),
+        cwd: row["cwd"].as_str().unwrap_or_default().to_owned(),
+        updated_ms,
+        updated_at,
+    })
+}
+
+pub(super) fn catalog() -> io::Result<Vec<SessionSummary>> {
+    let (_lock, store, meta) = load_locked(&directory()?)?;
+    Ok(store
+        .sessions
+        .iter()
+        .filter_map(summary)
+        .filter(|row| !meta.removed.contains(&row.key()))
+        .collect())
+}
+
+pub(super) fn events(backend: BackendKind, id: &str) -> io::Result<Vec<StoredEvent>> {
+    let (_lock, store, meta) = load_locked(&directory()?)?;
+    let key = format!("{}:{id}", backend.short_label());
+    if meta.removed.contains(&key) {
+        return Ok(Vec::new());
+    }
+    let Some(row) = store.sessions.into_iter().find(|row| matches_session(row, backend, id)) else {
+        return Ok(Vec::new());
+    };
+    Ok(row["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|event| serde_json::from_value(event.clone()).ok())
+        .collect())
+}
+
+pub(super) fn local_context(id: &str) -> Option<(String, Vec<Value>)> {
+    let (_lock, store, meta) = load_locked(&directory().ok()?).ok()?;
+    if meta.removed.contains(&format!("local:{id}")) {
+        return None;
+    }
+    let row = store.sessions.iter().find(|row| matches_session(row, BackendKind::Local, id))?;
+    Some((row["model"].as_str()?.to_owned(), row["localHistory"].as_array()?.clone()))
+}
+
+fn local_messages(events: &[Value]) -> Vec<Value> {
+    let mut messages: Vec<(bool, String)> = Vec::new();
+    for event in events {
+        let update = &event["update"];
+        let is_user = match update["sessionUpdate"].as_str() {
+            Some("user_message" | "user_message_chunk") => true,
+            Some("agent_message_chunk") => false,
+            _ => continue,
+        };
+        let Some(text) = update.pointer("/content/text").and_then(Value::as_str) else { continue };
+        if !is_user && let Some((false, last)) = messages.last_mut() {
+            last.push_str(text);
+        } else {
+            messages.push((is_user, text.to_owned()));
+        }
+    }
+    let start = messages.len().saturating_sub(60);
+    messages.into_iter().skip(start).map(|(is_user, text)| {
+        json!({ "role": if is_user { "user" } else { "assistant" }, "content": text })
+    }).collect()
+}
+
+fn matches_session(row: &Value, backend: BackendKind, id: &str) -> bool {
+    summary(row).is_some_and(|row| row.matches(backend, Some(id)))
+}
+
+pub(super) fn append(
+    state: &AppState,
+    id: &str,
+    events: &[StoredEvent],
+    backfill: bool,
+) -> io::Result<()> {
+    append_at(&directory()?, state, id, events, backfill)
+}
+
+fn append_at(
+    dir: &Path,
+    state: &AppState,
+    id: &str,
+    events: &[StoredEvent],
+    backfill: bool,
+) -> io::Result<()> {
+    let (_lock, mut store, meta) = load_locked(dir)?;
+    let key = format!("{}:{id}", state.backend.short_label());
+    if meta.removed.contains(&key) {
+        return Ok(());
+    }
+    let time = now();
+    let custom_title = meta.titles.get(&key);
+    let title = custom_title
+        .map(String::as_str)
+        .or_else(|| {
+            state
+                .sessions
+                .iter()
+                .find(|row| row.matches(state.backend, Some(id)))
+                .map(|row| row.title.as_str())
+        })
+        .unwrap_or("Session");
+    let index = store.sessions.iter().position(|row| matches_session(row, state.backend, id));
+    if backfill
+        && index.is_some_and(|i| {
+            store.sessions[i]["events"].as_array().is_some_and(|events| !events.is_empty())
+        })
+    {
+        return Ok(());
+    }
+    let row = if let Some(index) = index {
+        &mut store.sessions[index]
+    } else {
+        let mut row = json!({
+            "id": id, "backend": state.backend, "title": title, "customTitle": custom_title.is_some(),
+            "cwd": state.cwd, "createdAt": time, "events": [], "usage": null,
+        });
+        match state.backend {
+            BackendKind::Claude => row["claudeSessionId"] = json!(id),
+            BackendKind::Codex => row["codexThreadId"] = json!(id),
+            _ => {}
+        }
+        store.sessions.push(row);
+        store.sessions.last_mut().expect("session just inserted")
+    };
+    if row["customTitle"] != true || custom_title.is_some() {
+        row["title"] = json!(title);
+        row["customTitle"] = json!(custom_title.is_some());
+    }
+    row["cwd"] = json!(state.cwd);
+    row["model"] = json!(state.current_model);
+    row["mode"] = json!(state.current_mode);
+    row["effort"] = json!(state.current_effort());
+    row["availableModes"] = json!(
+        state
+            .modes
+            .iter()
+            .map(|mode| {
+                json!({ "id": mode.id, "name": mode.name, "description": mode.description })
+            })
+            .collect::<Vec<_>>()
+    );
+    row["availableModels"] = json!(
+        state
+            .models
+            .iter()
+            .map(|model| {
+                json!({ "id": model.id, "name": model.name, "description": model.description })
+            })
+            .collect::<Vec<_>>()
+    );
+    row["updatedAt"] = json!(time);
+    if !row["events"].is_array() {
+        row["events"] = json!([]);
+    }
+    let saved = row["events"].as_array_mut().expect("events array");
+    for event in events {
+        let kind = event.update["sessionUpdate"].as_str();
+        if matches!(kind, Some("agent_message_chunk" | "agent_thought_chunk"))
+            && let Some(previous) = saved.last_mut()
+            && previous["update"]["sessionUpdate"].as_str() == kind
+            && let (Some(left), Some(right)) = (
+                previous["update"]["content"]["text"].as_str(),
+                event.update["content"]["text"].as_str(),
+            )
+        {
+            previous["update"]["content"]["text"] = json!(format!("{left}{right}"));
+        } else {
+            saved.push(json!(event));
+        }
+    }
+    if state.backend == BackendKind::Local {
+        row["localHistory"] = json!(local_messages(saved));
+    }
+    save(&dir.join(SESSIONS), &mut store)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbit::acp::{
+        AcpEvent, ToolCallKind, ToolCallStatus, protocol::ToolUpdatePayload, transcript,
+    };
+    use crate::orbit::config::AppConfig;
+
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "acrux-session-storage-{}-{}-{name}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+        ))
+    }
+
+    #[test]
+    fn migrates_metadata_and_keeps_a_backup() {
+        let dir = scratch("migration");
+        fs::create_dir_all(&dir).unwrap();
+        let legacy =
+            json!({ "titles": { "claude:first": "Keep me" }, "removed": ["claude:removed"] });
+        fs::write(dir.join(SESSIONS), serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let (lock, store, meta) = load_locked(&dir).unwrap();
+        assert_eq!(store.version, 1);
+        assert!(store.sessions.is_empty());
+        assert_eq!(meta.titles["claude:first"], "Keep me");
+        assert!(meta.removed.contains("claude:removed"));
+        assert_eq!(read(&dir.join(BACKUP)).unwrap(), Some(legacy));
+        drop(lock);
+        let (lock, _, loaded) = load_locked(&dir).unwrap();
+        assert_eq!(loaded, meta);
+        drop(lock);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn local_context_uses_only_chat_messages() {
+        let events = [
+            json!({ "update": { "sessionUpdate": "user_message", "content": { "text": "Hi" } } }),
+            json!({ "update": { "sessionUpdate": "agent_message_chunk", "content": { "text": "Hello" } } }),
+            json!({ "update": { "sessionUpdate": "agent_thought_chunk", "content": { "text": "Thinking" } } }),
+            json!({ "update": { "sessionUpdate": "agent_message_chunk", "content": { "text": " there" } } }),
+        ];
+        assert_eq!(
+            local_messages(&events),
+            [
+                json!({ "role": "user", "content": "Hi" }),
+                json!({ "role": "assistant", "content": "Hello there" }),
+            ]
+        );
+    }
+
+    #[test]
+    fn writes_orbit_events_and_ignores_an_interrupted_replacement() {
+        let dir = scratch("roundtrip");
+        let mut state = AppState::new("workspace".into(), AppConfig::default());
+        state.backend = BackendKind::Codex;
+        let native = [
+            AcpEvent::UserMessageChunk("Run the skill".into()),
+            AcpEvent::AgentThoughtChunk("Planning".into()),
+            AcpEvent::ToolCall(ToolUpdatePayload {
+                tool_call_id: "skill".into(),
+                title: Some("Skill".into()),
+                kind: Some(ToolCallKind::Read),
+                status: Some(ToolCallStatus::Completed),
+                raw_input: Some("{\"name\":\"example\"}".into()),
+                raw_output: Some("Done".into()),
+                diff_preview: Some("--- a.rs".into()),
+                locations: vec!["C:\\work\\a.rs:12".into()],
+                parent_id: Some("agent".into()),
+            }),
+            AcpEvent::SubagentMessage { parent_id: "agent".into(), text: "Done".into() },
+            AcpEvent::AgentMessageChunk("OK".into()),
+        ];
+        let events: Vec<_> = native
+            .iter()
+            .map(|event| StoredEvent { ts: 1, update: transcript::encode(event).unwrap() })
+            .collect();
+
+        append_at(&dir, &state, "one", &events, true).unwrap();
+        append_at(&dir, &state, "one", &events, true).unwrap();
+        fs::write(dir.join("sessions.json.tmp"), b"{").unwrap();
+        let (lock, store, _) = load_locked(&dir).unwrap();
+        let row = &store.sessions[0];
+        assert_eq!(row["codexThreadId"], "one");
+        assert_eq!(row["events"].as_array().unwrap().len(), events.len());
+        let replay = native
+            .iter()
+            .enumerate()
+            .map(|(index, event)| {
+                let decoded = transcript::decode(&row["events"][index]["update"]).unwrap();
+                assert_eq!(transcript::encode(&decoded), transcript::encode(event));
+                decoded
+            })
+            .collect();
+        crate::orbit::history::apply(&mut state, replay);
+        assert!(state.tools.iter().any(|call| call.title == "Skill" && call.raw_output == "Done"));
+        assert!(!state.turn_active);
+        drop(lock);
+        append_at(&dir, &state, "two", &events, false).unwrap();
+        let (lock, store, _) = load_locked(&dir).unwrap();
+        assert_eq!(store.sessions.len(), 2);
+        drop(lock);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
