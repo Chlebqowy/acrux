@@ -816,7 +816,9 @@ impl Acrux {
                 resume: ResumeMode::Fresh,
                 demo: self.demo.as_ref().map(|_| "empty".to_owned()),
             };
-            let settings = (state.current_model.clone(), state.current_mode.clone());
+            let mode = self.config.startup_mode_for(state.backend)
+                .unwrap_or_else(|| state.current_mode.clone());
+            let settings = (state.current_model.clone(), mode);
             self.open_agent_tab(spec, None, Some(settings));
             let tab = self.tabs.pop().expect("new session tab");
             self.show_session(tab);

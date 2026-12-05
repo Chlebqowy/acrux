@@ -131,7 +131,9 @@ src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings):
                     install/sign-in, bridge connect, background git sync). General, theme,
                     agent colours, system font and effects apply at once. None uses solid fills
                     and drops decorative rendering. Save writes the
-                    draft. Shown over the usage view too (`menus::show_without_agent`)
+                    draft. Per-agent startup modes override the last-used mode for new sessions
+                    and are saved separately from remembered modes. Shown over the usage view
+                    too (`menus::show_without_agent`)
 src/ui/system.rs    platform helpers for Settings: install/sign-in commands in a terminal window
                     and reading the OS UI font
 src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the keymap, the `/commands`

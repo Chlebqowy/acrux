@@ -594,7 +594,7 @@ impl AppState {
         let backend = config.backend;
         let modes = crate::orbit::modes::modes_for(backend);
         let initial_mode = config
-            .saved_mode_for(backend)
+            .preferred_mode_for(backend)
             .map(|m| crate::orbit::modes::normalize_mode(backend, &m))
             .unwrap_or_else(|| crate::orbit::modes::default_mode_for(backend))
             .to_string();

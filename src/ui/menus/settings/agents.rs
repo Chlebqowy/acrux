@@ -8,6 +8,7 @@ use super::form::{EDITORS, EFFORTS, Form, INHERIT, MODEL_PICKS};
 use super::kit::{Input, boxed, button, choice, field, hint, input, note, pill, row, section, wip_row};
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
+use crate::orbit::modes::modes_for;
 use crate::orbit::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::sidebar::AGENTS;
@@ -40,6 +41,22 @@ pub fn defaults(ui: &mut Ui, form: &mut Form, t: &Tokens) {
             field(ui, &name, t, |ui| {
                 let options: Vec<&str> = std::iter::once(INHERIT).chain(EFFORTS).collect();
                 pick(ui, &options, &mut form.model_effort, 0, t);
+            });
+        }
+    });
+    section(ui, Category::Agent, Icon::Spark, "Default modes", "Choose how each agent starts new sessions", t, |ui| {
+        for (kind, mode) in AGENTS.into_iter().zip(&mut form.startup_modes) {
+            field(ui, kind.label(), t, |ui| {
+                let modes = modes_for(kind);
+                let labels: Vec<_> = std::iter::once("Use usual mode")
+                    .chain(modes.iter().map(|option| option.name.as_str()))
+                    .collect();
+                let mut selected = modes.iter()
+                    .position(|option| Some(option.id.as_str()) == mode.as_deref())
+                    .map_or(0, |i| i + 1);
+                if choice(ui, &labels, &mut selected, t) {
+                    *mode = selected.checked_sub(1).map(|i| modes[i].id.clone());
+                }
             });
         }
     });

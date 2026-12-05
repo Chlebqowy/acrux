@@ -116,6 +116,9 @@ pub struct AppConfig {
     pub persist_agent_mode: bool,
     #[serde(default)]
     pub default_modes: BTreeMap<String, String>,
+    /// Explicit startup modes, independent of the last-used modes above.
+    #[serde(default)]
+    pub startup_modes: BTreeMap<String, String>,
     #[serde(default)]
     pub model_efforts: BTreeMap<String, String>,
     #[serde(default)]
@@ -190,6 +193,7 @@ impl Default for AppConfig {
             default_models: BTreeMap::new(),
             persist_agent_mode: true,
             default_modes: BTreeMap::new(),
+            startup_modes: BTreeMap::new(),
             model_efforts: BTreeMap::new(),
             cloud_repo_url: String::new(),
             cloud_branch: default_cloud_branch(),
@@ -252,6 +256,18 @@ impl AppConfig {
         self.save();
     }
 
+    pub fn startup_mode_for(&self, kind: BackendKind) -> Option<String> {
+        let id = self.startup_modes.get(kind.short_label())?;
+        crate::orbit::modes::modes_for(kind)
+            .into_iter()
+            .find(|mode| mode.id == id.trim())
+            .map(|mode| mode.id)
+    }
+
+    pub fn preferred_mode_for(&self, kind: BackendKind) -> Option<String> {
+        self.startup_mode_for(kind).or_else(|| self.saved_mode_for(kind))
+    }
+
     pub fn saved_mode_for(&self, kind: BackendKind) -> Option<String> {
         if !self.persist_agent_mode {
             return None;
@@ -263,9 +279,14 @@ impl AppConfig {
     }
 
     pub fn set_saved_mode(&mut self, kind: BackendKind, mode: impl Into<String>) {
-        self.default_modes
+        let mut latest = Self::load();
+        if !latest.persist_agent_mode {
+            return;
+        }
+        latest.default_modes
             .insert(kind.short_label().to_string(), mode.into());
-        self.save();
+        latest.save();
+        self.default_modes = latest.default_modes;
     }
 
     pub fn effort_for_model(&self, model: &str) -> String {
@@ -339,6 +360,31 @@ impl AppConfig {
         self.recent_workspaces.retain(|w| !w.eq_ignore_ascii_case(&normalized));
         self.recent_workspaces.insert(0, normalized);
         self.recent_workspaces.truncate(8);
+    }
+}
+
+#[cfg(test)]
+mod startup_mode_tests {
+    use super::{AppConfig, BackendKind};
+
+    #[test]
+    fn configured_modes_take_precedence_without_replacing_remembered_modes() {
+        let mut config: AppConfig = toml::from_str("[default_modes]\nclaude = \"plan\"").unwrap();
+        let claude = BackendKind::Claude;
+        assert_eq!(config.preferred_mode_for(claude).as_deref(), Some("plan"));
+
+        config.startup_modes.insert("claude".into(), "manual".into());
+        config.startup_modes.insert("codex".into(), "manual".into());
+        let saved = toml::to_string(&config).unwrap();
+        let mut config: AppConfig = toml::from_str(&saved).unwrap();
+        assert_eq!(config.preferred_mode_for(claude).as_deref(), Some("manual"));
+        assert_eq!(config.saved_mode_for(claude).as_deref(), Some("plan"));
+        assert_eq!(config.preferred_mode_for(BackendKind::Codex), None);
+
+        config.persist_agent_mode = false;
+        assert_eq!(config.preferred_mode_for(claude).as_deref(), Some("manual"));
+        config.startup_modes.remove("claude");
+        assert_eq!(config.preferred_mode_for(claude), None);
     }
 }
 

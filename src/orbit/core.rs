@@ -439,9 +439,10 @@ impl Core {
                 let fresh = AppConfig::load();
                 state.config.persist_agent_mode = fresh.persist_agent_mode;
                 state.config.default_modes = fresh.default_modes;
+                state.config.startup_modes = fresh.startup_modes;
                 let desired = state.new_session_settings.as_ref()
                     .map(|(_, mode)| mode.clone())
-                    .or_else(|| state.config.saved_mode_for(state.backend))
+                    .or_else(|| state.config.preferred_mode_for(state.backend))
                     .map(|m| crate::orbit::modes::normalize_mode(state.backend, &m))
                     .unwrap_or_else(|| crate::orbit::modes::normalize_mode(state.backend, &state.current_mode));
                 let changed = desired != state.current_mode;

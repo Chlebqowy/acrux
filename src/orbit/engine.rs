@@ -67,7 +67,7 @@ pub(crate) async fn start_backend_session(
         .map(|(model, _)| model.clone()).filter(|model| !model.is_empty());
     let initial_mode = state.new_session_settings.as_ref()
         .map(|(_, mode)| mode.clone())
-        .or_else(|| state.config.saved_mode_for(state.backend))
+        .or_else(|| state.config.preferred_mode_for(state.backend))
         .map(|m| modes::normalize_mode(state.backend, &m))
         .unwrap_or_else(|| modes::default_mode_for(state.backend));
     state.modes = modes::modes_for(state.backend);

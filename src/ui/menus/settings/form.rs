@@ -33,6 +33,8 @@ pub struct Form {
     pub model_effort: String,
     /// Default model per agent, in `AGENTS` order (empty = the agent's own).
     pub models: [String; 4],
+    /// Explicit default mode per agent, in `AGENTS` order.
+    pub startup_modes: [Option<String>; 4],
     pub ollama_url: String,
     /// Token budgets: agy 5h, agy 7d, Claude 5h, Claude 7d (`25M`, `500k` or a number).
     pub caps: [String; 4],
@@ -82,6 +84,7 @@ impl Form {
             model: model.to_owned(),
             model_effort: c.model_efforts.get(model).cloned().unwrap_or_else(|| INHERIT.to_owned()),
             models: AGENTS.map(|k| c.default_model_for(k).unwrap_or_default()),
+            startup_modes: AGENTS.map(|k| c.startup_mode_for(k)),
             ollama_url: c.ollama_url.clone(),
             caps: crate::orbit::core::caps_of(c).map(show_cap),
             peers,
@@ -123,6 +126,14 @@ impl Form {
                 model => {
                     c.default_models.insert(key, model.to_owned());
                 }
+            }
+        }
+        for (kind, mode) in AGENTS.into_iter().zip(&self.startup_modes) {
+            let key = kind.short_label();
+            if let Some(mode) = mode {
+                c.startup_modes.insert(key.to_owned(), mode.clone());
+            } else {
+                c.startup_modes.remove(key);
             }
         }
         let keep = |new: &str, old: &mut String| {
@@ -309,11 +320,17 @@ mod tests {
         assert_eq!(toml::to_string(&config).unwrap(), before);
 
         f.models[1] = " opus ".to_owned();
+        f.startup_modes[1] = Some("manual".to_owned());
         f.model_effort = "Max".to_owned();
         f.caps[2] = "500k".to_owned();
         f.locations[0].repo_url = " https://example.com/c.git ".to_owned();
         f.apply(&mut config, &mut prefs);
         assert_eq!(config.default_model_for(BackendKind::Claude).as_deref(), Some("opus"));
+        let mut reopened = form(&config, &prefs, "sonnet");
+        assert_eq!(reopened.startup_modes[1].as_deref(), Some("manual"));
+        reopened.startup_modes[1] = None;
+        reopened.apply(&mut config, &mut prefs);
+        assert_eq!(config.startup_mode_for(BackendKind::Claude), None);
         assert_eq!(config.effort_for_model("sonnet"), "Max");
         assert_eq!(config.claude_5h_cap, 500_000);
         assert_eq!(config.cloud_repo_url, "https://example.com/c.git");
