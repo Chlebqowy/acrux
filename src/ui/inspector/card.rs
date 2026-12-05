@@ -6,7 +6,6 @@
 use egui::{Color32, CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::{Act, Row, Section, View};
-use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, gradient_rect, gradient_rect_shape};
 use crate::ui::style::Tokens;
@@ -87,43 +86,13 @@ fn header(ui: &Ui, rect: Rect, head: &Head<'_>, open: bool, t: &Tokens) {
     if let Some(pct) = head.progress {
         let right = meta_x - 10.0;
         if right > x + 16.0 {
-            meter(ui, Rect::from_min_max(pos2(x, cy - 3.0), pos2(right, cy + 3.0)), pct, Level::Normal, t, fx::Fx::at(0.0, fx::Effects::Fast));
+            meter(ui, Rect::from_min_max(pos2(x, cy - 3.0), pos2(right, cy + 3.0)), pct, t);
         }
     }
 }
 
-/// How full a meter is, for its colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    Normal,
-    Warn,
-    Danger,
-}
-
-impl Level {
-    /// Deck's thresholds: `warn` and `danger` as fractions.
-    pub fn of(pct: f32, warn: f32, danger: f32) -> Self {
-        if pct >= danger {
-            Level::Danger
-        } else if pct >= warn {
-            Level::Warn
-        } else {
-            Level::Normal
-        }
-    }
-
-    pub fn ink(self) -> Option<Ink> {
-        match self {
-            Level::Normal => None,
-            Level::Warn => Some(Ink::Warning),
-            Level::Danger => Some(Ink::Danger),
-        }
-    }
-}
-
-/// A 6 px pill meter (mobile `.steps-progress`): raised track, agent gradient fill (warning /
-/// danger past Deck's thresholds; danger also breathes with `fx::glow_warn`).
-pub fn meter(ui: &Ui, track: Rect, pct: f32, level: Level, t: &Tokens, clock: fx::Fx) {
+/// A 6 px pill meter (mobile `.steps-progress`): raised track, agent gradient fill.
+pub fn meter(ui: &Ui, track: Rect, pct: f32, t: &Tokens) {
     let p = ui.painter();
     let r = track.height() / 2.0;
     p.rect_filled(track, r, t.raised);
@@ -132,15 +101,7 @@ pub fn meter(ui: &Ui, track: Rect, pct: f32, level: Level, t: &Tokens, clock: fx
     }
     let w = (track.width() * pct.clamp(0.0, 1.0)).max(track.height()).min(track.width());
     let fill = Rect::from_min_size(track.min, vec2(w, track.height()));
-    let g = match level {
-        Level::Normal => t.agent_grad(),
-        Level::Warn => Gradient::even(90.0, &[t.warning, crate::ui::paint::mix(t.warning, 0.7, t.danger)]),
-        Level::Danger => {
-            fx::glow_warn(p, fill, r, t.danger, clock);
-            Gradient::even(90.0, &[crate::ui::paint::mix(t.danger, 0.8, t.warning), t.danger])
-        }
-    };
-    gradient_rect(p, fill, r, &g);
+    gradient_rect(p, fill, r, &t.agent_grad());
 }
 
 /// Deck's empty text for a card ("No active plan").

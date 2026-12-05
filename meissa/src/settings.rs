@@ -44,28 +44,24 @@ pub fn key(key: KeyEvent, state: &mut AppState) {
                         8 => {
                             if let Some(n) = parse_token_cap(&val) {
                                 state.config.agy_5h_cap = n.max(100_000);
-                                state.limits.agy.cap_5h = state.config.agy_5h_cap;
                                 state.config.save();
                             }
                         }
                         9 => {
                             if let Some(n) = parse_token_cap(&val) {
                                 state.config.agy_7d_cap = n.max(100_000);
-                                state.limits.agy.cap_7d = state.config.agy_7d_cap;
                                 state.config.save();
                             }
                         }
                         10 => {
                             if let Some(n) = parse_token_cap(&val) {
                                 state.config.claude_5h_cap = n.max(100_000);
-                                state.limits.claude.cap_5h = state.config.claude_5h_cap;
                                 state.config.save();
                             }
                         }
                         11 => {
                             if let Some(n) = parse_token_cap(&val) {
                                 state.config.claude_7d_cap = n.max(100_000);
-                                state.limits.claude.cap_7d = state.config.claude_7d_cap;
                                 state.config.save();
                             }
                         }
@@ -253,7 +249,6 @@ fn adjust_setting_step(state: &mut AppState, forward: bool) {
             } else {
                 state.config.agy_5h_cap.saturating_sub(step).max(1_000_000)
             };
-            state.limits.agy.cap_5h = state.config.agy_5h_cap;
             state.config.save();
         }
         9 => {
@@ -263,7 +258,6 @@ fn adjust_setting_step(state: &mut AppState, forward: bool) {
             } else {
                 state.config.agy_7d_cap.saturating_sub(step).max(5_000_000)
             };
-            state.limits.agy.cap_7d = state.config.agy_7d_cap;
             state.config.save();
         }
         10 => {
@@ -273,7 +267,6 @@ fn adjust_setting_step(state: &mut AppState, forward: bool) {
             } else {
                 state.config.claude_5h_cap.saturating_sub(step).max(1_000_000)
             };
-            state.limits.claude.cap_5h = state.config.claude_5h_cap;
             state.config.save();
         }
         11 => {
@@ -283,7 +276,6 @@ fn adjust_setting_step(state: &mut AppState, forward: bool) {
             } else {
                 state.config.claude_7d_cap.saturating_sub(step).max(5_000_000)
             };
-            state.limits.claude.cap_7d = state.config.claude_7d_cap;
             state.config.save();
         }
         13 => state.toggle_sidebar(),

@@ -325,10 +325,11 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     }
     lines.push(Line::from(""));
 
-    // Section 5: Dual 5-hour & Weekly (7d) Limits (BOTH Antigravity & Claude Code visible at once)
+    // Section 5: 5-hour & Weekly (7d) Limits (Antigravity, Claude Code & Codex)
     lines.push(section_header("◎", "Limits", Some("5h / 7d".to_string()), t.accent, true, t));
-    lines.push(render_limit_row("agy   ", &state.limits.agy, t));
-    lines.push(render_limit_row("claude", &state.limits.claude, t));
+    lines.push(render_limit_row("agy   ", crate::backend::BackendKind::Agy, &state.limits.agy, t));
+    lines.push(render_limit_row("claude", crate::backend::BackendKind::Claude, &state.limits.claude, t));
+    lines.push(render_limit_row("codex ", crate::backend::BackendKind::Codex, &state.limits.codex, t));
     lines.push(Line::from(""));
 
     // Section 6: Mobile Remote Control (Orbit phone app)
@@ -365,40 +366,44 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 
 fn render_limit_row(
     label: &str,
-    stats: &crate::usage::WindowLimitStats,
+    backend: crate::backend::BackendKind,
+    stats: &crate::usage::AgentLimits,
     t: &crate::theme::Theme,
 ) -> Line<'static> {
-    let p5 = (stats.pct_5h() * 100.0).round() as u64;
-    let p7 = (stats.pct_7d() * 100.0).round() as u64;
+    let ((p5_opt, e5), (p7_opt, e7)) = crate::usage::effective_windows(backend, stats);
     let bar5_w = 6usize;
     let bar7_w = 5usize;
-    let f5 = ((bar5_w as f64) * stats.pct_5h()).round() as usize;
-    let f7 = ((bar7_w as f64) * stats.pct_7d()).round() as usize;
-    let alert = |p: u64| {
-        if p >= 90 {
-            Some(t.danger)
-        } else if p >= 70 {
-            Some(t.warning)
-        } else {
-            None
-        }
+    let alert = |p: Option<f64>| match p {
+        Some(v) if v >= 0.90 => Some(t.danger),
+        Some(v) if v >= 0.70 => Some(t.warning),
+        _ => None,
     };
-    let bar = |w: usize, f: usize, p: u64| -> Vec<Span<'static>> {
+    let bar = |w: usize, p: Option<f64>| -> Vec<Span<'static>> {
+        let f = p.map(|v| ((w as f64) * v.clamp(0.0, 1.0)).round() as usize).unwrap_or(0);
         if let Some(c) = alert(p) {
             vec![
                 Span::styled("█".repeat(f), Style::default().fg(c)),
                 Span::styled("░".repeat(w - f), Style::default().fg(t.bar_track)),
             ]
-        } else {
+        } else if p.is_some() {
             t.gradient_bar(w, f)
+        } else {
+            vec![Span::styled("░".repeat(w), Style::default().fg(t.bar_track))]
         }
+    };
+    let fmt_pct = |p: Option<f64>, exact: bool| match p {
+        Some(v) => {
+            let n = (v * 100.0).round().clamp(0.0, 100.0) as u64;
+            if exact { format!("{n:>3}%") } else { format!("~{n:>2}%") }
+        }
+        None => " N/A".to_string(),
     };
 
     let mut spans = vec![Span::styled(format!("  {label} "), Style::default().fg(t.text_secondary))];
-    spans.extend(bar(bar5_w, f5, p5));
-    spans.push(Span::styled(format!("{p5:>3}% "), Style::default().fg(t.text)));
-    spans.extend(bar(bar7_w, f7, p7));
-    spans.push(Span::styled(format!("{p7:>3}%"), Style::default().fg(t.text_muted)));
+    spans.extend(bar(bar5_w, p5_opt));
+    spans.push(Span::styled(format!("{} ", fmt_pct(p5_opt, e5)), Style::default().fg(t.text)));
+    spans.extend(bar(bar7_w, p7_opt));
+    spans.push(Span::styled(fmt_pct(p7_opt, e7), Style::default().fg(t.text_muted)));
     Line::from(spans)
 }
 

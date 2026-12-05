@@ -35,6 +35,7 @@ pub mod tabs;
 pub mod terminal;
 pub mod tool;
 pub mod typography;
+pub mod usage;
 pub mod widgets;
 
 use std::cell::RefCell;
@@ -287,6 +288,8 @@ pub struct Acrux {
     pub toast: Option<(String, f64)>,
     /// Notification cards for agents in other tabs (`notices`).
     pub notices: notices::Notices,
+    /// Usage warning / limit banner above the composer (Orbit mobile `.usage-notice`).
+    pub usage_notice: usage::UsageNoticeState,
     pub now: f64,
     next_id: u64,
     pub demo: Option<String>,
@@ -371,6 +374,7 @@ impl Acrux {
             toast_tx,
             toast: None,
             notices: notices::Notices::default(),
+            usage_notice: usage::UsageNoticeState::default(),
             now: 0.0,
             next_id: 1,
             demo,
@@ -1110,6 +1114,12 @@ impl Acrux {
 
     pub fn set_toast(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), self.now));
+    }
+
+    /// Triggers an immediate forced usage/limits refresh (bypassing the 5-minute external throttle).
+    pub fn refresh_usage(&mut self) {
+        let _ = self.globals.usage_cmd.send(crate::orbit::usage::UsageCommand::Refresh { force: true });
+        self.set_toast("Refreshing usage…");
     }
 
     /// Installs Acrux's fonts, or the computer's when chosen and found.

@@ -91,13 +91,11 @@ fn avoid_guide<R>(ui: &mut Ui, guide: Option<Rect>, add: impl FnOnce(&mut Ui) ->
     }
 }
 
-/// What is wrong with the session as a whole (paused, out of tokens, errors).
+/// What is wrong with the session as a whole (paused, errors).
+/// Usage warnings and limit-reached errors are shown in the mobile `.usage-notice` banner above the composer.
 fn problems(ui: &mut Ui, s: &AppState, t: &Tokens, guide: Option<Rect>) {
     if s.paused {
         avoid_guide(ui, guide, |ui| line(ui, "Paused and saved. Alt+Z resumes.", t.warning));
-    }
-    if let Some((title, detail)) = s.out_of_tokens_notice() {
-        avoid_guide(ui, guide, |ui| line(ui, format!("{title}\n{detail}"), t.danger));
     }
     if let Some(err) = &s.error_banner {
         avoid_guide(ui, guide, |ui| line(ui, err.clone(), t.danger));

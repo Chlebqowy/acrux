@@ -18,7 +18,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, Mutex};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[derive(Default)]
 pub enum BackendKind {
@@ -883,6 +883,12 @@ fn dispatch_claude_message(
                         ],
                     }));
                 }
+        }
+
+        "rate_limit_event" => {
+            if let Some(info) = msg.get("rate_limit_info").filter(|v| v.is_object()) {
+                let _ = tx.send(AcpEvent::ClaudeRateLimit(info.clone()));
+            }
         }
 
         "result" => {

@@ -1767,8 +1767,8 @@ pub enum Floating {
     Toast,
     /// `.permission-card`: radius 14, 1.5 px warning gradient border, 2 drifting blobs.
     PermissionCard,
-    /// `.usage-notice` (`tone` = warning, or danger at the limit): radius 14.
-    UsageNotice { limit: bool },
+    /// `.usage-notice` in `tone` (the usage colour, see `ui::usage::usage_colour`): radius 14.
+    UsageNotice { tone: Color32 },
     /// `.unavailable-callout`: radius 14, `--glass`, decor blobs (the web's warning tint is
     /// overridden by `background-image: none`).
     UnavailableCallout,
@@ -1834,8 +1834,7 @@ pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
             glass(painter, pr, pc, &Glass { highlight: Some(white(if toast { 0.22 } else { 0.16 })), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
             menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift4(if toast { 11.0 } else { 13.0 }), fx);
         }
-        Floating::UsageNotice { limit } => {
-            let tone = if limit { t.danger } else { t.warning };
+        Floating::UsageNotice { tone } => {
             let stops = [(0.0, alpha(tone, 0.18)), (1.0, alpha(t.tone_edit_2, 0.10))];
             glass(painter, rect, 14.0, &Glass { border: Some((1.0, color_mix(tone, 0.45, t.border))), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
             let (pr, pc) = padding_box(rect, 14.0, 1.0);

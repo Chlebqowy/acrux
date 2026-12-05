@@ -57,6 +57,7 @@ struct Chip {
     busy: bool,
     /// Waiting for the user's permission.
     waiting: bool,
+    out_of_usage: bool,
     unread: bool,
     editor: bool,
     terminal: bool,
@@ -85,6 +86,7 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
                 colour: own.unwrap_or(t.ramp[1]),
                 busy: s.is_some_and(|s| s.turn_active || s.local_status.is_some()),
                 waiting: s.is_some_and(|s| s.pending_permission.is_some()),
+                out_of_usage: s.is_some_and(|s| s.out_of_tokens_notice().is_some()),
                 unread: tab.unread,
                 editor: editor.is_some(),
                 terminal,
@@ -215,6 +217,11 @@ fn pill(
 ) {
     let id = Id::unique(("acrux-tab", chip.id));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
+    let resp = if chip.out_of_usage && !chip.waiting {
+        resp.on_hover_text("Out of usage")
+    } else {
+        resp
+    };
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &chip.label));
     let renaming = matches!(acrux.overlay, Overlay::Rename { tab, .. } if tab == chip.id);
     let hovered = ui.rect_contains_pointer(rect);
@@ -241,6 +248,8 @@ fn pill(
     } else if chip.waiting {
         p.circle_filled(dot, 4.0, t.warning);
         p.circle_stroke(dot, 6.0, Stroke::new(1.0, t.warning));
+    } else if chip.out_of_usage {
+        paint_icon(p, Icon::Alert, dot, 13.0, t.danger);
     } else if chip.busy {
         fx::dot_pulse(p, dot, chip.colour, Fx::at(acrux.sky_clock, Fx::mode(ui.ctx())));
     } else {

@@ -17,7 +17,7 @@ use crate::orbit::agents::AgentRegistry;
 use crate::orbit::engine::*;
 use crate::orbit::remote::{RemoteCommand, RemoteServer};
 use crate::orbit::state::{AppState, PickerKind, PickerOption, RolloverPhase, SidebarSection};
-use crate::orbit::usage::LimitsSnapshot;
+use crate::orbit::usage::{AUTO_REFRESH_INTERVAL, IDLE_REFRESH_INTERVAL, LimitsSnapshot, UsageCommand, UsageTracker, now_ms};
 
 /// What the UI asks a tab to do.
 #[derive(Debug, Clone)]
@@ -70,6 +70,7 @@ pub enum Cmd {
 pub struct Globals {
     pub bins: BinPaths,
     pub limits: watch::Receiver<LimitsSnapshot>,
+    pub usage_cmd: mpsc::UnboundedSender<UsageCommand>,
     pub sync_trigger: mpsc::UnboundedSender<AppConfig>,
     /// The usage budgets the limits scanner works with ([`caps_of`]).
     pub caps: Arc<watch::Sender<[u64; 4]>>,
@@ -269,7 +270,15 @@ impl Core {
                     }
                 }
                 Ok(()) = limits.changed() => {
-                    self.state.limits = limits.borrow().clone();
+                    let updated = limits.borrow_and_update().clone();
+                    let backend = self.state.backend;
+                    if self.state.limits.for_backend(backend).limit_hit
+                        && !updated.for_backend(backend).limit_hit
+                        && self.state.token_limit_error.as_deref().is_some_and(crate::orbit::usage::is_limit_error)
+                    {
+                        self.state.token_limit_error = None;
+                    }
+                    self.state.limits = updated;
                     self.changed();
                 }
                 Ok(()) = sessions.changed(), if !self.demo => {
@@ -371,6 +380,32 @@ impl Core {
             _ => None,
         };
         let prompt_done = prompt_stop_reason.is_some();
+
+        // Forward rate-limit and turn-completion signals to the background UsageTracker
+        // (mirrors Orbit's bridge/server.mjs hooks).
+        match &ev {
+            AcpEvent::ClaudeRateLimit(info) => {
+                let _ = self.globals.usage_cmd.send(UsageCommand::ClaudeRateLimit(info.clone()));
+            }
+            AcpEvent::RpcError { message, .. } => {
+                let _ = self.globals.usage_cmd.send(UsageCommand::LimitError {
+                    backend: state.backend,
+                    text: message.clone(),
+                });
+            }
+            AcpEvent::Disconnected(reason) => {
+                let _ = self.globals.usage_cmd.send(UsageCommand::LimitError {
+                    backend: state.backend,
+                    text: reason.clone(),
+                });
+            }
+            AcpEvent::PromptFinished { stop_reason } if stop_reason != "error" => {
+                let _ = self.globals.usage_cmd.send(UsageCommand::TurnSucceeded {
+                    backend: state.backend,
+                });
+            }
+            _ => {}
+        }
 
         mirror_event_to_remote(&ev, state, remote_srv).await;
         state.handle_acp_event(ev);
@@ -661,8 +696,8 @@ impl Core {
     }
 }
 
-/// Start the process-wide background services: the 5 h / 7 day limits scanner and the cloud
-/// sync loop (both lifted from Orbit Deck's `main`). Returns the shared [`Globals`].
+/// Start the process-wide background services: the 5 h / 7 day limits scanner (ported from
+/// Orbit's `bridge/server.mjs`) and the cloud sync loop. Returns the shared [`Globals`].
 pub fn start_globals(
     rt: &tokio::runtime::Handle,
     config: &AppConfig,
@@ -691,23 +726,92 @@ pub fn start_globals(
             }
         }
     });
+    let agy_available = AgentRegistry::detect(&bins.agy, &bins.claude, &bins.codex, &config.ollama_url)
+        .is_installed(BackendKind::Agy);
     let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
+    let (usage_cmd_tx, mut usage_cmd_rx) = mpsc::unbounded_channel::<UsageCommand>();
     let (caps_tx, mut caps_rx) = watch::channel(caps_of(config));
+    let agy_bin = bins.agy.clone();
+    let usage_repaint = repaint.clone();
     rt.spawn(async move {
+        let tracker = Arc::new(Mutex::new(UsageTracker::new(agy_bin, agy_available)));
+        // Publish persisted + local readings immediately so the sidebar isn't empty while
+        // `agy usage --json` and Claude OAuth run.
+        {
+            let [agy_5h, agy_7d, _, _] = *caps_rx.borrow();
+            let tr = tracker.clone();
+            if let Ok(initial) = tokio::task::spawn_blocking(move || {
+                let mut guard = tr.lock().unwrap_or_else(|p| p.into_inner());
+                guard.snapshot_fast(agy_5h, agy_7d)
+            })
+            .await
+            {
+                let _ = limits_tx.send(initial);
+                (usage_repaint)();
+            }
+        }
+        let mut force_next = false;
+        let mut fast_only = false;
         loop {
-            let [agy_5h, agy_7d, claude_5h, claude_7d] = *caps_rx.borrow_and_update();
+            let [agy_5h, agy_7d, _, _] = *caps_rx.borrow_and_update();
+            let tr = tracker.clone();
+            let force = std::mem::take(&mut force_next);
+            let fast = std::mem::take(&mut fast_only);
             let snap = tokio::task::spawn_blocking(move || {
-                crate::orbit::usage::scan_limits(agy_5h, agy_7d, claude_5h, claude_7d)
+                let mut guard = tr.lock().unwrap_or_else(|p| p.into_inner());
+                if fast && !force {
+                    guard.snapshot_fast(agy_5h, agy_7d)
+                } else {
+                    guard.scan(force, agy_5h, agy_7d)
+                }
             })
             .await;
-            if let Ok(s) = snap
-                && limits_tx.send(s).is_err() {
+            let mut interval = IDLE_REFRESH_INTERVAL;
+            if let Ok(s) = snap {
+                if s.needs_fast_refresh(now_ms()) {
+                    interval = AUTO_REFRESH_INTERVAL;
+                }
+                if limits_tx.send(s).is_err() {
                     break;
                 }
-            // Every 30 s, or at once when the budgets change.
+                (usage_repaint)();
+            }
             tokio::select! {
-                () = tokio::time::sleep(Duration::from_secs(30)) => {}
-                Ok(()) = caps_rx.changed() => {}
+                () = tokio::time::sleep(interval) => {}
+                Ok(()) = caps_rx.changed() => {
+                    fast_only = true;
+                }
+                Some(cmd) = usage_cmd_rx.recv() => {
+                    let tr = tracker.clone();
+                    match cmd {
+                        UsageCommand::Refresh { force } => {
+                            force_next = force;
+                        }
+                        UsageCommand::ClaudeRateLimit(info) => {
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let mut guard = tr.lock().unwrap_or_else(|p| p.into_inner());
+                                guard.note_claude_rate_limit(&info);
+                            }).await;
+                            fast_only = true;
+                        }
+                        UsageCommand::LimitError { backend, text } => {
+                            let matched = tokio::task::spawn_blocking(move || {
+                                let mut guard = tr.lock().unwrap_or_else(|p| p.into_inner());
+                                guard.note_limit_error(backend, &text)
+                            }).await.unwrap_or(false);
+                            if !matched {
+                                continue;
+                            }
+                            fast_only = true;
+                        }
+                        UsageCommand::TurnSucceeded { backend } => {
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let mut guard = tr.lock().unwrap_or_else(|p| p.into_inner());
+                                guard.clear_limit_error(backend);
+                            }).await;
+                        }
+                    }
+                }
             }
         }
     });
@@ -738,7 +842,14 @@ pub fn start_globals(
                 }
         }
     });
-    Globals { bins, limits: limits_rx, sync_trigger: sync_trigger_tx, caps: Arc::new(caps_tx), repaint }
+    Globals {
+        bins,
+        limits: limits_rx,
+        usage_cmd: usage_cmd_tx,
+        sync_trigger: sync_trigger_tx,
+        caps: Arc::new(caps_tx),
+        repaint,
+    }
 }
 
 /// The four usage budgets of `config`: agy 5 h and 7 d, Claude 5 h and 7 d.
@@ -750,7 +861,8 @@ pub fn caps_of(config: &AppConfig) -> [u64; 4] {
 pub fn demo_globals(config: &AppConfig, repaint: Arc<dyn Fn() + Send + Sync>) -> Globals {
     let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
     std::mem::forget(limits_tx);
+    let (usage_cmd, _usage_rx) = mpsc::unbounded_channel();
     let (sync_trigger, _rx) = mpsc::unbounded_channel();
     let caps = Arc::new(watch::channel(caps_of(config)).0);
-    Globals { bins: BinPaths::defaults(&config.ollama_url), limits: limits_rx, sync_trigger, caps, repaint }
+    Globals { bins: BinPaths::defaults(&config.ollama_url), limits: limits_rx, usage_cmd, sync_trigger, caps, repaint }
 }

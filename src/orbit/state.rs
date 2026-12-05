@@ -1883,6 +1883,7 @@ impl AppState {
                     self.max_tokens = max_tokens;
                 }
             }
+            AcpEvent::ClaudeRateLimit(_) => {}
             AcpEvent::PermissionRequested(req) => {
                 if self.pending_permission.is_none() {
                     self.pending_permission = Some(req);
@@ -2170,60 +2171,36 @@ impl AppState {
         self.pending_permission = self.permission_queue.pop_front();
     }
 
+    /// Resolves the shared quota and the session's most recent limit error.
+    pub fn usage_view(&self) -> crate::orbit::usage::UsageView {
+        use crate::orbit::usage::{UsageLevel, UsageNotice, describe_limits, now_ms};
+
+        let mut view = describe_limits(
+            self.backend,
+            self.backend.label(),
+            Some(self.limits.for_backend(self.backend)),
+            now_ms(),
+        );
+        if let Some(err) = &self.token_limit_error
+            && view.notice.as_ref().is_none_or(|n| n.level != UsageLevel::Limit)
+        {
+            view.fraction = Some(1.0);
+            view.notice = Some(UsageNotice {
+                level: UsageLevel::Limit,
+                key: format!("limit-err-{}", self.backend.short_label()),
+                title: format!("{} usage limit reached", self.backend.label()),
+                body: err.clone(),
+            });
+        }
+        view
+    }
+
     /// Returns `(headline, detail)` when the active engine has hit its token/usage limit.
     pub fn out_of_tokens_notice(&self) -> Option<(String, String)> {
-        if let Some(err) = &self.token_limit_error {
-            return Some((
-                format!("{} usage / token limit reached", self.backend.label()),
-                err.clone(),
-            ));
-        }
-        match self.backend {
-            BackendKind::Claude => {
-                if self.limits.claude.is_5h_exhausted() {
-                    let reset = self
-                        .limits
-                        .claude
-                        .resets_5h
-                        .as_deref()
-                        .map(|r| format!(" · resets at {r}"))
-                        .unwrap_or_default();
-                    return Some((
-                        "Claude 5-hour limit reached (100%)".to_string(),
-                        format!("No 5h tokens left{reset}. Switch engine or wait for reset."),
-                    ));
-                }
-                if self.limits.claude.is_7d_exhausted() {
-                    let reset = self
-                        .limits
-                        .claude
-                        .resets_7d
-                        .as_deref()
-                        .map(|r| format!(" · resets {r}"))
-                        .unwrap_or_default();
-                    return Some((
-                        "Claude 7-day weekly limit reached (100%)".to_string(),
-                        format!("Weekly Claude quota exhausted{reset}."),
-                    ));
-                }
-            }
-            BackendKind::Agy => {
-                if self.limits.agy.is_5h_exhausted() {
-                    return Some((
-                        "Antigravity 5-hour limit reached (100%)".to_string(),
-                        "Rolling 5-hour Antigravity quota is full. Switch engines or adjust cap in Ctrl+,.".to_string(),
-                    ));
-                }
-                if self.limits.agy.is_7d_exhausted() {
-                    return Some((
-                        "Antigravity 7-day weekly limit reached (100%)".to_string(),
-                        "Rolling 7-day Antigravity quota is full. Switch engines or adjust cap in Ctrl+,.".to_string(),
-                    ));
-                }
-            }
-            BackendKind::Codex | BackendKind::Local => {}
-        }
-        None
+        self.usage_view()
+            .notice
+            .filter(|n| n.level == crate::orbit::usage::UsageLevel::Limit)
+            .map(|n| (n.title, n.body))
     }
 }
 

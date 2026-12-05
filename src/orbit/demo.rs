@@ -137,10 +137,20 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
             populate_conversation(state, false);
             state.backend = crate::orbit::backend::BackendKind::Claude;
             state.agent_name = "Claude Code".to_string();
-            state.limits.claude.exact_pct_5h = Some(1.0);
-            state.limits.claude.exact_pct_7d = Some(0.45);
-            state.limits.claude.resets_5h = Some("19:30".to_string());
-            state.limits.claude.resets_7d = Some("Nov 27 01:00".to_string());
+            let now = crate::orbit::usage::now_ms();
+            state.limits.claude = crate::orbit::usage::AgentLimits {
+                pct_5h: Some(1.0),
+                pct_7d: Some(0.45),
+                exact: true,
+                exact_5h: Some(true),
+                exact_7d: Some(true),
+                resets_5h_at: Some(now + 2.0 * 3_600_000.0 + 15.0 * 60_000.0),
+                resets_7d_at: Some(now + 3.0 * 86_400_000.0),
+                limit_hit: true,
+                limit_resets_at: Some(now + 2.0 * 3_600_000.0 + 15.0 * 60_000.0),
+                limit_message: Some("Claude usage limit reached".to_string()),
+                ..Default::default()
+            };
         }
         DemoScenario::Populated => {
             populate_conversation(state, false);
@@ -210,10 +220,41 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
     state.cached_tokens = 38_200;
     state.turn_count = 4;
     state.cost_usd = Some(0.18);
-    state.limits.agy.tokens_5h = 2_100_000;
-    state.limits.agy.tokens_7d = 9_000_000;
-    state.limits.claude.tokens_5h = 17_088_000;
-    state.limits.claude.tokens_7d = 125_000_000;
+    let now = crate::orbit::usage::now_ms();
+    state.limits.agy = crate::orbit::usage::AgentLimits {
+        pct_5h: Some(0.14),
+        pct_7d: Some(0.52),
+        tokens_5h: 2_100_000,
+        tokens_7d: 9_000_000,
+        exact: true,
+        exact_5h: Some(true),
+        exact_7d: Some(true),
+        resets_5h_at: Some(now + 3.0 * 3_600_000.0 + 40.0 * 60_000.0),
+        resets_7d_at: Some(now + 4.0 * 86_400_000.0),
+        ..Default::default()
+    };
+    state.limits.claude = crate::orbit::usage::AgentLimits {
+        pct_5h: Some(0.92),
+        pct_7d: Some(0.64),
+        tokens_5h: 17_088_000,
+        tokens_7d: 125_000_000,
+        exact: true,
+        exact_5h: Some(true),
+        exact_7d: Some(true),
+        resets_5h_at: Some(now + 1.0 * 3_600_000.0 + 20.0 * 60_000.0),
+        resets_7d_at: Some(now + 2.0 * 86_400_000.0),
+        ..Default::default()
+    };
+    state.limits.codex = crate::orbit::usage::AgentLimits {
+        pct_5h: Some(0.28),
+        pct_7d: Some(0.19),
+        exact: true,
+        exact_5h: Some(true),
+        exact_7d: Some(true),
+        resets_5h_at: Some(now + 4.0 * 3_600_000.0),
+        resets_7d_at: Some(now + 5.0 * 86_400_000.0),
+        ..Default::default()
+    };
     state.remote_url = Some("http://192.168.1.42:8787".to_string());
     state.remote_clients = 1;
     state.fixed_turn_elapsed_secs = Some(if streaming { 14 } else { 9 });

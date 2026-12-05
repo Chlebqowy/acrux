@@ -60,6 +60,8 @@ pub enum AcpEvent {
         used_tokens: u64,
         max_tokens: u64,
     },
+    /// Claude Code `rate_limit_event.rate_limit_info` JSON payload.
+    ClaudeRateLimit(Value),
     PermissionRequested(PermissionRequest),
     PromptFinished {
         stop_reason: String,

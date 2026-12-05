@@ -58,6 +58,11 @@ src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
                     core.rs runs one tab on tokio and publishes AppState snapshots
+src/orbit/usage/    per-agent usage & rate-limit fetching ported from Orbit mobile (`bridge/server.mjs`
+                    + `android-egui/src/usage.rs`): `agy usage --json` + auto-calibrated transcript
+                    fallback, Claude `rate_limit_event` + OAuth `/api/oauth/usage` poll, Codex
+                    `~/.codex/sessions` rollout `rate_limits` (lapsed reset -> 0%), persisted state
+                    in `~/.config/acrux-ai/usage-limits.json`, plus `describe_limits` (Warn / Limit notices)
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
 src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys, commands and the strip
                     change tabs; the tab data and `new_tab`/`close_tab`/... stay in ui/mod.rs), strip
@@ -128,8 +133,13 @@ src/ui/sidebar/     left sidebar: mod (keys, actions), top (agent tiles and grou
                     session row with rename + armed delete, and its rename form; F2 / Delete), keylist (the commands
                     pane's other face: the key table; F1, `/keys`, B), foot (footer + folded rail)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
-                    header, scroll), card (mobile .steps-card shell, meters), steps, tools,
-                    agents (subagents), usage (usage + limits), remote; hidden under 1100 px
+                    header, scroll), card (mobile .steps-card shell, meters), steps, sessions,
+                    usage (Antigravity, Claude and Codex 5h/7d limits from `orbit::usage`, tooltips,
+                    reset countdowns and manual Refresh), remote; hidden under 1100 px
+src/ui/usage.rs     Orbit mobile's usage colour ramp and `.usage-notice` banner above the composer
+                    (dismissible warnings at >= 90%, persistent limit errors). The banner, Active
+                    Sessions and the tab strip share `AppState::usage_view`. Out of usage takes
+                    precedence over Working and Unread.
 src/orbit/notify.rs  finished turns, approvals and questions (`Watch` diffs a tab's state); each tab's
                     core shows them as desktop notifications (`notify-rust`: Windows toasts,
                     freedesktop/libnotify) while the window isn't focused (the UI sets the flag each frame)

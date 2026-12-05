@@ -224,13 +224,13 @@ impl Component for Body {
                             cx.emit(action);
                         }
                         let focus = std::mem::take(&mut acrux.focus_composer);
-                        let Some(tab) = acrux.tabs.get_mut(index) else { return };
-                        // The conversation above, the composer at the bottom.
+                        // The conversation above, the usage notice + composer at the bottom.
                         let area = ui.max_rect();
+                        let composer_layout = composer::layout(ui, area, &acrux.tabs[index].draft, &state);
+                        let composer_w = composer_layout.rect.width();
+                        let notice_space = acrux.usage_notice.space(ui, &state, composer_w);
                         let mut above = area;
-                        // The home screen stays where it is while the composer grows over it.
-                        let draft = if state.items.is_empty() { "" } else { tab.draft.as_str() };
-                        above.max.y -= composer::space(ui, draft, area);
+                        above.max.y = composer_layout.conversation_bottom() - notice_space;
                         let mut stream_ui = ui.new_child(egui::UiBuilder::new().max_rect(above));
                         stream_ui.set_clip_rect(above.intersect(ui.clip_rect()));
                         let reading_mode = acrux.mode == Mode::Conversation;
@@ -242,8 +242,12 @@ impl Component for Body {
                         let stream_out = stream::conversation(&mut stream_ui, &state, &t, id, &mut acrux.reading, reading_mode, fold);
                         let mut cmds = stream_out.cmds;
                         let open_file = stream_out.open_file;
-                        cmds.extend(composer::composer(ui, area, tab, &state, &t, &look, focus));
-                        let top = area.max.y - composer::space(ui, acrux.tabs.get(index).map_or("", |t| &t.draft), area);
+                        let composer_top = composer_layout.rect.top();
+                        acrux.usage_notice.draw(ui, area, composer_top, composer_w, &state, &t, &look);
+                        if let Some(tab) = acrux.tabs.get_mut(index) {
+                            cmds.extend(composer::composer(ui, &composer_layout, tab, &state, &t, &look, focus));
+                        }
+                        let top = composer_top - notice_space;
                         cmds.extend(menus::show(ui, acrux, area, top));
                         conversation::panel::show(ui, acrux, &state, above);
                         stage = above;

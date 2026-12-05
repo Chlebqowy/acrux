@@ -25,6 +25,7 @@ const ROW_R: f32 = 12.0;
 pub enum SessionStatus {
     Approval,
     Question,
+    OutOfUsage,
     Working,
     Unread,
     Connecting,
@@ -40,6 +41,8 @@ impl SessionStatus {
             } else {
                 Self::Approval
             }
+        } else if s.out_of_tokens_notice().is_some() {
+            Self::OutOfUsage
         } else if s.is_working() {
             Self::Working
         } else if unread {
@@ -57,6 +60,7 @@ impl SessionStatus {
         match self {
             Self::Approval => "Approval",
             Self::Question => "Question",
+            Self::OutOfUsage => "Out of usage",
             Self::Working => "Working",
             Self::Unread => "Unread",
             Self::Connecting => "Connecting",
@@ -70,7 +74,7 @@ impl SessionStatus {
             Self::Approval | Self::Question | Self::Connecting => Ink::Warning,
             Self::Working => Ink::Success,
             Self::Unread => Ink::AccentStrong,
-            Self::Error => Ink::Danger,
+            Self::OutOfUsage | Self::Error => Ink::Danger,
             Self::Idle => Ink::Muted,
         }
     }
@@ -130,6 +134,7 @@ impl ActiveSession {
 
 pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
     let working = v.sessions.iter().filter(|s| s.status == SessionStatus::Working).count();
+    let limited = v.sessions.iter().filter(|s| s.status == SessionStatus::OutOfUsage).count();
     let attention = v
         .sessions
         .iter()
@@ -137,6 +142,8 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         .count();
     let (meta, meta_ink) = if attention > 0 {
         (format!("{attention} waiting"), Ink::Warning)
+    } else if limited > 0 {
+        (format!("{limited} out of usage"), Ink::Danger)
     } else if working > 0 {
         (format!("{working} working"), Ink::Success)
     } else if v.sessions.is_empty() {
@@ -207,7 +214,11 @@ fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egu
     let status = galley(ui, x.status.label(), META, status_color);
     let status_l = side_r - status.size().x;
     text_left(p, status, status_l, sub_c, status_color);
-    let dot_space = if matches!(x.status, SessionStatus::Working | SessionStatus::Approval | SessionStatus::Question | SessionStatus::Unread) {
+    let dot_space = if matches!(
+        x.status,
+        SessionStatus::Working | SessionStatus::Approval | SessionStatus::Question
+            | SessionStatus::Unread | SessionStatus::OutOfUsage
+    ) {
         let dot_c = pos2(status_l - 7.0, sub_c);
         if x.status == SessionStatus::Working {
             fx::dot_pulse(p, dot_c, status_color, clock);
@@ -226,4 +237,33 @@ fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egu
         text_left(p, sub, text_l + indent, sub_c, t.muted);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbit::usage::{UsageLevel, now_ms};
+
+    #[test]
+    fn quota_errors_override_working_and_unread_but_warnings_do_not() {
+        let mut state = AppState::new(String::new(), Default::default());
+        state.backend = BackendKind::Claude;
+        state.connection = ConnectionState::Connected;
+        state.limits.claude.exact = true;
+        state.limits.claude.pct_5h = Some(0.92);
+        assert_eq!(state.usage_view().notice.unwrap().level, UsageLevel::Warn);
+        assert_eq!(SessionStatus::from_state(&state, true), SessionStatus::Unread);
+
+        state.turn_active = true;
+        assert_eq!(SessionStatus::from_state(&state, true), SessionStatus::Working);
+        state.token_limit_error = Some("Usage limit reached".into());
+        assert_eq!(state.usage_view().notice.unwrap().level, UsageLevel::Limit);
+        assert_eq!(SessionStatus::from_state(&state, true), SessionStatus::OutOfUsage);
+
+        state.token_limit_error = None;
+        state.limits.claude.pct_5h = Some(1.0);
+        assert_eq!(SessionStatus::from_state(&state, true), SessionStatus::OutOfUsage);
+        state.limits.claude.resets_5h_at = Some(now_ms() - 1_000.0);
+        assert_eq!(SessionStatus::from_state(&state, true), SessionStatus::Working);
+    }
 }

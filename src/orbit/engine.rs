@@ -1389,19 +1389,15 @@ pub(crate) async fn execute_slash_command(
                         match w {
                             "agy5h" => {
                                 state.config.agy_5h_cap = n;
-                                state.limits.agy.cap_5h = n;
                             }
                             "agy7d" => {
                                 state.config.agy_7d_cap = n;
-                                state.limits.agy.cap_7d = n;
                             }
                             "claude5h" => {
                                 state.config.claude_5h_cap = n;
-                                state.limits.claude.cap_5h = n;
                             }
                             "claude7d" => {
                                 state.config.claude_7d_cap = n;
-                                state.limits.claude.cap_7d = n;
                             }
                             _ => {}
                         }

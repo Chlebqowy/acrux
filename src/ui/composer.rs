@@ -11,7 +11,7 @@
 //! Unlike mobile, the decorations only move while an agent works (like the rest of Acrux).
 
 use egui::emath::TSTransform;
-use egui::text::{CCursor, CCursorRange, CharIndex};
+use egui::text::{CCursor, CCursorRange, CharIndex, LayoutJob};
 use egui::{Color32, Event, Id, Key, Modifiers, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use super::fx::{self, Ease, Env, Fx};
@@ -30,13 +30,14 @@ const CONTROL_H: f32 = 44.0;
 /// Mobile's `TEXTAREA_R`.
 const TEXTAREA_R: f32 = 14.0;
 /// The field scrolls past this many lines.
-const MAX_ROWS: f32 = 8.0;
+const MAX_ROWS: usize = 8;
 /// Mobile's field padding around its text, above and below together.
 const FIELD_PAD: f32 = 22.0;
 /// Mobile's `.tui-main` gap, between the conversation and the composer.
 const GAP: f32 = 12.0;
 /// Space under the composer.
 const PAD_B: f32 = 4.0;
+const FIELD_INSET: f32 = 1.0 + S3;
 
 pub fn field_id(tab: &Tab) -> Id {
     Id::unique(("acrux-composer", tab.id))
@@ -48,19 +49,43 @@ pub fn width(area: f32) -> f32 {
 }
 
 /// Height of the text field for `draft`.
-fn field_height(ui: &Ui, draft: &str, composer_w: f32) -> f32 {
-    // Composer padding, send button and its gap, then the surface's own inset.
-    let text_w = composer_w - 2.0 * S2 - CONTROL_H - S2 - 2.0 * (1.0 + S3);
-    // A trailing newline still takes its (empty) line.
-    let probe = if draft.is_empty() || draft.ends_with('\n') { format!("{draft} ") } else { draft.to_owned() };
-    let row = INPUT.galley(ui, " ", Color32::WHITE).size().y;
-    let text = INPUT.galley_wrapped(ui, &probe, Color32::WHITE, text_w.max(40.0)).size().y;
-    (text.min(row * MAX_ROWS) + FIELD_PAD).max(CONTROL_H)
+fn field_height(ui: &Ui, draft: &str, text_w: f32) -> f32 {
+    let font = INPUT.font_id();
+    let mut job = LayoutJob::simple(draft.to_owned(), font.clone(), Color32::WHITE, text_w);
+    // Match multiline TextEdit, including the spaces before a wrap.
+    job.keep_trailing_whitespace = true;
+    job.wrap.max_rows = MAX_ROWS;
+    ui.fonts_mut(|fonts| {
+        let row_height = fonts.row_height(&font);
+        let rows = fonts.layout_job(job).rows.len().max(1);
+        (rows as f32 * row_height + FIELD_PAD).max(CONTROL_H)
+    })
 }
 
-/// What the composer takes from the bottom of `area` (the conversation gets the rest).
-pub fn space(ui: &Ui, draft: &str, area: Rect) -> f32 {
-    field_height(ui, draft, width(area.width())) + 2.0 * S2 + GAP + PAD_B
+pub struct Layout {
+    pub rect: Rect,
+    queueing: bool,
+}
+
+impl Layout {
+    pub fn conversation_bottom(&self) -> f32 {
+        self.rect.top() - GAP
+    }
+}
+
+pub fn layout(ui: &Ui, area: Rect, draft: &str, state: &AppState) -> Layout {
+    let connected = matches!(state.connection, ConnectionState::Connected | ConnectionState::Demo);
+    let visible_draft = if connected || state.turn_active { draft } else { "" };
+    let queueing = state.turn_active && !visible_draft.trim().is_empty();
+    let width = width(area.width());
+    let buttons_width = if queueing { 2.0 } else { 1.0 } * (CONTROL_H + S2);
+    let text_width = width - 2.0 * (S2 + FIELD_INSET) - buttons_width;
+    let height = field_height(ui, visible_draft, text_width) + 2.0 * S2;
+    let rect = Rect::from_min_size(
+        pos2(area.center().x - width / 2.0, area.bottom() - PAD_B - height),
+        vec2(width, height),
+    );
+    Layout { rect, queueing }
 }
 
 /// Takes `key` from the input if it is pressed with modifiers `want` accepts.
@@ -180,7 +205,7 @@ fn agent_short(backend: BackendKind) -> &'static str {
 
 /// Draws the composer at the bottom of `area` and returns what the user asked for. `focus`
 /// takes the keyboard.
-pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens, look: &Look, focus: bool) -> Vec<Cmd> {
+pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &Tokens, look: &Look, focus: bool) -> Vec<Cmd> {
     let mut cmds = Vec::new();
     let mut submit = false;
     keys(ui, tab, s, &mut cmds, &mut submit);
@@ -189,12 +214,7 @@ pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens
     // Typing stays possible while a turn runs, even if the connection dropped.
     let field_enabled = connected || s.turn_active;
 
-    let w = width(area.width());
-    let field_h = field_height(ui, &tab.draft, w);
-    let rect = Rect::from_min_size(
-        pos2(area.center().x - w / 2.0, area.bottom() - PAD_B - field_h - 2.0 * S2),
-        vec2(w, field_h + 2.0 * S2),
-    );
+    let rect = layout.rect;
     let id = field_id(tab);
     let focused = field_enabled && ui.memory(|m| m.has_focus(id));
     // Mobile's `agent_line`.
@@ -205,7 +225,7 @@ pub fn composer(ui: &mut Ui, area: Rect, tab: &mut Tab, s: &AppState, t: &Tokens
     let inner = rect.shrink(S2);
     let send_rect = Rect::from_min_size(pos2(inner.right() - CONTROL_H, inner.bottom() - CONTROL_H), Vec2::splat(CONTROL_H));
     // While a turn runs a draft can be queued: Stop moves left to make room for Send.
-    let queueing = s.turn_active && !tab.draft.trim().is_empty();
+    let queueing = layout.queueing;
     let stop_rect = if queueing { send_rect.translate(vec2(-(CONTROL_H + S2), 0.0)) } else { send_rect };
     let text_rect = Rect::from_min_max(inner.min, pos2(stop_rect.left() - S2, inner.bottom()));
     let field = input_surface(ui, t, look.theme, text_rect, focused.then_some(line));
@@ -302,7 +322,7 @@ fn input_surface(ui: &Ui, t: &Tokens, theme: ThemeMode, area: Rect, focus_line: 
     if let Some(line) = focus_line {
         fx::ring(ui.painter(), area, TEXTAREA_R, 1.0, |_| line);
     }
-    area.shrink2(vec2(1.0 + S3, 1.0))
+    area.shrink2(vec2(FIELD_INSET, 1.0))
 }
 
 /// Mobile's `send_button` (`.btn-primary.btn-icon.btn-send`, or `.btn-danger…` to stop):
@@ -344,4 +364,44 @@ fn send_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, label: &str, stop: b
         }
     });
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composer_grows_only_for_rows_that_wrap_at_the_current_width() {
+        let context = egui::Context::default();
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+            let mut state = AppState::new(String::new(), Default::default());
+            state.connection = ConnectionState::Connected;
+            let draft = "Follow up after the agent has finished the current task.";
+            let draft_width = INPUT.galley(ui, draft, Color32::WHITE).size().x;
+            let area = Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(draft_width + 4.0 + 2.0 * (S2 + FIELD_INSET) + 1.5 * (CONTROL_H + S2), 480.0),
+            );
+            let idle = layout(ui, area, draft, &state);
+            assert!(!idle.queueing);
+            assert_eq!(idle.rect.height(), CONTROL_H + 2.0 * S2);
+            state.turn_active = true;
+            let busy = layout(ui, area, draft, &state);
+            assert!(busy.queueing);
+            assert_eq!(busy.rect, layout(ui, area, "first\nsecond", &state).rect);
+            assert!(busy.rect.height() > idle.rect.height());
+            let empty = layout(ui, area, "", &state);
+            assert_eq!(empty.rect.height(), CONTROL_H + 2.0 * S2);
+            assert!(!empty.queueing);
+            assert_eq!(
+                layout(ui, area, "first\n", &state).rect,
+                layout(ui, area, "first\nsecond", &state).rect,
+            );
+            assert_eq!(
+                layout(ui, area, &"line\n".repeat(MAX_ROWS - 1), &state).rect,
+                layout(ui, area, &"line\n".repeat(MAX_ROWS + 4), &state).rect,
+            );
+        });
+        output.textures_delta.clear();
+    }
 }

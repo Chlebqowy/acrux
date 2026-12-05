@@ -76,6 +76,8 @@ pub enum Row {
     Step(usize),
     /// An active session (index into the card's list).
     Session(usize),
+    /// The Limits card's refresh button.
+    RefreshLimits,
     /// The phone link's copy button.
     CopyUrl,
     /// Share to phone / Stop sharing.
@@ -91,7 +93,7 @@ fn rows(section: Section, open: bool, s: Option<&AppState>, sessions: &[sessions
     match section {
         Section::Steps => rows.extend((0..s.map_or(0, |s| s.plan.len())).map(Row::Step)),
         Section::Sessions => rows.extend((0..sessions.len()).map(Row::Session)),
-        Section::Limits => {}
+        Section::Limits => rows.push(Row::RefreshLimits),
         Section::Remote => {
             if s.is_some_and(|s| s.remote_url.is_some()) {
                 rows.push(Row::CopyUrl);
@@ -145,6 +147,8 @@ pub enum Act {
     Select(Section, usize),
     /// Switch to the open agent tab with this id.
     SwitchTab(u64),
+    /// Force-refresh usage limits now.
+    RefreshUsage,
     Copy(String),
     /// Hide the inspector (Ctrl+Shift+I brings it back).
     Hide,
@@ -166,6 +170,8 @@ pub struct View<'a> {
     pub fx: Fx,
     /// Each agent's own colour (limits rows).
     pub agent_ink: [egui::Color32; 4],
+    /// Live limits snapshot (from the active agent tab or process-wide scanner).
+    pub limits: crate::orbit::usage::LimitsSnapshot,
 }
 
 impl View<'_> {
@@ -210,6 +216,10 @@ impl Component for Inspector {
             let ring = cx.focused && acrux.inspector.keyboard;
             let nav = &acrux.inspector;
             let kb = ring.then(|| current(nav, state.as_deref(), &active_sessions)).flatten();
+            let limits = state
+                .as_deref()
+                .map(|s| s.limits.clone())
+                .unwrap_or_else(|| acrux.globals.limits.borrow().clone());
             let view = View {
                 t: &acrux.tokens,
                 state,
@@ -219,6 +229,7 @@ impl Component for Inspector {
                 kb,
                 fx: Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx())),
                 agent_ink: super::sidebar::AGENTS.map(|k| acrux.agent_tokens(k).accent),
+                limits,
             };
             acts.extend(draw(ui, rect, &view));
             acrux.inspector.reveal = false;
@@ -305,6 +316,7 @@ fn activate(row: Row, s: Option<&AppState>, sessions: &[sessions::ActiveSession]
         Row::Head(section) => Some(Act::Toggle(section)),
         Row::Step(_) => None,
         Row::Session(i) => sessions.get(i).map(|x| Act::SwitchTab(x.tab_id)),
+        Row::RefreshLimits => Some(Act::RefreshUsage),
         Row::CopyUrl => s?.remote_url.clone().map(Act::Copy),
         Row::Share => Some(Act::Send(Cmd::ToggleRemote)),
     }
@@ -445,6 +457,7 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) -> std::result
             acrux.focus_composer = true;
             acrux.tool_focused = None;
         }
+        Act::RefreshUsage => acrux.refresh_usage(),
         Act::Copy(text) => ctx.copy_text(text),
         Act::Hide => toggle(acrux),
         Act::Leave => {
