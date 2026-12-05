@@ -2,7 +2,7 @@
 //! where the terminal has them, unicode half blocks elsewhere (and in screenshots).
 //!
 //! The renderers are plain functions of `AppState`, so the picker and the encoded image live in
-//! a thread-local; the encoding is redone only when the cell size changes.
+//! a thread-local; each size is encoded once.
 
 use std::cell::RefCell;
 
@@ -19,7 +19,8 @@ pub const ICON_PNG: &[u8] = include_bytes!("../assets/meissa.png");
 struct Icon {
     picker: Picker,
     image: DynamicImage,
-    cached: Option<(Size, Protocol)>,
+    /// Encoded images by size (the home screen's large icon and the inspector's small one).
+    cached: Vec<(Size, Protocol)>,
 }
 
 thread_local! {
@@ -44,7 +45,7 @@ pub fn init(query: bool) {
         }
     }
     let Ok(image) = image::load_from_memory(ICON_PNG) else { return };
-    ICON.with(|icon| *icon.borrow_mut() = Some(Icon { picker, image, cached: None }));
+    ICON.with(|icon| *icon.borrow_mut() = Some(Icon { picker, image, cached: Vec::new() }));
 }
 
 /// The icon's size in cells for a square of `rows` text rows (cells are about twice as tall as
@@ -59,11 +60,14 @@ pub fn draw(frame: &mut Frame, area: Rect) {
         let mut icon = icon.borrow_mut();
         let Some(icon) = icon.as_mut() else { return };
         let want = Size::new(area.width, area.height);
-        if icon.cached.as_ref().is_none_or(|(size, _)| *size != want) {
+        if !icon.cached.iter().any(|(size, _)| *size == want) {
             let Ok(proto) = icon.picker.new_protocol(icon.image.clone(), want, Resize::Fit(None)) else { return };
-            icon.cached = Some((want, proto));
+            if icon.cached.len() >= 4 {
+                icon.cached.remove(0);
+            }
+            icon.cached.push((want, proto));
         }
-        if let Some((_, proto)) = &icon.cached {
+        if let Some((_, proto)) = icon.cached.iter().find(|(size, _)| *size == want) {
             let got = proto.size();
             let x = area.x + area.width.saturating_sub(got.width) / 2;
             let y = area.y + area.height.saturating_sub(got.height) / 2;

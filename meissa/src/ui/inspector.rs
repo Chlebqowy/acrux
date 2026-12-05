@@ -45,7 +45,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     } else {
         ("● Idle".to_string(), t.success)
     };
-    let pad = max_w.saturating_sub(activity.chars().count() + timer.len());
+    // Meissa's icon (3 rows, square) sits in the top-right corner, beside the first three rows.
+    let icon = crate::icon::size_for(3);
+    let icon_w = if inner.width >= 24 && inner.height >= 8 { icon.width + 1 } else { 0 };
+    let pad = max_w.saturating_sub(activity.chars().count() + timer.len() + icon_w as usize);
     lines.push(Line::from(vec![
         Span::styled(
             activity,
@@ -55,6 +58,9 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         Span::styled(timer, Style::default().fg(t.text_muted)),
     ]));
     lines.push(Line::from(""));
+    if icon_w > 0 {
+        lines.push(Line::from(""));
+    }
 
     // Section 1: Steps checklist
     let done_steps = state
@@ -352,6 +358,9 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     frame.render_widget(Paragraph::new(lines).style(Style::default().bg(t.surface)), inner);
+    if icon_w > 0 {
+        crate::icon::draw(frame, Rect::new(inner.right() - icon.width, inner.y, icon.width, icon.height));
+    }
 }
 
 fn render_limit_row(
