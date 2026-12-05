@@ -1863,9 +1863,9 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
 
 /// Frosted work area with a contrast-preserving wash over the backdrop texture.
 /// Acrux: `colour` is the work area's surface (mobile's `work_area_colors`), `border` the
-/// theme border.
+/// theme border. The wash alphas match Orbit's `fx::work_surface`; change both together.
 pub fn work_surface(painter: &Painter, rect: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
-    let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.76 });
+    let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 });
     glass(painter, rect, 14.0, &Glass {
         border: Some((1.0, border)),
         frost,
