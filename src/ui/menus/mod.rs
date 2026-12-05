@@ -14,6 +14,7 @@
 
 mod approval;
 pub(super) mod list;
+mod modal;
 mod question;
 mod settings;
 mod skills;
@@ -28,6 +29,7 @@ use super::sidebar::{Section, options};
 use super::{Acrux, Overlay, Tab};
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind, PickerOption};
+pub use modal::ErrorModal;
 pub use question::Picks;
 pub use settings::Report;
 pub use settings::SettingsTab;

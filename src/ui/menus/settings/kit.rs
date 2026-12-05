@@ -58,12 +58,19 @@ pub fn section(ui: &mut Ui, category: Category, icon: Icon, title: &str, sub: &s
         crate::ui::widgets::hairline(ui, ui.max_rect().left()..=ui.max_rect().left() + w, ui.cursor().top(), t);
         ui.add_space(S3);
     }
+    section_head(ui, tone(category, t).0, icon, title, sub, t);
+    ui.add_space(S2);
+    add(ui);
+}
+
+/// `.settings-section-head`: a 36 pt icon tile tinted with `colour`, the title and its subtitle.
+pub fn section_head(ui: &mut Ui, colour: Color32, icon: Icon, title: &str, sub: &str, t: &Tokens) {
+    let w = ui.available_width();
     let tg = TITLE.galley_wrapped(ui, title, t.text, w - 48.0);
     let sg = (!sub.is_empty()).then(|| TEXT.galley_wrapped(ui, sub, t.muted, w - 48.0));
     let text_h = tg.size().y + sg.as_ref().map_or(0.0, |g| g.size().y);
     let (r, _) = ui.allocate_exact_size(vec2(w, text_h.max(36.0)), Sense::hover());
     let tile = Rect::from_min_size(pos2(r.left(), r.center().y - 18.0), vec2(36.0, 36.0));
-    let colour = tone(category, t).0;
     ui.painter().rect_filled(tile, 10.0, fade(colour, 0.2));
     paint_icon(ui.painter(), icon, tile.center(), 16.0, colour);
     let x = tile.right() + S3;
@@ -73,8 +80,6 @@ pub fn section(ui: &mut Ui, category: Category, icon: Icon, title: &str, sub: &s
     if let Some(g) = sg {
         ui.painter().galley(pos2(x, y + title_h), g, t.muted);
     }
-    ui.add_space(S2);
-    add(ui);
 }
 
 /// `.pairing-box`: a bordered surface around related controls.
