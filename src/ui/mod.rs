@@ -233,6 +233,7 @@ pub struct Acrux {
     pub config: AppConfig,
     pub prefs: Prefs,
     pub tabs: Vec<Tab>,
+    parked_sessions: Vec<Tab>,
     pub active: usize,
     /// Tab shown on the right of the active one (split view), by id.
     pub split: Option<u64>,
@@ -327,6 +328,7 @@ impl Acrux {
             config,
             prefs,
             tabs: Vec::new(),
+            parked_sessions: Vec::new(),
             active: 0,
             split: None,
             pane: 0,
@@ -721,7 +723,7 @@ impl Acrux {
         self.save_tabs();
     }
 
-    /// Like the mobile drawer, New starts a separate conversation with the selected agent.
+    /// Like the mobile drawer, New changes the conversation shown in the current view.
     pub fn new_session(&mut self) {
         if self.active_state().is_some_and(|s| s.remote_peer) {
             self.send(Cmd::NewPeerSession);
@@ -733,16 +735,16 @@ impl Acrux {
                 demo: self.demo.as_ref().map(|_| "empty".to_owned()),
             };
             let settings = (state.current_model.clone(), state.current_mode.clone());
-            let index = self.open_agent_tab(spec, None, Some(settings));
-            self.select(index);
+            self.open_agent_tab(spec, None, Some(settings));
+            let tab = self.tabs.pop().expect("new session tab");
+            self.show_session(tab);
         } else {
             self.new_tab(None);
         }
         self.focus_composer = true;
     }
 
-    /// Select a session using its agent, as Orbit's drawer does. On desktop each
-    /// conversation has its own tab so changing selection preserves ongoing work.
+    /// Select a session using its agent, as Orbit's drawer does.
     pub fn open_session(&mut self, session: &crate::orbit::acp::SessionSummary) {
         let focused = self.active_state();
         if focused.as_ref().is_some_and(|s| s.remote_peer) {
@@ -754,10 +756,11 @@ impl Acrux {
             }));
             return;
         }
-        if let Some(index) = self.tabs.iter().position(|tab| tab.state().is_some_and(|s| {
-            !s.remote_peer && session.matches(s.backend, s.session_id.as_deref().or(s.opening_session_id.as_deref()))
-        })) {
-            self.select(index);
+        let existing = self.session_tabs().find(|tab| tab.state().is_some_and(|s| {
+            !s.remote_peer && session.matches(s.backend, s.selected_session_id())
+        })).map(|tab| tab.id);
+        if let Some(id) = existing {
+            self.select_session_tab(id);
             return;
         }
         if self.demo.is_none() && focused.as_ref().is_some_and(|s| !s.agent_registry.is_installed(session.backend)) {
@@ -769,8 +772,50 @@ impl Acrux {
         } else {
             focused.map(|s| s.cwd.clone()).unwrap_or_default()
         };
-        let index = self.open_agent(session.backend, cwd, ResumeMode::ResumeId(session.id.clone()), self.demo.clone(), None);
-        self.select(index);
+        self.open_agent(session.backend, cwd, ResumeMode::ResumeId(session.id.clone()), self.demo.clone(), None);
+        let tab = self.tabs.pop().expect("resumed session tab");
+        self.show_session(tab);
+    }
+
+    /// Agent conversations can keep running after another session takes their view.
+    fn show_session(&mut self, mut tab: Tab) {
+        let index = self.focused_index();
+        if let Some(current) = self.tabs.get_mut(index).filter(|tab| tab.agent().is_some()) {
+            std::mem::swap(&mut tab.pinned, &mut current.pinned);
+            let previous = std::mem::replace(current, tab);
+            if self.split == Some(previous.id) {
+                self.split = None;
+            }
+            if previous.state().is_some_and(|s| {
+                s.is_working() || s.pending_permission.is_some() || !s.queued_prompts.is_empty()
+                || s.remote_url.is_some() || s.connection == crate::orbit::state::ConnectionState::Connecting
+            }) || !previous.draft.is_empty() || !previous.stash.is_empty() {
+                self.parked_sessions.push(previous);
+            } else {
+                previous.send(Cmd::Shutdown);
+            }
+            self.select(index);
+        } else {
+            self.tabs.push(tab);
+            self.select(self.tabs.len() - 1);
+        }
+        self.overlay = Overlay::None;
+    }
+
+    pub(crate) fn session_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs.iter().chain(&self.parked_sessions)
+    }
+
+    pub(crate) fn select_session_tab(&mut self, id: u64) -> bool {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+            self.select(index);
+        } else if let Some(index) = self.parked_sessions.iter().position(|tab| tab.id == id) {
+            let tab = self.parked_sessions.remove(index);
+            self.show_session(tab);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// Duplicate: same engine, folder and session (resumed in the new tab).
@@ -1040,6 +1085,19 @@ impl Acrux {
         if let Some(i) = self.tabs.iter().position(|t| t.state().is_some_and(|s| s.should_quit)) {
             self.close_tab(i);
         }
+        self.parked_sessions.retain(|tab| {
+            if tab.state().is_some_and(|s| s.should_quit) {
+                tab.send(Cmd::Shutdown);
+                false
+            } else {
+                true
+            }
+        });
+        for tab in &mut self.parked_sessions {
+            if tab.state().is_some_and(|s| s.items.len() > tab.seen_items) {
+                tab.unread = true;
+            }
+        }
         notices::watch(self, ctx);
         let focused = self.focused_index();
         for (i, tab) in self.tabs.iter_mut().enumerate() {
@@ -1139,7 +1197,7 @@ impl Acrux {
             self.config.save();
             self.prefs.save();
         }
-        for tab in &self.tabs {
+        for tab in self.session_tabs() {
             tab.send(Cmd::Config(Box::new(self.config.clone())));
         }
         let caps = core::caps_of(&self.config);
@@ -1148,13 +1206,13 @@ impl Acrux {
 
     pub fn shutdown(&mut self) {
         self.save_tabs();
-        for tab in &self.tabs {
+        for tab in self.session_tabs() {
             tab.send(Cmd::Shutdown);
         }
         // Give agents a moment to exit cleanly (Orbit Deck's shutdown path).
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
         while std::time::Instant::now() < deadline
-            && self.tabs.iter().any(|t| t.agent().is_some_and(|h| h.alive.load(std::sync::atomic::Ordering::SeqCst)))
+            && self.session_tabs().any(|t| t.agent().is_some_and(|h| h.alive.load(std::sync::atomic::Ordering::SeqCst)))
         {
             std::thread::sleep(std::time::Duration::from_millis(30));
         }

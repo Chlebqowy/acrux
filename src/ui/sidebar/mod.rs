@@ -247,7 +247,7 @@ fn entry_index(section: Section, s: Option<&AppState>) -> usize {
     match (section, s) {
         (Section::Agents, Some(s)) => AGENTS.iter().position(|k| *k == s.backend).unwrap_or(0),
         (Section::Sessions, Some(s)) => {
-            s.sessions.iter().position(|x| x.matches(s.backend, s.session_id.as_deref())).unwrap_or(0)
+            s.sessions.iter().position(|x| x.matches(s.backend, s.selected_session_id())).unwrap_or(0)
         }
         (other, Some(s)) if other.picker().is_some() => options(other, s).iter().position(|o| o.active).unwrap_or(0),
         _ => 0,

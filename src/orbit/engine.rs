@@ -3,7 +3,7 @@
 //! The terminal UI, key handling and CLI parsing were removed; `core.rs` drives these.
 #![allow(dead_code, clippy::too_many_arguments)]
 
-use crate::orbit::acp::{AcpClient, AcpEvent};
+use crate::orbit::acp::{AcpClient, AcpEvent, SessionSummary};
 use crate::orbit::backend::{
     discover_agy_sessions, discover_claude_sessions, discover_codex_sessions,
     discover_local_sessions, run_agy_subcommand, run_coder_cli, AgentClient, BackendKind,
@@ -25,7 +25,7 @@ use crate::orbit::acp::PermissionRequest;
 use crate::orbit::question;
 use crate::orbit::session_meta;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 #[derive(Clone)]
 pub struct BinPaths {
@@ -35,6 +35,7 @@ pub struct BinPaths {
     pub remote_port: u16,
     pub remote_token: String,
     pub local_rt: std::sync::Arc<LocalRuntimeManager>,
+    pub(crate) sessions: watch::Sender<Vec<SessionSummary>>,
 }
 
 impl BinPaths {
@@ -47,6 +48,7 @@ impl BinPaths {
             remote_port: 8787,
             remote_token: String::new(),
             local_rt: std::sync::Arc::new(LocalRuntimeManager::new(ollama_url.to_string())),
+            sessions: watch::Sender::new(Vec::new()),
         }
     }
 }
@@ -70,22 +72,19 @@ pub(crate) async fn start_backend_session(
         .unwrap_or_else(|| modes::default_mode_for(state.backend));
     state.modes = modes::modes_for(state.backend);
     state.current_mode = initial_mode.to_string();
-    state.remote_peer = false;
-    let workspace = cwd.to_owned();
+    if state.remote_peer {
+        state.remote_peer = false;
+        state.sessions.clone_from(&bins.sessions.borrow());
+    }
+    state.order_sessions();
     let backend = state.backend;
-    let resume_id = match resume {
-        ResumeMode::ResumeId(id) => Some(id.clone()),
-        _ => None,
-    };
-    if let Ok((sessions, history)) = tokio::task::spawn_blocking(move || {
-        let sessions = listed_sessions(&workspace);
-        let history = resume_id.as_deref().map_or_else(Vec::new, |id| {
-            crate::orbit::history::load(backend, id)
-        });
-        (sessions, history)
-    }).await {
-        state.sessions = sessions;
-        state.items.extend(history);
+    if matches!(backend, BackendKind::Claude | BackendKind::Codex)
+        && let ResumeMode::ResumeId(id) = resume
+    {
+        let id = id.clone();
+        if let Ok(history) = tokio::task::spawn_blocking(move || crate::orbit::history::load(backend, &id)).await {
+            state.items.extend(history);
+        }
     }
 
     match state.backend {
@@ -819,7 +818,7 @@ pub(crate) async fn run_palette_action(
                     "pick_mode" => state.open_picker(PickerKind::Mode),
                     "pick_effort" => state.open_picker(PickerKind::Effort),
                     "pick_workspace" => state.open_picker(PickerKind::Workspace),
-                    "pick_session" => open_session_picker(state, client).await,
+                    "pick_session" => state.open_picker(PickerKind::Session),
                     "toggle_remote" => {
                         toggle_remote_server(bins, state, remote_srv, remote_tx.clone()).await;
                     }
@@ -903,13 +902,13 @@ pub(crate) async fn apply_picker_choice(
 
 
 /// The combined session list, newest first, as in Orbit mobile's drawer.
-fn listed_sessions(cwd: &str) -> Vec<crate::orbit::acp::SessionSummary> {
+pub(crate) fn listed_sessions() -> Vec<SessionSummary> {
     const LIMIT: usize = 40;
     let metadata = session_meta::SessionMeta::load();
     let mut list = Vec::new();
     for (backend, mut sessions) in [
-        (BackendKind::Agy, discover_agy_sessions(cwd, LIMIT)),
-        (BackendKind::Claude, discover_claude_sessions(cwd, LIMIT)),
+        (BackendKind::Agy, discover_agy_sessions("", LIMIT)),
+        (BackendKind::Claude, discover_claude_sessions("", LIMIT)),
         (BackendKind::Codex, discover_codex_sessions(LIMIT)),
         (BackendKind::Local, discover_local_sessions(LIMIT)),
     ] {
@@ -963,40 +962,44 @@ async fn resume_listed_session(
 
 /// Sidebar rename: through the bridge on a phone tab (its own session list), else in Acrux's
 /// session file (`persist` is off for demo tabs, which only change what they show).
-pub(crate) fn rename_session(state: &mut AppState, client: &Option<AgentClient>, persist: bool, backend: BackendKind, id: &str, title: &str) {
+pub(crate) fn rename_session(state: &mut AppState, client: &Option<AgentClient>, persist: bool, backend: BackendKind, id: &str, title: &str) -> Option<String> {
     let title = session_meta::clean_title(title);
     if title.is_empty() {
         state.set_toast("Session title cannot be empty");
-        return;
+        return None;
     }
     if let Some(AgentClient::RemotePhone(pc)) = client {
         match pc.session_rename(id, &title) {
             Ok(()) => state.set_toast("Session renamed"),
             Err(e) => state.set_toast(format!("Rename failed: {e}")),
         }
-        return;
+        return None;
     }
     let stored = if persist { session_meta::rename(backend, id, &title) } else { Ok(title) };
     match stored {
         Ok(title) => {
             if let Some(s) = state.sessions.iter_mut().find(|s| s.matches(backend, Some(id))) {
-                s.title = title;
+                s.title.clone_from(&title);
             }
             state.set_toast("Session renamed");
+            Some(title)
         }
-        Err(e) => state.set_toast(e),
+        Err(e) => {
+            state.set_toast(e);
+            None
+        }
     }
 }
 
 /// Sidebar delete: takes the session off the list (the agent's own history stays, as in Orbit's
 /// bridge). A phone tab asks the bridge.
-pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>, persist: bool, backend: BackendKind, id: &str) {
+pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>, persist: bool, backend: BackendKind, id: &str) -> bool {
     if let Some(AgentClient::RemotePhone(pc)) = client {
         match pc.session_delete(id) {
             Ok(()) => state.set_toast("Session deleted"),
             Err(e) => state.set_toast(format!("Delete failed: {e}")),
         }
-        return;
+        return false;
     }
     let stored = if persist { session_meta::remove(backend, id) } else { Ok(()) };
     match stored {
@@ -1004,33 +1007,12 @@ pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>,
             state.sessions.retain(|s| !s.matches(backend, Some(id)));
             state.sidebar_index = state.sidebar_index.min(state.sessions.len().saturating_sub(1));
             state.set_toast("Session deleted");
+            true
         }
-        Err(e) => state.set_toast(e),
-    }
-}
-
-pub(crate) async fn open_session_picker(state: &mut AppState, client: &Option<AgentClient>) {
-    refresh_sessions(state, client).await;
-    state.open_picker(PickerKind::Session);
-}
-
-pub(crate) async fn refresh_sessions(state: &mut AppState, client: &Option<AgentClient>) {
-    if !state.remote_peer && state.connection != ConnectionState::Demo {
-        let cwd = state.cwd.clone();
-        if let Ok(sessions) = tokio::task::spawn_blocking(move || listed_sessions(&cwd)).await {
-            let current = state.sessions.iter().find(|s| s.matches(state.backend, state.session_id.as_deref())).cloned();
-            state.sessions = sessions;
-            if let Some(current) = current
-                && !state.sessions.iter().any(|s| s.matches(current.backend, Some(&current.id)))
-            {
-                state.sessions.insert(0, current);
-            }
+        Err(e) => {
+            state.set_toast(e);
+            false
         }
-    }
-    if state.backend == BackendKind::Agy
-        && let Some(c) = client.as_ref()
-    {
-        let _ = c.session_list(&state.cwd).await;
     }
 }
 
@@ -1334,7 +1316,7 @@ pub(crate) async fn execute_slash_command(
         "/resume" => {
             let sid = rest_args.first().cloned().unwrap_or_default();
             if sid.is_empty() {
-                open_session_picker(state, client).await;
+                state.open_picker(PickerKind::Session);
             } else if state.backend == BackendKind::Claude {
                 switch_backend(
                     BackendKind::Claude,

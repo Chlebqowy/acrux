@@ -84,7 +84,7 @@ pub fn watch(acrux: &mut Acrux, ctx: &Context) {
     }
     let notices = &mut acrux.notices;
     let mut alive = Vec::new();
-    for tab in &acrux.tabs {
+    for tab in acrux.tabs.iter().chain(&acrux.parked_sessions) {
         let Some(state) = tab.state() else { continue };
         alive.push(tab.id);
         let watch = notices.watch.entry(tab.id).or_default();
@@ -120,8 +120,7 @@ pub fn apply(acrux: &mut Acrux, id: Option<u64>, what: Do) {
     match what {
         Do::Dismiss => {}
         Do::Open => {
-            if let Some(index) = acrux.tabs.iter().position(|t| t.id == notice.tab) {
-                acrux.select(index);
+            if acrux.select_session_tab(notice.tab) {
                 acrux.read_conversation = true;
             }
         }
@@ -129,7 +128,7 @@ pub fn apply(acrux: &mut Acrux, id: Option<u64>, what: Do) {
             if notice.event.kind != Kind::Approval {
                 return;
             }
-            let Some(tab) = acrux.tabs.iter().find(|t| t.id == notice.tab) else { return };
+            let Some(tab) = acrux.session_tabs().find(|t| t.id == notice.tab) else { return };
             // Only the request the card shows (another may have taken its place).
             let current = tab.state().and_then(|s| s.pending_permission.as_ref().map(|r| r.tool_call_id.clone()));
             if current.is_some() && current == notice.event.request {

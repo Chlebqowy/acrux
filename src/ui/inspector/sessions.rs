@@ -92,12 +92,10 @@ pub struct ActiveSession {
 
 impl ActiveSession {
     pub fn collect(acrux: &crate::ui::Acrux) -> Vec<Self> {
-        let focused = acrux.focused_index();
+        let focused = acrux.focused().map(|tab| tab.id);
         acrux
-            .tabs
-            .iter()
-            .enumerate()
-            .filter_map(|(tab_index, tab)| {
+            .session_tabs()
+            .filter_map(|tab| {
                 let s = tab.state()?;
                 let wt = acrux.agent_tokens(s.backend);
                 let id = s.session_id.clone().unwrap_or_else(|| format!("tab-{}", tab.id));
@@ -120,7 +118,7 @@ impl ActiveSession {
                     title,
                     cwd: s.cwd.clone(),
                     backend: s.backend,
-                    active: tab_index == focused,
+                    active: Some(tab.id) == focused,
                     status: SessionStatus::from_state(&s, tab.unread),
                     tag_bg: wt.soft_grad(),
                     tag_fg: wt.accent_strong,

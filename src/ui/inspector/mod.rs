@@ -438,8 +438,9 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) -> std::result
             acrux.inspector.index = index;
         }
         Act::SwitchTab(tab_id) => {
-            let Some(index) = acrux.tabs.iter().position(|tab| tab.id == tab_id) else { return Ok(()) };
-            acrux.select(index);
+            if !acrux.select_session_tab(tab_id) {
+                return Ok(());
+            }
             acrux.inspector.keyboard = false;
             acrux.focus_composer = true;
             acrux.tool_focused = None;

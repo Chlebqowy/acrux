@@ -76,6 +76,15 @@ impl SessionMeta {
         self.removed.insert(key);
     }
 
+    pub(crate) fn apply_all(&self, list: &mut Vec<SessionSummary>) {
+        list.retain(|row| !self.removed.contains(&row.key()));
+        for row in list {
+            if let Some(title) = self.titles.get(&row.key()) {
+                row.title.clone_from(title);
+            }
+        }
+    }
+
     /// Drops removed sessions from `list` and puts custom titles on the rest.
     pub fn apply(&self, backend: BackendKind, list: &mut Vec<SessionSummary>) {
         list.retain(|s| !self.removed.contains(&key(backend, &s.id)));

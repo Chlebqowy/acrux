@@ -63,7 +63,7 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
     ];
     state.sessions = vec![
         SessionSummary {
-            backend: state.backend,
+            backend: crate::orbit::backend::BackendKind::Claude,
             updated_ms: 2,
             id: "sess_01jb9k4m8x".to_string(),
             title: "ACP reconnect & border merge".to_string(),
@@ -110,7 +110,9 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
 
     match scenario {
         DemoScenario::Empty => {
-            state.sessions.truncate(1);
+            if state.new_session_settings.is_none() {
+                state.sessions.truncate(1);
+            }
             state.used_tokens = 2_400;
         }
         DemoScenario::Error => {

@@ -128,11 +128,12 @@ src/ui/notices/     the in-app side of `orbit/notify.rs`: stacked cards in the c
                     the bottom (newest) card takes the global keys (`Group::Notices`, also in a terminal):
                     Alt+Shift+G open, D dismiss, Y / N allow / deny
 src/orbit/session_meta.rs  sidebar renames and removals, kept in `~/.config/acrux-ai/sessions.json` per
-                    engine, applied to the merged session list. The session drawer and /resume
-                    sort saved sessions across agents by update time, like Orbit mobile.
-                    Opening a row restores or selects its agent tab. New starts a separate
-                    session with the selected agent, folder, model and mode. Phone tabs use
-                    the peer's session list and its existing new/history/rename/delete messages.
+                    engine, applied to a shared catalog. A background task scans saved history
+                    on launch and once per minute. Tabs and /resume reuse the catalog and show
+                    the selected session above the remaining rows, which are ordered by update time.
+                    Open and New reuse the current chat tab. Work and drafts displaced from that
+                    tab stay available in Active Sessions. Phone tabs use the peer's session list
+                    and its existing new/history/rename/delete messages.
 src/orbit/history.rs  reads saved Claude and Codex messages for the conversation view while
                     the agent CLI resumes the model context. Antigravity and Local replay
                     history through their own clients.

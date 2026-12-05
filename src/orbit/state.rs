@@ -913,7 +913,7 @@ impl AppState {
                         id: s.key(),
                         label: s.title.clone(),
                         description: meta.join(" · "),
-                        active: s.matches(self.backend, self.session_id.as_deref()),
+                        active: s.matches(self.backend, self.selected_session_id()),
                     }
                 })
                 .collect(),
@@ -1753,6 +1753,7 @@ impl AppState {
                         },
                     );
                 }
+                self.order_sessions();
             }
             AcpEvent::SessionList(mut list) => {
                 if !self.remote_peer {
@@ -1763,7 +1764,7 @@ impl AppState {
                         self.sessions.push(session);
                     }
                 }
-                self.sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_ms));
+                self.order_sessions();
             }
             AcpEvent::AgentMessageChunk(chunk) => {
                 self.token_limit_error = None;
@@ -1939,6 +1940,7 @@ impl AppState {
                 self.cwd.clone_from(&session.cwd);
                 self.sessions.retain(|s| !s.matches(session.backend, Some(&session.id)));
                 self.sessions.insert(0, session);
+                self.order_sessions();
                 self.connection = ConnectionState::Connected;
                 self.items.clear();
                 self.tools.clear();
@@ -1965,6 +1967,30 @@ impl AppState {
             }
             AcpEvent::PeerUpdate { .. } | AcpEvent::QueuedDelivered(_) => {}
         }
+    }
+
+    pub(crate) fn selected_session_id(&self) -> Option<&str> {
+        self.opening_session_id.as_deref().or(self.session_id.as_deref())
+    }
+
+    pub(crate) fn order_sessions(&mut self) {
+        let selected = self.opening_session_id.as_ref().or(self.session_id.as_ref()).cloned();
+        let selected = selected.as_deref();
+        let backend = self.backend;
+        self.sessions.sort_by(|a, b| {
+            b.matches(backend, selected).cmp(&a.matches(backend, selected))
+                .then_with(|| b.updated_ms.cmp(&a.updated_ms))
+                .then_with(|| a.backend.short_label().cmp(b.backend.short_label()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
+
+    pub(crate) fn update_saved_sessions(&mut self, sessions: &[SessionSummary]) {
+        let placeholder = self.sessions.iter().find(|row| row.id.ends_with("-live")
+            && row.matches(self.backend, self.selected_session_id())).cloned();
+        self.sessions = sessions.to_vec();
+        self.sessions.extend(placeholder);
+        self.order_sessions();
     }
 
     /// Activity can outlive a foreground response (for example a Claude background task).

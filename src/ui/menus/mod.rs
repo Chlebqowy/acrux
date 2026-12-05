@@ -97,9 +97,6 @@ fn open_picker(acrux: &mut Acrux, kind: PickerKind) {
         return;
     }
     let Some(state) = acrux.active_state() else { return };
-    if kind == PickerKind::Session {
-        acrux.send(crate::orbit::core::Cmd::RefreshSessions);
-    }
     let index = rows(kind, &state).iter().position(|r| r.selected).unwrap_or(0);
     acrux.overlay = Overlay::Picker { kind, query: String::new(), index };
     acrux.menus.reveal = true;
@@ -142,7 +139,7 @@ fn rows(kind: PickerKind, s: &AppState) -> Vec<list::Row> {
                 } else {
                     format!("{} ? {}", x.backend.label(), x.cwd)
                 };
-                row(&x.key(), &x.title, &detail, x.matches(s.backend, s.session_id.as_deref()))
+                row(&x.key(), &x.title, &detail, x.matches(s.backend, s.selected_session_id()))
             })
             .collect(),
         PickerKind::Backend => super::sidebar::AGENTS

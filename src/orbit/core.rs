@@ -38,7 +38,6 @@ pub enum Cmd {
     Palette(String),
     OpenPicker(PickerKind),
     OpenSessionPicker,
-    RefreshSessions,
     Pick(PickerKind, PickerOption),
     ClosePicker,
     /// Activate a sidebar row (workspace, session, engine, model, mode, quick command).
@@ -137,6 +136,11 @@ pub(crate) fn spawn_tab_with_settings(
                 state.cwd.clone_from(&spec.cwd);
             }
         }
+    if spec.demo.is_none() {
+        state.update_saved_sessions(&globals.bins.sessions.borrow());
+    } else {
+        state.order_sessions();
+    }
     crate::ui::commands::advertise(&mut state.slash_commands);
     let snapshot = Arc::new(Mutex::new(Arc::new(state.clone())));
     let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -206,9 +210,11 @@ impl Core {
         let mut remote_srv: Option<RemoteServer> = None;
         let mut pending_agy_resume = initial_resume.clone();
         let mut limits = self.globals.limits.clone();
+        let mut sessions = bins.sessions.subscribe();
         let mut last_auto_sync: Option<Instant> = None;
 
         if !self.demo {
+            self.state.update_saved_sessions(&sessions.borrow_and_update());
             // Optional agents: if the backend isn't installed, pick the first available one.
             if matches!(initial_resume, ResumeMode::Fresh) && !self.state.agent_registry.is_installed(self.state.backend) {
                 if let Some(avail) = self.state.agent_registry.first_available() {
@@ -265,6 +271,13 @@ impl Core {
                 Ok(()) = limits.changed() => {
                     self.state.limits = limits.borrow().clone();
                     self.changed();
+                }
+                Ok(()) = sessions.changed(), if !self.demo => {
+                    let saved = sessions.borrow_and_update();
+                    if !self.state.remote_peer {
+                        self.state.update_saved_sessions(&saved);
+                        self.changed();
+                    }
                 }
                 Some(ev) = acp_rx.recv() => {
                     self.on_acp_event(ev, &mut client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &mut last_auto_sync).await;
@@ -363,6 +376,19 @@ impl Core {
         state.handle_acp_event(ev);
 
         if got_session_ready {
+            if !self.demo && !state.remote_peer
+                && let Some(session) = state.sessions.first()
+                    .filter(|s| s.matches(state.backend, state.session_id.as_deref()) && !s.id.ends_with("-live"))
+                    .cloned()
+            {
+                bins.sessions.send_if_modified(|saved| {
+                    if saved.iter().any(|row| row.matches(session.backend, Some(&session.id))) {
+                        return false;
+                    }
+                    saved.push(session);
+                    true
+                });
+            }
             // Phase 3 of /rollover: pick up the handoff in the brand-new session.
             if let RolloverPhase::WaitingNewSession { handoff_path, model, mode } = state.rollover.clone() {
                 state.rollover = RolloverPhase::Idle;
@@ -456,7 +482,6 @@ impl Core {
                 match pending_agy_resume.clone() {
                     ResumeMode::Fresh => {
                         let _ = c.session_new(&state.cwd).await;
-                        let _ = c.session_list(&state.cwd).await;
                     }
                     ResumeMode::ContinueLatest => {
                         let _ = c.session_list(&state.cwd).await;
@@ -464,7 +489,6 @@ impl Core {
                     ResumeMode::ResumeId(sid) => {
                         *pending_agy_resume = ResumeMode::Fresh;
                         let _ = c.session_load(&sid, &state.cwd).await;
-                        let _ = c.session_list(&state.cwd).await;
                         state.set_toast(format!("Resuming agy session {sid}"));
                     }
                 }
@@ -472,7 +496,7 @@ impl Core {
         } else if got_session_list && matches!(pending_agy_resume, ResumeMode::ContinueLatest) {
             *pending_agy_resume = ResumeMode::Fresh;
             if let Some(c) = client.as_ref() {
-                if let Some(latest) = state.sessions.iter().find(|s| s.backend == BackendKind::Agy).cloned() {
+                if let Some(latest) = state.sessions.iter().filter(|s| s.backend == BackendKind::Agy).max_by_key(|s| s.updated_ms).cloned() {
                     let _ = c.session_load(&latest.id, &state.cwd).await;
                     state.set_toast(format!("Continued session: {}", latest.title));
                 } else {
@@ -491,7 +515,12 @@ impl Core {
         self.state.agent_name = target.label().to_string();
         self.state.connection = ConnectionState::Connecting;
         self.state.items.clear();
-        self.state.sessions.clear();
+        self.state.session_id = None;
+        self.state.opening_session_id = None;
+        if self.state.remote_peer {
+            self.state.sessions.clone_from(&self.globals.bins.sessions.borrow());
+        }
+        self.state.order_sessions();
         self.publish();
         self.state = old;
     }
@@ -512,8 +541,22 @@ impl Core {
         let persist = !self.demo;
         let state = &mut self.state;
         match cmd {
-            Cmd::RenameSession { backend, id, title } => rename_session(state, client, persist, backend, &id, &title),
-            Cmd::DeleteSession { backend, id } => delete_session(state, client, persist, backend, &id),
+            Cmd::RenameSession { backend, id, title } => {
+                if let Some(title) = rename_session(state, client, persist, backend, &id, &title)
+                    && persist
+                {
+                    bins.sessions.send_modify(|saved| {
+                        if let Some(row) = saved.iter_mut().find(|s| s.matches(backend, Some(&id))) {
+                            row.title = title;
+                        }
+                    });
+                }
+            }
+            Cmd::DeleteSession { backend, id } => {
+                if delete_session(state, client, persist, backend, &id) && persist {
+                    bins.sessions.send_modify(|saved| saved.retain(|row| !row.matches(backend, Some(&id))));
+                }
+            }
             Cmd::NewPeerSession => {
                 if let Some(AgentClient::RemotePhone(peer)) = client
                     && let Err(error) = peer.session_new_for(state.backend, &state.cwd, &state.current_mode, &state.current_model, &state.config.effort_for_model(&state.current_model))
@@ -553,12 +596,7 @@ impl Core {
                 .await
             }
             Cmd::OpenPicker(kind) => state.open_picker(kind),
-            Cmd::OpenSessionPicker => open_session_picker(state, client).await,
-            Cmd::RefreshSessions => {
-                if !self.demo {
-                    refresh_sessions(state, client).await;
-                }
-            }
+            Cmd::OpenSessionPicker => state.open_picker(PickerKind::Session),
             Cmd::Pick(kind, opt) => apply_picker_choice(kind, Some(opt), state, client, bins, acp_tx, pending_agy_resume).await,
             Cmd::ClosePicker => state.active_picker = None,
             Cmd::Sidebar(section, index) => {
@@ -632,6 +670,27 @@ pub fn start_globals(
     toasts: mpsc::UnboundedSender<String>,
 ) -> Globals {
     let bins = BinPaths::defaults(&config.ollama_url);
+    let sessions = bins.sessions.clone();
+    rt.spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            if let Ok(discovered) = tokio::task::spawn_blocking(listed_sessions).await {
+                sessions.send_modify(|saved| {
+                    let mut discovered = discovered;
+                    for row in saved.iter().filter(|row| row.updated_at == "now") {
+                        if !discovered.iter().any(|s| s.matches(row.backend, Some(&row.id))) {
+                            discovered.push(row.clone());
+                        }
+                    }
+                    let metadata = crate::orbit::session_meta::SessionMeta::load();
+                    metadata.apply_all(&mut discovered);
+                    *saved = discovered;
+                });
+            }
+        }
+    });
     let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
     let (caps_tx, mut caps_rx) = watch::channel(caps_of(config));
     rt.spawn(async move {

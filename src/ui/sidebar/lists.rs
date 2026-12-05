@@ -209,6 +209,17 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
             return;
         }
         let kb = v.kb(Section::Sessions);
+        let selected_id = s.selected_session_id();
+        let selected_key = sessions.first().filter(|row| row.matches(s.backend, selected_id)).map(SessionSummary::key);
+        let scroll_id = ui.make_persistent_id("selected-session");
+        let reveal_selected = ui.data_mut(|data| {
+            let previous = data.get_temp::<Option<String>>(scroll_id).flatten();
+            let changed = selected_key != previous;
+            if changed {
+                data.insert_temp(scroll_id, selected_key.clone());
+            }
+            changed
+        });
         let armed = &v.nav.armed_delete;
         if let Some((_, when)) = armed
             && let Some(left) = super::session_row::DELETE_WINDOW.checked_sub(when.elapsed())
@@ -218,7 +229,7 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
         ui.spacing_mut().item_spacing.y = 4.0;
         for (i, x) in sessions.iter().enumerate() {
             let key = x.key();
-            let selected = x.matches(s.backend, s.session_id.as_deref());
+            let selected = x.matches(s.backend, selected_id);
             ui.push_id(&key, |ui| {
                 if let Some(rename) = v.nav.rename.as_ref().filter(|r| r.id == key) {
                     super::session_row::rename_row(ui, rename, selected, kb == Some(i), v, acts);
@@ -240,7 +251,9 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                 let r = super::session_row::session_row(ui, &key, entry, selected, is_armed, kb == Some(i), v, acts);
                 let r = r.on_hover_text(format!("{}
 {}", x.title, x.cwd));
-                if kb == Some(i) && v.nav.reveal {
+                if selected && reveal_selected {
+                    r.scroll_to_me(Some(Align::TOP));
+                } else if kb == Some(i) && v.nav.reveal {
                     r.scroll_to_me(Some(Align::Center));
                 }
                 if r.clicked() {
