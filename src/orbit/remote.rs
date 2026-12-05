@@ -962,7 +962,14 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
                     current_model: Some("phone-default".to_string()),
                 });
             }
-            let _ = tx.send(AcpEvent::SessionList(sessions));
+            let _ = tx.send(AcpEvent::PeerSessions(sessions));
+        }
+        "sessions:list" => {
+            if let Some(sessions) = msg.get("sessions").and_then(Value::as_array)
+                && let Some(sessions) = sessions.iter().map(phone_session).collect::<Option<Vec<_>>>()
+            {
+                let _ = tx.send(AcpEvent::PeerSessions(sessions));
+            }
         }
         "session:created" => {
             if let Some(session) = msg.get("session").and_then(phone_session) {
@@ -1075,6 +1082,31 @@ fn detect_lan_ip() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_session_refresh_applies_one_complete_snapshot() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        dispatch_phone_bridge_event(&json!({"type": "sessions:list", "sessions": [{}]}), &tx);
+        assert!(rx.try_recv().is_err());
+
+        dispatch_phone_bridge_event(&json!({"type": "sessions:list", "sessions": [
+            {"id": "open", "backend": "codex", "updatedAt": 10},
+            {"id": "recent", "backend": "codex", "updatedAt": 30},
+        ]}), &tx);
+        let mut state = crate::orbit::state::AppState::new(".".into(), Default::default());
+        state.remote_peer = true;
+        state.backend = crate::orbit::backend::BackendKind::Codex;
+        state.session_id = Some("open".into());
+        state.handle_acp_event(rx.try_recv().unwrap());
+        assert!(rx.try_recv().is_err());
+        assert_eq!(state.sessions[0].id, "open");
+        assert_eq!(state.sessions[1].updated_ms, 30);
+
+        dispatch_phone_bridge_event(&json!({"type": "sessions:list", "sessions": []}), &tx);
+        state.handle_acp_event(rx.try_recv().unwrap());
+        assert!(state.sessions.is_empty());
+        assert_eq!(state.session_id.as_deref(), Some("open"));
+    }
 
     #[test]
     fn rfc6455_websocket_accept_vector() {

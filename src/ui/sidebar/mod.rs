@@ -113,6 +113,8 @@ impl Section {
 pub struct SidebarState {
     pub section: Section,
     pub index: usize,
+    /// Tab and row identity, so keyboard focus follows a session as its list reorders.
+    session_focus: Option<(u64, String)>,
     /// The list open under a control (mouse or keyboard).
     pub open: Option<Section>,
     /// The keyboard was used since the last click: show the focus ring.
@@ -433,6 +435,14 @@ impl Component for Sidebar {
         let ctx = ui.ctx().clone();
         self.shell.with(&ctx, |acrux| {
             let state = acrux.active_state();
+            let tab_id = acrux.focused().map(|tab| tab.id);
+            if acrux.sidebar.section == Section::Sessions
+                && let Some((focused_tab, key)) = &acrux.sidebar.session_focus
+            {
+                acrux.sidebar.index = state.as_deref().filter(|_| tab_id == Some(*focused_tab))
+                    .and_then(|state| state.sessions.iter().position(|row| row.key() == *key))
+                    .unwrap_or_else(|| entry_index(Section::Sessions, state.as_deref()));
+            }
             if !cx.focused {
                 acrux.sidebar.keyboard = false;
             }
@@ -453,7 +463,7 @@ impl Component for Sidebar {
             let view = View {
                 t: &acrux.tokens,
                 config: &acrux.config,
-                state,
+                state: state.clone(),
                 worlds: AGENTS.map(|k| acrux.agent_tokens(k)),
                 nav: &acrux.sidebar,
                 ring: cx.focused && acrux.sidebar.keyboard,
@@ -492,6 +502,11 @@ impl Component for Sidebar {
                     }
                 }
             }
+            acrux.sidebar.session_focus = match (acrux.sidebar.section, tab_id, state.as_deref()) {
+                (Section::Sessions, Some(tab_id), Some(state)) => state.sessions.get(acrux.sidebar.index)
+                    .map(|row| (tab_id, row.key())),
+                _ => None,
+            };
         });
         Ok(())
     }
@@ -516,6 +531,7 @@ pub fn focus_section(acrux: &mut super::Acrux, section: Section, open: bool) {
     let state = acrux.active_state();
     acrux.sidebar.section = section;
     acrux.sidebar.index = entry_index(section, state.as_deref());
+    acrux.sidebar.session_focus = None;
     acrux.sidebar.open = (open && state.is_some()).then_some(section);
     acrux.sidebar.keyboard = true;
     acrux.sidebar.reveal = true;

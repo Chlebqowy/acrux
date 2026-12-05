@@ -289,7 +289,7 @@ impl Core {
                     self.changed();
                 }
                 Ok(()) = sessions.changed(), if !self.demo => {
-                    let saved = sessions.borrow_and_update();
+                    let saved = sessions.borrow_and_update().clone();
                     if !self.state.remote_peer {
                         self.state.update_saved_sessions(&saved);
                         self.changed();
@@ -731,15 +731,9 @@ pub fn start_globals(
             interval.tick().await;
             if let Ok(discovered) = tokio::task::spawn_blocking(listed_sessions).await {
                 sessions.send_modify(|saved| {
-                    let mut discovered = discovered;
-                    for row in saved.iter().filter(|row| row.updated_at == "now") {
-                        if !discovered.iter().any(|s| s.matches(row.backend, Some(&row.id))) {
-                            discovered.push(row.clone());
-                        }
-                    }
                     let metadata = crate::orbit::session_meta::SessionMeta::load();
-                    metadata.apply_all(&mut discovered);
-                    *saved = discovered;
+                    crate::orbit::acp::SessionSummary::merge_into(saved, &discovered);
+                    metadata.apply_all(saved);
                 });
             }
         }

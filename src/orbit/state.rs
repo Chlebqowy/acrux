@@ -1791,16 +1791,16 @@ impl AppState {
                 }
                 self.order_sessions();
             }
-            AcpEvent::SessionList(mut list) => {
+            AcpEvent::SessionList(list) => {
                 if !self.remote_peer {
-                    crate::orbit::session_meta::apply(BackendKind::Agy, &mut list);
+                    self.update_saved_sessions(&list);
                 }
-                for session in list {
-                    if !self.sessions.iter().any(|existing| existing.matches(session.backend, Some(&session.id))) {
-                        self.sessions.push(session);
-                    }
+            }
+            AcpEvent::PeerSessions(list) => {
+                if self.remote_peer {
+                    self.sessions = list;
+                    self.order_sessions();
                 }
-                self.order_sessions();
             }
             AcpEvent::AgentMessageChunk(chunk) => {
                 self.token_limit_error = None;
@@ -2030,10 +2030,11 @@ impl AppState {
     }
 
     pub(crate) fn update_saved_sessions(&mut self, sessions: &[SessionSummary]) {
-        let placeholder = self.sessions.iter().find(|row| row.id.ends_with("-live")
-            && row.matches(self.backend, self.selected_session_id())).cloned();
-        self.sessions = sessions.to_vec();
-        self.sessions.extend(placeholder);
+        let selected = self.opening_session_id.as_ref().or(self.session_id.as_ref());
+        self.sessions.retain(|row| !row.id.ends_with("-live")
+            || row.matches(self.backend, selected.map(String::as_str)));
+        SessionSummary::merge_into(&mut self.sessions, sessions);
+        crate::orbit::session_meta::SessionMeta::load().apply_all(&mut self.sessions);
         self.order_sessions();
     }
 

@@ -64,12 +64,59 @@ pub struct SessionSummary {
 }
 
 impl SessionSummary {
+    /// Merge a scan into the last known list. Discovery can omit rows it couldn't read or
+    /// that fell outside its scan limit.
+    pub(crate) fn merge_into(saved: &mut Vec<Self>, discovered: &[Self]) {
+        for row in discovered {
+            match saved.iter_mut().find(|old| old.matches(row.backend, Some(&row.id))) {
+                Some(old) if row.updated_ms >= old.updated_ms => old.clone_from(row),
+                Some(_) => {}
+                None => saved.push(row.clone()),
+            }
+        }
+    }
+
     pub fn key(&self) -> String {
         format!("{}:{}", self.backend.short_label(), self.id)
     }
 
     pub fn matches(&self, backend: crate::orbit::backend::BackendKind, id: Option<&str>) -> bool {
         self.backend == backend && id == Some(self.id.as_str())
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::SessionSummary;
+    use crate::orbit::backend::BackendKind;
+
+    fn summary(backend: BackendKind, id: &str, updated_ms: i64) -> SessionSummary {
+        SessionSummary {
+            backend,
+            id: id.into(),
+            title: id.into(),
+            cwd: String::new(),
+            updated_at: String::new(),
+            updated_ms,
+        }
+    }
+
+    #[test]
+    fn partial_session_refresh_merges_newer_rows_and_keeps_missing_ones() {
+        let mut saved = vec![
+            summary(BackendKind::Codex, "same-id", 10),
+            summary(BackendKind::Claude, "same-id", 20),
+        ];
+        SessionSummary::merge_into(&mut saved, &[]);
+        SessionSummary::merge_into(&mut saved, &[
+            summary(BackendKind::Codex, "same-id", 30),
+            summary(BackendKind::Agy, "new", 40),
+            summary(BackendKind::Codex, "same-id", 5),
+        ]);
+        assert_eq!(saved.len(), 3);
+        assert_eq!(saved[0].updated_ms, 30);
+        assert_eq!(saved[1].updated_ms, 20);
+        assert_eq!(saved[2].id, "new");
     }
 }
 

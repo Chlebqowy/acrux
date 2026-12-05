@@ -41,6 +41,7 @@ pub enum AcpEvent {
     SessionList(Vec<SessionSummary>),
     LocalHistory { id: String, events: Vec<AcpEvent> },
     BackgroundTask { id: String, running: bool },
+    PeerSessions(Vec<SessionSummary>),
     PeerCreated(SessionSummary),
     PeerHistory { id: String, events: Vec<AcpEvent>, streaming: bool },
     PeerUpdate { id: String, event: Box<AcpEvent> },

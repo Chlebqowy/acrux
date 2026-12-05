@@ -167,10 +167,11 @@ src/orbit/session_store.rs  local transcripts in the state directory using Orbit
 src/orbit/session_journal.rs  batches live transcript updates per tab and replays stored history
                     through the same app state handlers. `acp/transcript.rs` encodes and decodes
                     the Orbit update objects. The shared catalog scans native history and saved
-                    rows on launch and once per minute. Tabs and /resume show the selected session above rows
-                    ordered by update time. Open and New reuse the current chat tab. Displaced work
-                    and drafts stay in Active Sessions. Phone tabs use the peer's session list and
-                    history messages.
+                    rows on launch and once per minute. Every local tab, active or in the background,
+                    merges the catalog without dropping rows missing from an individual scan.
+                    Tabs and /resume show the selected session first, then rows by update time.
+                    Open and New reuse the current chat tab. Displaced work and drafts stay in Active
+                    Sessions. Phone tabs use the peer's session list broadcasts and history messages.
 src/orbit/history.rs  backfills older Claude and Codex transcripts from their JSONL files.
                     Antigravity and Local hand their native replay to the same history path.
                     Native session IDs and transcripts still restore the agent's model context.
