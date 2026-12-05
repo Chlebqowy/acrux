@@ -10,7 +10,7 @@ publish = false
 # Meissa (`meissa/`), the terminal sibling, links this crate's engine. `android/` has its own
 # workspace.
 [workspace]
-members = [".", "meissa"]
+members = [".", "meissa", "apphost"]
 exclude = ["android"]
 
 [lib]

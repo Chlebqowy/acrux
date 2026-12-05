@@ -1,0 +1,37 @@
+[package]
+name = "acrux-apphost"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Hosts other applications' windows inside an Acrux tab (Win32 reparenting, X11 reparenting, macOS Accessibility docking)"
+publish = false
+
+# Its own crate because the platform calls need `unsafe`, which the app itself forbids. The
+# unsafe stays in `windows.rs` and `mac.rs`; `x11.rs` uses x11rb's safe protocol API.
+
+[lib]
+name = "apphost"
+
+[dependencies]
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
+x11rb = "0.13"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "NSWorkspace", "libc"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
+objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXError", "AXValue", "AXAttributeConstants", "AXActionConstants", "HIServices", "libc"] }
