@@ -1,7 +1,9 @@
 //! The conversation of one agent tab over the whole section above the composer: prompts
-//! (mobile's right-aligned user bubble), thinking (folds), collapsible skills/tools used
-//! (`chat_fold::FoldPill` + `ui::tool`'s cards), replies (formatted markdown via `ui::markdown`),
-//! collapsible files modified (`chat_files` + mobile's `files_block`/`file_row`), notes and
+//! (mobile's right-aligned user bubble) and agent messages (mobile's `.msg`: 28 px glowing
+//! circular avatar, author name, and 2 px left accent line — or muted `System` for notes-only
+//! turns) containing thinking (folds), collapsible skills/tools used (`chat_fold::FoldPill` +
+//! `ui::tool`'s cards), replies (formatted markdown via `ui::markdown`), sub-agents, collapsible
+//! files modified (`chat_files` + mobile's `files_block`/`file_row`), streaming dots, notes and
 //! errors. Conversation mode's cursor rings one part and can open its text in a read-only field
 //! (`ui::conversation`). All text is selectable.
 
@@ -17,11 +19,12 @@ use super::fx::{self, BoxShadow, Corners, Fill, Fx};
 use super::home;
 use super::icons::{Icon, paint_icon};
 use super::markdown;
-use super::paint::{fade, mix, one_line, text_left};
+use super::paint::{fade, gradient_circle, mix, one_line, text_left};
 use super::style::{S1, S2, S3, S4, Tokens};
 use super::tool::{self, Category};
-use super::typography::{BODY, CONTROL, Ink, META, TEXT};
+use super::typography::{BODY, CONTROL, Ink, META, TEXT, TITLE};
 use super::widgets::focus_ring;
+use crate::orbit::backend::BackendKind;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, StreamItem, ToolCallRecord};
 
@@ -183,6 +186,84 @@ fn show_user_message(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.scope(|ui| {
         ui.visuals_mut().selection.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 96);
         LabelSelectionState::label_text_selection(ui, &response, text_pos, galley, Color32::WHITE, Stroke::NONE);
+    });
+}
+
+/// Who an agent message is from: the tab's agent, or `System` for a turn of notes only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Author {
+    Agent(BackendKind),
+    System,
+}
+
+/// Space between messages (mobile `chat.rs:show`, landscape).
+const MSG_GAP: f32 = 14.0;
+
+/// `.msg` for everything an agent does in one turn (copied 1:1 from Orbit mobile
+/// `android-egui/src/chat.rs:message_view`): `.msg-meta` (28x28 circular avatar + Display 700
+/// 14px author), then `.msg-body` 25 px in, with the 2 px `--agent-line` 13 px in on its left.
+fn agent_message<R>(ui: &mut Ui, t: &Tokens, author: Author, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let is_system = author == Author::System;
+    ui.vertical(|ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
+
+        // .msg-meta: 28x28 circular avatar + Display 700 14px author
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (av_rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+            let p = ui.painter();
+            let name = match author {
+                Author::System => {
+                    p.circle_filled(av_rect.center(), 14.0, t.fx.surface_raised);
+                    paint_icon(p, Icon::Wrench, av_rect.center(), 14.0, t.ink(Ink::Muted));
+                    "System"
+                }
+                Author::Agent(kind) => {
+                    fx::glow_circle(p, av_rect.center(), 14.0, 12.0, fade(t.fx.agent[1], 0.45));
+                    gradient_circle(p, av_rect.center(), 14.0, &t.fill_grad());
+                    paint_icon(p, Icon::agent(kind), av_rect.center(), 15.0, t.on_fill);
+                    kind.label()
+                }
+            };
+            let author_col = if is_system { t.ink(Ink::Muted) } else { t.ink(Ink::Accent) };
+            let ag = TITLE.galley(ui, name, author_col);
+            let (ar, _) = ui.allocate_exact_size(ag.size(), Sense::hover());
+            ui.painter().galley(ar.min, ag, author_col);
+        });
+
+        // .msg-body: margin-left 13px, padding-left 12px, border-left 2px --agent-line
+        let line_slot = ui.painter().add(Shape::Noop);
+        let body_inner = egui::Frame::new()
+            .inner_margin(egui::Margin { left: 25, right: 0, top: 0, bottom: 0 })
+            .show(ui, |ui| {
+                ui.set_width((ui.available_width()).max(60.0));
+                ui.spacing_mut().item_spacing.y = 8.0;
+                body(ui)
+            });
+
+        let brect = body_inner.response.rect;
+        let line_x = brect.left() + 13.0;
+        let line_col = if is_system { t.border_strong } else { t.line };
+        ui.painter().set(
+            line_slot,
+            Shape::rect_filled(Rect::from_min_max(pos2(line_x, brect.top()), pos2(line_x + 2.0, brect.bottom())), 1.0, line_col),
+        );
+        body_inner.inner
+    })
+    .inner
+}
+
+/// `.streaming-hint` `.typing-dots` (mobile `message_view`): the agent is working but hasn't
+/// answered yet.
+fn streaming_hint(ui: &mut Ui, t: &Tokens, fx: Fx, label: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (r, _) = ui.allocate_exact_size(vec2(30.0, 16.0), Sense::hover());
+        fx::typing_dots(ui.painter(), pos2(r.left() + 3.5, r.center().y), t.fx.agent, fx);
+        let g = TextStyle::new(Family::Sans, Weight::W400, TEXT_XS).galley(ui, label, t.ink(Ink::Muted));
+        let (tr, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+        ui.painter().galley(tr.min, g, t.ink(Ink::Muted));
     });
 }
 
@@ -591,6 +672,14 @@ fn stream_parts(
         turns.last_mut().expect("non-empty").push((idx, part));
     }
 
+    let hint = waiting(s).then(|| s.thinking_label());
+    if turns.is_empty()
+        && let Some(label) = hint
+    {
+        avoid_guide(ui, guide, |ui| agent_message(ui, t, Author::Agent(s.backend), |ui| streaming_hint(ui, t, fx, label)));
+        ui.add_space(MSG_GAP);
+    }
+    let last_turn = turns.len().saturating_sub(1);
     for (turn_idx, turn) in turns.into_iter().enumerate() {
         let mut thoughts = Vec::new();
         let mut tool_parts: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
@@ -601,7 +690,7 @@ fn stream_parts(
             match part.kind {
                 Kind::Prompt => {
                     draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
-                    ui.add_space(S3);
+                    ui.add_space(MSG_GAP);
                 }
                 Kind::Thought => thoughts.push((part_idx, part)),
                 Kind::Tool(ti) => {
@@ -622,77 +711,95 @@ fn stream_parts(
             }
         }
 
-        for (part_idx, part) in thoughts {
-            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
-            ui.add_space(S3);
+        let hint = hint.filter(|_| turn_idx == last_turn);
+        let notes_only = thoughts.is_empty()
+            && tool_parts.is_empty()
+            && hint.is_none()
+            && replies_and_notes.iter().all(|(_, p)| p.kind == Kind::Note);
+        if notes_only && replies_and_notes.is_empty() {
+            continue;
         }
+        let author = if notes_only { Author::System } else { Author::Agent(s.backend) };
 
         let records: Vec<&ToolCallRecord> = tool_parts.iter().map(|(_, _, tc)| *tc).collect();
         let split = ToolPartition::partition(&records);
         let tools = TurnTools { calls: &records, tree: &split.tree };
-        if split.has_regular_tools() {
-            ui.push_id(("turn-tools", turn_idx), |ui| {
-                avoid_guide(ui, guide, |ui| {
-                    tools_block(
-                        ui,
-                        s,
-                        t,
-                        fx,
-                        &tool_parts,
-                        tools,
-                        &split,
-                        cursor,
-                        clicked,
-                        reading,
-                        reading_mode,
-                        fold.tools_expanded,
-                        &mut out.cmds,
-                    );
-                });
-            });
-            ui.add_space(S3);
-        }
-
-        for (part_idx, part) in replies_and_notes {
-            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
-            ui.add_space(S3);
-        }
-
-        if split.has_subagents() {
-            ui.push_id(("turn-subagents", turn_idx), |ui| {
-                avoid_guide(ui, guide, |ui| {
-                    subagents_block(
-                        ui,
-                        s,
-                        t,
-                        fx,
-                        &tool_parts,
-                        tools,
-                        &split,
-                        cursor,
-                        clicked,
-                        reading,
-                        reading_mode,
-                        fold.subagents_expanded,
-                        &mut out.cmds,
-                    );
-                });
-            });
-            ui.add_space(S3);
-        }
-
         let touched = chat_files::extract_from_records(&records, &turn_markdown);
-        if !touched.is_empty() {
-            let req = ui
-                .push_id(("turn-files", turn_idx), |ui| {
-                    avoid_guide(ui, guide, |ui| files_block(ui, t, &touched, fold.files_mode)).inner
-                })
-                .inner;
-            if let Some(req) = req {
-                out.open_file = Some(req);
-            }
-            ui.add_space(S3);
+
+        // Everything the agent did in the turn, under its avatar and name, along its line.
+        let message = ui.push_id(("turn-message", turn_idx), |ui| {
+            agent_message(ui, t, author, |ui| {
+                for (part_idx, part) in thoughts {
+                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
+                }
+
+                if split.has_regular_tools() {
+                    ui.push_id(("turn-tools", turn_idx), |ui| {
+                        avoid_guide(ui, guide, |ui| {
+                            tools_block(
+                                ui,
+                                s,
+                                t,
+                                fx,
+                                &tool_parts,
+                                tools,
+                                &split,
+                                cursor,
+                                clicked,
+                                reading,
+                                reading_mode,
+                                fold.tools_expanded,
+                                &mut out.cmds,
+                            );
+                        });
+                    });
+                }
+
+                for (part_idx, part) in replies_and_notes {
+                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
+                }
+
+                if split.has_subagents() {
+                    ui.push_id(("turn-subagents", turn_idx), |ui| {
+                        avoid_guide(ui, guide, |ui| {
+                            subagents_block(
+                                ui,
+                                s,
+                                t,
+                                fx,
+                                &tool_parts,
+                                tools,
+                                &split,
+                                cursor,
+                                clicked,
+                                reading,
+                                reading_mode,
+                                fold.subagents_expanded,
+                                &mut out.cmds,
+                            );
+                        });
+                    });
+                }
+
+                let mut open_file = None;
+                if !touched.is_empty() {
+                    open_file = ui
+                        .push_id(("turn-files", turn_idx), |ui| {
+                            avoid_guide(ui, guide, |ui| files_block(ui, t, &touched, fold.files_mode)).inner
+                        })
+                        .inner;
+                }
+
+                if let Some(label) = hint {
+                    avoid_guide(ui, guide, |ui| streaming_hint(ui, t, fx, label));
+                }
+                open_file
+            })
+        });
+        if let Some(req) = message.inner {
+            out.open_file = Some(req);
         }
+        ui.add_space(MSG_GAP);
     }
 }
 
@@ -728,9 +835,6 @@ pub fn conversation(
                     out.cmds.extend(home::show(ui, s, t));
                 }
                 stream_parts(ui, s, t, reading, reading_mode, guide, fold, &mut out);
-                if waiting(s) {
-                    avoid_guide(ui, guide, |ui| line(ui, s.thinking_label(), t.ink(Ink::Muted)));
-                }
                 ui.add_space(S2);
             });
         });

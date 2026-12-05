@@ -56,6 +56,32 @@ fn the_conversation_renders_markdown_over_the_whole_section() {
     assert!(painted.iter().any(|(t, _)| t == "+1"), "{painted:?}");
     assert!(painted.iter().any(|(t, _)| t == "-1"), "{painted:?}");
     assert!(!painted.iter().any(|(t, _)| t == "Changed only"), "{painted:?}");
+    // Mobile agent message header: author name next to the 28 px avatar, body indented 25 px.
+    let author_x = painted.iter().find(|(t, _)| t == "Claude Code").map(|(_, x)| *x).expect("agent author heading");
+    assert!(author_x - body.left() >= 40.0, "author should sit to the right of the 28 px avatar: {author_x}");
+}
+
+#[test]
+fn system_notes_turn_uses_system_author_header() {
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let mut app = acrux::setup::build_with(config, Shell::with_demo(Some("error".to_owned())));
+    let ctx = egui::Context::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+    let mut painted = Vec::new();
+    for i in 0..4 {
+        let input = RawInput { screen_rect: Some(screen), time: Some(f64::from(i) * 0.25), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+        output.textures_delta.clear();
+        let body = app.layout().component(Name::new("body")).unwrap().inner;
+        painted.clear();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, clipped.clip_rect, body, &mut painted);
+        }
+    }
+    assert!(app.shown_errors().is_empty());
+    assert!(painted.iter().any(|(t, _)| t == "System"), "{painted:?}");
+    assert!(!painted.iter().any(|(t, _)| t == "Claude Code"), "{painted:?}");
 }
 
 /// Every text painted inside `area`, with its centre point.

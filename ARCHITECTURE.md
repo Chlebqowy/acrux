@@ -154,11 +154,14 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
-src/ui/stream.rs    the conversation: prompts (mobile's user bubbles), thinking (folds), collapsible
-                    skills/tools used (`chat_fold::FoldPill` + `ui::tool` cards), replies formatted
-                    with `ui::markdown` (syntax highlighting on once streaming finishes), collapsible
-                    files modified (`chat_files` + mobile `files_block`/`file_row` with `Changed only`
-                    filter and Edit button), notes and errors, over the whole section
+src/ui/stream.rs    the conversation: prompts (mobile's user bubbles) and agent responses (mobile's
+                    `chat.rs:message_view` — 28 px glowing circular avatar, Display author name,
+                    2 px left accent line, and muted `System` variant for notes-only turns), with
+                    thinking (folds), collapsible skills/tools used (`chat_fold::FoldPill` +
+                    `ui::tool` cards), replies formatted with `ui::markdown` (syntax highlighting
+                    on once streaming finishes), sub-agents, collapsible files modified
+                    (`chat_files` + mobile `files_block`/`file_row` with `Changed only` filter and
+                    Edit button), streaming typing dots, notes and errors, over the whole section
 src/ui/chat_files.rs  1:1 port of Orbit mobile's `orbit-core/src/diff.rs` & `files.rs` (exact Myers
                     diff line counts, Claude/agy/Codex JSON + loose path + file:// link extraction,
                     plus ACP `locations`/`diff_preview` fallbacks)
