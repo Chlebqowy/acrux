@@ -37,14 +37,14 @@ pub fn build_with(config: Config, shell: Shell) -> App {
     let menu_shell = shell.clone();
     let filter_shell = shell.clone();
     let command_hook = commands::hook(shell.clone());
+    let errors = menus::ErrorModal::new(shell.clone(), config.popup.clone());
     let mut app = App::new(config)
         .with_components(components(shell))
         .with_renderer(renderer)
-    let errors = menus::ErrorModal::new(shell.clone(), config.popup.clone());
+        .with_error_view(errors)
         .with_keymap_filter(move |ui, focus| {
             let mut mode = Mode::default();
             filter_shell.with_loaded(|acrux| mode = mode::update(acrux, ui, focus));
-        .with_error_view(errors)
             let shell = filter_shell.clone();
             Box::new(move |key, mods| {
                 let mut claim = false;
