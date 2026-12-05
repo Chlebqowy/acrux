@@ -250,9 +250,10 @@ pre .p { color: var(--success); user-select: none; }
   from { background: var(--ramp-a); }
   to { background: var(--ramp-b); }
 }
-.composer .row { padding: var(--s3) var(--s4); color: var(--muted); }
+.composer .row { display: flex; gap: 1ch; padding: var(--s3) var(--s4); color: var(--muted); cursor: text; }
+.composer input { flex: 1; min-width: 0; border: 0; padding: 0; outline: none; background: transparent; color: var(--text); font: inherit; caret-color: var(--text); caret-shape: block; }
+.composer input::placeholder { color: var(--muted); opacity: 1; }
 .composer .row b { color: var(--success); font-weight: 400; }
-.cursor { display: inline-block; width: 1ch; background: var(--muted); height: 1.1em; vertical-align: text-bottom; }
 
 /* inspector facts */
 .side dl { margin: 0 0 var(--s5); display: grid; grid-template-columns: auto 1fr; gap: var(--s1) var(--s3); }
