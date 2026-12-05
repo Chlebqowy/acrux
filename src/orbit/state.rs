@@ -345,6 +345,9 @@ impl SecondaryPane {
                 }
             }
             AcpEvent::UserMessageChunk(chunk) => {
+                if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
+                    *streaming = false;
+                }
                 self.items.push(StreamItem::User {
                     text: chunk,
                     timestamp: String::new(),
@@ -1791,6 +1794,9 @@ impl AppState {
                 }
             }
             AcpEvent::UserMessageChunk(chunk) => {
+                if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
+                    *streaming = false;
+                }
                 self.items.push(StreamItem::User {
                     text: chunk,
                     timestamp: String::new(),
@@ -1960,8 +1966,12 @@ impl AppState {
                         self.handle_acp_event(event);
                     }
                     self.turn_active = streaming;
-                    if !streaming && let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
-                        *streaming = false;
+                    if !streaming {
+                        for item in &mut self.items {
+                            if let StreamItem::Assistant { streaming, .. } = item {
+                                *streaming = false;
+                            }
+                        }
                     }
                 }
             }
@@ -2085,11 +2095,14 @@ impl AppState {
             }
         } else {
             let id = payload.tool_call_id.clone();
+            let status = payload.status.unwrap_or(ToolCallStatus::InProgress);
+            let duration_ms =
+                matches!(status, ToolCallStatus::Completed | ToolCallStatus::Failed).then_some(0);
             let rec = ToolCallRecord {
                 id: id.clone(),
                 title: payload.title.unwrap_or_else(|| "Tool call".to_string()),
                 kind: payload.kind.unwrap_or(ToolCallKind::Other),
-                status: payload.status.unwrap_or(ToolCallStatus::InProgress),
+                status,
                 raw_input: payload.raw_input.unwrap_or_default(),
                 raw_output: payload.raw_output.unwrap_or_default(),
                 diff_preview: payload.diff_preview,
@@ -2097,7 +2110,7 @@ impl AppState {
                 parent_id: resolved_parent,
                 agent_text: None,
                 started_at: Instant::now(),
-                duration_ms: None,
+                duration_ms,
                 expanded: false,
             };
             self.tools.push(rec);

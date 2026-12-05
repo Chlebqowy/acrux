@@ -1,27 +1,54 @@
 #![allow(dead_code)]
+use crate::orbit::acp::ToolCallKind;
 use crate::orbit::backend::BackendKind;
-use crate::orbit::state::{AppState, StreamItem};
+use crate::orbit::state::{AppState, StreamItem, ToolCallRecord};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// One tool/skill/sub-agent call used inside a saved assistant message (1:1 with Orbit mobile
+/// `orbit-proto/src/sync.rs:CloudToolCall` and `bridge/server.mjs:sanitizeCloudToolCalls`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CloudToolCall {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default = "default_tool_status")]
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_text: Option<String>,
+}
+
+fn default_tool_status() -> String {
+    "completed".to_string()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct CloudMessage {
     pub role: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
     pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
-    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<CloudToolCall>,
     pub timestamp: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct CloudConversation {
     #[serde(default = "default_version")]
     pub version: u32,
@@ -29,16 +56,31 @@ pub struct CloudConversation {
     pub title: String,
     #[serde(default = "default_backend")]
     pub backend: String,
-    #[serde(default)]
     pub cwd: String,
-    #[serde(default)]
     pub source_host: String,
-    #[serde(default)]
+    pub location_id: String,
+    pub location_name: String,
     pub created_at: u64,
-    #[serde(default)]
     pub updated_at: u64,
-    #[serde(default)]
     pub messages: Vec<CloudMessage>,
+}
+
+impl Default for CloudConversation {
+    fn default() -> Self {
+        Self {
+            version: default_version(),
+            id: String::new(),
+            title: String::new(),
+            backend: default_backend(),
+            cwd: String::new(),
+            source_host: String::new(),
+            location_id: String::new(),
+            location_name: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            messages: Vec::new(),
+        }
+    }
 }
 
 fn default_version() -> u32 {
@@ -181,6 +223,19 @@ fn run_git(dir: &Path, args: &[&str]) -> (bool, String) {
     }
 }
 
+fn cloud_tool_from_record(rec: &ToolCallRecord) -> CloudToolCall {
+    CloudToolCall {
+        id: rec.id.clone(),
+        title: if rec.title.is_empty() { "Tool call".to_string() } else { rec.title.clone() },
+        kind: (rec.kind != ToolCallKind::Other).then(|| rec.kind.as_str().to_string()),
+        status: rec.status.as_str().to_string(),
+        input: (!rec.raw_input.is_empty()).then(|| rec.raw_input.clone()),
+        output: (!rec.raw_output.is_empty()).then(|| rec.raw_output.clone()),
+        parent_id: rec.parent_id.clone().filter(|s| !s.is_empty()),
+        agent_text: rec.agent_text.clone().filter(|s| !s.is_empty()),
+    }
+}
+
 pub fn save_current_conversation(
     state: &AppState,
     explicit_title: Option<&str>,
@@ -203,8 +258,23 @@ pub fn save_current_conversation(
         BackendKind::Local => "local",
     };
 
-    let mut messages = Vec::new();
+    let mut messages: Vec<CloudMessage> = Vec::new();
     let mut inferred_title: Option<String> = None;
+    fn ensure_assistant<'a>(messages: &'a mut Vec<CloudMessage>, backend: &str, now: u64) -> &'a mut CloudMessage {
+        let reuse = messages.last().is_some_and(|m| m.role == "assistant");
+        if !reuse {
+            messages.push(CloudMessage {
+                role: "assistant".to_string(),
+                backend: Some(backend.to_string()),
+                text: String::new(),
+                thinking: None,
+                tool_calls: Vec::new(),
+                timestamp: now,
+            });
+        }
+        messages.last_mut().expect("just ensured")
+    }
+
     for item in &state.items {
         match item {
             StreamItem::User { text, .. } => {
@@ -216,23 +286,39 @@ pub fn save_current_conversation(
                     backend: None,
                     text: text.clone(),
                     thinking: None,
+                    tool_calls: Vec::new(),
                     timestamp: now,
                 });
             }
             StreamItem::Assistant {
                 thought, markdown, ..
             } => {
-                messages.push(CloudMessage {
-                    role: "assistant".to_string(),
-                    backend: Some(backend_str.to_string()),
-                    text: markdown.clone(),
-                    thinking: if thought.trim().is_empty() {
-                        None
-                    } else {
-                        Some(thought.clone())
-                    },
-                    timestamp: now,
-                });
+                let msg = ensure_assistant(&mut messages, backend_str, now);
+                if !markdown.is_empty() {
+                    if !msg.text.is_empty() {
+                        msg.text.push_str("\n\n");
+                    }
+                    msg.text.push_str(markdown);
+                }
+                if !thought.trim().is_empty() {
+                    match msg.thinking.as_mut() {
+                        Some(prev) => {
+                            if !prev.is_empty() {
+                                prev.push('\n');
+                            }
+                            prev.push_str(thought);
+                        }
+                        None => msg.thinking = Some(thought.clone()),
+                    }
+                }
+            }
+            StreamItem::ToolInline { tool_call_id } => {
+                if let Some(rec) = state.tools.iter().find(|t| t.id == *tool_call_id) {
+                    let msg = ensure_assistant(&mut messages, backend_str, now);
+                    if !msg.tool_calls.iter().any(|t| t.id == rec.id) {
+                        msg.tool_calls.push(cloud_tool_from_record(rec));
+                    }
+                }
             }
             StreamItem::SystemNote { text, .. } => {
                 messages.push(CloudMessage {
@@ -240,24 +326,53 @@ pub fn save_current_conversation(
                     backend: None,
                     text: text.clone(),
                     thinking: None,
+                    tool_calls: Vec::new(),
                     timestamp: now,
                 });
             }
-            _ => {}
         }
     }
+    messages.retain(|m| {
+        m.role != "assistant"
+            || !m.text.is_empty()
+            || m.thinking.as_deref().is_some_and(|t| !t.is_empty())
+            || !m.tool_calls.is_empty()
+    });
+    if messages.len() > 500 {
+        messages.drain(..messages.len() - 500);
+    }
 
-    let title = explicit_title
+    let raw_title = explicit_title
         .filter(|t| !t.trim().is_empty())
         .map(|t| t.trim().to_string())
         .or(inferred_title)
-        .unwrap_or_else(|| format!("{} session", state.workspace_short_name()));
+        .unwrap_or_else(|| {
+            let ws = state.workspace_short_name();
+            if ws.is_empty() {
+                "Untitled conversation".to_string()
+            } else {
+                format!("{ws} session")
+            }
+        });
+    let title: String = raw_title.chars().take(120).collect();
+
+    let location_id = if location.id.trim().is_empty() {
+        PRIMARY.to_string()
+    } else {
+        safe_id(location.id.trim())
+    };
+    let location_name = match location.name.trim() {
+        "" if location_id == PRIMARY => "Primary".to_string(),
+        "" => location_id.clone(),
+        name => name.to_string(),
+    };
 
     let path = dir.join(format!("{id}.json"));
     let created_at = fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str::<CloudConversation>(&s).ok())
         .map(|c| c.created_at)
+        .filter(|&ts| ts > 0)
         .unwrap_or(now);
 
     let conv = CloudConversation {
@@ -267,6 +382,8 @@ pub fn save_current_conversation(
         backend: backend_str.to_string(),
         cwd: state.cwd.clone(),
         source_host: host_name(),
+        location_id,
+        location_name,
         created_at,
         updated_at: now,
         messages,
@@ -294,8 +411,14 @@ pub fn list_conversations(locations: &[CloudLocation]) -> Vec<Stored> {
                 continue;
             }
             if let Ok(raw) = fs::read_to_string(&p)
-                && let Ok(conversation) = serde_json::from_str::<CloudConversation>(&raw)
+                && let Ok(mut conversation) = serde_json::from_str::<CloudConversation>(&raw)
             {
+                if conversation.location_id.is_empty() {
+                    conversation.location_id = location.id.clone();
+                }
+                if conversation.location_name.is_empty() {
+                    conversation.location_name = location.name.clone();
+                }
                 out.push(Stored {
                     conversation,
                     location_id: location.id.clone(),
@@ -468,6 +591,80 @@ mod tests {
         assert!(ok, "{log}");
         assert_eq!(load_conversation("on", std::slice::from_ref(&b)).unwrap().title, "Hi");
         assert_eq!(list_conversations(&[a, b]).len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cloud_conversation_matches_mobile_schema_and_persists_used_tools() {
+        use crate::orbit::acp::protocol::ToolUpdatePayload;
+        use crate::orbit::acp::{AcpEvent, ToolCallKind, ToolCallStatus};
+        use crate::orbit::config::AppConfig;
+
+        let dir = std::env::temp_dir().join(format!("acrux-cloud-schema-{}-{}", std::process::id(), now_ms()));
+        let loc = CloudLocation {
+            id: PRIMARY.into(),
+            name: "Primary".into(),
+            local_path: dir.to_string_lossy().into(),
+            ..CloudLocation::default()
+        };
+
+        let mut state = AppState::new("/work/acrux".into(), AppConfig::default());
+        state.backend = BackendKind::Claude;
+        state.session_id = Some("sess-1".into());
+        state.handle_acp_event(AcpEvent::UserMessageChunk("Check main.rs".into()));
+        state.handle_acp_event(AcpEvent::AgentThoughtChunk("Inspecting".into()));
+        state.handle_acp_event(AcpEvent::ToolCall(ToolUpdatePayload {
+            tool_call_id: "t1".into(),
+            title: Some("Read".into()),
+            kind: Some(ToolCallKind::Read),
+            status: Some(ToolCallStatus::Completed),
+            raw_input: Some(r#"{"file_path":"src/main.rs"}"#.into()),
+            raw_output: Some("fn main() {}".into()),
+            diff_preview: None,
+            locations: vec!["src/main.rs".into()],
+            parent_id: None,
+        }));
+        state.handle_acp_event(AcpEvent::ToolCall(ToolUpdatePayload {
+            tool_call_id: "ag1".into(),
+            title: Some("Agent".into()),
+            kind: Some(ToolCallKind::Agent),
+            status: Some(ToolCallStatus::Completed),
+            raw_input: Some(r#"{"description":"Explore"}"#.into()),
+            raw_output: None,
+            diff_preview: None,
+            locations: Vec::new(),
+            parent_id: None,
+        }));
+        state.handle_acp_event(AcpEvent::SubagentMessage {
+            parent_id: "ag1".into(),
+            text: "Found entry point".into(),
+        });
+        state.handle_acp_event(AcpEvent::AgentMessageChunk("Done.".into()));
+
+        let saved = save_current_conversation(&state, None, &loc).unwrap();
+        let raw = fs::read_to_string(dir.join("conversations/sess-1.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["locationId"], "primary");
+        assert_eq!(v["locationName"], "Primary");
+        assert_eq!(v["messages"].as_array().unwrap().len(), 2);
+        assert!(v["messages"][0].get("toolCalls").is_none(), "user message omits empty toolCalls");
+        let calls = v["messages"][1]["toolCalls"].as_array().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["id"], "t1");
+        assert_eq!(calls[0]["kind"], "read");
+        assert_eq!(calls[0]["status"], "completed");
+        assert_eq!(calls[1]["agentText"], "Found entry point");
+
+        let mut restored = AppState::new("/work/acrux".into(), AppConfig::default());
+        crate::orbit::engine::show_cloud_conversation(&mut restored, &saved);
+        assert_eq!(restored.tools.len(), 2);
+        assert_eq!(restored.tools[0].locations, vec!["src/main.rs"]);
+        assert_eq!(restored.tools[1].agent_text.as_deref(), Some("Found entry point"));
+        assert!(restored.items.iter().any(|i| matches!(i, StreamItem::ToolInline { tool_call_id } if tool_call_id == "t1")));
+        assert!(restored.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, thought, streaming: false, .. } if markdown == "Done." && thought == "Inspecting")));
+
         let _ = fs::remove_dir_all(dir);
     }
 }

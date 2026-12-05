@@ -83,7 +83,7 @@ pub(crate) async fn start_backend_session(
     {
         let id = id.clone();
         if let Ok(history) = tokio::task::spawn_blocking(move || crate::orbit::history::load(backend, &id)).await {
-            state.items.extend(history);
+            crate::orbit::history::apply(state, history);
         }
     }
 
@@ -2301,22 +2301,78 @@ pub(crate) fn clipboard_get() -> Option<String> {
     None
 }
 
-/// Replaces the conversation on screen with a saved one.
+/// Replaces the conversation on screen with a saved one, restoring thinking and used tools.
 pub fn show_cloud_conversation(state: &mut AppState, conv: &cloud::CloudConversation) {
+    use crate::orbit::acp::protocol::ToolUpdatePayload;
+    use crate::orbit::acp::{ToolCallKind, ToolCallStatus};
+
     state.items.clear();
+    state.tools.clear();
+    state.plan.clear();
+    state.subagents.clear();
+    state.pending_permission = None;
+    state.permission_queue.clear();
+    state.turn_active = false;
+    state.local_status = None;
+
     for m in &conv.messages {
-        state.items.push(match m.role.as_str() {
-            "user" => StreamItem::User { text: m.text.clone(), timestamp: String::new(), delivered: true },
-            "system" => StreamItem::SystemNote { text: m.text.clone(), is_error: false },
-            _ => StreamItem::Assistant {
-                thought: m.thinking.clone().unwrap_or_default(),
-                thought_expanded: false,
-                thought_seconds: None,
-                markdown: m.text.clone(),
-                streaming: false,
-                elapsed_secs: None,
-            },
-        });
+        match m.role.as_str() {
+            "user" => state.items.push(StreamItem::User {
+                text: m.text.clone(),
+                timestamp: String::new(),
+                delivered: true,
+            }),
+            "system" => state.items.push(StreamItem::SystemNote {
+                text: m.text.clone(),
+                is_error: false,
+            }),
+            _ => {
+                for tc in &m.tool_calls {
+                    let locations = tc
+                        .input
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .and_then(|v| {
+                            ["file_path", "path", "Path", "TargetFile", "AbsolutePath", "notebook_path"]
+                                .iter()
+                                .find_map(|k| v.get(*k).and_then(Value::as_str))
+                                .filter(|s| !s.is_empty())
+                                .map(|s| vec![s.to_string()])
+                        })
+                        .unwrap_or_default();
+                    let kind = tc.kind.as_deref().map(|k| ToolCallKind::from_str_opt(Some(k)));
+                    let status = ToolCallStatus::from_str_opt(Some(&tc.status));
+                    state.handle_acp_event(AcpEvent::ToolCall(ToolUpdatePayload {
+                        tool_call_id: tc.id.clone(),
+                        title: (!tc.title.is_empty()).then(|| tc.title.clone()),
+                        kind,
+                        status: Some(status),
+                        raw_input: tc.input.clone(),
+                        raw_output: tc.output.clone(),
+                        diff_preview: None,
+                        locations,
+                        parent_id: tc.parent_id.clone(),
+                    }));
+                    if let Some(agent_text) = tc.agent_text.as_ref().filter(|s| !s.is_empty()) {
+                        state.handle_acp_event(AcpEvent::SubagentMessage {
+                            parent_id: tc.id.clone(),
+                            text: agent_text.clone(),
+                        });
+                    }
+                }
+                let thought = m.thinking.clone().unwrap_or_default();
+                if !m.text.is_empty() || !thought.is_empty() || m.tool_calls.is_empty() {
+                    state.items.push(StreamItem::Assistant {
+                        thought,
+                        thought_expanded: false,
+                        thought_seconds: None,
+                        markdown: m.text.clone(),
+                        streaming: false,
+                        elapsed_secs: None,
+                    });
+                }
+            }
+        }
     }
     state.set_toast(format!("Loaded cloud conversation: {}", conv.title));
 }

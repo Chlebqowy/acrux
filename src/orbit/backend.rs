@@ -911,7 +911,7 @@ fn dispatch_claude_message(
     }
 }
 
-fn classify_claude_tool(name: &str) -> ToolCallKind {
+pub(super) fn classify_claude_tool(name: &str) -> ToolCallKind {
     match name {
         "Read" | "NotebookRead" => ToolCallKind::Read,
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolCallKind::Edit,

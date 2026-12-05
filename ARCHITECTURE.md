@@ -87,7 +87,9 @@ src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`,
                     (`mod.rs`, `view.rs`)
 src/ui/cloud.rs     cloud conversations (mobile's Cloud section): the list, save / sync / init / open as
                     background jobs; one or more private Git repos (`orbit/cloud.rs`, `AppConfig::locations`,
-                    folders as Orbit's bridge lays them out). Drawn by `ui/sidebar/cloud.rs` under the sessions
+                    folders and JSON schema — including `locationId`, `locationName`, and per-message
+                    `toolCalls` for used tools/skills/sub-agents — matching Orbit's bridge 1:1). Drawn by
+                    `ui/sidebar/cloud.rs` under the sessions
 src/ui/menus/       floating menus copied from mobile: mod (keys, which is open, placement above
                     the composer), list (slash / model / mode / effort / agent / session menus),
                     skills (`/skills`, Ctrl+Shift+S: inserts a skill's invocation into the draft;
@@ -134,9 +136,10 @@ src/orbit/session_meta.rs  sidebar renames and removals, kept in `~/.config/acru
                     Open and New reuse the current chat tab. Work and drafts displaced from that
                     tab stay available in Active Sessions. Phone tabs use the peer's session list
                     and its existing new/history/rename/delete messages.
-src/orbit/history.rs  reads saved Claude and Codex messages for the conversation view while
-                    the agent CLI resumes the model context. Antigravity and Local replay
-                    history through their own clients.
+src/orbit/history.rs  reads saved Claude and Codex messages, thinking, and used tools/skills/sub-agents
+                    from their JSONL session files into `AcpEvent`s and replays them into `AppState`
+                    the same way as direct streaming while the CLI resumes model context. Antigravity
+                    and Local replay history through their own clients.
 src/ui/dotfiles.rs  optional Acrux-only dotfiles folder (`Prefs::dotfiles`) for terminals and editor;
                     program data itself is in `~/.config/acrux-ai` (`config_dir()`)
 src/ui/files.rs         tool-call file locations (`path[:line]`) opened in the system's default app (`open`);

@@ -109,6 +109,22 @@ impl ToolCallKind {
         }
     }
 
+    /// Canonical lowercase ACP kind wire string (matches [`Self::from_str_opt`] and mobile).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Edit => "edit",
+            Self::Delete => "delete",
+            Self::Move => "move",
+            Self::Search => "search",
+            Self::Execute => "execute",
+            Self::Think => "think",
+            Self::Fetch => "fetch",
+            Self::Agent => "agent",
+            Self::Other => "other",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Read => "read",
@@ -141,6 +157,16 @@ impl ToolCallStatus {
             "completed" | "done" | "success" => Self::Completed,
             "failed" | "error" | "denied" | "cancelled" => Self::Failed,
             _ => Self::InProgress,
+        }
+    }
+
+    /// Canonical lowercase ACP status wire string (matches [`Self::from_str_opt`] and mobile).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::InProgress => "in_progress",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
         }
     }
 
