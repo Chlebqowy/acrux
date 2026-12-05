@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Acrux AI: the desktop home for coding agents</title>
 <meta name="description" content="Acrux AI is a desktop app for Antigravity, Claude Code, Codex and local LLMs, with tabs, an inspector, an editor, terminals and files, on Linux, macOS and Windows.">
-<meta name="theme-color" content="#0b0d1c">
+<meta name="theme-color" content="#120a16">
 <link rel="icon" href="acrux-ai.png">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -23,9 +23,20 @@
       <li class="chip">x86_64 and aarch64</li>
       <li class="chip">MIT licence</li>
     </ul>
-    <div class="composer" aria-hidden="true"><div class="hairline"></div><div class="row"><b>›</b> Message agy<span class="cursor"></span></div></div>
+    <div class="composer" aria-hidden="true">
+      <div class="composer-meta-row">
+        <span class="meta-pill pill-mode"><span class="pill-dot"></span>default</span>
+        <span class="meta-pill"><span class="effort-bars"><i class="on"></i><i class="on"></i><i></i><i></i></span>medium</span>
+        <span class="meta-pill pill-model"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></svg>Claude Sonnet</span>
+        <span class="meta-pill pill-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="15" y1="5" x2="9" y2="19"/></svg></span>
+      </div>
+      <div class="composer-input-row">
+        <div class="composer-textarea">Message Claude Code<span class="cursor"></span></div>
+        <span class="btn-send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></span>
+      </div>
+    </div>
     <figure class="shot">
-      <img src="shots/chat.webp" width="1440" height="900" alt="Acrux with an Antigravity tab open: the sidebar with agents, sessions, cloud conversations and commands; a conversation with a code block and a files-modified summary; and the inspector with the plan, active sessions, usage limits and the phone link.">
+      <img src="shots/chat.webp" width="1440" height="900" alt="Acrux with a Claude Code tab open: the sidebar with agents, sessions, cloud conversations and commands; a conversation with a code block and a files-modified summary; and the inspector with the plan, active sessions, usage limits and the phone link.">
       <figcaption><b>One window:</b> sidebar, tabbed conversation, inspector.</figcaption>
     </figure>
   </header>
@@ -34,7 +45,7 @@
     <span class="label">A look inside</span>
     <h2>Built for watching agents work</h2>
     <ul class="shots">
-      <li><figure><img src="shots/home.webp" width="1440" height="900" loading="lazy" alt="A fresh Antigravity tab: a ringed planet, the agent's name and model, and four suggestion pills."><figcaption><b>Start</b> from an agent's home</figcaption></figure></li>
+      <li><figure><img src="shots/home.webp" width="1440" height="900" loading="lazy" alt="A fresh Claude Code tab: a ringed planet, the agent's name and model, and four suggestion pills."><figcaption><b>Start</b> from an agent's home</figcaption></figure></li>
       <li><figure><img src="shots/approve.webp" width="1440" height="900" loading="lazy" alt="An approval card for a cargo test command with Allow once, Always allow and Deny, while the plan in the inspector shows step 3 running."><figcaption><b>Approve</b> each action</figcaption></figure></li>
       <li><figure><img src="shots/question.webp" width="1440" height="900" loading="lazy" alt="A question card from the agent with single and multiple choice options, Send answers and Skip."><figcaption><b>Answer</b> the agent's questions</figcaption></figure></li>
     </ul>
@@ -58,7 +69,7 @@
   <section id="keys">
     <div class="split">
       <div>
-        <span class="label vio">Keys</span>
+        <span class="label pur">Keys</span>
         <h2>A few to start with</h2>
         <p class="muted">Press <kbd>F1</kbd> in Acrux for every key and command.</p>
         <table>
@@ -77,7 +88,7 @@
         </table>
       </div>
       <aside class="card" aria-label="Quick facts">
-        <span class="label">Facts</span>
+        <span class="label warn">Facts</span>
         <dl>
           <dt>Status</dt><dd class="stat">not released yet</dd>
           <dt>Version</dt><dd>3.0.0-b</dd>
@@ -126,10 +137,5 @@
   </footer>
 </main>
 
-<div class="status" role="contentinfo">
-  <span class="tag engine">Acrux</span>
-  <span class="tag warn">● not released yet</span>
-  <span class="hints"><kbd>F1</kbd> keys · <kbd>Ctrl+Shift+P</kbd> commands<span class="hide-narrow"> · <kbd>F7</kbd> agy tab · <kbd>Ctrl+G</kbd> agent · <kbd>Ctrl+T</kbd> theme</span></span>
-</div>
 </body>
 </html>
