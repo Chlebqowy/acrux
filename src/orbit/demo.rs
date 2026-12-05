@@ -32,6 +32,23 @@ impl DemoScenario {
     }
 }
 
+/// The canned demo data is Antigravity's: give another agent's demo its own name and models.
+pub fn show_as(state: &mut AppState, backend: crate::orbit::backend::BackendKind) {
+    use crate::orbit::backend::{self, BackendKind};
+    state.backend = backend;
+    let models = match backend {
+        BackendKind::Agy => return,
+        BackendKind::Claude => backend::claude_default_models(),
+        BackendKind::Codex => backend::codex_default_models(),
+        BackendKind::Local => backend::local_default_models(),
+    };
+    if let Some(first) = models.first() {
+        state.current_model = first.id.clone();
+        state.models = models;
+        state.agent_name = backend.label().to_string();
+    }
+}
+
 pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
     state.connection = ConnectionState::Connected;
     state.agent_name = "Antigravity ACP".to_string();

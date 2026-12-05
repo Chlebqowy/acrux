@@ -169,13 +169,16 @@ figcaption b { color: var(--text); font-weight: 600; }
 .composer::before {
   content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none;
   background:
-    radial-gradient(18% 70% at 18% 0%, rgba(255, 255, 255, 0.95), transparent 70%),
-    radial-gradient(14% 60% at 86% 100%, color-mix(in srgb, var(--agent-1) 90%, white), transparent 70%),
+    radial-gradient(50% 70% at 50% 0%, rgba(255, 255, 255, 0.95), transparent 70%),
+    radial-gradient(50% 60% at 50% 100%, color-mix(in srgb, var(--agent-1) 90%, white), transparent 70%),
     var(--edge-grad);
-  background-size: 100% 100%, 100% 100%, 200% 100%;
+  /* The glints get their own narrow layers so moving them actually slides them along the ring
+     (at 100% size, background-position does nothing). */
+  background-size: 36% 100%, 28% 100%, 200% 100%;
+  background-repeat: no-repeat, no-repeat, repeat;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  animation: ring-flow 2.4s linear infinite;
+  animation: ring-flow 4.8s ease-in-out infinite alternate;
 }
 .composer::after {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
@@ -185,8 +188,8 @@ figcaption b { color: var(--text); font-weight: 600; }
   animation: ribbon-drift 7s ease-in-out infinite alternate;
 }
 @keyframes ring-flow {
-  from { background-position: 18% 0, 86% 100%, 0% 50%; }
-  to { background-position: 82% 0, 14% 100%, 200% 50%; }
+  from { background-position: 4% 0, 96% 100%, 0% 50%; }
+  to { background-position: 96% 0, 4% 100%, 200% 50%; }
 }
 @keyframes ribbon-drift {
   from { background-position: 0 0, 0% 50%, 0% 50%, 0% 50%, 0% 50%, 0% 50%; }

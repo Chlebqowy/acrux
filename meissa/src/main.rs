@@ -177,7 +177,7 @@ fn screenshot(cli: &Cli, mut s: AppState, out: &std::path::Path) -> Result<()> {
     if let Some(scenario) = cli.demo.as_deref().and_then(demo::DemoScenario::parse) {
         let backend = s.backend;
         demo::apply_demo(&mut s, scenario);
-        s.backend = backend;
+        demo::show_as(&mut s, backend);
     }
     s.theme = acrux::orbit::theme::Theme::load(s.config.theme_mode);
     if let Some(path) = &cli.markdown {

@@ -23,15 +23,15 @@
 
 :root {
   /* Orbit "deep space" theme (src/orbit/theme.rs) */
-  --bg: #10122b;
-  --surface: #161939;
-  --raised: #1d2147;
-  --code: #141734;
+  --bg: #0a223b;
+  --surface: #102e33;
+  --raised: #1b3148;
+  --code: #152c44;
   --border-strong: #4a5088;
   --text: #e4e8ff;
   --muted: #a3aad4;
   --primary1: #3a3ae6;
-  --accent: #36bdd8;
+  --accent: #34d399;
   --success: #5ad08a;
   --warning: #f0b35e;
   --danger: #ff7a85;
@@ -39,6 +39,12 @@
   --violet: #8f7dff;
   --blue: #7aa2ff;
   /* Agent ramps (engine_ramp_stops): agy is the default; the others are used for dots */
+  /* The TUI's own Local LLM colours (src/orbit/theme.rs, Dark): engine_ramp_stops(Local) and
+     apply_engine_surfaces = sidebar, stream, inspector tinted by the engine mesh */
+  --surface-alt: #18264d;
+  --ramp-a: #34d399;
+  --ramp-m: #2bcaae;
+  --ramp-b: #22c1c3;
   --ramp-agy-a: #36bdd8;
   --ramp-agy-m: #42a5eb;
   --ramp-agy-b: #4f8dff;
@@ -115,7 +121,7 @@ strong { font-weight: 700; }
 }
 .nav { grid-area: nav; background: var(--surface); border-right: 1px solid var(--hairline); padding: var(--s5) var(--s4); overflow-y: auto; }
 .main { grid-area: main; overflow-y: auto; min-height: 0; padding: var(--s6) var(--s5) var(--s7); }
-.side { grid-area: side; background: var(--surface); border-left: 1px solid var(--hairline); padding: var(--s5) var(--s4); overflow-y: auto; }
+.side { grid-area: side; background: var(--surface-alt); border-left: 1px solid var(--hairline); padding: var(--s5) var(--s4); overflow-y: auto; }
 .status {
   grid-area: status;
   display: flex;
@@ -136,7 +142,7 @@ strong { font-weight: 700; }
   background: var(--raised);
   color: var(--muted);
 }
-.chip.engine { background: var(--ramp-agy-a); color: var(--on-accent); font-weight: 700; }
+.chip.engine { background: var(--ramp-m); color: var(--on-accent); font-weight: 700; }
 .chip.ok { color: var(--success); }
 .status .hints { margin-left: auto; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .status kbd { color: var(--text); }
@@ -160,7 +166,7 @@ strong { font-weight: 700; }
 .wordmark {
   font-family: var(--font-display);
   font-weight: 700;
-  background: linear-gradient(90deg, var(--ramp-agy-a), var(--ramp-agy-m), var(--ramp-agy-b));
+  background: linear-gradient(90deg, var(--ramp-a), var(--ramp-m), var(--ramp-b));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -232,16 +238,18 @@ pre .c { color: var(--muted); }
 pre .p { color: var(--success); user-select: none; }
 
 /* composer: the only motion */
-.composer { background: var(--raised); border-radius: var(--radius-card); overflow: hidden; margin-top: var(--s5); }
+.composer { background: var(--raised); border-radius: 0; overflow: hidden; margin-top: var(--s5); }
 .hairline {
+  /* Theme::thinking_bar_colors: a solid line breathing valley -> ramp start -> ramp end and back,
+     one breath every 4.4 s (sine), like the TUI's composer hairline while the agent works. */
   height: 2px;
-  background: linear-gradient(90deg, var(--ramp-agy-a), var(--ramp-agy-m), var(--ramp-agy-b), var(--ramp-agy-m), var(--ramp-agy-a));
-  background-size: 200% 100%;
-  animation: breathe 3.6s ease-in-out infinite alternate;
+  background: color-mix(in srgb, var(--raised) 55%, var(--ramp-a));
+  animation: breathe 2.2s ease-in-out infinite alternate;
 }
 @keyframes breathe {
-  from { background-position: 0% 0; opacity: 0.45; }
-  to { background-position: 100% 0; opacity: 1; }
+  0% { background: color-mix(in srgb, var(--raised) 55%, var(--ramp-a)); }
+  50% { background: var(--ramp-a); }
+  100% { background: var(--ramp-b); }
 }
 .composer .row { padding: var(--s3) var(--s4); color: var(--muted); }
 .composer .row b { color: var(--success); font-weight: 400; }

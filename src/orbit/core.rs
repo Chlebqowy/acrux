@@ -111,19 +111,7 @@ pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, 
     if let Some(name) = &spec.demo
         && let Some(scenario) = crate::orbit::demo::DemoScenario::parse(name) {
             crate::orbit::demo::apply_demo(&mut state, scenario);
-            state.backend = spec.backend;
-            // The canned data is Antigravity's; other agents show their own name and models.
-            let models = match spec.backend {
-                BackendKind::Agy => None,
-                BackendKind::Claude => Some(crate::orbit::backend::claude_default_models()),
-                BackendKind::Codex => Some(crate::orbit::backend::codex_default_models()),
-                BackendKind::Local => Some(crate::orbit::backend::local_default_models()),
-            };
-            if let Some(models) = models.filter(|m| !m.is_empty()) {
-                state.current_model = models[0].id.clone();
-                state.models = models;
-                state.agent_name = spec.backend.label().to_string();
-            }
+            crate::orbit::demo::show_as(&mut state, spec.backend);
         }
     crate::ui::commands::advertise(&mut state.slash_commands);
     let snapshot = Arc::new(Mutex::new(Arc::new(state.clone())));
