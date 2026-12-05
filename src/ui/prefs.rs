@@ -12,6 +12,8 @@ pub struct Prefs {
     pub copy_on_select: bool,
     /// Cards in the conversation's corner when an agent in another tab finishes or waits.
     pub notify_in_app: bool,
+    /// Seconds a card stays on screen before it fades out by itself; 0 = until dismissed.
+    pub notify_timeout_secs: u32,
     /// Desktop notifications (Windows toasts, libnotify) while Acrux isn't focused.
     pub notify_system: bool,
     /// Reopen the tabs (and their sessions) from last time.
@@ -58,6 +60,7 @@ impl Default for Prefs {
             per_agent_colors: true,
             copy_on_select: true,
             notify_in_app: true,
+            notify_timeout_secs: 10,
             notify_system: true,
             restore_tabs: true,
             show_sidebar: true,

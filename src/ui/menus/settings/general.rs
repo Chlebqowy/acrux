@@ -4,7 +4,7 @@
 use egui::Ui;
 
 use super::Ask;
-use super::kit::{Input, button, checkbox, hint, input, pair, pre, row, section, wip_row};
+use super::kit::{Input, button, checkbox, field, hint, input, pair, pre, row, section, segmented, wip_row};
 use crate::ui::Acrux;
 use crate::ui::commands::{self, COMMANDS, Group};
 use crate::ui::icons::Icon;
@@ -36,11 +36,22 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
     });
     section(ui, Category::Agent, Icon::Alert, "Notifications", "When an agent finishes, asks or needs an approval", t, |ui| {
         changed |= checkbox(ui, &mut prefs.notify_in_app, "Cards for other tabs in the conversation's corner", t);
+        if prefs.notify_in_app {
+            let timeouts = crate::ui::notices::TIMEOUTS;
+            let labels: Vec<&str> = timeouts.iter().map(|(_, label)| *label).collect();
+            let mut cur = timeouts.iter().position(|(secs, _)| *secs == prefs.notify_timeout_secs).unwrap_or(labels.len());
+            field(ui, "Cards fade out after", t, |ui| {
+                if segmented(ui, &labels, &mut cur, t) {
+                    prefs.notify_timeout_secs = timeouts[cur].0;
+                    changed = true;
+                }
+            });
+        }
         if checkbox(ui, &mut prefs.notify_system, "Desktop notifications while Acrux isn't focused", t) {
             crate::orbit::notify::set_system_enabled(prefs.notify_system);
             changed = true;
         }
-        hint(ui, "The newest card answers Alt+Shift+G (go to it), Alt+Shift+D (dismiss) and, for approvals, Alt+Shift+Y / Alt+Shift+N.", t);
+        hint(ui, "The timer waits while a card is hovered or Acrux isn't focused. The newest card answers Alt+Shift+G (go to it), Alt+Shift+D (dismiss) and, for approvals, Alt+Shift+Y / Alt+Shift+N.", t);
     });
     section(ui, Category::Exec, Icon::Folder, "Dotfiles", "A separate set for Acrux only", t, |ui| {
         if input(ui, "Dotfiles folder", &mut prefs.dotfiles, "Optional, e.g. ~/acrux-dotfiles", Input::Code, t).changed() {

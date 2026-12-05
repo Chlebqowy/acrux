@@ -15,7 +15,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::General, "Keep mode tips visible", "mode switch keyboard shortcuts guide always"),
     (SettingsTab::General, "Reopen last time's tabs and sessions", "startup restore"),
     (SettingsTab::General, "Copy on select", "selection clipboard"),
-    (SettingsTab::General, "Cards for other tabs", "notifications notify alert finished approval question toast"),
+    (SettingsTab::General, "Cards for other tabs", "notifications notify alert finished approval question toast timeout fade dismiss seconds"),
     (SettingsTab::General, "Desktop notifications", "notify toast libnotify windows system alert"),
     (SettingsTab::General, "Dotfiles folder", "bashrc zshrc profile micro terminal editor"),
     (SettingsTab::General, "Acrux config in Git", "cloud host backup upload download branch sync repository"),
