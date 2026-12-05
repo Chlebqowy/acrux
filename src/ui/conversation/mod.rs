@@ -37,15 +37,21 @@ pub struct Part {
     pub kind: Kind,
 }
 
-/// The parts in reading order.
+/// The parts in reading order. A turn's thinking is one part, on its first thinking item
+/// (`AppState::turn_thought_head`), holding all the turn's thinking.
 pub fn parts(s: &AppState) -> Vec<Part> {
     let mut out = Vec::new();
+    let mut turn_has_thought = false;
     for (item, entry) in s.items.iter().enumerate() {
         let mut add = |kind| out.push(Part { item, kind });
         match entry {
-            StreamItem::User { .. } => add(Kind::Prompt),
+            StreamItem::User { .. } => {
+                turn_has_thought = false;
+                add(Kind::Prompt);
+            }
             StreamItem::Assistant { thought, markdown, .. } => {
-                if !thought.trim().is_empty() {
+                if !turn_has_thought && !thought.trim().is_empty() {
+                    turn_has_thought = true;
                     add(Kind::Thought);
                 }
                 if !markdown.trim_matches('\n').is_empty() {
@@ -70,7 +76,7 @@ pub fn text(s: &AppState, part: Part) -> String {
         (Kind::Prompt, Some(StreamItem::User { text, .. })) | (Kind::Note, Some(StreamItem::SystemNote { text, .. })) => {
             text.clone()
         }
-        (Kind::Thought, Some(StreamItem::Assistant { thought, .. })) => thought.trim().to_owned(),
+        (Kind::Thought, Some(StreamItem::Assistant { .. })) => s.turn_thought(part.item).0,
         (Kind::Reply, Some(StreamItem::Assistant { markdown, .. })) => markdown.trim_matches('\n').to_owned(),
         _ => String::new(),
     }

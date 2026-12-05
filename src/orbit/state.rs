@@ -1330,18 +1330,49 @@ impl AppState {
             .collect()
     }
 
+    /// Toggles the latest turn's thinking block (its fold state lives on the turn's first
+    /// thinking item, see [`AppState::turn_thought_head`]).
     pub fn toggle_last_thought(&mut self) {
-        for item in self.items.iter_mut().rev() {
-            if let StreamItem::Assistant {
-                thought,
-                thought_expanded,
-                ..
-            } = item
-                && !thought.is_empty() {
-                    *thought_expanded = !*thought_expanded;
-                    return;
-                }
+        let last = self.items.iter().rposition(|item| {
+            matches!(item, StreamItem::Assistant { thought, .. } if !thought.trim().is_empty())
+        });
+        if let Some(head) = last.and_then(|i| self.turn_thought_head(i))
+            && let Some(StreamItem::Assistant { thought_expanded, .. }) = self.items.get_mut(head)
+        {
+            *thought_expanded = !*thought_expanded;
         }
+    }
+
+    /// The first item with thinking in the turn (the items after the latest prompt) that holds
+    /// `item`. A turn shows all its thinking as one block, anchored on that item.
+    pub fn turn_thought_head(&self, item: usize) -> Option<usize> {
+        let start = self.items[..=item.min(self.items.len().checked_sub(1)?)]
+            .iter()
+            .rposition(|it| matches!(it, StreamItem::User { .. }))
+            .map_or(0, |i| i + 1);
+        (start..self.items.len())
+            .take_while(|&i| !matches!(self.items[i], StreamItem::User { .. }))
+            .find(|&i| matches!(&self.items[i], StreamItem::Assistant { thought, .. } if !thought.trim().is_empty()))
+    }
+
+    /// All thinking of the turn starting at `head` (see [`AppState::turn_thought_head`]), joined
+    /// in order, and the latest "thought for" time among its pieces.
+    pub fn turn_thought(&self, head: usize) -> (String, Option<f32>) {
+        let mut text = String::new();
+        let mut seconds = None;
+        for item in self.items.iter().skip(head).take_while(|it| !matches!(it, StreamItem::User { .. })) {
+            if let StreamItem::Assistant { thought, thought_seconds, .. } = item {
+                let piece = thought.trim();
+                if !piece.is_empty() {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(piece);
+                }
+                seconds = thought_seconds.or(seconds);
+            }
+        }
+        (text, seconds)
     }
 
     pub fn toggle_selected_tool_expand(&mut self) {

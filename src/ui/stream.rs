@@ -319,14 +319,16 @@ fn part_ui(
         (Kind::Note, StreamItem::SystemNote { text, is_error }) => {
             Some((text.clone(), if *is_error { t.danger } else { t.ink(Ink::Muted) }))
         }
-        (Kind::Thought, StreamItem::Assistant { thought, thought_expanded, thought_seconds, .. }) => {
+        (Kind::Thought, StreamItem::Assistant { thought_expanded, .. }) => {
+            // The whole turn's thinking, one block (see `conversation::parts`).
+            let (thought, thought_seconds) = s.turn_thought(part.item);
             let label = thought_seconds.map_or_else(|| "Thinking".to_owned(), |secs| format!("Thought for {secs:.1}s"));
             if fold_line(ui, &label, *thought_expanded, t.ink(Ink::Muted)) {
                 cmds.push(Cmd::ToggleThought(part.item));
             }
             if *thought_expanded {
                 ui.add_space(S1);
-                ui.add(egui::Label::new(TEXT.rich(thought.trim()).color(t.ink(Ink::Secondary))).wrap());
+                ui.add(egui::Label::new(TEXT.rich(thought).color(t.ink(Ink::Secondary))).wrap());
             }
             None
         }
