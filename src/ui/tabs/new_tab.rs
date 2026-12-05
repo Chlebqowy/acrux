@@ -1,9 +1,10 @@
-//! The new-tab picker used by Tab mode and the plus button's context action.
+//! The new-tab picker used by Tab mode and the plus button.
 
-use egui::{Event, Id, Key, PointerButton, Ui};
+use egui::{Event, Id, Key, Rect, Ui};
 
 use super::{TabCmd, run};
 use crate::ui::fx::{self, Env, Fx, Motion};
+use crate::ui::menus::MENU_MAX_W;
 use crate::ui::menus::list::{self, List, Place, Row};
 use crate::ui::models;
 use crate::ui::style::S2;
@@ -44,9 +45,9 @@ fn choices() -> Vec<Choice> {
     rows
 }
 
-pub(super) fn open(acrux: &mut Acrux, return_to: Option<usize>) {
+pub(super) fn open(acrux: &mut Acrux, return_to: Option<usize>, from_plus: bool) {
     crate::ui::commands::close_all(acrux);
-    acrux.overlay = Overlay::NewTab { index: 0, return_to };
+    acrux.overlay = Overlay::NewTab { index: 0, return_to, from_plus };
     acrux.focus_composer = false;
     acrux.ctx.memory_mut(|m| {
         if let Some(id) = m.focused() {
@@ -70,7 +71,7 @@ fn close(acrux: &mut Acrux, return_to: Option<usize>) -> bool {
 }
 
 pub(super) fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
-    let Overlay::NewTab { mut index, return_to } = acrux.overlay else { return false };
+    let Overlay::NewTab { mut index, return_to, from_plus } = acrux.overlay else { return false };
     let rows = choices();
     index = index.min(rows.len() - 1);
     let mut keys = Vec::new();
@@ -97,8 +98,7 @@ pub(super) fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
         if step != 0 {
             index = index.saturating_add_signed(step).min(rows.len() - 1);
         } else if key == Key::Escape {
-            close(acrux, return_to);
-            return true;
+            return close(acrux, return_to);
         } else if let Some(choice) = if key == Key::Enter {
             rows.get(index)
         } else {
@@ -108,7 +108,7 @@ pub(super) fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
             return true;
         }
     }
-    acrux.overlay = Overlay::NewTab { index, return_to };
+    acrux.overlay = Overlay::NewTab { index, return_to, from_plus };
     false
 }
 
@@ -116,16 +116,16 @@ fn reveal_id() -> Id {
     Id::unique("acrux-new-tab-reveal")
 }
 
-pub(super) fn show(ui: &Ui, acrux: &mut Acrux) -> bool {
+pub(super) fn show(ui: &Ui, acrux: &mut Acrux, tab_anchor: f32, plus: Rect) -> bool {
     let open = matches!(acrux.overlay, Overlay::NewTab { .. });
     let p = fx::presence(ui.ctx(), Id::unique("acrux-new-tab"), open, Motion::Float);
-    let Overlay::NewTab { index, return_to } = acrux.overlay else { return false };
+    let Overlay::NewTab { index, return_to, from_plus } = acrux.overlay else { return false };
     let choices = choices();
     let state = acrux.active_state();
+    let active_agent = state.as_ref().map(|state| state.backend);
     let rows = choices
         .iter()
-        .enumerate()
-        .map(|(at, choice)| {
+        .map(|choice| {
             let caption = match choice.command {
                 TabCmd::New(kind) => {
                     let kind = kind.unwrap_or_else(|| {
@@ -141,16 +141,17 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux) -> bool {
                 key: choice.name.to_owned(),
                 name: choice.name.to_owned(),
                 desc,
-                selected: at == index,
+                selected: matches!(choice.command, TabCmd::New(Some(kind)) if active_agent == Some(kind)),
             }
         })
         .collect();
+    let viewport = ui.ctx().content_rect().shrink(S2);
+    let top = plus.bottom() + S2;
     let menu = List {
         rows,
         lit: Some(index),
         title: Some("New tab"),
-        max_height: Some(ui.ctx().content_rect().height() / 2.0),
-        hide_close: true,
+        max_height: Some(viewport.bottom() - top),
         ..Default::default()
     };
     let reveal = ui.data_mut(|data| {
@@ -161,14 +162,17 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux) -> bool {
     let t = &acrux.tokens;
     let env =
         Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
-    let strip = ui.max_rect();
-    let place = (strip.left(), strip.width().min(420.0), Place::Below(strip.bottom() + S2));
+    let width = MENU_MAX_W.min(ui.max_rect().width()).min(viewport.width());
+    let anchor = if from_plus { plus.left() } else { tab_anchor };
+    let left = anchor.clamp(viewport.left(), viewport.right() - width);
+    let place = (left, width, Place::Below(top));
     let out = list::show(ui, "new-tab", t, &env, p, place, &menu, reveal, &mut String::new());
     if let Some(choice) = out.clicked.and_then(|selected| choices.get(selected)) {
         run(acrux, choice.command.clone());
         true
-    } else if out.outside
-        && !ui.input(|input| input.pointer.button_clicked(PointerButton::Secondary))
+    } else if out.close
+        || (out.outside
+            && !ui.input(|input| input.pointer.interact_pos().is_some_and(|point| plus.contains(point))))
     {
         close(acrux, return_to)
     } else {

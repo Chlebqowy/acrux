@@ -213,7 +213,7 @@ pub enum Overlay {
     None,
     Palette { query: String, index: usize },
     Picker { kind: PickerKind, query: String, index: usize },
-    NewTab { index: usize, return_to: Option<usize> },
+    NewTab { index: usize, return_to: Option<usize>, from_plus: bool },
     Rename { tab: u64, text: String },
     /// Tab mode (`tabs::mode`): the strip's cursor.
     Tabs { cursor: usize },

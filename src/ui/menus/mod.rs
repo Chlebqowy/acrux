@@ -42,7 +42,7 @@ pub const EFFORT: &str = "menu-effort";
 pub const BACKEND: &str = "menu-backend";
 
 /// Mobile's `.slash-menu` max-width.
-const MENU_MAX_W: f32 = 480.0;
+pub(super) const MENU_MAX_W: f32 = 480.0;
 
 /// What the menus remember between frames. Which modal is open is `Acrux::overlay`.
 #[derive(Debug, Default)]

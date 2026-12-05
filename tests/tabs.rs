@@ -1,7 +1,7 @@
 //! The agent tab strip and its commands, on demo tabs.
 
 use acrux::prelude::*;
-use acrux::ui::Shell;
+use acrux::ui::{Overlay, Shell};
 use acrux::ui::tabs::{self, TabCmd};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 
@@ -120,6 +120,42 @@ fn renaming_keeps_with_enter_and_drops_with_escape() {
     assert_eq!(w.shell.with(&w.ctx, |a| a.focused().unwrap().draft.clone()), "hi");
     w.tab(TabCmd::Rename(Some(String::new())));
     assert_eq!(w.title(), None);
+}
+
+#[test]
+fn tab_mode_renames_the_cursor_tab_with_r() {
+    let mut w = Window::new();
+    w.tab(TabCmd::Mode);
+    w.run(vec![key(Key::ArrowRight)]);
+    w.run(vec![key(Key::R)]);
+    w.run(vec![Event::Text("focused tab".to_owned())]);
+    w.run(vec![key(Key::Enter)]);
+    assert_eq!(w.count(), (3, 1));
+    assert_eq!(w.title().as_deref(), Some("focused tab"));
+}
+
+#[test]
+fn tab_mode_n_and_plus_open_the_full_picker() {
+    let mut w = Window::new();
+    let plus = w.pill(2) + vec2(122.0, 0.0);
+    let overlay = |w: &Window| w.shell.with(&w.ctx, |a| a.overlay.clone());
+    w.tab(TabCmd::Mode);
+    w.run(vec![key(Key::ArrowRight)]);
+    w.run(vec![key(Key::N)]);
+    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: Some(1), from_plus: false });
+    w.run(vec![key(Key::Escape)]);
+    assert_eq!(overlay(&w), Overlay::Tabs { cursor: 1 });
+    w.click(plus, PointerButton::Primary);
+    assert_eq!(w.count(), (3, 0));
+    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: Some(1), from_plus: true });
+    w.run(vec![key(Key::Escape)]);
+    assert_eq!(overlay(&w), Overlay::Tabs { cursor: 1 });
+    w.run(vec![key(Key::Escape)]);
+    w.click(plus, PointerButton::Primary);
+    assert_eq!(overlay(&w), Overlay::NewTab { index: 0, return_to: None, from_plus: true });
+    w.run(vec![key(Key::E)]);
+    assert_eq!(w.count(), (4, 1));
+    assert!(w.shell.with(&w.ctx, |a| a.focused().is_some_and(|tab| tab.editor().is_some())));
 }
 
 fn chord(key: Key, modifiers: Modifiers) -> Event {

@@ -2,13 +2,12 @@
 //! (`android-egui/src/settings_ui.rs`), with the agent's dot, a close button and a "+".
 //!
 //! Mouse: click selects, middle click closes, double click renames, dragging reorders, right
-//! click opens a tab's menu (on "+": pick the agent). The row scrolls when the tabs don't fit.
+//! click opens a tab's menu, and "+" opens the new-tab picker. The row scrolls when the tabs don't fit.
 
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Color32, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
 use super::{TabCmd, mode, new_tab, rename, run, start_rename};
-use crate::orbit::backend::BackendKind;
 use crate::prelude::*;
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
@@ -37,9 +36,9 @@ impl Component for TabStrip {
         let ctx = ui.ctx().clone();
         let focus_body = self.shell.with(&ctx, |acrux| {
             let left = new_tab::keys(ui, acrux) || mode::keys(ui, acrux);
-            let clicked = strip(ui, acrux);
-            let picked = new_tab::show(ui, acrux);
+            let (clicked, tab_anchor, plus) = strip(ui, acrux);
             crate::ui::mode::guide(ui, acrux);
+            let picked = new_tab::show(ui, acrux, tab_anchor, plus);
             left || clicked || picked
         });
         if focus_body {
@@ -103,12 +102,11 @@ enum Act {
     On(usize, TabCmd),
     Select(usize),
     Move(usize, usize),
-    New(Option<BackendKind>),
     NewMenu,
     Rename(usize),
 }
 
-fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
+fn strip(ui: &mut Ui, acrux: &mut Acrux) -> (bool, f32, Rect) {
     // A tab closed under the editor takes it along.
     if let Overlay::Rename { tab, .. } = acrux.overlay
         && !acrux.tabs.iter().any(|t| t.id == tab)
@@ -132,7 +130,8 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
     let shown_id = Id::unique("acrux-tabs-shown");
     let active_id = acrux.tabs.get(acrux.active).map(|tab| tab.id);
     let cursor = match acrux.overlay {
-        Overlay::Tabs { cursor, .. } => Some(cursor),
+        Overlay::Tabs { cursor } => Some(cursor),
+        Overlay::NewTab { return_to, .. } => return_to,
         _ => None,
     };
     let key = (active_id, chips.len() * 1000 + cursor.map_or(0, |c| c + 1), room.round() as i32);
@@ -141,6 +140,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
 
     let mut acts = Vec::new();
     let view = Rect::from_min_size(area.min, vec2(used, HEIGHT));
+    let mut tab_anchor = view.left();
     let mut row = ui.new_child(UiBuilder::new().max_rect(view).id_salt("acrux-tabs"));
     row.set_clip_rect(view.intersect(ui.clip_rect()));
     // The wheel scrolls the row without Shift.
@@ -161,6 +161,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
                 }
                 pill(ui, acrux, &t, rect, index, chip, active, &mut acts);
                 if cursor == Some(index) {
+                    tab_anchor = rect.left().clamp(view.left(), view.right());
                     ui.painter().rect_stroke(rect, RADIUS, Stroke::new(2.0, t.accent), StrokeKind::Inside);
                 }
             }
@@ -180,8 +181,14 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
                 acrux.select(index);
                 run(acrux, cmd);
             }
-            Act::New(backend) => run(acrux, TabCmd::New(backend)),
-            Act::NewMenu => new_tab::open(acrux, None),
+            Act::NewMenu => {
+                let return_to = match acrux.overlay {
+                    Overlay::Tabs { cursor } => Some(cursor),
+                    Overlay::NewTab { return_to, .. } => return_to,
+                    _ => None,
+                };
+                new_tab::open(acrux, return_to, true);
+            }
             Act::Move(from, to) => {
                 acrux.move_tab(from, to);
                 acrux.drag_tab = Some(to);
@@ -192,7 +199,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> bool {
             }
         }
     }
-    focus_body
+    (focus_body, tab_anchor, plus)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -364,17 +371,15 @@ fn name_editor(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens, rect: Rect, index: us
     }
 }
 
-/// "+": a tab with the same agent; right click picks the agent.
+/// "+": choose a new tab type.
 fn plus_button(ui: &mut Ui, t: &Tokens, rect: Rect, acts: &mut Vec<Act>) {
     let resp = ui.interact(rect, Id::unique("acrux-tab-new"), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New tab"));
     let (fill, colour) = if resp.hovered() { (t.hover, t.text) } else { (t.glass_side, t.text2) };
     ui.painter().rect(rect, RADIUS, fill, Stroke::new(1.0, t.border), StrokeKind::Inside);
     paint_icon(ui.painter(), Icon::Plus, rect.center(), 14.0, colour);
-    let resp = resp.on_hover_text("New tab (right-click for tab types)");
-    if resp.secondary_clicked() {
+    let resp = resp.on_hover_text("Choose a new tab type");
+    if resp.clicked() || resp.secondary_clicked() {
         acts.push(Act::NewMenu);
-    } else if resp.clicked() {
-        acts.push(Act::New(None));
     }
 }
