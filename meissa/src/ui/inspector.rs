@@ -359,7 +359,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 
     frame.render_widget(Paragraph::new(lines).style(Style::default().bg(t.surface)), inner);
     if icon_w > 0 {
-        crate::icon::draw(frame, Rect::new(inner.right() - icon.width, inner.y, icon.width, icon.height));
+        crate::icon::draw(frame, Rect::new(inner.right() - icon.width, inner.y, icon.width, icon.height), state.backend, t.surface);
     }
 }
 

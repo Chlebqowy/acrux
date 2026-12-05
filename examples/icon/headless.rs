@@ -4,6 +4,7 @@ use std::path::Path;
 
 use acrux::sky;
 use acrux::ui::icons::paint_acrux_mark;
+use acrux::orbit::backend::BackendKind;
 use acrux::orbit::theme::Theme;
 use acrux::ui::style::Tokens;
 use egui::{Rect, pos2, vec2};
@@ -24,13 +25,44 @@ const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 const MEISSA_HUE: f32 = 200.0;
 const MEISSA_SAT: f32 = 0.5;
 
+/// The engines Meissa draws its icon for, and the file suffix of each.
+const MEISSA_ENGINES: [(BackendKind, &str); 4] =
+    [(BackendKind::Agy, "agy"), (BackendKind::Claude, "claude"), (BackendKind::Codex, "codex"), (BackendKind::Local, "local")];
+
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let meissa = std::env::args().any(|a| a == "--meissa");
-    let tokens = if meissa {
-        Tokens::build(&Theme::deep_space(), None, MEISSA_HUE, MEISSA_SAT)
-    } else {
-        Tokens::build(&Theme::deep_space(), None, 0.0, 1.0)
-    };
+    if meissa {
+        // The general icon (website, docs) and one per engine in that engine's sky colours, dimmed
+        // (saturation 0.5) so it sits quietly in the TUI.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("meissa/assets");
+        let general = Tokens::build(&Theme::deep_space(), None, MEISSA_HUE, MEISSA_SAT);
+        save_256(render(general, true)?, &dir.join("meissa.png"))?;
+        for (kind, name) in MEISSA_ENGINES {
+            let tokens = Tokens::build(&Theme::deep_space(), Some(kind), 0.0, MEISSA_SAT);
+            save_256(render(tokens, true)?, &dir.join(format!("meissa-{name}.png")))?;
+        }
+        println!("wrote {}", dir.display());
+        return Ok(());
+    }
+    let full = render(Tokens::build(&Theme::deep_space(), None, 0.0, 1.0), false)?;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icon");
+    std::fs::create_dir_all(&dir)?;
+    save_256(full.clone(), &dir.join("acrux-ai.png"))?;
+
+    let frames = ICO_SIZES
+        .iter()
+        .map(|&size| {
+            let img = full.resize_exact(size, size, FilterType::Lanczos3).into_rgba8();
+            IcoFrame::as_png(img.as_raw(), size, size, ExtendedColorType::Rgba8)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    IcoEncoder::new(std::fs::File::create(dir.join("acrux-ai.ico"))?).encode_images(&frames)?;
+    println!("wrote {}", dir.display());
+    Ok(())
+}
+
+/// The sky with the Acrux or Meissa mark, clipped to a rounded square, at `RENDER` px.
+fn render(tokens: Tokens, meissa: bool) -> Result<DynamicImage, Box<dyn std::error::Error>> {
     let mut harness = Harness::builder()
         .with_size(vec2(RENDER, RENDER))
         .with_max_steps(4)
@@ -47,28 +79,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     harness.run_ok();
     let mut full = harness.render()?;
     round_corners(&mut full, CORNER);
+    Ok(DynamicImage::ImageRgba8(full))
+}
 
-    let full = DynamicImage::ImageRgba8(full);
-    if meissa {
-        // The TUI shows it through ratatui-image; no .ico needed.
-        let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("meissa/assets/meissa.png");
-        full.resize_exact(256, 256, FilterType::Lanczos3).save(&out)?;
-        println!("wrote {}", out.display());
-        return Ok(());
-    }
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icon");
-    std::fs::create_dir_all(&dir)?;
-    full.resize_exact(256, 256, FilterType::Lanczos3).save(dir.join("acrux-ai.png"))?;
-
-    let frames = ICO_SIZES
-        .iter()
-        .map(|&size| {
-            let img = full.resize_exact(size, size, FilterType::Lanczos3).into_rgba8();
-            IcoFrame::as_png(img.as_raw(), size, size, ExtendedColorType::Rgba8)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    IcoEncoder::new(std::fs::File::create(dir.join("acrux-ai.ico"))?).encode_images(&frames)?;
-    println!("wrote {}", dir.display());
+fn save_256(img: DynamicImage, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    img.resize_exact(256, 256, FilterType::Lanczos3).save(out)?;
     Ok(())
 }
 
