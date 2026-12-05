@@ -505,27 +505,18 @@ impl Theme {
         c.rgb()
     }
 
-    /// RGB-peripheral breathe mode for the bottom status bar while the agent is thinking.
-    /// Bottom cap is anchored at `primary1` (never dimmer than `primary1`), breathing smoothly
-    /// up through the theme's accent / cyan / purple / blue hues and back down to `primary1`.
+    /// The breathing colour while the agent works (Meissa's composer hairline): a slow sine
+    /// between the engine ramp's two ends, with no dip to a dark valley.
     /// Returns `(bg, fg_primary, fg_muted)` with guaranteed readable contrast.
     pub fn thinking_bar_colors(&self, tick: u64) -> (Color, Color, Color) {
-        // Breathes through the active engine's close-hue ramp: dim valley -> ramp start -> ramp end.
         let a = Self::color_to_rgb(self.ramp.0, (0x36, 0xBD, 0xD8));
         let e = Self::color_to_rgb(self.ramp.1, a);
-        let floor = Self::color_to_rgb(self.surface_raised, (0, 0, 0));
-        let valley = blend(floor, a, 0.45);
 
-        // One full breath = ~45 ticks (~4.5s at 100ms tick). Sine wave starts at 0.0 (valley).
+        // One full breath = 44 ticks (4.4 s at 100 ms a tick), ramp start -> ramp end -> start.
         let period = 44.0_f64;
-        let t = tick as f64;
-        let phase = (t / period) * std::f64::consts::TAU;
-        let breath = (0.5 - 0.5 * phase.cos()) as f32; // 0.0 at valley -> 1.0 at peak
-        let bg_rgb = if breath < 0.5 {
-            blend(valley, a, breath * 2.0)
-        } else {
-            blend(a, e, (breath - 0.5) * 2.0)
-        };
+        let phase = (tick as f64 / period) * std::f64::consts::TAU;
+        let breath = (0.5 - 0.5 * phase.cos()) as f32;
+        let bg_rgb = blend(a, e, breath);
 
         let dark_ink = (0x10, 0x13, 0x1A);
         let light_ink = (0xF4, 0xF7, 0xFF);

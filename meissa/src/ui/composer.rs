@@ -24,7 +24,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         t.border
     };
 
-    // Single top hairline separating stream from composer — breathes RGB (bottom cap primary1) while thinking!
+    // Single top hairline separating stream from composer; breathes between the ramp ends while the agent works.
     let block = Block::default()
         .borders(Borders::TOP)
         .merge_borders(MergeStrategy::Exact)

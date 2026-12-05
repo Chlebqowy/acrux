@@ -240,16 +240,15 @@ pre .p { color: var(--success); user-select: none; }
 /* composer: the only motion */
 .composer { background: var(--raised); border-radius: 0; overflow: hidden; margin-top: var(--s5); }
 .hairline {
-  /* Theme::thinking_bar_colors: a solid line breathing valley -> ramp start -> ramp end and back,
-     one breath every 4.4 s (sine), like the TUI's composer hairline while the agent works. */
+  /* Theme::thinking_bar_colors: a solid line breathing between the ramp's two ends on a sine,
+     one breath every 4.4 s, like the TUI's composer hairline while the agent works. */
   height: 2px;
-  background: color-mix(in srgb, var(--raised) 55%, var(--ramp-a));
-  animation: breathe 2.2s ease-in-out infinite alternate;
+  background: var(--ramp-a);
+  animation: breathe 2.2s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
 }
 @keyframes breathe {
-  0% { background: color-mix(in srgb, var(--raised) 55%, var(--ramp-a)); }
-  50% { background: var(--ramp-a); }
-  100% { background: var(--ramp-b); }
+  from { background: var(--ramp-a); }
+  to { background: var(--ramp-b); }
 }
 .composer .row { padding: var(--s3) var(--s4); color: var(--muted); }
 .composer .row b { color: var(--success); font-weight: 400; }
