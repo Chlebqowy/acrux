@@ -115,7 +115,12 @@ impl UserPalette {
 
     /// The user's palette for `app`. A missing file is not an error (fallbacks apply).
     pub fn load_user(app: &str) -> (UserPalette, Option<AppError>) {
-        match Self::user_path(app) {
+        let installed = (app == crate::APP_ID)
+            .then(crate::config_dir)
+            .flatten()
+            .map(|path| path.join("theme.toml"));
+        let chezmoi = Self::user_path(app).filter(|path| path.exists());
+        match chezmoi.or(installed) {
             Some(path) if path.exists() => Self::load(&path),
             _ => (UserPalette::default(), None),
         }

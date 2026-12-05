@@ -7,7 +7,7 @@
 
 The desktop home for coding agents (Antigravity, Claude Code, Codex and local LLMs), with tabs,
 an animated sky and usage tracking. Named after Acrux (α Crucis), the brightest star of the
-Southern Cross. Settings live in `~/.config/acrux-ai/`.
+Southern Cross. Settings live in the per-user config directory under `acrux-ai`.
 
 It is built on a general-purpose [egui](https://github.com/emilk/egui) / eframe framework
 (from `egui-template`) that assumes nothing about the app: the window is a data-driven layout tree of blocks (any

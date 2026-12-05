@@ -105,7 +105,7 @@ pub struct UsageTracker {
 
 impl UsageTracker {
     pub fn new(agy_bin: String, agy_available: bool) -> Self {
-        let state_path = crate::config_dir()
+        let state_path = crate::state_dir()
             .map(|d| d.join("usage-limits.json"))
             .unwrap_or_default();
         let mut tracker = Self {

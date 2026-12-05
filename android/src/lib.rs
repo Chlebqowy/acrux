@@ -42,8 +42,9 @@ fn android_main(android: AndroidApp) {
     if let Some(dir) = android.internal_data_path() {
         // SAFETY: nothing else runs yet, so no thread reads the environment meanwhile.
         unsafe {
-            // Settings go to `<app files>/.config/acrux-ai` (an app has no usable HOME).
-            std::env::set_var("HOME", dir);
+            // The preview stores its data in its Android app sandbox.
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("ACRUX_PRIVATE_FILES", dir);
             // The demo has a phone linked, which shifts the hue; show the normal colours.
             std::env::set_var("ACRUX_DEMO_LINKED", "0");
         }

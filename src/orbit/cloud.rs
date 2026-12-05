@@ -92,10 +92,10 @@ fn default_backend() -> String {
 }
 
 pub fn cloud_root() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".orbit-cloud"))
+    crate::storage::cloud_dir(".orbit-cloud", "cloud")
 }
 
-/// The location that lives in `~/.orbit-cloud`.
+/// The default cloud location.
 pub const PRIMARY: &str = "primary";
 
 /// One cloud store: a private Git repository and its local checkout (Orbit mobile's
@@ -133,15 +133,26 @@ impl CloudLocation {
     pub fn root(&self) -> Option<PathBuf> {
         let custom = self.local_path.trim();
         if !custom.is_empty() {
-            return Some(match custom.strip_prefix("~/") {
+            let path = match custom.strip_prefix("~/") {
                 Some(rest) => dirs::home_dir()?.join(rest),
                 None => PathBuf::from(custom),
-            });
+            };
+            if let Some(home) = dirs::home_dir() {
+                if let Ok(relative) = path.strip_prefix(home.join(".orbit-cloud")) {
+                    return cloud_root().map(|root| root.join(relative));
+                }
+                if let Ok(relative) = path.strip_prefix(home.join(".orbit-cloud-locations")) {
+                    return crate::storage::cloud_dir(".orbit-cloud-locations", "cloud-locations")
+                        .map(|root| root.join(relative));
+                }
+            }
+            return Some(path);
         }
         if self.id == PRIMARY {
             cloud_root()
         } else {
-            dirs::home_dir().map(|h| h.join(".orbit-cloud-locations").join(safe_id(&self.id)))
+            crate::storage::cloud_dir(".orbit-cloud-locations", "cloud-locations")
+                .map(|dir| dir.join(safe_id(&self.id)))
         }
     }
 

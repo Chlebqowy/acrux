@@ -41,6 +41,15 @@ The inspector is hidden below 1100 pt, so portrait shows it only when pinched ou
 * Building the app itself in Termux: `cargo test --features native-activity` (and clippy). The
   screenshot and icon examples are desktop only.
 
+## User storage
+
+Acrux settings use `$XDG_CONFIG_HOME/acrux-ai` on Linux and Termux, and
+`%APPDATA%/acrux-ai` on Windows. Session metadata, resume snapshots and crash logs use
+`$XDG_STATE_HOME/acrux-ai` or `%LOCALAPPDATA%/acrux-ai`. The Android preview uses private
+app files. The Orbit bridge and Acrux share cloud checkouts under `$XDG_DATA_HOME/orbit`
+or `%LOCALAPPDATA%/orbit`. Startup moves legacy files and retains conflicting copies in
+`legacy-backup-*` directories.
+
 ## Directory map
 
 ```
@@ -62,7 +71,7 @@ src/orbit/usage/    per-agent usage & rate-limit fetching ported from Orbit mobi
                     + `android-egui/src/usage.rs`): `agy usage --json` + auto-calibrated transcript
                     fallback, Claude `rate_limit_event` + OAuth `/api/oauth/usage` poll, Codex
                     `~/.codex/sessions` rollout `rate_limits` (lapsed reset -> 0%), persisted state
-                    in `~/.config/acrux-ai/usage-limits.json`, plus `describe_limits` (Warn / Limit notices)
+                    in the Acrux state directory, plus `describe_limits` (Warn / Limit notices)
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
 src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys, commands and the strip
                     change tabs; the tab data and `new_tab`/`close_tab`/... stay in ui/mod.rs), strip
@@ -149,7 +158,7 @@ src/ui/notices/     the in-app side of `orbit/notify.rs`: stacked cards in the c
                     (Settings > General > Notifications; paused while hovered, hidden or unfocused). Only
                     the bottom (newest) card takes the global keys (`Group::Notices`, also in a terminal):
                     Alt+Shift+G open, D dismiss, Y / N allow / deny
-src/orbit/session_meta.rs  sidebar renames and removals, kept in `~/.config/acrux-ai/sessions.json` per
+src/orbit/session_meta.rs  sidebar renames and removals, kept in `sessions.json` in the state directory per
                     engine, applied to a shared catalog. A background task scans saved history
                     on launch and once per minute. Tabs and /resume reuse the catalog and show
                     the selected session above the remaining rows, which are ordered by update time.
@@ -161,7 +170,7 @@ src/orbit/history.rs  reads saved Claude and Codex messages, thinking, and used 
                     the same way as direct streaming while the CLI resumes model context. Antigravity
                     and Local replay history through their own clients.
 src/ui/dotfiles.rs  optional Acrux-only dotfiles folder (`Prefs::dotfiles`) for terminals and editor;
-                    program data itself is in `~/.config/acrux-ai` (`config_dir()`)
+                    program settings use the platform config directory (`config_dir()`)
 src/ui/files.rs         tool-call file locations (`path[:line]`) opened in the system's default app (`open`);
                     the inspector's Open button / O. The Settings editor choice is not used by it yet
 src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status chips, the
@@ -222,7 +231,7 @@ src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/
 src/components/     Component trait + TextPanel
 src/palette.rs      user's chezmoi palette -> egui Visuals + Theme role keys (fallbacks)
 src/main.rs         CLI, panic capture, config + palette loading, window
-src/crash.rs        every panic -> ~/.config/acrux-ai/crash.log (mobile's crash.rs; Settings > About)
+src/crash.rs        every panic -> crash.log in the state directory (mobile's crash.rs; Settings > About)
 src/*.rs, layout/, render/, error/   framework (see AGENTS.md "Mental model")
 docs/design/        renderers.md (CSS-pseudocode spec of the inspector + tool cards),
                     typography.md (all text: faces, roles, where, colours)

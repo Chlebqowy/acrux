@@ -55,7 +55,7 @@ fn crash_log(ui: &mut Ui, t: &Tokens) {
         if button(ui, Btn::Secondary, None, "Crash log", true, t) {
             text = match text {
                 Some(_) => None,
-                None => Some(crate::config_dir().map(|d| crate::crash::read(&d)).unwrap_or_default()),
+                None => Some(crate::state_dir().map(|d| crate::crash::read(&d)).unwrap_or_default()),
             };
         }
     });

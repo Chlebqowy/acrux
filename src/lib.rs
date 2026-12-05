@@ -26,12 +26,13 @@ pub mod render;
 pub mod orbit;
 pub mod setup;
 pub mod sky;
+mod storage;
 pub mod telemetry;
 pub mod theme;
 pub mod ui;
 pub mod window;
 
-/// The name Acrux AI uses outside the app: binary, app id and config folder (`~/.config/acrux-ai`).
+/// The name Acrux AI uses outside the app: binary, app id and config folder.
 pub const APP_ID: &str = env!("CARGO_PKG_NAME");
 
 /// The window title (inside the app the name is just "Acrux").
@@ -47,9 +48,14 @@ pub const PEER_COMPAT: u32 = 1;
 /// The window/taskbar icon: the app's sky behind the Acrux mark (`cargo run --example icon`).
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon/acrux-ai.png");
 
-/// `~/.config/acrux-ai`, where every Acrux file lives.
+/// Per-user Acrux settings. Migrates the old settings folder on first use.
 pub fn config_dir() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join(".config").join(APP_ID))
+    storage::config_dir()
+}
+
+/// Per-user logs and state that survive restarts.
+pub fn state_dir() -> Option<std::path::PathBuf> {
+    storage::state_dir()
 }
 
 /// Everything commonly needed, plus `egui` itself.

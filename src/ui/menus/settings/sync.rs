@@ -76,7 +76,7 @@ fn locations(ui: &mut Ui, form: &mut Form, t: &Tokens) -> Option<Ask> {
         input(ui, "Cloud repository", &mut location.repo_url, "https://github.com/you/orbit-cloud.git", Input::Code, t);
     });
     field(ui, "Local folder override (optional)", t, |ui| {
-        input(ui, "Local folder", &mut location.local_path, "~/.orbit-cloud", Input::Code, t);
+        input(ui, "Local folder", &mut location.local_path, "Default cloud folder", Input::Code, t);
     });
     checkbox(ui, &mut location.enabled, "Location enabled", t);
     let mut auto = location.auto_sync.unwrap_or(auto_default);

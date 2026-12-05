@@ -128,7 +128,7 @@ pub struct AppConfig {
     pub cloud_locations: Vec<CloudLocation>,
     #[serde(default)]
     pub active_cloud_location: String,
-    /// Automatically sync `~/.orbit-cloud` conversations with the configured Git repo.
+    /// Automatically sync Orbit Cloud conversations with the configured Git repo.
     #[serde(default = "default_true")]
     pub auto_sync_cloud: bool,
     /// Automatically sync `~/.claude` (`main`) and forked `~/.gemini` (`gemini` branch).

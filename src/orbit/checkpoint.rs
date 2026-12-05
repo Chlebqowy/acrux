@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 use crate::orbit::acp::{PlanStatus, ToolCallStatus};
 use crate::orbit::backend::BackendKind;
-use crate::orbit::config::AppConfig;
 use crate::orbit::state::{AppState, StreamItem};
 use anyhow::Result;
 use chrono::Local;
@@ -33,7 +32,7 @@ pub struct PausedWorkspaceState {
 }
 
 pub fn paused_state_path() -> Option<PathBuf> {
-    AppConfig::config_dir().map(|d| d.join("paused-state.json"))
+    crate::state_dir().map(|d| d.join("paused-state.json"))
 }
 
 pub fn handoffs_dir() -> Option<PathBuf> {
@@ -251,7 +250,7 @@ pub struct LastWorkspaceLayout {
 }
 
 pub fn last_layout_path() -> Option<PathBuf> {
-    AppConfig::config_dir().map(|d| d.join("last-session.json"))
+    crate::state_dir().map(|d| d.join("last-session.json"))
 }
 
 pub fn save_last_layout(state: &AppState) {

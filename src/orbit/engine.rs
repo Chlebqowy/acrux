@@ -1658,7 +1658,7 @@ pub(crate) async fn execute_slash_command(
                                     text: format!("Saved cloud conversation `{}` (`{}`). Configure `/cloud repo <git-url>` to push across PC & phone.", conv.title, conv.id),
                                     is_error: false,
                                 });
-                                state.set_toast("Saved to ~/.orbit-cloud");
+                                state.set_toast("Saved to Orbit Cloud");
                             }
                         }
                         Err(e) => {

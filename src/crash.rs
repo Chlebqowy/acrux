@@ -1,4 +1,4 @@
-//! The app's crash log, `crash.log` in [`crate::config_dir`]: every panic with its backtrace.
+//! The app's crash log, `crash.log` in [`crate::state_dir`]: every panic with its backtrace.
 //! Copied from Orbit mobile (`android-egui/src/crash.rs`), same file layout.
 
 use std::fs;

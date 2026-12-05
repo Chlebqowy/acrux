@@ -1,5 +1,5 @@
 //! Acrux's own edits to the session lists: custom titles and removed sessions, kept in
-//! `~/.config/acrux-ai/sessions.json`. Like Orbit's bridge (`renameSession` / `deleteSession` in
+//! `sessions.json` in the Acrux state directory. Like Orbit's bridge (`renameSession` / `deleteSession` in
 //! `agy-pocket/bridge/server.mjs`), a rename or delete only changes Acrux's list; the agent CLI's
 //! own history (Claude's `.jsonl`, Antigravity's brain folder, Codex logs, local chats) is never
 //! touched.
@@ -28,7 +28,7 @@ fn key(backend: BackendKind, id: &str) -> String {
 }
 
 fn path() -> Option<PathBuf> {
-    crate::config_dir().map(|dir| dir.join("sessions.json"))
+    crate::state_dir().map(|dir| dir.join("sessions.json"))
 }
 
 /// Whitespace collapsed to single spaces, trimmed, at most [`MAX_TITLE`] characters.
