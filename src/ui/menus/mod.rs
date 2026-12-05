@@ -366,7 +366,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     let composer_w = super::composer::width(area.width());
 
     // The approval card, then the lists over it.
-    let cmds = approval::show(&ctx, &mut acrux.menus, &state, &t, &env, (area.center().x, composer_w, composer_top));
+    let cmds = approval::show(&ctx, &mut acrux.menus, &state, &t, &env, (area.center().x, composer_w, area.top(), composer_top));
 
     let menus = &acrux.menus;
     let picking_skill = matches!(acrux.overlay, Overlay::Skills { .. });
