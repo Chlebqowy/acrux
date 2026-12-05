@@ -5,7 +5,7 @@
 
 use egui::{Color32, CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use super::{Act, Section, View};
+use super::{Act, Row, Section, View};
 use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, gradient_rect, gradient_rect_shape};
@@ -39,6 +39,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>, head: Head<'_>, body
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD), Sense::click());
         let resp = resp.on_hover_text(if open { "Collapse" } else { "Expand" });
         if resp.clicked() {
+            acts.push(Act::Select(head.section, 0));
             acts.push(Act::Toggle(head.section));
         }
         if resp.hovered() {
@@ -47,6 +48,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>, head: Head<'_>, body
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         header(ui, rect, &head, open, t);
+        v.ring(ui, Row::Head(head.section), rect, RADIUS - 1.0);
         if open {
             egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 12 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());

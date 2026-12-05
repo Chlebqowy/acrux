@@ -5,7 +5,7 @@
 use egui::{Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::card::{self, Head, put, put_right};
-use super::{Act, Section, View};
+use super::{Act, Row, Section, View};
 use crate::orbit::core::Cmd;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::tool::{self, Lead};
@@ -45,6 +45,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             let copy = egui::Rect::from_center_size(pos2(field.right() - 15.0, field.center().y), vec2(24.0, 24.0));
             let g = CODE_LINE.galley_ellipsized(ui, url, t.ink(Ink::Secondary), copy.left() - 4.0 - (field.left() + 8.0));
             put(ui.painter(), g, field.left() + 8.0, field.center().y);
+            v.ring(ui, Row::CopyUrl, copy, R_CTRL);
             if widgets::icon_button(ui, copy, "Copy URL", Icon::Copy, 13.0, true, t).clicked() {
                 acts.push(Act::Copy(url.clone()));
             }
@@ -57,6 +58,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         let w = widgets::button_width(ui, Some(14.0), label);
         let btn = egui::Rect::from_min_size(rect.min, vec2(w, rect.height()));
         let kind = if url.is_some() { Btn::Secondary } else { Btn::Primary };
+        v.ring(ui, Row::Share, btn, R_CTRL);
         if widgets::button(ui, btn, kind, R_CTRL, Some((Icon::Phone, 14.0)), label, s.is_some(), t).on_hover_text("Ctrl+Shift+L").clicked() {
             acts.push(Act::Send(Cmd::ToggleRemote));
         }

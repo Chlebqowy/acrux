@@ -1,7 +1,10 @@
 //! Acrux's right sidebar: Steps, Active sessions, Limits, and Remote, each a mobile
 //! `.steps-card`-style card (glass, 44 px header with a gradient badge, title, meta, chevron).
-//! Keys while it has focus: ↑/↓ (j/k) pick an active session, Enter/Space switches to it, 1…4
-//! open or close a card. Ctrl+Shift+I hides the panel (all keys: `ui::commands`). The header has
+//! Keys while it has focus are the left sidebar's: the keyboard stands on a card and a row in
+//! it (the card's header is row 0). 1…4 jump to a card (again: open or close it), ←/→, H/L and
+//! Tab/Shift+Tab change card, Ctrl+↑/↓ go to the card above or below, ↑/↓ (K/J) choose a row,
+//! Enter/Space use it (switch to a session, copy the phone URL, share, open or close a card),
+//! Esc goes back. Ctrl+Shift+I hides the panel (all keys: `ui::commands`). The header has
 //! collapse-all and hide buttons. Spec: `docs/design/renderers.md`.
 //!
 //! The panel itself is the left sidebar's surface, mirrored (`glass::panel`). It reads the
@@ -38,16 +41,79 @@ const PAD: f32 = 14.0;
 const HEAD: f32 = 56.0;
 
 /// The inspector cards, in display order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Section {
     Steps,
+    #[default]
     Sessions,
     Limits,
     Remote,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [Section::Steps, Section::Sessions, Section::Limits, Section::Remote];
+    pub const ALL: [Section; 4] = [Section::Steps, Section::Sessions, Section::Limits, Section::Remote];
+
+    fn position(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
+    /// The card `by` places on, wrapping (←/→, Tab).
+    fn step(self, by: isize) -> Section {
+        Self::ALL[(self.position() as isize + by).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+
+    /// The card above (-1) or below (1), if any (Ctrl+↑/↓, like the sidebar's Ctrl+arrows).
+    fn neighbor(self, by: isize) -> Option<Section> {
+        Self::ALL.get(self.position().checked_add_signed(by)?).copied()
+    }
+}
+
+/// What the keyboard can stand on: a card's header, then the rows of its body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Head(Section),
+    /// A plan entry.
+    Step(usize),
+    /// An active session (index into the card's list).
+    Session(usize),
+    /// The phone link's copy button.
+    CopyUrl,
+    /// Share to phone / Stop sharing.
+    Share,
+}
+
+/// The keyboard rows of `section`, in display order (the header first; a closed card has only it).
+fn rows(section: Section, open: bool, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> Vec<Row> {
+    let mut rows = vec![Row::Head(section)];
+    if !open {
+        return rows;
+    }
+    match section {
+        Section::Steps => rows.extend((0..s.map_or(0, |s| s.plan.len())).map(Row::Step)),
+        Section::Sessions => rows.extend((0..sessions.len()).map(Row::Session)),
+        Section::Limits => {}
+        Section::Remote => {
+            if s.is_some_and(|s| s.remote_url.is_some()) {
+                rows.push(Row::CopyUrl);
+            }
+            if s.is_some() {
+                rows.push(Row::Share);
+            }
+        }
+    }
+    rows
+}
+
+/// Where the keyboard lands when entering `section`: the focused tab's session or the current
+/// plan step, else the header.
+fn entry_index(section: Section, rows: &[Row], s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> usize {
+    rows.iter()
+        .position(|row| match *row {
+            Row::Session(i) => section == Section::Sessions && sessions.get(i).is_some_and(|x| x.active),
+            Row::Step(i) => s.and_then(|s| s.plan.get(i)).is_some_and(|e| e.status == crate::orbit::acp::PlanStatus::InProgress),
+            _ => false,
+        })
+        .unwrap_or(0)
 }
 
 /// What the inspector remembers between frames (UI only, not saved).
@@ -55,8 +121,10 @@ impl Section {
 pub struct InspectorState {
     /// Collapsed cards.
     pub closed: Vec<Section>,
-    /// The selected active session row in Inspector mode.
-    pub session: Option<usize>,
+    /// The card the keyboard is on.
+    pub section: Section,
+    /// The keyboard row in that card (0: its header; see [`rows`]).
+    pub index: usize,
     /// Selected tool index for Conversation mode's Alt+J/K/O tool shortcuts.
     pub tool: Option<usize>,
     /// The keyboard was used since the last click: show the focus ring.
@@ -73,9 +141,10 @@ pub enum Act {
     Toggle(Section),
     /// Collapse (false) or expand (true) every card.
     SetAllOpen(bool),
-    SelectSession(usize),
-    /// Switch to the open agent tab at this index.
-    SwitchTab(usize),
+    /// The mouse picked a row: the keyboard follows it.
+    Select(Section, usize),
+    /// Switch to the open agent tab with this id.
+    SwitchTab(u64),
     Copy(String),
     /// Hide the inspector (Ctrl+Shift+I brings it back).
     Hide,
@@ -91,6 +160,8 @@ pub struct View<'a> {
     pub nav: &'a InspectorState,
     /// The inspector has keyboard focus and the keyboard is in use.
     pub ring: bool,
+    /// The keyboard's row, while the ring shows.
+    pub kb: Option<Row>,
     /// The effects clock (pulses, glows, the selected-row shimmer).
     pub fx: Fx,
     /// Each agent's own colour (limits rows).
@@ -102,16 +173,14 @@ impl View<'_> {
         !self.nav.closed.contains(&section)
     }
 
-    /// The selected active session: the keyboard's, else the currently focused tab.
-    pub fn selected_session(&self) -> Option<usize> {
-        let n = self.sessions.len();
-        (n > 0).then(|| {
-            self.nav
-                .session
-                .map(|i| i.min(n - 1))
-                .or_else(|| self.sessions.iter().position(|s| s.active))
-                .unwrap_or(0)
-        })
+    /// Rings `rect` when the keyboard is on `row` (and scrolls it into view after a key).
+    pub fn ring(&self, ui: &Ui, row: Row, rect: Rect, radius: f32) {
+        if self.kb == Some(row) {
+            widgets::focus_ring(ui, rect, radius, self.t);
+            if self.nav.reveal {
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
+        }
     }
 }
 
@@ -133,17 +202,21 @@ impl Component for Inspector {
             if !cx.focused {
                 acrux.inspector.keyboard = false;
             }
-            let mut acts = if cx.focused { keys(ui, &mut acrux.inspector, &active_sessions) } else { Vec::new() };
+            let mut acts = if cx.focused { keys(ui, &mut acrux.inspector, state.as_deref(), &active_sessions) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
                 acrux.inspector.keyboard = false;
             }
             glass::panel(ui, rect, &acrux.tokens, Edge::Left, acrux.sky_clock, acrux.busy > 0.01);
+            let ring = cx.focused && acrux.inspector.keyboard;
+            let nav = &acrux.inspector;
+            let kb = ring.then(|| current(nav, state.as_deref(), &active_sessions)).flatten();
             let view = View {
                 t: &acrux.tokens,
                 state,
                 sessions: active_sessions,
-                nav: &acrux.inspector,
-                ring: cx.focused && acrux.inspector.keyboard,
+                nav,
+                ring,
+                kb,
                 fx: Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx())),
                 agent_ink: super::sidebar::AGENTS.map(|k| acrux.agent_tokens(k).accent),
             };
@@ -179,6 +252,19 @@ pub fn toggle(acrux: &mut super::Acrux) {
     }
 }
 
+/// Shows the inspector and puts the keyboard on its card's entry row (Inspector mode).
+pub fn focus(acrux: &mut super::Acrux) {
+    if !acrux.prefs.show_inspector {
+        toggle(acrux);
+    }
+    let sessions = sessions::ActiveSession::collect(acrux);
+    let state = acrux.active_state();
+    let section = acrux.inspector.section;
+    enter(&mut acrux.inspector, section, state.as_deref(), &sessions);
+    acrux.inspector.keyboard = true;
+    acrux.inspector.reveal = true;
+}
+
 /// Collapses or expands a card.
 pub fn toggle_card(acrux: &mut super::Acrux, section: Section) {
     let closed = &mut acrux.inspector.closed;
@@ -200,8 +286,32 @@ pub fn fold_cards(acrux: &mut super::Acrux) {
     acrux.inspector.closed = if any_open { Section::ALL.to_vec() } else { Vec::new() };
 }
 
-/// Inspector keys: ↑/↓ (k/j) pick an active session, Enter/Space switches to it, 1…4 toggle cards.
-fn keys(ui: &Ui, nav: &mut InspectorState, active_sessions: &[sessions::ActiveSession]) -> Vec<Act> {
+/// The keyboard's row (its index clamped to the card's rows).
+fn current(nav: &InspectorState, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> Option<Row> {
+    let rows = rows(nav.section, !nav.closed.contains(&nav.section), s, sessions);
+    rows.get(nav.index.min(rows.len() - 1)).copied()
+}
+
+/// Puts the keyboard on `section`, at its entry row.
+fn enter(nav: &mut InspectorState, section: Section, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) {
+    let rows = rows(section, !nav.closed.contains(&section), s, sessions);
+    nav.section = section;
+    nav.index = entry_index(section, &rows, s, sessions);
+}
+
+/// The keyboard row's action (Enter / Space).
+fn activate(row: Row, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> Option<Act> {
+    match row {
+        Row::Head(section) => Some(Act::Toggle(section)),
+        Row::Step(_) => None,
+        Row::Session(i) => sessions.get(i).map(|x| Act::SwitchTab(x.tab_id)),
+        Row::CopyUrl => s?.remote_url.clone().map(Act::Copy),
+        Row::Share => Some(Act::Send(Cmd::ToggleRemote)),
+    }
+}
+
+/// The sidebar's navigation keys, over the cards (read while no text field has the keyboard).
+fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> Vec<Act> {
     if ui.ctx().egui_wants_keyboard_input() {
         return Vec::new();
     }
@@ -209,33 +319,69 @@ fn keys(ui: &Ui, nav: &mut InspectorState, active_sessions: &[sessions::ActiveSe
     if pressed(&[Key::Escape]) {
         return vec![Act::Leave];
     }
-    // 1…4 open or close a card.
+    let mut acts = Vec::new();
+    let mut moved = false;
+    // 1…4 jump to a card (opening it); on that card already, they open or close it.
     let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
     if let Some((_, card)) = digits.into_iter().zip(Section::ALL).find(|(key, _)| pressed(&[*key])) {
-        nav.keyboard = true;
-        return vec![Act::Toggle(card)];
+        if nav.section == card {
+            acts.push(Act::Toggle(card));
+        } else {
+            nav.closed.retain(|c| *c != card);
+            enter(nav, card, s, sessions);
+        }
+        moved = true;
     }
-    let n = active_sessions.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let current = nav
-        .session
-        .map(|i| i.min(n - 1))
-        .or_else(|| active_sessions.iter().position(|s| s.active))
-        .unwrap_or(0);
-    let mut acts = Vec::new();
-    if pressed(&[Key::ArrowUp]) {
-        acts.push(Act::SelectSession(current.saturating_sub(1)));
-    } else if pressed(&[Key::ArrowDown]) {
-        acts.push(Act::SelectSession((current + 1).min(n - 1)));
-    } else if pressed(&[Key::Enter, Key::Space]) {
-        acts.push(Act::SwitchTab(active_sessions[current].tab_index));
+    // Ctrl+↑/↓: the card above or below (read before the plain arrows); ←/→ have none.
+    let direction = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight]
+        .into_iter()
+        .find(|key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, *key)));
+    let vertical = match direction {
+        Some(Key::ArrowUp) => nav.section.neighbor(-1),
+        Some(Key::ArrowDown) => nav.section.neighbor(1),
+        _ => None,
+    };
+    // ←/→ (H/L) and Tab/Shift+Tab: the previous / next card.
+    let tabbed = ui.input_mut(|i| {
+        if i.consume_key(Modifiers::SHIFT, Key::Tab) {
+            Some(-1)
+        } else {
+            i.consume_key(Modifiers::NONE, Key::Tab).then_some(1)
+        }
+    });
+    let across = if pressed(&[Key::ArrowLeft]) {
+        Some(-1)
+    } else if pressed(&[Key::ArrowRight]) {
+        Some(1)
     } else {
-        return acts;
+        tabbed
+    };
+    if let Some(section) = vertical.or(across.map(|by| nav.section.step(by))) {
+        enter(nav, section, s, sessions);
+        moved = true;
     }
-    nav.keyboard = true;
-    nav.reveal = true;
+    moved |= direction.is_some();
+    // ↑/↓ (K/J): a row of the card.
+    let down = if pressed(&[Key::ArrowUp]) {
+        -1
+    } else if pressed(&[Key::ArrowDown]) {
+        1
+    } else {
+        0
+    };
+    if down != 0 {
+        let len = rows(nav.section, !nav.closed.contains(&nav.section), s, sessions).len();
+        nav.index = nav.index.min(len - 1).saturating_add_signed(down).min(len - 1);
+        moved = true;
+    }
+    if pressed(&[Key::Enter, Key::Space]) {
+        acts.extend(current(nav, s, sessions).and_then(|row| activate(row, s, sessions)));
+        moved = true;
+    }
+    if moved {
+        nav.keyboard = true;
+        nav.reveal = true;
+    }
     acts
 }
 
@@ -287,9 +433,13 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) -> std::result
         Act::Send(cmd) => acrux.send(cmd),
         Act::Toggle(section) => toggle_card(acrux, section),
         Act::SetAllOpen(open) => acrux.inspector.closed = if open { Vec::new() } else { Section::ALL.to_vec() },
-        Act::SelectSession(i) => acrux.inspector.session = Some(i),
-        Act::SwitchTab(tab_index) => {
-            acrux.select(tab_index);
+        Act::Select(section, index) => {
+            acrux.inspector.section = section;
+            acrux.inspector.index = index;
+        }
+        Act::SwitchTab(tab_id) => {
+            let Some(index) = acrux.tabs.iter().position(|tab| tab.id == tab_id) else { return Ok(()) };
+            acrux.select(index);
             acrux.inspector.keyboard = false;
             acrux.focus_composer = true;
             acrux.tool_focused = None;

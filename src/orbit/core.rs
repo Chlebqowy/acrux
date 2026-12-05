@@ -38,6 +38,7 @@ pub enum Cmd {
     Palette(String),
     OpenPicker(PickerKind),
     OpenSessionPicker,
+    RefreshSessions,
     Pick(PickerKind, PickerOption),
     ClosePicker,
     /// Activate a sidebar row (workspace, session, engine, model, mode, quick command).
@@ -58,9 +59,10 @@ pub enum Cmd {
     ToggleThought(usize),
     ToggleTool(String),
     /// Sidebar: give a past session a title.
-    RenameSession { id: String, title: String },
+    RenameSession { backend: BackendKind, id: String, title: String },
     /// Sidebar: take a past session off the list (the agent's own history stays).
-    DeleteSession { id: String },
+    DeleteSession { backend: BackendKind, id: String },
+    NewPeerSession,
     Shutdown,
 }
 
@@ -104,8 +106,19 @@ impl TabHandle {
 
 /// Build the tab's initial state (like Orbit Deck's `main`) and start its task.
 pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, globals: Globals) -> TabHandle {
+    spawn_tab_with_settings(rt, spec, config, globals, None)
+}
+
+pub(crate) fn spawn_tab_with_settings(
+    rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, globals: Globals,
+    settings: Option<(String, String)>,
+) -> TabHandle {
     let mut state = AppState::new(spec.cwd.clone(), config);
     state.backend = spec.backend;
+    state.new_session_settings = settings;
+    if let ResumeMode::ResumeId(id) = &spec.resume {
+        state.opening_session_id = Some(id.clone());
+    }
     state.agent_registry = AgentRegistry::detect(
         &globals.bins.agy,
         &globals.bins.claude,
@@ -116,6 +129,13 @@ pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, 
         && let Some(scenario) = crate::orbit::demo::DemoScenario::parse(name) {
             crate::orbit::demo::apply_demo(&mut state, scenario);
             crate::orbit::demo::show_as(&mut state, spec.backend);
+            if let ResumeMode::ResumeId(id) = &spec.resume {
+                state.session_id = Some(id.clone());
+                state.cwd.clone_from(&spec.cwd);
+            } else if state.new_session_settings.is_some() && scenario == crate::orbit::demo::DemoScenario::Empty {
+                state.session_id = None;
+                state.cwd.clone_from(&spec.cwd);
+            }
         }
     crate::ui::commands::advertise(&mut state.slash_commands);
     let snapshot = Arc::new(Mutex::new(Arc::new(state.clone())));
@@ -190,7 +210,7 @@ impl Core {
 
         if !self.demo {
             // Optional agents: if the backend isn't installed, pick the first available one.
-            if !self.state.agent_registry.is_installed(self.state.backend) {
+            if matches!(initial_resume, ResumeMode::Fresh) && !self.state.agent_registry.is_installed(self.state.backend) {
                 if let Some(avail) = self.state.agent_registry.first_available() {
                     self.state.backend = avail;
                     self.state.set_toast(format!("{} isn't installed; using {}", "That engine", avail.label()));
@@ -205,7 +225,7 @@ impl Core {
             } else {
                 self.state.connection = crate::orbit::state::ConnectionState::Error;
                 self.state.error_banner =
-                    Some("No agent CLI found yet. Run /check-agents after you install or sign in to one.".to_string());
+                    Some(format!("{} is unavailable. Run /check-agents after installing or signing in.", self.state.backend.label()));
             }
             if load_paused_state().is_some() {
                 self.state.set_toast("Saved pause checkpoint found: Alt+Z or /unpause resumes it");
@@ -294,6 +314,15 @@ impl Core {
         last_auto_sync: &mut Option<Instant>,
     ) {
         let state = &mut self.state;
+        let ev = match ev {
+            AcpEvent::PeerUpdate { id, event } => {
+                if state.session_id.as_deref() != Some(&id) {
+                    return;
+                }
+                *event
+            }
+            other => other,
+        };
         // Orbit "auto": approve non-question permission requests immediately without showing a card.
         if let AcpEvent::PermissionRequested(ref req) = ev
             && try_auto_approve_permission(req, state, client)
@@ -349,9 +378,9 @@ impl Core {
                 let fresh = AppConfig::load();
                 state.config.persist_agent_mode = fresh.persist_agent_mode;
                 state.config.default_modes = fresh.default_modes;
-                let desired = state
-                    .config
-                    .saved_mode_for(state.backend)
+                let desired = state.new_session_settings.as_ref()
+                    .map(|(_, mode)| mode.clone())
+                    .or_else(|| state.config.saved_mode_for(state.backend))
                     .map(|m| crate::orbit::modes::normalize_mode(state.backend, &m))
                     .unwrap_or_else(|| crate::orbit::modes::normalize_mode(state.backend, &state.current_mode));
                 let changed = desired != state.current_mode;
@@ -413,6 +442,15 @@ impl Core {
                 let _ = self.globals.sync_trigger.send(state.config.clone());
             }
         }
+        if got_session_ready && let Some((model, _)) = state.new_session_settings.take()
+            && let (Some(client), Some(id)) = (client.as_ref(), state.session_id.as_deref())
+            && !model.is_empty() && model != state.current_model
+        {
+            match client.session_set_model(id, &model).await {
+                Ok(()) => state.current_model = model,
+                Err(error) => state.set_toast(format!("Couldn't set session model: {error}")),
+            }
+        }
         if agy_connected_now {
             if let Some(c) = client.as_ref() {
                 match pending_agy_resume.clone() {
@@ -434,7 +472,7 @@ impl Core {
         } else if got_session_list && matches!(pending_agy_resume, ResumeMode::ContinueLatest) {
             *pending_agy_resume = ResumeMode::Fresh;
             if let Some(c) = client.as_ref() {
-                if let Some(latest) = state.sessions.first().cloned() {
+                if let Some(latest) = state.sessions.iter().find(|s| s.backend == BackendKind::Agy).cloned() {
                     let _ = c.session_load(&latest.id, &state.cwd).await;
                     state.set_toast(format!("Continued session: {}", latest.title));
                 } else {
@@ -474,8 +512,15 @@ impl Core {
         let persist = !self.demo;
         let state = &mut self.state;
         match cmd {
-            Cmd::RenameSession { id, title } => rename_session(state, client, persist, &id, &title),
-            Cmd::DeleteSession { id } => delete_session(state, client, persist, &id),
+            Cmd::RenameSession { backend, id, title } => rename_session(state, client, persist, backend, &id, &title),
+            Cmd::DeleteSession { backend, id } => delete_session(state, client, persist, backend, &id),
+            Cmd::NewPeerSession => {
+                if let Some(AgentClient::RemotePhone(peer)) = client
+                    && let Err(error) = peer.session_new_for(state.backend, &state.cwd, &state.current_mode, &state.current_model, &state.config.effort_for_model(&state.current_model))
+                {
+                    state.set_toast(format!("New session failed: {error}"));
+                }
+            }
             Cmd::Submit(text) => {
                 // Orbit Deck's composer Enter (minus autocomplete, which the UI resolves).
                 let trimmed = text.trim().to_string();
@@ -509,7 +554,12 @@ impl Core {
             }
             Cmd::OpenPicker(kind) => state.open_picker(kind),
             Cmd::OpenSessionPicker => open_session_picker(state, client).await,
-            Cmd::Pick(kind, opt) => apply_picker_choice(kind, Some(opt), state, client, bins, acp_tx).await,
+            Cmd::RefreshSessions => {
+                if !self.demo {
+                    refresh_sessions(state, client).await;
+                }
+            }
+            Cmd::Pick(kind, opt) => apply_picker_choice(kind, Some(opt), state, client, bins, acp_tx, pending_agy_resume).await,
             Cmd::ClosePicker => state.active_picker = None,
             Cmd::Sidebar(section, index) => {
                 state.sidebar_section = section;

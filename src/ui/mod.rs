@@ -467,8 +467,11 @@ impl Acrux {
         demo: Option<String>,
         title: Option<String>,
     ) -> usize {
-        let spec = TabSpec { backend, cwd, resume, demo };
-        let handle = core::spawn_tab(self.rt.handle(), spec, self.config.clone(), self.globals.clone());
+        self.open_agent_tab(TabSpec { backend, cwd, resume, demo }, title, None)
+    }
+
+    fn open_agent_tab(&mut self, spec: TabSpec, title: Option<String>, settings: Option<(String, String)>) -> usize {
+        let handle = core::spawn_tab_with_settings(self.rt.handle(), spec, self.config.clone(), self.globals.clone(), settings);
         let id = self.take_id();
         self.tabs.push(Tab {
             id,
@@ -718,6 +721,58 @@ impl Acrux {
         self.save_tabs();
     }
 
+    /// Like the mobile drawer, New starts a separate conversation with the selected agent.
+    pub fn new_session(&mut self) {
+        if self.active_state().is_some_and(|s| s.remote_peer) {
+            self.send(Cmd::NewPeerSession);
+        } else if let Some(state) = self.active_state() {
+            let spec = TabSpec {
+                backend: state.backend,
+                cwd: state.cwd.clone(),
+                resume: ResumeMode::Fresh,
+                demo: self.demo.as_ref().map(|_| "empty".to_owned()),
+            };
+            let settings = (state.current_model.clone(), state.current_mode.clone());
+            let index = self.open_agent_tab(spec, None, Some(settings));
+            self.select(index);
+        } else {
+            self.new_tab(None);
+        }
+        self.focus_composer = true;
+    }
+
+    /// Select a session using its agent, as Orbit's drawer does. On desktop each
+    /// conversation has its own tab so changing selection preserves ongoing work.
+    pub fn open_session(&mut self, session: &crate::orbit::acp::SessionSummary) {
+        let focused = self.active_state();
+        if focused.as_ref().is_some_and(|s| s.remote_peer) {
+            self.send(Cmd::Pick(crate::orbit::state::PickerKind::Session, crate::orbit::state::PickerOption {
+                id: session.key(),
+                label: session.title.clone(),
+                description: session.cwd.clone(),
+                active: false,
+            }));
+            return;
+        }
+        if let Some(index) = self.tabs.iter().position(|tab| tab.state().is_some_and(|s| {
+            !s.remote_peer && session.matches(s.backend, s.session_id.as_deref().or(s.opening_session_id.as_deref()))
+        })) {
+            self.select(index);
+            return;
+        }
+        if self.demo.is_none() && focused.as_ref().is_some_and(|s| !s.agent_registry.is_installed(session.backend)) {
+            self.set_toast(format!("{} is unavailable", session.backend.label()));
+            return;
+        }
+        let cwd = if std::path::Path::new(&session.cwd).is_dir() || self.demo.is_some() {
+            session.cwd.clone()
+        } else {
+            focused.map(|s| s.cwd.clone()).unwrap_or_default()
+        };
+        let index = self.open_agent(session.backend, cwd, ResumeMode::ResumeId(session.id.clone()), self.demo.clone(), None);
+        self.select(index);
+    }
+
     /// Duplicate: same engine, folder and session (resumed in the new tab).
     pub fn duplicate_tab(&mut self, index: usize) {
         let Some(s) = self.tabs.get(index).and_then(Tab::state) else { return };
@@ -909,7 +964,7 @@ impl Acrux {
                         kind: "agent".into(),
                         backend: s.backend.short_label().to_ascii_lowercase(),
                         cwd: s.cwd.clone(),
-                        session_id: s.session_id.clone(),
+                        session_id: s.session_id.clone().or_else(|| s.opening_session_id.clone()),
                         path: None,
                         title: t.title.clone(),
                     }

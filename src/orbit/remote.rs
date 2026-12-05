@@ -796,6 +796,22 @@ impl RemotePhoneClient {
         self.send_json(json!({ "type": "session:new", "cwd": cwd }))
     }
 
+    pub fn session_new_for(
+        &self, backend: crate::orbit::backend::BackendKind, cwd: &str, mode: &str, model: &str, effort: &str,
+    ) -> Result<()> {
+        let mut request = json!({ "type": "session:new", "backend": backend.short_label() });
+        for (key, value) in [("cwd", Some(cwd)), ("mode", Some(mode)), ("model", Some(model)), ("effort", Some(effort))] {
+            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+                request[key] = json!(value);
+            }
+        }
+        self.send_json(request)
+    }
+
+    pub fn session_history(&self, session_id: &str) -> Result<()> {
+        self.send_json(json!({ "type": "session:history", "sessionId": session_id }))
+    }
+
     pub fn session_prompt(&self, session_id: &str, text: &str) -> Result<()> {
         self.send_json(json!({
             "type": "session:prompt",
@@ -888,31 +904,41 @@ async fn write_ws_client_text<W: tokio::io::AsyncWrite + Unpin>(
     Ok(())
 }
 
+fn phone_session(session: &Value) -> Option<SessionSummary> {
+    Some(SessionSummary {
+        id: session.get("id")?.as_str()?.to_owned(),
+        backend: session.get("backend").and_then(Value::as_str)
+            .and_then(crate::orbit::backend::BackendKind::parse).unwrap_or_default(),
+        title: session.get("title").and_then(Value::as_str).unwrap_or("Phone session").to_owned(),
+        cwd: session.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        updated_at: "phone".to_owned(),
+        updated_ms: session.get("updatedAt").and_then(Value::as_i64).unwrap_or_default(),
+    })
+}
+
 fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
+    let kind = msg.get("type").and_then(Value::as_str).unwrap_or_default();
+    if matches!(kind, "acp:update" | "acp:prompt_finished" | "acp:permission_request")
+        && let Some(id) = msg.get("sessionId").or_else(|| msg.pointer("/permission/sessionId")).and_then(Value::as_str)
+        && !id.is_empty()
+    {
+        let (events, mut rx) = mpsc::unbounded_channel();
+        dispatch_phone_payload(msg, &events);
+        while let Ok(event) = rx.try_recv() {
+            let _ = tx.send(AcpEvent::PeerUpdate { id: id.to_owned(), event: Box::new(event) });
+        }
+    } else {
+        dispatch_phone_payload(msg, tx);
+    }
+}
+
+fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
     match msg.get("type").and_then(Value::as_str).unwrap_or_default() {
         "bridge:hello" => {
-            let mut sessions = Vec::new();
-            if let Some(arr) = msg.get("sessions").and_then(Value::as_array) {
-                for s in arr {
-                    if let Some(id) = s.get("id").and_then(Value::as_str) {
-                        sessions.push(SessionSummary {
-                            id: id.to_string(),
-                            title: s
-                                .get("title")
-                                .and_then(Value::as_str)
-                                .unwrap_or("Phone session")
-                                .to_string(),
-                            cwd: s
-                                .get("cwd")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string(),
-                            updated_at: "phone".to_string(),
-                        });
-                    }
-                }
-            }
+            let sessions: Vec<_> = msg.get("sessions").and_then(Value::as_array)
+                .into_iter().flatten().filter_map(phone_session).collect();
             if let Some(first) = sessions.first() {
+                let _ = tx.send(AcpEvent::PeerCreated(first.clone()));
                 let _ = tx.send(AcpEvent::SessionReady {
                     session_id: first.id.clone(),
                     modes: vec![
@@ -940,15 +966,26 @@ fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>
             let _ = tx.send(AcpEvent::SessionList(sessions));
         }
         "session:created" => {
-            if let Some(id) = msg.pointer("/session/id").and_then(Value::as_str) {
-                let _ = tx.send(AcpEvent::SessionReady {
-                    session_id: id.to_string(),
-                    modes: Vec::new(),
-                    current_mode: None,
-                    models: Vec::new(),
-                    current_model: None,
-                });
+            if let Some(session) = msg.get("session").and_then(phone_session) {
+                let _ = tx.send(AcpEvent::PeerCreated(session));
             }
+        }
+        "session:history" => {
+            let Some(id) = msg.get("sessionId").and_then(Value::as_str) else { return };
+            let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+            if let Some(events) = msg.get("events").and_then(Value::as_array) {
+                for event in events {
+                    if let Some(update) = event.get("update") {
+                        dispatch_phone_payload(&json!({ "type": "acp:update", "update": update }), &events_tx);
+                    }
+                }
+            }
+            let mut events = Vec::new();
+            while let Ok(event) = events_rx.try_recv() {
+                events.push(event);
+            }
+            let streaming = msg.get("streaming").and_then(Value::as_bool).unwrap_or(false);
+            let _ = tx.send(AcpEvent::PeerHistory { id: id.to_owned(), events, streaming });
         }
         "acp:update" => {
             let Some(u) = msg.get("update") else {
@@ -959,6 +996,11 @@ fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>
                 .and_then(Value::as_str)
                 .unwrap_or_default()
             {
+                "user_message_chunk" => {
+                    if let Some(text) = u.pointer("/content/text").and_then(Value::as_str) {
+                        let _ = tx.send(AcpEvent::UserMessageChunk(text.to_owned()));
+                    }
+                }
                 "agent_message_chunk" => {
                     if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
                         let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));

@@ -38,7 +38,8 @@ pub fn armed(armed: &Option<(String, Instant)>, id: &str) -> bool {
 
 /// Mobile's `.session-item-wrap`: the row + rename + delete (armed: "Delete" in danger).
 /// Returns the row's own response (open the session on click).
-pub fn session_row(ui: &mut Ui, x: Row<'_>, selected: bool, armed: bool, kb: bool, v: &View<'_>, acts: &mut Vec<Act>) -> Response {
+#[allow(clippy::too_many_arguments)]
+pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: bool, kb: bool, v: &View<'_>, acts: &mut Vec<Act>) -> Response {
     let t = v.t;
     let (wrap, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     let hovered = ui.rect_contains_pointer(wrap);
@@ -54,7 +55,7 @@ pub fn session_row(ui: &mut Ui, x: Row<'_>, selected: bool, armed: bool, kb: boo
         right = rect.left();
         rect
     });
-    let (id, title) = (x.id, x.title);
+    let title = x.title;
     let row = Rect::from_min_max(inner.min, pos2(right, inner.max.y));
     let r = interact(ui, row, ("row", id), &format!("Open session {title}"), true, Some(selected));
     if ui.is_rect_visible(wrap) {

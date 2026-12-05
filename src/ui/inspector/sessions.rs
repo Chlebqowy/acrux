@@ -3,10 +3,10 @@
 //! tag, folder + live status). Clicking a row (or pressing Enter with keyboard focus) switches
 //! straight to that tab.
 
-use egui::{Align, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::card::{self, Head};
-use super::{Act, Section, View};
+use super::{Act, Row, Section, View};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::question;
 use crate::orbit::state::{AppState, ConnectionState};
@@ -16,7 +16,7 @@ use crate::ui::paint::{Gradient, galley, gradient_rect, hsl, one_line, path_tail
 use crate::ui::sidebar::{agent_short, lists::{session_hue, session_initials}};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{INITIALS, ITEM, Ink, META, PATH};
-use crate::ui::widgets::{focus_ring, tag};
+use crate::ui::widgets::tag;
 
 const ROW_H: f32 = 54.0;
 const ROW_R: f32 = 12.0;
@@ -40,7 +40,7 @@ impl SessionStatus {
             } else {
                 Self::Approval
             }
-        } else if s.turn_active {
+        } else if s.is_working() {
             Self::Working
         } else if unread {
             Self::Unread
@@ -79,7 +79,7 @@ impl SessionStatus {
 /// Snapshot of one open agent tab for the Active Sessions card.
 #[derive(Clone)]
 pub struct ActiveSession {
-    pub tab_index: usize,
+    pub tab_id: u64,
     pub id: String,
     pub title: String,
     pub cwd: String,
@@ -108,14 +108,14 @@ impl ActiveSession {
                         s.session_id.as_deref().and_then(|sid| {
                             s.sessions
                                 .iter()
-                                .find(|sess| sess.id == sid)
+                                .find(|sess| sess.matches(s.backend, Some(sid)))
                                 .map(|sess| sess.title.trim().to_owned())
                                 .filter(|t| !t.is_empty() && t != "Current session")
                         })
                     })
                     .unwrap_or_else(|| s.workspace_short_name());
                 Some(Self {
-                    tab_index,
+                    tab_id: tab.id,
                     id,
                     title,
                     cwd: s.cwd.clone(),
@@ -159,20 +159,14 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             card::empty(ui, "No active sessions", v.t);
             return;
         }
-        let selected = v.selected_session();
         ui.spacing_mut().item_spacing.y = 4.0;
         for (i, sess) in v.sessions.iter().enumerate() {
-            let r = session_row(ui, sess, v.t, v.fx);
-            if v.ring && selected == Some(i) {
-                focus_ring(ui, r.rect, ROW_R, v.t);
-                if v.nav.reveal {
-                    r.scroll_to_me(Some(Align::Center));
-                }
-            }
+            let r = ui.push_id(sess.tab_id, |ui| session_row(ui, sess, v.t, v.fx)).inner;
+            v.ring(ui, Row::Session(i), r.rect, ROW_R);
             let hover = format!("{} · {}\n{}", sess.title, sess.status.label(), sess.cwd);
             if r.on_hover_text(hover).clicked() {
-                acts.push(Act::SelectSession(i));
-                acts.push(Act::SwitchTab(sess.tab_index));
+                acts.push(Act::Select(Section::Sessions, i + 1));
+                acts.push(Act::SwitchTab(sess.tab_id));
             }
         }
     });

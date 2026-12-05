@@ -5,7 +5,7 @@
 use egui::{Sense, Stroke, Ui, pos2, vec2};
 
 use super::card::{self, Head};
-use super::{Act, Section, View};
+use super::{Act, Row, Section, View};
 use crate::orbit::acp::PlanStatus;
 use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon};
@@ -48,6 +48,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             let label = ui.fonts_mut(|f| f.layout_job(job));
             let h = label.size().y.max(22.0) + 6.0;
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+            v.ring(ui, Row::Step(i), rect, 8.0);
             let p = ui.painter();
             let badge = egui::Rect::from_min_size(pos2(rect.left(), rect.center().y - 11.0), vec2(22.0, 22.0));
             let c = badge.center();

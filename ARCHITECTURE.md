@@ -128,8 +128,14 @@ src/ui/notices/     the in-app side of `orbit/notify.rs`: stacked cards in the c
                     the bottom (newest) card takes the global keys (`Group::Notices`, also in a terminal):
                     Alt+Shift+G open, D dismiss, Y / N allow / deny
 src/orbit/session_meta.rs  sidebar renames and removals, kept in `~/.config/acrux-ai/sessions.json` per
-                    engine (like Orbit's bridge: the agent's own history is never touched); applied by
-                    `engine::listed_sessions`. Phone tabs send `session:rename` / `session:delete`
+                    engine, applied to the merged session list. The session drawer and /resume
+                    sort saved sessions across agents by update time, like Orbit mobile.
+                    Opening a row restores or selects its agent tab. New starts a separate
+                    session with the selected agent, folder, model and mode. Phone tabs use
+                    the peer's session list and its existing new/history/rename/delete messages.
+src/orbit/history.rs  reads saved Claude and Codex messages for the conversation view while
+                    the agent CLI resumes the model context. Antigravity and Local replay
+                    history through their own clients.
 src/ui/dotfiles.rs  optional Acrux-only dotfiles folder (`Prefs::dotfiles`) for terminals and editor;
                     program data itself is in `~/.config/acrux-ai` (`config_dir()`)
 src/ui/files.rs         tool-call file locations (`path[:line]`) opened in the system's default app (`open`);

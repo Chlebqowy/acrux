@@ -54,10 +54,23 @@ pub struct ModelOption {
 
 #[derive(Debug, Clone)]
 pub struct SessionSummary {
+    pub backend: crate::orbit::backend::BackendKind,
     pub id: String,
     pub title: String,
     pub cwd: String,
     pub updated_at: String,
+    /// Unix milliseconds for sorting the merged, cross-agent list.
+    pub updated_ms: i64,
+}
+
+impl SessionSummary {
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.backend.short_label(), self.id)
+    }
+
+    pub fn matches(&self, backend: crate::orbit::backend::BackendKind, id: Option<&str>) -> bool {
+        self.backend == backend && id == Some(self.id.as_str())
+    }
 }
 
 #[derive(Debug, Clone)]

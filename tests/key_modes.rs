@@ -111,6 +111,46 @@ fn cards_toggle_by_number_only_in_the_inspector() {
 }
 
 #[test]
+fn the_inspector_moves_like_the_sidebar() {
+    use acrux::ui::inspector::Section;
+    let mut w = Window::new();
+    let at = |w: &Window| w.acrux(|a| (a.inspector.section, a.inspector.index));
+    w.press(Key::I, CTRL);
+    // Enters on the focused tab's session (row 0 is the card's header).
+    assert_eq!(at(&w), (Section::Sessions, 1));
+    w.key(Key::ArrowDown);
+    assert_eq!(at(&w), (Section::Sessions, 2));
+    w.key(Key::K);
+    w.key(Key::K);
+    assert_eq!(at(&w), (Section::Sessions, 0));
+    // ←/→, H/L and Tab change card, wrapping; Ctrl+↑/↓ stop at the ends.
+    w.key(Key::ArrowRight);
+    assert_eq!(at(&w).0, Section::Limits);
+    w.key(Key::L);
+    assert_eq!(at(&w).0, Section::Remote);
+    w.key(Key::Tab);
+    assert_eq!(at(&w).0, Section::Steps);
+    w.press(Key::Tab, Modifiers::SHIFT);
+    assert_eq!(at(&w).0, Section::Remote);
+    w.press(Key::ArrowDown, CTRL);
+    assert_eq!(at(&w).0, Section::Remote);
+    w.press(Key::ArrowUp, CTRL);
+    assert_eq!(at(&w).0, Section::Limits);
+    // Enter on a header opens or closes the card; a digit jumps to a card and opens it.
+    w.key(Key::Enter);
+    assert!(w.acrux(|a| a.inspector.closed.contains(&Section::Limits)));
+    w.key(Key::Num2);
+    w.key(Key::Num3);
+    assert_eq!(at(&w), (Section::Limits, 0));
+    assert!(w.acrux(|a| a.inspector.closed.is_empty()));
+    // Enter on a session switches to its tab.
+    w.key(Key::Num2);
+    w.key(Key::ArrowDown);
+    w.key(Key::Enter);
+    assert_eq!((w.mode(), w.acrux(|a| a.active)), (Mode::Composer, 1));
+}
+
+#[test]
 fn every_mode_has_a_command_and_a_key() {
     let mut w = Window::new();
     for (line, mode) in [

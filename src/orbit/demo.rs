@@ -63,12 +63,16 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
     ];
     state.sessions = vec![
         SessionSummary {
+            backend: state.backend,
+            updated_ms: 2,
             id: "sess_01jb9k4m8x".to_string(),
             title: "ACP reconnect & border merge".to_string(),
             cwd: state.cwd.clone(),
             updated_at: "now".to_string(),
         },
         SessionSummary {
+            backend: crate::orbit::backend::BackendKind::Codex,
+            updated_ms: 1,
             id: "sess_01jb7p9w4c".to_string(),
             title: "Audit token telemetry parser".to_string(),
             cwd: r"C:\Users\Chlebqowy\Projects\telemetry-ui".to_string(),

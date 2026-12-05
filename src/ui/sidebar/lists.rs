@@ -5,9 +5,9 @@
 use crate::ui::typography::{CODE_LINE, INITIALS, ITEM, META, PATH, TEXT};
 use egui::{Align, Color32, CursorIcon, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
-use super::{Act, Section, View, session_option};
+use super::{Act, Section, View};
 use crate::orbit::acp::{SessionSummary, SlashCommandInfo};
-use crate::orbit::state::{ConnectionState, PickerKind};
+use crate::orbit::state::ConnectionState;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, galley, gradient_rect, hsl, one_line, path_tail, text_left};
 use crate::ui::style::Tokens;
@@ -71,7 +71,7 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let new_w = xs_width(ui, Some(13.0), "New", Btn::Secondary);
     let new = Rect::from_min_max(pos2(head.right() - new_w, head.top()), head.max);
     let hint = match s {
-        Some(s) => format!("Start a new {} session in this tab", s.backend.label()),
+        Some(s) => format!("Create a new {} session", s.backend.label()),
         None => "Open a new agent tab".to_owned(),
     };
     if xs_button(ui, new, Btn::Secondary, Some((Icon::Plus, 13.0)), "New", true, t).on_hover_text(hint).clicked() {
@@ -217,9 +217,10 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
         }
         ui.spacing_mut().item_spacing.y = 4.0;
         for (i, x) in sessions.iter().enumerate() {
-            let selected = s.session_id.as_deref() == Some(x.id.as_str());
-            ui.push_id(&x.id, |ui| {
-                if let Some(rename) = v.nav.rename.as_ref().filter(|r| r.id == x.id) {
+            let key = x.key();
+            let selected = x.matches(s.backend, s.session_id.as_deref());
+            ui.push_id(&key, |ui| {
+                if let Some(rename) = v.nav.rename.as_ref().filter(|r| r.id == key) {
                     super::session_row::rename_row(ui, rename, selected, kb == Some(i), v, acts);
                     return;
                 }
@@ -231,12 +232,12 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                     },
                     sub: &x.cwd,
                     folder: true,
-                    agent: super::agent_short(s.backend),
-                    tag: (t.soft_grad(), t.accent_strong),
+                    agent: super::agent_short(x.backend),
+                    tag: (v.world(x.backend).soft_grad(), v.world(x.backend).accent_strong),
                     age: &x.updated_at,
                 };
-                let is_armed = super::session_row::armed(armed, &x.id);
-                let r = super::session_row::session_row(ui, entry, selected, is_armed, kb == Some(i), v, acts);
+                let is_armed = super::session_row::armed(armed, &key);
+                let r = super::session_row::session_row(ui, &key, entry, selected, is_armed, kb == Some(i), v, acts);
                 let r = r.on_hover_text(format!("{}
 {}", x.title, x.cwd));
                 if kb == Some(i) && v.nav.reveal {
@@ -245,7 +246,7 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                 if r.clicked() {
                     acts.push(Act::Select(Section::Sessions, i));
                     if !selected {
-                        acts.push(Act::Pick(PickerKind::Session, session_option(x)));
+                        acts.push(Act::OpenSession(x.clone()));
                     }
                 }
             });

@@ -24,7 +24,7 @@ use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Key, Modifiers, Rect, Ui};
 
 use super::fx::{Env, Fx, Motion, presence};
-use super::sidebar::{Section, options, session_option};
+use super::sidebar::{Section, options};
 use super::{Acrux, Overlay, Tab};
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind, PickerOption};
@@ -97,6 +97,9 @@ fn open_picker(acrux: &mut Acrux, kind: PickerKind) {
         return;
     }
     let Some(state) = acrux.active_state() else { return };
+    if kind == PickerKind::Session {
+        acrux.send(crate::orbit::core::Cmd::RefreshSessions);
+    }
     let index = rows(kind, &state).iter().position(|r| r.selected).unwrap_or(0);
     acrux.overlay = Overlay::Picker { kind, query: String::new(), index };
     acrux.menus.reveal = true;
@@ -134,8 +137,12 @@ fn rows(kind: PickerKind, s: &AppState) -> Vec<list::Row> {
             .sessions
             .iter()
             .map(|x| {
-                let o = session_option(x);
-                row(&o.id, &o.label, &o.description, s.session_id.as_deref() == Some(x.id.as_str()))
+                let detail = if x.cwd.is_empty() {
+                    x.backend.label().to_owned()
+                } else {
+                    format!("{} ? {}", x.backend.label(), x.cwd)
+                };
+                row(&x.key(), &x.title, &detail, x.matches(s.backend, s.session_id.as_deref()))
             })
             .collect(),
         PickerKind::Backend => super::sidebar::AGENTS
@@ -215,6 +222,13 @@ fn arrows(ui: &Ui, index: &mut usize, len: usize) -> bool {
 
 /// A choice in a list menu.
 fn choose(acrux: &mut Acrux, kind: PickerKind, key: &str, name: &str) {
+    if kind == PickerKind::Session {
+        if let Some(session) = acrux.active_state().and_then(|s| s.sessions.iter().find(|x| x.key() == key).cloned()) {
+            acrux.open_session(&session);
+        }
+        close(acrux);
+        return;
+    }
     if matches!(kind, PickerKind::Model | PickerKind::Mode | PickerKind::Effort) {
         let opt = PickerOption { id: key.to_owned(), label: name.to_owned(), description: String::new(), active: false };
         super::sidebar::select(acrux, kind, opt);

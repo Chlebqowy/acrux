@@ -39,6 +39,10 @@ pub enum AcpEvent {
         current_model: Option<String>,
     },
     SessionList(Vec<SessionSummary>),
+    BackgroundTask { id: String, running: bool },
+    PeerCreated(SessionSummary),
+    PeerHistory { id: String, events: Vec<AcpEvent>, streaming: bool },
+    PeerUpdate { id: String, event: Box<AcpEvent> },
     AgentMessageChunk(String),
     AgentThoughtChunk(String),
     UserMessageChunk(String),
@@ -450,11 +454,12 @@ async fn dispatch_incoming(
                         if id.is_empty() {
                             continue;
                         }
+                        let short_id: String = id.chars().take(12).collect();
                         let title = s
                             .get("title")
                             .and_then(Value::as_str)
                             .filter(|t| !t.trim().is_empty())
-                            .unwrap_or(&id[..id.len().min(12)])
+                            .unwrap_or(&short_id)
                             .to_string();
                         let cwd = s
                             .get("cwd")
@@ -467,6 +472,9 @@ async fn dispatch_incoming(
                             .unwrap_or_default()
                             .to_string();
                         sessions.push(SessionSummary {
+                            backend: crate::orbit::backend::BackendKind::Agy,
+                            updated_ms: chrono::DateTime::parse_from_rfc3339(&updated_at)
+                                .map_or(0, |time| time.timestamp_millis()),
                             id,
                             title,
                             cwd,

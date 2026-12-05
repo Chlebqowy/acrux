@@ -594,7 +594,20 @@ fn dispatch_claude_message(
 
     match msg_type {
         "system" => {
-            if msg.get("subtype").and_then(Value::as_str) == Some("init") {
+            let subtype = msg.get("subtype").and_then(Value::as_str);
+            if let Some(id) = msg.get("task_id").and_then(Value::as_str).filter(|id| !id.is_empty())
+                && let Some(running) = match subtype {
+                    Some("task_started" | "task_progress") => Some(true),
+                    Some("task_notification") => match msg.get("status").and_then(Value::as_str) {
+                        Some("completed" | "failed" | "stopped" | "cancelled") => Some(false),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            {
+                let _ = tx.send(AcpEvent::BackgroundTask { id: id.to_owned(), running });
+            }
+            if subtype == Some("init") {
                 let version = msg
                     .get("claude_code_version")
                     .and_then(Value::as_str)
@@ -952,6 +965,8 @@ pub fn discover_agy_sessions(current_cwd: &str, limit: usize) -> Vec<SessionSumm
     for (id, path, mtime) in convs.into_iter().take(limit * 2) {
         let (title, cwd) = peek_agy_transcript_meta(&path, &id);
         let summary = SessionSummary {
+            backend: BackendKind::Agy,
+            updated_ms: chrono::DateTime::<chrono::Utc>::from(mtime).timestamp_millis(),
             id,
             title,
             cwd: cwd.clone(),
@@ -1061,6 +1076,8 @@ pub fn discover_claude_sessions(current_cwd: &str, limit: usize) -> Vec<SessionS
         let (title, cwd) = peek_claude_jsonl_meta(&path, stem);
         let updated_at = format_relative_time(mtime);
         let summary = SessionSummary {
+            backend: BackendKind::Claude,
+            updated_ms: chrono::DateTime::<chrono::Utc>::from(mtime).timestamp_millis(),
             id: stem.to_string(),
             title,
             cwd: cwd.clone(),
@@ -1544,17 +1561,45 @@ pub fn discover_codex_sessions(limit: usize) -> Vec<SessionSummary> {
 
     files
         .into_iter()
+        .filter_map(|(path, mtime)| codex_session_summary(&path, mtime))
         .take(limit)
-        .filter_map(|(p, mtime)| {
-            let stem = p.file_stem()?.to_str()?.to_string();
-            Some(SessionSummary {
-                id: stem.clone(),
-                title: stem.chars().take(48).collect(),
-                cwd: "codex".to_string(),
-                updated_at: format_relative_time(mtime),
-            })
-        })
         .collect()
+}
+
+fn codex_session_summary(path: &std::path::Path, mtime: std::time::SystemTime) -> Option<SessionSummary> {
+    use std::io::BufRead;
+
+    let reader = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut rows = reader.lines().map_while(Result::ok).take(128)
+        .filter_map(|line| serde_json::from_str::<Value>(&line).ok());
+    let meta = rows.next()?;
+    if meta.get("type")?.as_str()? != "session_meta" {
+        return None;
+    }
+    let payload = meta.get("payload")?;
+    let id = payload.get("id")?.as_str()?.to_owned();
+    let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let title = rows.find_map(|row| {
+        let payload = row.get("payload")?;
+        let text = if payload.get("type").and_then(Value::as_str) == Some("user_message") {
+            payload.get("message")?.as_str()?
+        } else if payload.get("role").and_then(Value::as_str) == Some("user") {
+            payload.get("content")?.as_array()?.iter().find_map(|part| part.get("text")?.as_str())?
+        } else {
+            return None;
+        };
+        let text = text.trim();
+        (!text.is_empty() && !text.starts_with('<') && !text.starts_with("# AGENTS.md"))
+            .then(|| text.lines().next().unwrap_or_default().chars().take(80).collect())
+    }).unwrap_or_else(|| id.chars().take(12).collect());
+    Some(SessionSummary {
+        backend: BackendKind::Codex,
+        updated_ms: chrono::DateTime::<chrono::Utc>::from(mtime).timestamp_millis(),
+        id,
+        title,
+        cwd,
+        updated_at: format_relative_time(mtime),
+    })
 }
 
 fn collect_codex_jsonl(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, std::time::SystemTime)>) {
@@ -1731,7 +1776,7 @@ impl LocalClient {
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Self {
         let mut initial_model = "gemma4:12b".to_string();
-        let mut initial_name = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+        let mut initial_name = chrono::Local::now().format("%Y-%m-%d_%H%M%S%.9f").to_string();
         let mut initial_history: Vec<Value> = Vec::new();
         let initial_mode = modes::normalize_mode(
             BackendKind::Local,
@@ -2094,31 +2139,29 @@ pub fn discover_local_sessions(limit: usize) -> Vec<SessionSummary> {
             continue;
         };
         let mut title = stem.to_string();
-        let mut model = "local".to_string();
-        if let Ok(txt) = std::fs::read_to_string(&p)
-            && let Ok(v) = serde_json::from_str::<Value>(&txt) {
-                if let Some(m) = v.get("model").and_then(Value::as_str) {
-                    model = m.to_string();
+        if let Ok(text) = std::fs::read_to_string(&p)
+            && let Ok(chat) = serde_json::from_str::<Value>(&text)
+            && let Some(messages) = chat.get("messages").and_then(Value::as_array)
+            && let Some(first_user) = messages.iter().find_map(|message| {
+                if message.get("role").and_then(Value::as_str) == Some("user") {
+                    message.get("content").and_then(Value::as_str)
+                } else {
+                    None
                 }
-                if let Some(arr) = v.get("messages").and_then(Value::as_array)
-                    && let Some(first_user) = arr.iter().find_map(|m| {
-                        if m.get("role").and_then(Value::as_str) == Some("user") {
-                            m.get("content").and_then(Value::as_str)
-                        } else {
-                            None
-                        }
-                    }) {
-                        let cleaned = first_user.replace(['\r', '\n'], " ");
-                        let trimmed = cleaned.trim();
-                        if !trimmed.is_empty() {
-                            title = trimmed.chars().take(55).collect();
-                        }
-                    }
+            })
+        {
+            let cleaned = first_user.replace(['\r', '\n'], " ");
+            let trimmed = cleaned.trim();
+            if !trimmed.is_empty() {
+                title = trimmed.chars().take(55).collect();
             }
+        }
         out.push(SessionSummary {
+            backend: BackendKind::Local,
+            updated_ms: chrono::DateTime::<chrono::Utc>::from(mtime).timestamp_millis(),
             id: stem.to_string(),
             title,
-            cwd: model,
+            cwd: String::new(),
             updated_at: format_relative_time(mtime),
         });
     }

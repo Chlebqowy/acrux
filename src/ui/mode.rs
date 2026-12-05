@@ -93,6 +93,11 @@ pub fn update(acrux: &mut Acrux, ui: &Ui, focus: Option<Name>) -> Mode {
         acrux.read_conversation = false;
     }
     vim_keys(ctx, acrux, mode);
+    // Tab is the sidebar's and inspector's own key (next part / card). egui would also take it
+    // as focus traversal and hand the keyboard to the first widget drawn, leaving the panel deaf.
+    if matches!(mode, Mode::Sidebar | Mode::Inspector) && ctx.memory(|m| m.focused().is_none()) {
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
     mode
 }
 
@@ -112,7 +117,7 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
     if typing {
         return;
     }
-    let tab_moves_row = list || matches!(mode, Mode::Conversation | Mode::Inspector);
+    let tab_moves_row = list || mode == Mode::Conversation;
     ctx.input_mut(|input| {
         input.events.retain_mut(|event| match event {
             egui::Event::Key { key, modifiers, .. } if !(modifiers.ctrl || modifiers.alt || modifiers.command) => {

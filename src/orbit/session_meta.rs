@@ -112,7 +112,7 @@ mod tests {
     use super::*;
 
     fn summary(id: &str, title: &str) -> SessionSummary {
-        SessionSummary { id: id.into(), title: title.into(), cwd: ".".into(), updated_at: "now".into() }
+        SessionSummary { backend: BackendKind::Agy, updated_ms: 0, id: id.into(), title: title.into(), cwd: ".".into(), updated_at: "now".into() }
     }
 
     #[test]

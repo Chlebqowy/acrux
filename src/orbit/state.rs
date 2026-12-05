@@ -9,7 +9,7 @@ use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::theme::Theme;
 use crate::orbit::usage::LimitsSnapshot;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -451,6 +451,10 @@ pub struct AppState {
     pub cwd: String,
     pub workspaces: Vec<String>,
     pub sessions: Vec<SessionSummary>,
+    pub remote_peer: bool,
+    pub(crate) background_tasks: BTreeSet<String>,
+    pub(crate) new_session_settings: Option<(String, String)>,
+    pub(crate) opening_session_id: Option<String>,
     pub modes: Vec<ModeOption>,
     pub current_mode: String,
     pub models: Vec<ModelOption>,
@@ -604,6 +608,10 @@ impl AppState {
             cwd,
             workspaces,
             sessions: Vec::new(),
+            remote_peer: false,
+            background_tasks: BTreeSet::new(),
+            new_session_settings: None,
+            opening_session_id: None,
             modes,
             current_mode: initial_mode,
             models: vec![
@@ -893,7 +901,7 @@ impl AppState {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
                     let short_id: String = s.id.chars().take(8).collect();
-                    let mut meta = Vec::new();
+                    let mut meta = vec![s.backend.label().to_owned()];
                     if !ws.is_empty() {
                         meta.push(ws);
                     }
@@ -902,10 +910,10 @@ impl AppState {
                     }
                     meta.push(short_id);
                     PickerOption {
-                        id: s.id.clone(),
+                        id: s.key(),
                         label: s.title.clone(),
                         description: meta.join(" · "),
-                        active: self.session_id.as_deref() == Some(s.id.as_str()),
+                        active: s.matches(self.backend, self.session_id.as_deref()),
                     }
                 })
                 .collect(),
@@ -1715,6 +1723,7 @@ impl AppState {
                 models,
                 current_model,
             } => {
+                self.opening_session_id = None;
                 self.session_id = Some(session_id.clone());
                 self.connection = ConnectionState::Connected;
                 self.error_banner = None;
@@ -1731,10 +1740,12 @@ impl AppState {
                 if let Some(m) = current_model {
                     self.current_model = m;
                 }
-                if !self.sessions.iter().any(|s| s.id == session_id) {
+                if !self.sessions.iter().any(|s| s.matches(self.backend, Some(&session_id))) {
                     self.sessions.insert(
                         0,
                         SessionSummary {
+                            backend: self.backend,
+                            updated_ms: chrono::Utc::now().timestamp_millis(),
                             id: session_id,
                             title: "Current session".to_string(),
                             cwd: self.cwd.clone(),
@@ -1744,12 +1755,15 @@ impl AppState {
                 }
             }
             AcpEvent::SessionList(mut list) => {
-                crate::orbit::session_meta::apply(self.backend, &mut list);
-                for s in list {
-                    if !self.sessions.iter().any(|existing| existing.id == s.id) {
-                        self.sessions.push(s);
+                if !self.remote_peer {
+                    crate::orbit::session_meta::apply(BackendKind::Agy, &mut list);
+                }
+                for session in list {
+                    if !self.sessions.iter().any(|existing| existing.matches(session.backend, Some(&session.id))) {
+                        self.sessions.push(session);
                     }
                 }
+                self.sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_ms));
             }
             AcpEvent::AgentMessageChunk(chunk) => {
                 self.token_limit_error = None;
@@ -1858,6 +1872,18 @@ impl AppState {
                     *streaming = false;
                     *elapsed_secs = elapsed;
                 }
+                if matches!(stop_reason.as_str(), "cancelled" | "error") {
+                    for tool in &mut self.tools {
+                        if tool.status.is_active() {
+                            tool.status = ToolCallStatus::Failed;
+                        }
+                    }
+                    for agent in &mut self.subagents {
+                        if agent.status.is_active() {
+                            agent.status = ToolCallStatus::Failed;
+                        }
+                    }
+                }
                 if stop_reason == "cancelled" {
                     self.items.push(StreamItem::SystemNote {
                         text: "Turn cancelled.".to_string(),
@@ -1879,11 +1905,14 @@ impl AppState {
                 } else {
                     self.error_banner = Some(format!("{context}: {message}"));
                 }
-                if context == "session/new" || context == "initialize" {
+                if matches!(context.as_str(), "session/new" | "session/load" | "initialize") {
+                    self.opening_session_id = None;
                     self.connection = ConnectionState::Error;
                 }
             }
             AcpEvent::Disconnected(reason) => {
+                self.background_tasks.clear();
+                self.opening_session_id = None;
                 self.local_status = None;
                 self.turn_active = false;
                 self.connection = ConnectionState::Error;
@@ -1896,8 +1925,55 @@ impl AppState {
                     self.error_banner = Some(reason);
                 }
             }
-            AcpEvent::QueuedDelivered(_) => {}
+            AcpEvent::BackgroundTask { id, running } => {
+                if running {
+                    self.background_tasks.insert(id);
+                } else {
+                    self.background_tasks.remove(&id);
+                }
+            }
+            AcpEvent::PeerCreated(session) => {
+                self.backend = session.backend;
+                self.agent_name = session.backend.label().to_owned();
+                self.session_id = Some(session.id.clone());
+                self.cwd.clone_from(&session.cwd);
+                self.sessions.retain(|s| !s.matches(session.backend, Some(&session.id)));
+                self.sessions.insert(0, session);
+                self.connection = ConnectionState::Connected;
+                self.items.clear();
+                self.tools.clear();
+                self.plan.clear();
+                self.subagents.clear();
+                self.background_tasks.clear();
+                self.queued_prompts.clear();
+                self.pending_permission = None;
+                self.permission_queue.clear();
+                self.turn_active = false;
+            }
+            AcpEvent::PeerHistory { id, events, streaming } => {
+                if self.session_id.as_deref() == Some(&id) {
+                    self.items.clear();
+                    self.tools.clear();
+                    for event in events {
+                        self.handle_acp_event(event);
+                    }
+                    self.turn_active = streaming;
+                    if !streaming && let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
+                        *streaming = false;
+                    }
+                }
+            }
+            AcpEvent::PeerUpdate { .. } | AcpEvent::QueuedDelivered(_) => {}
         }
+    }
+
+    /// Activity can outlive a foreground response (for example a Claude background task).
+    pub fn is_working(&self) -> bool {
+        self.turn_active || self.local_status.is_some()
+            || (self.connection == ConnectionState::Connected
+                && (!self.background_tasks.is_empty()
+                    || self.tools.iter().any(|tool| tool.status.is_active())
+                    || self.subagents.iter().any(|agent| agent.status.is_active())))
     }
 
     fn ensure_streaming_assistant(&mut self) {

@@ -135,6 +135,7 @@ pub enum Act {
     Cycle(Section, isize),
     ChooseFolder,
     NewSession,
+    OpenSession(crate::orbit::acp::SessionSummary),
     Command(usize),
     Open(Option<Section>),
     /// Mouse picked a row: keyboard selection follows it.
@@ -246,7 +247,7 @@ fn entry_index(section: Section, s: Option<&AppState>) -> usize {
     match (section, s) {
         (Section::Agents, Some(s)) => AGENTS.iter().position(|k| *k == s.backend).unwrap_or(0),
         (Section::Sessions, Some(s)) => {
-            s.sessions.iter().position(|x| s.session_id.as_deref() == Some(x.id.as_str())).unwrap_or(0)
+            s.sessions.iter().position(|x| x.matches(s.backend, s.session_id.as_deref())).unwrap_or(0)
         }
         (other, Some(s)) if other.picker().is_some() => options(other, s).iter().position(|o| o.active).unwrap_or(0),
         _ => 0,
@@ -260,7 +261,7 @@ fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]
         Section::Commands if nav.show_keys => commands::COMMANDS.get(i).and_then(keylist::act),
         Section::Cloud => cloud.get(i).map(|(id, location)| Act::CloudOpen(id.clone(), location.clone())),
         Section::Agents => AGENTS.get(i).map(|k| Act::Agent(*k)),
-        Section::Sessions => s?.sessions.get(i).map(|x| Act::Pick(PickerKind::Session, session_option(x))),
+        Section::Sessions => s?.sessions.get(i).cloned().map(Act::OpenSession),
         Section::Commands => (i < s?.slash_commands.len()).then_some(Act::Command(i)),
         Section::Workspace => s.map(|_| Act::RunApp("/workspace".to_owned())),
         section @ (Section::Mode | Section::Effort) => Some(Act::Cycle(section, 1)),
@@ -273,10 +274,6 @@ fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]
             opts.get(i).map(|o| Act::Pick(kind, o.clone()))
         }
     }
-}
-
-pub fn session_option(x: &crate::orbit::acp::SessionSummary) -> PickerOption {
-    PickerOption { id: x.id.clone(), label: x.title.clone(), description: x.cwd.clone(), active: false }
 }
 
 /// Deck's sidebar keys, read while the sidebar has focus and no text field does.
@@ -306,12 +303,13 @@ fn keys(
         && let Some(x) = s.and_then(|s| s.sessions.get(nav.index))
     {
         if pressed(&[Key::F2]) {
-            acts.push(Act::RenameStart(x.id.clone(), x.title.clone()));
+            acts.push(Act::RenameStart(x.key(), x.title.clone()));
             moved = true;
         }
         if pressed(&[Key::Delete]) {
-            let armed = session_row::armed(&nav.armed_delete, &x.id);
-            acts.push(if armed { Act::Delete(x.id.clone()) } else { Act::ArmDelete(x.id.clone()) });
+            let key = x.key();
+            let armed = session_row::armed(&nav.armed_delete, &key);
+            acts.push(if armed { Act::Delete(key) } else { Act::ArmDelete(key) });
             moved = true;
         }
     }
@@ -486,7 +484,7 @@ impl Component for Sidebar {
                     }
                     act => {
                         // Esc hands the keyboard back to the tab, not just the composer.
-                        if matches!(act, Act::Leave) {
+                        if matches!(act, Act::Leave | Act::NewSession | Act::OpenSession(_)) {
                             acrux.tool_focused = None;
                             cx.emit(Action::Focus(Name::from_static("body")));
                         }
@@ -660,13 +658,8 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
                 }
             }
         }
-        Act::NewSession => {
-            if has_agent {
-                acrux.send(Cmd::Palette("new_session".to_owned()));
-            } else {
-                acrux.new_tab(None);
-            }
-        }
+        Act::NewSession => acrux.new_session(),
+        Act::OpenSession(session) => acrux.open_session(&session),
         Act::Command(index) => acrux.send(Cmd::Sidebar(SidebarSection::Commands, index)),
         Act::Open(section) => {
             acrux.sidebar.open = section;
@@ -720,17 +713,21 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
             }
         }
         Act::RenameCancel => acrux.sidebar.rename = None,
-        Act::RenameSave(id, title) => {
+        Act::RenameSave(key, title) => {
             acrux.sidebar.rename = None;
-            acrux.send(Cmd::RenameSession { id, title });
+            if let Some(session) = acrux.active_state().and_then(|s| s.sessions.iter().find(|x| x.key() == key).cloned()) {
+                acrux.send(Cmd::RenameSession { backend: session.backend, id: session.id, title });
+            }
         }
         Act::ArmDelete(id) => {
             acrux.sidebar.rename = None;
             acrux.sidebar.armed_delete = Some((id, std::time::Instant::now()));
         }
-        Act::Delete(id) => {
+        Act::Delete(key) => {
             acrux.sidebar.armed_delete = None;
-            acrux.send(Cmd::DeleteSession { id });
+            if let Some(session) = acrux.active_state().and_then(|s| s.sessions.iter().find(|x| x.key() == key).cloned()) {
+                acrux.send(Cmd::DeleteSession { backend: session.backend, id: session.id });
+            }
         }
         Act::CloudSave => super::cloud::save(acrux),
         Act::CloudSync => super::cloud::sync(acrux),

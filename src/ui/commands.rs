@@ -311,9 +311,11 @@ pub const COMMANDS: &[Command] = &[
     info(SIDE, "Back to the tab", "Esc"),
     cmd(SIDE, "Taller session list", "/more-sessions", "alt+equals", Run::Split(0.08)),
     cmd(SIDE, "Taller command list", "/more-commands", "alt+minus", Run::Split(-0.08)),
-    info(LOOK, "Choose a session", "↑ ↓ or K J"),
-    info(LOOK, "Switch to it", "Enter / Space"),
-    info(LOOK, "Open or close a card", "1 … 4"),
+    info(LOOK, "Plan, sessions, limits, remote (again: open or close)", "1 … 4"),
+    info(LOOK, "Previous / next card", "← →, H L, Tab / Shift+Tab"),
+    info(LOOK, "Card above / below", "Ctrl + ↑ ↓"),
+    info(LOOK, "Choose a row (the header is the first)", "↑ ↓ or K J"),
+    info(LOOK, "Use it (switch, copy, share, open or close)", "Enter / Space"),
     info(LOOK, "Back to the tab", "Esc"),
     cmd(LOOK, "Steps card", "/card steps", "alt+5", Run::Card(Card::Steps)),
     cmd(LOOK, "Active sessions card", "/card sessions", "alt+6", Run::Card(Card::Sessions)),
@@ -739,11 +741,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::FocusInspector => {
             close_all(acrux);
             leave_text(acrux);
-            if !acrux.prefs.show_inspector {
-                inspector::toggle(acrux);
-            }
-            acrux.inspector.keyboard = true;
-            acrux.inspector.reveal = true;
+            inspector::focus(acrux);
         }
         Run::Theme(step) => acrux.cycle_theme(step),
         Run::Split(by) => {
