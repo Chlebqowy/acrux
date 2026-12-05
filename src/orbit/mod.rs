@@ -16,6 +16,7 @@ pub mod engine;
 pub mod modes;
 pub mod question;
 pub mod remote;
+pub mod session_meta;
 pub mod skills;
 pub mod state;
 pub mod sync;

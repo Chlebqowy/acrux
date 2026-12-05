@@ -1743,7 +1743,8 @@ impl AppState {
                     );
                 }
             }
-            AcpEvent::SessionList(list) => {
+            AcpEvent::SessionList(mut list) => {
+                crate::orbit::session_meta::apply(self.backend, &mut list);
                 for s in list {
                     if !self.sessions.iter().any(|existing| existing.id == s.id) {
                         self.sessions.push(s);

@@ -209,34 +209,46 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
             return;
         }
         let kb = v.kb(Section::Sessions);
+        let armed = &v.nav.armed_delete;
+        if let Some((_, when)) = armed
+            && let Some(left) = super::session_row::DELETE_WINDOW.checked_sub(when.elapsed())
+        {
+            ui.ctx().request_repaint_after(left);
+        }
+        ui.spacing_mut().item_spacing.y = 4.0;
         for (i, x) in sessions.iter().enumerate() {
             let selected = s.session_id.as_deref() == Some(x.id.as_str());
-            let entry = Row {
-                id: &x.id,
-                title: match x.title.trim() {
-                    "" => "Untitled session",
-                    title => title,
-                },
-                sub: &x.cwd,
-                folder: true,
-                agent: super::agent_short(s.backend),
-                tag: (t.soft_grad(), t.accent_strong),
-                age: &x.updated_at,
-            };
-            let r = row(ui, entry, selected, v);
-            if kb == Some(i) {
-                focus_ring(ui, r.rect, ROW_R, t);
-            }
-            let r = r.on_hover_text(format!("{}\n{}", x.title, x.cwd));
-            if kb == Some(i) && v.nav.reveal {
-                r.scroll_to_me(Some(Align::Center));
-            }
-            if r.clicked() {
-                acts.push(Act::Select(Section::Sessions, i));
-                if !selected {
-                    acts.push(Act::Pick(PickerKind::Session, session_option(x)));
+            ui.push_id(&x.id, |ui| {
+                if let Some(rename) = v.nav.rename.as_ref().filter(|r| r.id == x.id) {
+                    super::session_row::rename_row(ui, rename, selected, kb == Some(i), v, acts);
+                    return;
                 }
-            }
+                let entry = Row {
+                    id: &x.id,
+                    title: match x.title.trim() {
+                        "" => "Untitled session",
+                        title => title,
+                    },
+                    sub: &x.cwd,
+                    folder: true,
+                    agent: super::agent_short(s.backend),
+                    tag: (t.soft_grad(), t.accent_strong),
+                    age: &x.updated_at,
+                };
+                let is_armed = super::session_row::armed(armed, &x.id);
+                let r = super::session_row::session_row(ui, entry, selected, is_armed, kb == Some(i), v, acts);
+                let r = r.on_hover_text(format!("{}
+{}", x.title, x.cwd));
+                if kb == Some(i) && v.nav.reveal {
+                    r.scroll_to_me(Some(Align::Center));
+                }
+                if r.clicked() {
+                    acts.push(Act::Select(Section::Sessions, i));
+                    if !selected {
+                        acts.push(Act::Pick(PickerKind::Session, session_option(x)));
+                    }
+                }
+            });
         }
     });
 }
@@ -256,20 +268,30 @@ pub(super) struct Row<'a> {
 
 /// An Orbit session row: avatar, title over folder, agent tag over time.
 pub(super) fn row(ui: &mut Ui, x: Row<'_>, selected: bool, v: &View<'_>) -> Response {
-    let t = v.t;
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), SESSION_H), Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, x.title));
-    if !ui.is_rect_visible(rect) {
-        return r;
+    if ui.is_rect_visible(rect) {
+        row_back(ui, rect, selected, r.hovered(), v.t);
+        row_content(ui, rect, rect.right() - 8.0, x, v.t);
     }
-    let title = x.title;
+    r
+}
+
+/// A row's background: the agent's soft sweep when selected, raised when hovered.
+pub(super) fn row_back(ui: &Ui, rect: Rect, selected: bool, hovered: bool, t: &Tokens) {
     let p = ui.painter();
     if selected {
         gradient_rect(p, rect, ROW_R, &t.soft_grad());
         p.rect_stroke(rect, ROW_R, Stroke::new(1.0, t.line), StrokeKind::Inside);
-    } else if r.hovered() {
+    } else if hovered {
         p.rect_filled(rect, ROW_R, t.hover);
     }
+}
+
+/// A row's inside, its tag and time ending at `side_r`.
+pub(super) fn row_content(ui: &Ui, rect: Rect, side_r: f32, x: Row<'_>, t: &Tokens) {
+    let title = x.title;
+    let p = ui.painter();
     let cy = rect.center().y;
     // Avatar: a stable hue per session id.
     let avatar = Rect::from_min_size(pos2(rect.left() + 8.0, cy - 17.0), Vec2::splat(34.0));
@@ -280,7 +302,6 @@ pub(super) fn row(ui: &mut Ui, x: Row<'_>, selected: bool, v: &View<'_>) -> Resp
     p.galley(avatar.center() - g.size() / 2.0, g, Color32::WHITE);
 
     let text_l = avatar.right() + 10.0;
-    let side_r = rect.right() - 8.0;
     let title_c = cy - 9.0;
     let sub_c = cy + 9.0;
     let tag_rect = tag(ui, side_r, title_c, x.agent, &x.tag.0, x.tag.1);
@@ -300,7 +321,6 @@ pub(super) fn row(ui: &mut Ui, x: Row<'_>, selected: bool, v: &View<'_>) -> Resp
         };
         text_left(p, sub, text_l + indent, sub_c, t.muted);
     }
-    r
 }
 
 fn command_list(ui: &mut Ui, commands: &[SlashCommandInfo], v: &View<'_>, acts: &mut Vec<Act>) {

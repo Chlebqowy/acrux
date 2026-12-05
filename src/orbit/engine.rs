@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::orbit::{cloud, modes, sync};
 use crate::orbit::acp::PermissionRequest;
 use crate::orbit::question;
+use crate::orbit::session_meta;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -71,7 +72,7 @@ pub(crate) async fn start_backend_session(
     match state.backend {
         BackendKind::Agy => match AcpClient::spawn(&bins.agy, cwd, acp_tx) {
             Ok(c) => {
-                state.sessions = discover_agy_sessions(cwd, 40);
+                state.sessions = listed_sessions(BackendKind::Agy, cwd, 40);
                 if let Err(e) = c.initialize().await {
                     state.connection = ConnectionState::Error;
                     state.error_banner = Some(format!("ACP initialize failed: {e}"));
@@ -89,7 +90,7 @@ pub(crate) async fn start_backend_session(
         },
         BackendKind::Claude => match ClaudeClient::spawn(&bins.claude, cwd, None, Some(initial_mode), resume, acp_tx) {
             Ok(c) => {
-                state.sessions = discover_claude_sessions(cwd, 30);
+                state.sessions = listed_sessions(BackendKind::Claude, cwd, 30);
                 Some(AgentClient::Claude(c))
             }
             Err(e) => {
@@ -101,7 +102,7 @@ pub(crate) async fn start_backend_session(
             }
         },
         BackendKind::Codex => {
-            state.sessions = discover_codex_sessions(30);
+            state.sessions = listed_sessions(BackendKind::Codex, cwd, 30);
             let codex = CodexClient::start(
                 bins.codex.clone(),
                 cwd.to_string(),
@@ -115,7 +116,7 @@ pub(crate) async fn start_backend_session(
             state.local_status = Some("Launching local LLM…".to_string());
             let ready = bins.local_rt.acquire().await;
             state.local_status = None;
-            state.sessions = discover_local_sessions(30);
+            state.sessions = listed_sessions(BackendKind::Local, cwd, 30);
             let local = LocalClient::start(
                 state.config.ollama_url.clone(),
                 cwd.to_string(),
@@ -887,23 +888,73 @@ pub(crate) async fn apply_picker_choice(
 }
 
 
-pub(crate) async fn open_session_picker(state: &mut AppState, client: &Option<AgentClient>) {
-    match state.backend {
-        BackendKind::Claude => {
-            state.sessions = discover_claude_sessions(&state.cwd, 40);
+/// The engine's past sessions, newest first, with Acrux's renames and removals applied
+/// ([`session_meta`]).
+pub(crate) fn listed_sessions(backend: BackendKind, cwd: &str, limit: usize) -> Vec<crate::orbit::acp::SessionSummary> {
+    let mut list = match backend {
+        BackendKind::Agy => discover_agy_sessions(cwd, limit),
+        BackendKind::Claude => discover_claude_sessions(cwd, limit),
+        BackendKind::Codex => discover_codex_sessions(limit),
+        BackendKind::Local => discover_local_sessions(limit),
+    };
+    session_meta::apply(backend, &mut list);
+    list
+}
+
+/// Sidebar rename: through the bridge on a phone tab (its own session list), else in Acrux's
+/// session file (`persist` is off for demo tabs, which only change what they show).
+pub(crate) fn rename_session(state: &mut AppState, client: &Option<AgentClient>, persist: bool, id: &str, title: &str) {
+    let title = session_meta::clean_title(title);
+    if title.is_empty() {
+        state.set_toast("Session title cannot be empty");
+        return;
+    }
+    if let Some(AgentClient::RemotePhone(pc)) = client {
+        match pc.session_rename(id, &title) {
+            Ok(()) => state.set_toast("Session renamed"),
+            Err(e) => state.set_toast(format!("Rename failed: {e}")),
         }
-        BackendKind::Codex => {
-            state.sessions = discover_codex_sessions(40);
-        }
-        BackendKind::Local => {
-            state.sessions = discover_local_sessions(40);
-        }
-        BackendKind::Agy => {
-            state.sessions = discover_agy_sessions(&state.cwd, 40);
-            if let Some(c) = client.as_ref() {
-                let _ = c.session_list(&state.cwd).await;
+        return;
+    }
+    let stored = if persist { session_meta::rename(state.backend, id, &title) } else { Ok(title) };
+    match stored {
+        Ok(title) => {
+            if let Some(s) = state.sessions.iter_mut().find(|s| s.id == id) {
+                s.title = title;
             }
+            state.set_toast("Session renamed");
         }
+        Err(e) => state.set_toast(e),
+    }
+}
+
+/// Sidebar delete: takes the session off the list (the agent's own history stays, as in Orbit's
+/// bridge). A phone tab asks the bridge.
+pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>, persist: bool, id: &str) {
+    if let Some(AgentClient::RemotePhone(pc)) = client {
+        match pc.session_delete(id) {
+            Ok(()) => state.set_toast("Session deleted"),
+            Err(e) => state.set_toast(format!("Delete failed: {e}")),
+        }
+        return;
+    }
+    let stored = if persist { session_meta::remove(state.backend, id) } else { Ok(()) };
+    match stored {
+        Ok(()) => {
+            state.sessions.retain(|s| s.id != id);
+            state.sidebar_index = state.sidebar_index.min(state.sessions.len().saturating_sub(1));
+            state.set_toast("Session deleted");
+        }
+        Err(e) => state.set_toast(e),
+    }
+}
+
+pub(crate) async fn open_session_picker(state: &mut AppState, client: &Option<AgentClient>) {
+    state.sessions = listed_sessions(state.backend, &state.cwd, 40);
+    if state.backend == BackendKind::Agy
+        && let Some(c) = client.as_ref()
+    {
+        let _ = c.session_list(&state.cwd).await;
     }
     state.open_picker(PickerKind::Session);
 }

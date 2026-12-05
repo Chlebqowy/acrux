@@ -57,6 +57,10 @@ pub enum Cmd {
     DismissOverlays,
     ToggleThought(usize),
     ToggleTool(String),
+    /// Sidebar: give a past session a title.
+    RenameSession { id: String, title: String },
+    /// Sidebar: take a past session off the list (the agent's own history stays).
+    DeleteSession { id: String },
     Shutdown,
 }
 
@@ -453,8 +457,11 @@ impl Core {
         sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
         remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
     ) {
+        let persist = !self.demo;
         let state = &mut self.state;
         match cmd {
+            Cmd::RenameSession { id, title } => rename_session(state, client, persist, &id, &title),
+            Cmd::DeleteSession { id } => delete_session(state, client, persist, &id),
             Cmd::Submit(text) => {
                 // Orbit Deck's composer Enter (minus autocomplete, which the UI resolves).
                 let trimmed = text.trim().to_string();

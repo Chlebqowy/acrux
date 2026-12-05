@@ -16,6 +16,7 @@ mod foot;
 mod keylist;
 pub(crate) mod lists;
 mod pill;
+mod session_row;
 mod top;
 
 use std::sync::Arc;
@@ -120,6 +121,10 @@ pub struct SidebarState {
     pub reveal: bool,
     /// The Commands pane lists the keys instead.
     pub show_keys: bool,
+    /// The session whose title is being edited (Orbit mobile's rename form).
+    pub rename: Option<session_row::SessionRename>,
+    /// The session whose delete was clicked once, and when (a second click deletes it).
+    pub armed_delete: Option<(String, std::time::Instant)>,
 }
 
 /// What the sidebar asks for; applied after drawing.
@@ -154,6 +159,18 @@ pub enum Act {
     RunApp(String),
     /// Esc with nothing open: back to the composer.
     Leave,
+    /// Session id, its current title: open the rename form.
+    RenameStart(String, String),
+    /// The rename form took the keyboard.
+    RenameFocused,
+    RenameDraft(String),
+    RenameCancel,
+    /// Session id, the new title.
+    RenameSave(String, String),
+    /// First delete click: arm it.
+    ArmDelete(String),
+    /// Second delete click.
+    Delete(String),
 }
 
 /// One frame's inputs for the parts.
@@ -281,6 +298,20 @@ fn keys(
     for (key, act) in [(Key::N, Act::NewSession), (Key::S, Act::CloudSync), (Key::C, Act::CloudSave)] {
         if pressed(&[key]) {
             acts.push(act);
+            moved = true;
+        }
+    }
+    // On a session row: F2 renames it, Delete arms its delete (a second Delete deletes it).
+    if nav.section == Section::Sessions
+        && let Some(x) = s.and_then(|s| s.sessions.get(nav.index))
+    {
+        if pressed(&[Key::F2]) {
+            acts.push(Act::RenameStart(x.id.clone(), x.title.clone()));
+            moved = true;
+        }
+        if pressed(&[Key::Delete]) {
+            let armed = session_row::armed(&nav.armed_delete, &x.id);
+            acts.push(if armed { Act::Delete(x.id.clone()) } else { Act::ArmDelete(x.id.clone()) });
             moved = true;
         }
     }
@@ -674,6 +705,33 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
             acrux.sidebar.reveal = true;
         }
         Act::Leave => acrux.focus_composer = true,
+        Act::RenameStart(id, title) => {
+            acrux.sidebar.armed_delete = None;
+            acrux.sidebar.rename = Some(session_row::SessionRename { id, title, focus: true });
+        }
+        Act::RenameFocused => {
+            if let Some(rename) = acrux.sidebar.rename.as_mut() {
+                rename.focus = false;
+            }
+        }
+        Act::RenameDraft(text) => {
+            if let Some(rename) = acrux.sidebar.rename.as_mut() {
+                rename.title = text;
+            }
+        }
+        Act::RenameCancel => acrux.sidebar.rename = None,
+        Act::RenameSave(id, title) => {
+            acrux.sidebar.rename = None;
+            acrux.send(Cmd::RenameSession { id, title });
+        }
+        Act::ArmDelete(id) => {
+            acrux.sidebar.rename = None;
+            acrux.sidebar.armed_delete = Some((id, std::time::Instant::now()));
+        }
+        Act::Delete(id) => {
+            acrux.sidebar.armed_delete = None;
+            acrux.send(Cmd::DeleteSession { id });
+        }
         Act::CloudSave => super::cloud::save(acrux),
         Act::CloudSync => super::cloud::sync(acrux),
         Act::CloudSetUp => super::cloud::set_up(acrux),

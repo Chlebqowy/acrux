@@ -286,6 +286,8 @@ pub const COMMANDS: &[Command] = &[
     info(SIDE, "Choose a row", "↑ ↓ or K J"),
     info(SIDE, "Use it (open a conversation)", "Enter"),
     info(SIDE, "New session", "N"),
+    info(SIDE, "Rename the session", "F2"),
+    info(SIDE, "Delete the session (press twice)", "Delete"),
     info(SIDE, "Sync cloud conversations", "S"),
     info(SIDE, "Save to the cloud", "C"),
     info(SIDE, "Lower pane: commands or keys", "B"),

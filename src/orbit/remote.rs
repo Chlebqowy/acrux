@@ -804,6 +804,17 @@ impl RemotePhoneClient {
         }))
     }
 
+    /// Orbit bridge `session:rename` (`orbit-proto/src/request.rs`).
+    pub fn session_rename(&self, session_id: &str, title: &str) -> Result<()> {
+        let title: String = title.chars().take(80).collect();
+        self.send_json(json!({ "type": "session:rename", "sessionId": session_id, "title": title }))
+    }
+
+    /// Orbit bridge `session:delete` (`orbit-proto/src/request.rs`).
+    pub fn session_delete(&self, session_id: &str) -> Result<()> {
+        self.send_json(json!({ "type": "session:delete", "sessionIds": [session_id] }))
+    }
+
     pub fn session_cancel(&self, session_id: &str) -> Result<()> {
         self.send_json(json!({ "type": "session:cancel", "sessionId": session_id }))
     }
