@@ -16,7 +16,7 @@ use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, sidebar, stream, tabs, terminal};
+use crate::ui::{Overlay, Shell, TabKind, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, notices, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -188,6 +188,8 @@ impl Component for Body {
                     }
                 }
                 let Some(tab) = acrux.tabs.get(index) else { return };
+                // Where the notification cards sit: the conversation above the composer, else the body.
+                let mut stage = ui.max_rect();
                 match &tab.kind {
                     TabKind::Agent(handle) => {
                         let state = handle.state();
@@ -236,6 +238,7 @@ impl Component for Body {
                         let top = area.max.y - composer::space(ui, acrux.tabs.get(index).map_or("", |t| &t.draft), area);
                         cmds.extend(menus::show(ui, acrux, area, top));
                         conversation::panel::show(ui, acrux, &state, above);
+                        stage = above;
                         if let Some(req) = open_file {
                             let path = files::resolve(&state.cwd, &req.path);
                             if acrux.demo.is_some() {
@@ -351,6 +354,7 @@ impl Component for Body {
                         menus::show_without_agent(ui, acrux);
                     }
                 }
+                notices::show(ui, acrux, stage);
             });
             Ok(())
     }

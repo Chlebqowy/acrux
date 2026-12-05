@@ -12,6 +12,7 @@ use super::sidebar::{self, Section};
 use super::menus::SettingsTab;
 use super::mode::Mode;
 use super::tabs::{self, TabCmd};
+use super::notices::Do;
 use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, home, menus};
 use crate::orbit::acp::SlashCommandInfo;
 use crate::orbit::backend::BackendKind;
@@ -90,6 +91,8 @@ pub enum Run {
     PanelZoom(f32),
     /// Back from the sidebar or inspector to the tab.
     Leave,
+    /// The bottom notification card (`ui::notices`).
+    Notice(super::notices::Do),
     /// Listed only: the key is handled where it is used.
     Info,
 }
@@ -101,13 +104,16 @@ pub enum Group {
     Switch,
     /// Everywhere but a terminal.
     Global,
+    /// The bottom notification card's keys: everywhere, a terminal included.
+    Notices,
     In(Mode),
 }
 
 impl Group {
-    pub const ALL: [Group; 11] = [
+    pub const ALL: [Group; 12] = [
         Group::Switch,
         Group::Global,
+        Group::Notices,
         Group::In(Mode::Composer),
         Group::In(Mode::Conversation),
         Group::In(Mode::Tabs),
@@ -123,6 +129,7 @@ impl Group {
         match self {
             Group::Switch => "Mode switching",
             Group::Global => "Globals",
+            Group::Notices => "Notifications",
             Group::In(Mode::Composer) => "Composer mode",
             Group::In(Mode::Conversation) => "Conversation mode",
             Group::In(Mode::Tabs) => "Tab mode",
@@ -168,9 +175,12 @@ const TERM: Group = Group::In(Mode::Terminal);
 const EDIT: Group = Group::In(Mode::Editor);
 const PREFS: Group = Group::In(Mode::Settings);
 
-pub const ALLOW: Run = Run::Permission(["allow_once", "allow_always"]);
+pub const ALLOW_KINDS: [&str; 2] = ["allow_once", "allow_always"];
+pub const DENY_KINDS: [&str; 2] = ["reject_once", "reject_always"];
+pub const ALLOW: Run = Run::Permission(ALLOW_KINDS);
 pub const ALWAYS: Run = Run::Permission(["allow_always", "allow_once"]);
-pub const DENY: Run = Run::Permission(["reject_once", "reject_always"]);
+pub const DENY: Run = Run::Permission(DENY_KINDS);
+const NOTICES: Group = Group::Notices;
 
 pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Composer mode (also Ctrl+L)", "/composer-mode", "ctrl+shift+space", Run::FocusComposer),
@@ -182,6 +192,10 @@ pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Terminal mode", "/terminal-mode", "ctrl+backtick", Run::ModeTerminal),
     cmd(SWITCH, "Editor mode", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
     cmd(SWITCH, "Settings mode", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
+    cmd(NOTICES, "Go to the newest notification's conversation", "/notice open", "alt+shift+g", Run::Notice(Do::Open)),
+    cmd(NOTICES, "Dismiss the newest notification", "/notice dismiss", "alt+shift+d", Run::Notice(Do::Dismiss)),
+    cmd(NOTICES, "Allow the newest notification's approval", "/notice allow", "alt+shift+y", Run::Notice(Do::Allow)),
+    cmd(NOTICES, "Deny the newest notification's approval", "/notice deny", "alt+shift+n", Run::Notice(Do::Deny)),
     cmd(GLOBAL, "Keys in the sidebar", "/keys", "f1", Run::Keys),
     cmd(GLOBAL, "Expand or collapse the current item", "/fold", "ctrl+period", Run::Fold),
     cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
@@ -323,10 +337,10 @@ pub const COMMANDS: &[Command] = &[
 /// Whether the key of `c` works in `mode`.
 fn active_in(c: &Command, mode: Mode) -> bool {
     if mode == Mode::Terminal {
-        return c.group == Group::Switch || matches!(c.run, Run::PanelZoom(_));
+        return matches!(c.group, Group::Switch | Group::Notices) || matches!(c.run, Run::PanelZoom(_));
     }
     match c.group {
-        Group::Switch | Group::Global => true,
+        Group::Switch | Group::Global | Group::Notices => true,
         // The agent tab's commands, from anywhere that shows or drives it.
         CHAT => matches!(mode, Mode::Composer | Mode::Conversation | Mode::Sidebar),
         READ => matches!(mode, Mode::Composer | Mode::Conversation),
@@ -474,7 +488,12 @@ pub fn key_label(c: &Command) -> String {
     if c.run == Run::Info {
         return c.key.to_owned();
     }
-    KeySpec::parse(c.key).map_or_else(
+    key_text(c.key)
+}
+
+/// A key spec (`"alt+shift+g"`) as shown to the user (`Alt+Shift+G`).
+pub fn key_text(spec: &str) -> String {
+    KeySpec::parse(spec).map_or_else(
         |_| String::new(),
         |k| k.to_string().replace("Equals", "=").replace("Minus", "-").replace("Comma", ",").replace("Period", ".").replace("Backtick", "`"),
     )
@@ -809,6 +828,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             inspector::toggle_card(acrux, card);
         }
         Run::LastTab => tabs::run(acrux, TabCmd::Last),
+        Run::Notice(what) => super::notices::apply(acrux, None, what),
         Run::Suggest(i) => {
             if state.as_ref().is_some_and(|s| s.items.is_empty())
                 && let Some(prompt) = home::suggestion(i)

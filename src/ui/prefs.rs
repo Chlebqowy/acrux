@@ -10,6 +10,10 @@ pub struct Prefs {
     pub per_agent_colors: bool,
     /// Selecting text copies it, like a terminal.
     pub copy_on_select: bool,
+    /// Cards in the conversation's corner when an agent in another tab finishes or waits.
+    pub notify_in_app: bool,
+    /// Desktop notifications (Windows toasts, libnotify) while Acrux isn't focused.
+    pub notify_system: bool,
     /// Reopen the tabs (and their sessions) from last time.
     pub restore_tabs: bool,
     pub show_sidebar: bool,
@@ -53,6 +57,8 @@ impl Default for Prefs {
         Self {
             per_agent_colors: true,
             copy_on_select: true,
+            notify_in_app: true,
+            notify_system: true,
             restore_tabs: true,
             show_sidebar: true,
             show_inspector: true,

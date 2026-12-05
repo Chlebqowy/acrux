@@ -14,6 +14,7 @@ pub mod core;
 pub mod demo;
 pub mod engine;
 pub mod modes;
+pub mod notify;
 pub mod question;
 pub mod remote;
 pub mod session_meta;

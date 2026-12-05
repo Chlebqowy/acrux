@@ -34,6 +34,14 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
             changed = true;
         }
     });
+    section(ui, Category::Agent, Icon::Alert, "Notifications", "When an agent finishes, asks or needs an approval", t, |ui| {
+        changed |= checkbox(ui, &mut prefs.notify_in_app, "Cards for other tabs in the conversation's corner", t);
+        if checkbox(ui, &mut prefs.notify_system, "Desktop notifications while Acrux isn't focused", t) {
+            crate::orbit::notify::set_system_enabled(prefs.notify_system);
+            changed = true;
+        }
+        hint(ui, "The newest card answers Alt+Shift+G (go to it), Alt+Shift+D (dismiss) and, for approvals, Alt+Shift+Y / Alt+Shift+N.", t);
+    });
     section(ui, Category::Exec, Icon::Folder, "Dotfiles", "A separate set for Acrux only", t, |ui| {
         if input(ui, "Dotfiles folder", &mut prefs.dotfiles, "Optional, e.g. ~/acrux-dotfiles", Input::Code, t).changed() {
             crate::ui::dotfiles::set(&prefs.dotfiles);

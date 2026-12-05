@@ -129,6 +129,7 @@ pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, 
         demo: spec.demo.is_some(),
         last_publish: Instant::now(),
         dirty: false,
+        watch: crate::orbit::notify::Watch::default(),
     };
     rt.spawn(core.run(spec.resume, rx));
     TabHandle { tx, snapshot, alive }
@@ -142,9 +143,20 @@ struct Core {
     demo: bool,
     last_publish: Instant,
     dirty: bool,
+    /// Finished turns, approvals and questions, for desktop notifications.
+    watch: crate::orbit::notify::Watch,
 }
 
 impl Core {
+    /// Desktop notifications for what just changed (not for demo tabs).
+    fn notify(&mut self) {
+        for event in self.watch.changes(&self.state) {
+            if !self.demo {
+                crate::orbit::notify::system(&event);
+            }
+        }
+    }
+
     fn publish(&mut self) {
         if let Ok(mut s) = self.snapshot.lock() {
             *s = Arc::new(self.state.clone());
@@ -236,10 +248,12 @@ impl Core {
                 }
                 Some(ev) = acp_rx.recv() => {
                     self.on_acp_event(ev, &mut client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &mut last_auto_sync).await;
+                    self.notify();
                     self.changed();
                 }
                 Some(rcmd) = remote_rx.recv() => {
                     handle_remote_command(rcmd, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
+                    self.notify();
                     self.changed();
                 }
                 cmd = cmd_rx.recv() => {

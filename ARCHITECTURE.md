@@ -117,6 +117,13 @@ src/ui/sidebar/     left sidebar: mod (keys, actions), top (agent tiles and grou
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, tools,
                     agents (subagents), usage (usage + limits), remote; hidden under 1100 px
+src/orbit/notify.rs  finished turns, approvals and questions (`Watch` diffs a tab's state); each tab's
+                    core shows them as desktop notifications (`notify-rust`: Windows toasts,
+                    freedesktop/libnotify) while the window isn't focused (the UI sets the flag each frame)
+src/ui/notices/     the in-app side of `orbit/notify.rs`: stacked cards in the conversation's bottom-left
+                    corner for tabs out of sight (mod: watch, actions; card: drawing from mobile's
+                    toast / permission-card surfaces). Only the bottom (newest) card takes the global
+                    keys (`Group::Notices`, also in a terminal): Alt+Shift+G open, D dismiss, Y / N allow / deny
 src/orbit/session_meta.rs  sidebar renames and removals, kept in `~/.config/acrux-ai/sessions.json` per
                     engine (like Orbit's bridge: the agent's own history is never touched); applied by
                     `engine::listed_sessions`. Phone tabs send `session:rename` / `session:delete`

@@ -23,6 +23,7 @@ pub mod markdown;
 pub mod menus;
 pub mod mode;
 mod models;
+pub mod notices;
 pub mod paint;
 pub mod prefs;
 pub mod sidebar;
@@ -264,6 +265,8 @@ pub struct Acrux {
     /// For background jobs to report back with a toast.
     pub toast_tx: mpsc::UnboundedSender<String>,
     pub toast: Option<(String, f64)>,
+    /// Notification cards for agents in other tabs (`notices`).
+    pub notices: notices::Notices,
     pub now: f64,
     next_id: u64,
     pub demo: Option<String>,
@@ -300,6 +303,7 @@ impl Acrux {
             .expect("tokio runtime");
         let config = AppConfig::load();
         let prefs = Prefs::load();
+        crate::orbit::notify::set_system_enabled(prefs.notify_system);
         dotfiles::set(&prefs.dotfiles);
         let repaint_ctx = ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || repaint_ctx.request_repaint());
@@ -345,6 +349,7 @@ impl Acrux {
             toast_rx,
             toast_tx,
             toast: None,
+            notices: notices::Notices::default(),
             now: 0.0,
             next_id: 1,
             demo,
@@ -970,6 +975,7 @@ impl Acrux {
         if crate::orbit::config_host::take_pulled() {
             self.config = AppConfig::load();
             self.prefs = Prefs::load();
+            crate::orbit::notify::set_system_enabled(self.prefs.notify_system);
             self.theme = Theme::load(self.config.theme_mode);
             dotfiles::set(&self.prefs.dotfiles);
             self.install_fonts(ctx);
@@ -979,6 +985,7 @@ impl Acrux {
         if let Some(i) = self.tabs.iter().position(|t| t.state().is_some_and(|s| s.should_quit)) {
             self.close_tab(i);
         }
+        notices::watch(self, ctx);
         let focused = self.focused_index();
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             if let Some(s) = tab.state() {
