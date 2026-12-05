@@ -2,7 +2,6 @@
 //! `ratatui::style::Color` directly; Acrux's copy has its own RGB `Color`, so this mirror converts
 //! every role once and wraps the helpers the UI calls.
 
-use acrux::orbit::backend::BackendKind;
 use acrux::orbit::config::ThemeMode;
 use acrux::orbit::state::AppState;
 use acrux::orbit::theme as core;
@@ -56,18 +55,14 @@ macro_rules! mirror {
 
 mirror!(
     bg, surface, surface_alt, surface_raised, surface_code, surface_active, border, border_strong,
-    text, text_secondary, text_muted, text_on_accent, primary1, accent, accent_strong,
-    accent_soft_bg, info, success, warning, danger, purple, violet, blue, ramp_mid, bar_track,
-    surface_active_end, accent_end, diff_add_bg, diff_del_bg, warn_bg, danger_bg,
+    text, text_secondary, text_muted, text_on_accent, accent, accent_strong,
+    info, success, warning, danger, purple, violet, blue, bar_track, accent_end, diff_add_bg, diff_del_bg, warn_bg, danger_bg,
 );
 
 impl Theme {
+    #[cfg(test)]
     pub fn load(mode: ThemeMode) -> Self {
         Self::new(core::Theme::load(mode))
-    }
-
-    pub fn for_engine(&self, kind: BackendKind) -> Theme {
-        Self::new(self.core.for_engine(kind))
     }
 
     pub fn color_to_rgb(c: Color, fallback: (u8, u8, u8)) -> (u8, u8, u8) {

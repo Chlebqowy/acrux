@@ -31,9 +31,12 @@ impl Turn<'_> {
     }
 }
 
+/// The agent's skill names for one (agent, folder).
+type KnownSkills = ((BackendKind, String), Vec<String>);
+
 thread_local! {
     /// The agent's skill names per (agent, folder): found on disk, so looked up once.
-    static KNOWN: RefCell<Option<((BackendKind, String), Vec<String>)>> = const { RefCell::new(None) };
+    static KNOWN: RefCell<Option<KnownSkills>> = const { RefCell::new(None) };
 }
 
 fn known_skills(state: &AppState) -> Vec<String> {

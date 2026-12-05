@@ -232,10 +232,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 if !markdown.is_empty() {
                     let md_lines = render_markdown(markdown, width, t);
                     lines.extend(md_lines);
-                    if *streaming && state.turn_active {
-                        if let Some(last) = lines.last_mut() {
-                            last.spans.push(Span::styled("▍", Style::default().fg(t.accent)));
-                        }
+                    if *streaming && state.turn_active && let Some(last) = lines.last_mut() {
+                        last.spans.push(Span::styled("▍", Style::default().fg(t.accent)));
                     }
                 } else if *streaming && state.turn_active {
                     let detail = truncate_ellipsis(&state.live_activity_detail(), width.saturating_sub(4));
@@ -370,7 +368,7 @@ fn render_empty_state(frame: &mut Frame, area: Rect, state: &AppState) {
         let size = crate::icon::size_for(icon_rows);
         let x = area.x + area.width.saturating_sub(size.width) / 2;
         let icon_area = Rect::new(x, area.y + top_pad, size.width.min(area.width), size.height);
-        crate::icon::draw(frame, icon_area);
+        crate::icon::draw(frame, icon_area, state.backend, t.bg);
     }
     let mut lines = vec![Line::from(""); (top_pad + icon_rows + gap) as usize];
 

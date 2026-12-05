@@ -178,6 +178,7 @@ fn draw_glyph(img: &mut RgbImage, font: &FontRef<'_>, scale: PxScale, ch: char, 
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_vector_glyph(img: &mut RgbImage, x0: u32, y0: u32, cw: u32, chh: u32, ch: char, fg: (u8, u8, u8), bg: (u8, u8, u8)) -> bool {
     let cx = x0 + cw / 2;
     let cy = y0 + chh / 2;

@@ -943,7 +943,9 @@ mod tests {
         assert!(intercept("hello").is_none());
         let mut list = vec![SlashCommandInfo { name: "theme".to_owned(), description: String::new() }];
         advertise(&mut list);
-        assert_eq!(list[0].name, "keys");
+        // App commands come first, in `COMMANDS` order.
+        let first = COMMANDS.iter().find_map(|c| c.slash.strip_prefix('/').filter(|n| !n.contains(' ') && *n != "theme"));
+        assert_eq!(Some(list[0].name.as_str()), first);
         // Every listed tab command is one `tabs` understands.
         for c in COMMANDS.iter().filter(|c| c.run == Run::Tab) {
             assert!(matches!(tabs::parse(c.slash), Some(Ok(_))), "{}", c.slash);

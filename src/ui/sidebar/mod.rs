@@ -253,10 +253,7 @@ fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]
                 return Some(Act::Open(Some(section)));
             }
             let opts = options(section, s?);
-            match opts.get(i) {
-                Some(o) => Some(Act::Pick(kind, o.clone())),
-                None => None,
-            }
+            opts.get(i).map(|o| Act::Pick(kind, o.clone()))
         }
     }
 }

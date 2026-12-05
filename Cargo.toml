@@ -36,12 +36,8 @@ toml = "0.9"
 dirs = "6"
 chrono = "0.4"
 anyhow = "1"
-futures = "0.3"
 unicode-width = "0.2"
 # Lifted from telemetry-ui: agent token/cost tracking (Claude Code + Antigravity transcripts)
-egui_extras = { version = "0.37", features = ["datepicker", "serde"] }
-egui_plot = "0.38"
-jiff = "0.2"
 # Orbit's SVG icons (copied from agy-pocket/android-egui), rasterised once per size
 resvg = { version = "0.50.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }

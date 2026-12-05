@@ -94,7 +94,7 @@ fn moves_the_cursor_with_arrows_paging_and_hjkl() {
     assert_eq!(hex.cursor(), 0);
     hex.key(Key::PageDown);
     let page = hex.cursor();
-    assert!(page > cols && page % cols == 0, "a page down, got {page}");
+    assert!(page > cols && page.is_multiple_of(cols), "a page down, got {page}");
     hex.key(Key::PageUp);
     assert_eq!(hex.cursor(), 0);
     hex.press(Key::End, Modifiers::CTRL);

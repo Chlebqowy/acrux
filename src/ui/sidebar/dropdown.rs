@@ -70,9 +70,7 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
         acts.push(Act::Pick(kind, PickerOption { id: id.clone(), label: id, description: String::new(), active: false }));
     }
     // Close, or a click anywhere else, closes the list (the pill's own click toggles it).
-    if out.close {
-        acts.push(Act::Open(None));
-    } else if out.outside && !ui.input(|i| i.pointer.interact_pos().is_some_and(|at| anchor.contains(at))) {
+    if out.close || (out.outside && !ui.input(|i| i.pointer.interact_pos().is_some_and(|at| anchor.contains(at)))) {
         acts.push(Act::Open(None));
     }
 }
