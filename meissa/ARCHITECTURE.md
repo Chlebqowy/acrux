@@ -16,7 +16,7 @@ cargo build -p meissa && target/debug/meissa --demo populated --screenshot meiss
     [--palette | --picker model | --settings | --keys | --setup | --focus sidebar]
     [--markdown meissa/assets/sample.md]   # append a reply (markdown checks)
 cargo test -p meissa                      # deliberately tiny (one frame, one size)
-cargo run --example icon -- --meissa      # (Acrux crate) re-render assets/meissa.png
+cargo run --example icon -- --meissa      # (Acrux crate) re-render assets/meissa.png and meissa-<engine>.png
 ```
 
 `MEISSA_IMAGES=sixel|kitty|iterm2|halfblocks` overrides the image protocol detection.
@@ -36,7 +36,7 @@ src/clipboard.rs   system clipboard through OS tools
 src/ui/            Deck's renderers: mod (shell, breakpoints, COLUMN, BUSY), sidebar, stream,
                    turn (skills / subagents / files modified under each turn), composer,
                    inspector, statusbar, overlays (palette, pickers, setup, keys, settings)
-assets/meissa.png  the icon (256 px)
+assets/meissa.png  the icon (256 px; website, docs); meissa-<engine>.png one per engine, used in the TUI
 site/              the Meissa website (static, not deployed)
 ```
 
