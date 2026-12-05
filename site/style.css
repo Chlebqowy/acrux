@@ -67,7 +67,6 @@
 }
 
 * { box-sizing: border-box; }
-html { background: var(--bg); }
 body { margin: 0; min-height: 100vh; color: var(--text); font: 400 var(--fs-body)/1.6 var(--font-sans); -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); }
 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius); }
@@ -75,40 +74,9 @@ code, kbd { font-family: var(--font-mono); font-size: 0.9em; }
 code { color: var(--accent); }
 kbd { background: var(--raised); color: var(--text); padding: 0 var(--s2); border-radius: var(--radius); white-space: nowrap; }
 
-/* ---------- sky: the app's own (no planets), approximated with gradients ---------- */
-.backdrop {
-  position: fixed; inset: 0; z-index: -2; pointer-events: none;
-  background:
-    radial-gradient(70% 45% at 85% 5%, color-mix(in srgb, var(--agent-3) 26%, transparent), transparent 70%),
-    radial-gradient(60% 40% at 0% 95%, color-mix(in srgb, var(--agent-1) 24%, transparent), transparent 72%),
-    radial-gradient(90% 30% at 50% 55%, color-mix(in srgb, var(--agent-2) 12%, transparent), transparent 70%),
-    linear-gradient(165deg, var(--bg-1), var(--bg) 45%, var(--bg-3));
-}
-.sky { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
-.sky::before {
-  content: ""; position: absolute; inset: 0; opacity: 0.55;
-  background:
-    radial-gradient(1.2px 1.2px at 12% 18%, var(--text), transparent),
-    radial-gradient(1px 1px at 78% 12%, var(--text), transparent),
-    radial-gradient(1.4px 1.4px at 64% 38%, var(--text), transparent),
-    radial-gradient(1px 1px at 30% 64%, var(--text), transparent),
-    radial-gradient(1.2px 1.2px at 88% 72%, var(--text), transparent),
-    radial-gradient(1px 1px at 8% 86%, var(--text), transparent),
-    radial-gradient(1px 1px at 46% 90%, var(--text), transparent),
-    radial-gradient(1.3px 1.3px at 92% 40%, var(--text), transparent),
-    radial-gradient(1px 1px at 22% 40%, var(--text), transparent),
-    radial-gradient(1.1px 1.1px at 56% 8%, var(--text), transparent);
-}
-/* The Southern Cross, faint, behind the hero (Acrux is its brightest star). */
-.sky::after {
-  content: ""; position: absolute; left: 50%; top: 40px; width: 220px; height: 300px; margin-left: 260px; opacity: 0.5;
-  background:
-    radial-gradient(3px 3px at 50% 92%, #fff, transparent),
-    radial-gradient(2.4px 2.4px at 50% 8%, #fff, transparent),
-    radial-gradient(2.2px 2.2px at 8% 48%, #fff, transparent),
-    radial-gradient(1.8px 1.8px at 88% 42%, #fff, transparent),
-    radial-gradient(1.2px 1.2px at 64% 60%, #fff, transparent);
-}
+/* ---------- sky: the app's own (examples/site_sky.rs renders sky::paint with the base dimmed,
+   stars as in the app). It covers the whole page and scrolls with it. ---------- */
+html { background: url(sky.webp) center top / max(100%, 1600px) auto no-repeat, var(--bg); }
 
 /* ---------- page ---------- */
 main { max-width: var(--column); margin: 0 auto; padding: var(--s7) var(--s5) var(--s8); }
@@ -166,30 +134,25 @@ figcaption b { color: var(--text); font-weight: 600; }
   border: 1px solid transparent;
   box-shadow: 0 -4px 30px rgba(0, 0, 0, 0.25), 0 0 22px color-mix(in srgb, var(--agent-2) 25%, transparent);
 }
+@property --ring-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
 .composer::before {
+  /* The whole ring turns: the agent ramp and its two glints rotate around the composer. */
   content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none;
-  background:
-    radial-gradient(50% 70% at 50% 0%, rgba(255, 255, 255, 0.95), transparent 70%),
-    radial-gradient(50% 60% at 50% 100%, color-mix(in srgb, var(--agent-1) 90%, white), transparent 70%),
-    var(--edge-grad);
-  /* The glints get their own narrow layers so moving them actually slides them along the ring
-     (at 100% size, background-position does nothing). */
-  background-size: 36% 100%, 28% 100%, 200% 100%;
-  background-repeat: no-repeat, no-repeat, repeat;
+  background: conic-gradient(from var(--ring-angle),
+    var(--agent-1), color-mix(in srgb, var(--agent-1) 40%, white) 6%, #fff 9%, var(--agent-1) 13%,
+    var(--agent-2) 30%, var(--agent-3) 50%,
+    var(--agent-2) 62%, color-mix(in srgb, var(--agent-1) 70%, white) 68%, var(--agent-2) 74%, var(--agent-1));
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  animation: ring-flow 4.8s ease-in-out infinite alternate;
+  animation: ring-turn 6s linear infinite;
 }
+@keyframes ring-turn { to { --ring-angle: 360deg; } }
 .composer::after {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
   background: var(--sheen);
   background-size: 140px 140px, 220% 100%, 220% 100%, 220% 100%, 160% 100%, 160% 100%;
   background-position: 0 0, 0% 50%, 0% 50%, 0% 50%, 0% 50%, 0% 50%;
   animation: ribbon-drift 7s ease-in-out infinite alternate;
-}
-@keyframes ring-flow {
-  from { background-position: 4% 0, 96% 100%, 0% 50%; }
-  to { background-position: 96% 0, 4% 100%, 200% 50%; }
 }
 @keyframes ribbon-drift {
   from { background-position: 0 0, 0% 50%, 0% 50%, 0% 50%, 0% 50%, 0% 50%; }
@@ -250,7 +213,6 @@ footer p { margin: 0 0 var(--s2); }
 @media (max-width: 860px) {
   .shots { grid-template-columns: 1fr; }
   .split, .install { grid-template-columns: 1fr; }
-  .sky::after { display: none; }
 }
 @media (max-width: 640px) {
   main { padding: var(--s6) var(--s4) var(--s7); }

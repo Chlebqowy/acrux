@@ -46,7 +46,8 @@ The inspector is hidden below 1100 pt, so portrait shows it only when pinched ou
 ```
 site/               Acrux's one-page website (static, opens from file://, not deployed, not linked
                     anywhere yet). Screenshots: `bash site/render-shots.sh` (agy tabs only: editor,
-                    terminal and files tabs use their own palette)
+                    terminal and files tabs use their own palette) and the background, the real sky
+                    dimmed (`examples/site_sky.rs`)
 meissa/             Meissa, the terminal sibling (ratatui): a workspace member that runs this
                     crate's engine (`acrux::orbit::core`); see meissa/ARCHITECTURE.md. Keep the
                     engine's public API (Cmd, AppState, spawn_tab) compiling for it
