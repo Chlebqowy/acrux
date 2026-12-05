@@ -104,7 +104,9 @@ src/ui/menus/       floating menus copied from mobile: mod (keys, which is open,
                     found by `orbit/skills.rs`), approval (permission card), question (agent
                     questions in that card: Claude's `AskUserQuestion`, answered with `answers` added
                     to its input, and Antigravity's `ask_question` options; `orbit/question.rs`,
-                    also carried over the phone link; Alt+Y sends the picks, Alt+N skips), toast.
+                    also carried over the phone link; Alt+Y sends the picks, Alt+N skips), toast,
+                    modal (`ErrorModal`: the app's `ErrorView`, errors as mobile's TOS-style
+                    modal; set in `setup::build_with`, framework popup until Acrux is built).
                     Model, mode and effort selections go to the active engine. "Always allow"
                     returns Claude's `permission_suggestions` (`orbit/backend.rs`).
 src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings): mobile's sheet
