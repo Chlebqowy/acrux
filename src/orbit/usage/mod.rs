@@ -272,6 +272,15 @@ pub fn effective_windows(backend: BackendKind, lim: &AgentLimits) -> ((Option<f6
     ((p5, e5), (p7, e7))
 }
 
+/// A full weekly window leaves no usable 5-hour quota.
+pub fn display_5h_window(short: (Option<f64>, bool), weekly: Option<f64>) -> (Option<f64>, bool) {
+    if weekly.is_some_and(|used| pct(used) == 100) {
+        (Some(1.0), true)
+    } else {
+        short
+    }
+}
+
 pub fn format_window(pct_val: Option<f64>, exact: bool) -> String {
     match pct_val {
         Some(v) => {
@@ -310,7 +319,8 @@ pub fn describe_limits(
         has_approx = (p5.is_some() && !e5) || (p7.is_some() && !e7);
         let has_na = p5.is_none() || p7.is_none();
 
-        let w5 = format_window(p5, e5);
+        let (display_p5, display_e5) = display_5h_window((p5, e5), p7);
+        let w5 = format_window(display_p5, display_e5);
         let w7 = format_window(p7, e7);
         if p5.is_none() && p7.is_none() {
             parts.push(if limited { "Limit reached".into() } else { "Quota N/A".into() });
@@ -465,6 +475,23 @@ mod tests {
         assert!(f < 0.92 && f > 0.85, "{f}");
         assert_eq!(blend_windows(1.0, 0.0), 1.0);
         assert_eq!(blend_windows(0.4, 0.4), 0.4);
+    }
+
+    #[test]
+    fn weekly_quota_displayed_as_full_also_displays_full_short_quota() {
+        let short = (Some(0.42), true);
+        assert_eq!(display_5h_window(short, None), short);
+        assert_eq!(display_5h_window(short, Some(0.994)), short);
+        assert_eq!(display_5h_window(short, Some(0.995)), (Some(1.0), true));
+
+        let limits = AgentLimits {
+            pct_7d: Some(1.0),
+            ..Default::default()
+        };
+        let view = describe_limits(BackendKind::Agy, "Antigravity", Some(&limits), 0.0);
+        assert_eq!(view.pill.as_deref(), Some("5h 100% · 7d ~100%"));
+        assert!(view.tooltip.contains("5-hour window: 100%"));
+        assert_eq!(limits.pct_5h, None);
     }
 
     #[test]

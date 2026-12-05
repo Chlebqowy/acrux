@@ -8,7 +8,8 @@ use super::card::{self, Head, put, put_right};
 use super::{Act, Row, Section, View};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::usage::{
-    AgentLimits, describe_limits, effective_windows, format_reset, format_window, now_ms,
+    AgentLimits, describe_limits, display_5h_window, effective_windows, format_reset, format_window,
+    now_ms,
 };
 use crate::ui::fx;
 use crate::ui::icons::Icon;
@@ -69,7 +70,8 @@ fn agent_limits(
     now: f64,
 ) {
     let view = describe_limits(kind, kind.label(), Some(lim), now);
-    let ((p5, e5), (p7, e7)) = effective_windows(kind, lim);
+    let (short, (p7, e7)) = effective_windows(kind, lim);
+    let (p5, e5) = display_5h_window(short, p7);
 
     let block = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
