@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 
 use crate::prelude::*;
 use crate::sky::{self, World};
-use crate::telemetry::TelemetryColors;
 use crate::orbit::core::Cmd;
 use crate::ui::{Overlay, Shell, TabKind, app_tab, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, notices, sidebar, stream, tabs, terminal};
 
@@ -332,14 +331,8 @@ impl Component for Body {
                         }
                     }
                     TabKind::Usage => {
-                        let colors = TelemetryColors {
-                            series: t.ramp.to_vec(),
-                            neutral: t.muted,
-                            warning: t.warning,
-                            critical: t.danger,
-                        };
                         if let Some(telemetry) = acrux.telemetry.as_mut() {
-                            telemetry.ui(ui, &colors);
+                            telemetry.ui(ui, &t);
                         }
                         menus::show_without_agent(ui, acrux);
                     }

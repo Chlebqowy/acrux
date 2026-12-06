@@ -16,7 +16,7 @@ mod approval;
 pub(super) mod list;
 mod modal;
 mod question;
-mod settings;
+pub(crate) mod settings;
 mod skills;
 mod toast;
 mod workspace;

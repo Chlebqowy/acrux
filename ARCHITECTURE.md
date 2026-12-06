@@ -244,7 +244,13 @@ src/ui/composer.rs  the composer: mobile's terminal input (frosted composer glas
 src/sky/            the animated background (Acrux's own, no planets; never Orbit's backdrop):
                     WGSL GPU fragment shader (`sky.wgsl`, `gpu.rs`) for the mesh gradient, glows,
                     ribbons, vignette, grain and 96x64 frost texture, with a CPU fallback in `mod.rs`
-src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
+src/telemetry/      Usage tab (F3 / `/usage`): telemetry-ui's transcript parsing and aggregation,
+                    with Acrux Settings controls and five analysis views. A background scan
+                    reads native Claude Code projects, Antigravity brain transcripts, Gemini CLI
+                    JSON/JSONL chats, and active/archived Codex rollouts. Codex usage comes from
+                    cumulative counter deltas. Refresh rescans local logs. Provider, project,
+                    UTC date and chat filters apply across views. Unknown API prices remain
+                    unavailable while their tokens still count.
 src/components/     Component trait + TextPanel
 src/palette.rs      user's chezmoi palette -> egui Visuals + Theme role keys (fallbacks)
 src/main.rs         CLI, panic capture, config + palette loading, window

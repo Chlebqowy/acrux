@@ -201,7 +201,7 @@ fn clear_guide(ctx: &egui::Context) {
 /// windows scroll the details while leaving the switch shortcuts in view.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
     let settings = acrux.mode == Mode::Settings;
-    if acrux.mode == Mode::App {
+    if matches!(acrux.mode, Mode::App | Mode::Usage) {
         clear_guide(ui.ctx());
         return;
     }
