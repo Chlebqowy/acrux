@@ -899,6 +899,7 @@ impl Acrux {
                 label: session.title.clone(),
                 description: session.cwd.clone(),
                 active: false,
+                restricted: false,
             }));
             return;
         }

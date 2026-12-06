@@ -59,6 +59,7 @@ pub(super) fn rows(menus: &MenuState) -> Vec<list::Row> {
             name: s.name.clone(),
             desc: if s.project { format!("project · {}", short(&s.description)) } else { short(&s.description) },
             selected: false,
+            restricted: false,
         })
         .collect()
 }

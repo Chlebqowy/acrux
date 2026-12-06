@@ -567,6 +567,7 @@ fn emit_session_ready(
                 description: description.to_string(),
                 efforts: m.get("efforts").and_then(Value::as_array).into_iter().flatten()
                     .filter_map(|value| value.as_str().map(str::to_owned)).collect(),
+                restricted: m.get("restricted").and_then(Value::as_bool).unwrap_or(false),
             });
         }
     }

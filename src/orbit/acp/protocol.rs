@@ -50,6 +50,8 @@ pub struct ModelOption {
     pub name: String,
     pub description: String,
     pub efforts: Vec<String>,
+    /// True for restricted models (e.g. verified organizations only).
+    pub restricted: bool,
 }
 
 #[derive(Debug, Clone)]

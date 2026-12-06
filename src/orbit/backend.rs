@@ -383,19 +383,55 @@ impl ClaudeClient {
         let initial_model = resolved_model
             .unwrap_or(CLAUDE_DEFAULT_MODEL)
             .to_string();
-        let known_models = Arc::new(std::sync::Mutex::new(claude_default_models()));
+        let known_models = Arc::new(std::sync::Mutex::new(merge_claude_models(
+            &crate::orbit::claude_models_api::cached_models(),
+            &[],
+        )));
+        let live_claude_raw: Arc<std::sync::Mutex<Vec<Value>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let api_claude_models: Arc<std::sync::Mutex<Vec<ModelOption>>> =
+            Arc::new(std::sync::Mutex::new(crate::orbit::claude_models_api::cached_models()));
+        // Optional GET /v1/models probe when ANTHROPIC_API_KEY is configured (matches
+        // Orbit bridge's `refreshClaudeApiModels`).
+        {
+            let probe_tx = events_tx.clone();
+            let probe_known = Arc::clone(&known_models);
+            let probe_live = Arc::clone(&live_claude_raw);
+            let probe_api = Arc::clone(&api_claude_models);
+            tokio::spawn(async move {
+                let api_models = crate::orbit::claude_models_api::fetch_if_configured().await;
+                if api_models.is_empty() {
+                    return;
+                }
+                if let Ok(mut guard) = probe_api.lock() {
+                    *guard = api_models.clone();
+                }
+                let live = probe_live.lock().map(|g| g.clone()).unwrap_or_default();
+                let merged = merge_claude_models(&api_models, &live);
+                if let Ok(mut guard) = probe_known.lock() {
+                    *guard = merged.clone();
+                }
+                let _ = probe_tx.send(AcpEvent::ModelsUpdated(merged));
+            });
+        }
         let known_models_reader = Arc::clone(&known_models);
+        let live_raw_reader = Arc::clone(&live_claude_raw);
+        let api_models_reader = Arc::clone(&api_claude_models);
         tokio::spawn(async move {
             // Immediately announce connected so user can send first prompt (Claude emits `system/init` on first turn)
             let _ = out_tx.send(AcpEvent::Connected {
                 agent_name: "Claude Code".to_string(),
                 agent_version: "stream-json".to_string(),
             });
+            let initial_models = known_models_reader
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| claude_default_models());
             let _ = out_tx.send(AcpEvent::SessionReady {
                 session_id: "claude-live".to_string(),
                 modes: claude_default_modes(),
                 current_mode: Some(initial_orbit_mode),
-                models: claude_default_models(),
+                models: initial_models,
                 current_model: Some(initial_model),
             });
 
@@ -418,7 +454,14 @@ impl ClaudeClient {
                         *guard = Some(sid.to_string());
                     }
                     remember_suggestions(&msg, &seen);
-                    dispatch_claude_message(&msg, &out_tx, &saw_stream_deltas, &known_models_reader);
+                    dispatch_claude_message(
+                        &msg,
+                        &out_tx,
+                        &saw_stream_deltas,
+                        &known_models_reader,
+                        &live_raw_reader,
+                        &api_models_reader,
+                    );
                 }
             }
             if !suppress_clone.load(Ordering::Relaxed) {
@@ -654,6 +697,7 @@ struct ClaudeModelSpec {
     id: &'static str,
     name: &'static str,
     description: &'static str,
+    restricted: bool,
     efforts: &'static [&'static str],
 }
 
@@ -661,20 +705,20 @@ struct ClaudeModelSpec {
 /// `CLAUDE_CURRENT_MODELS` + `CLAUDE_OLDER_MODELS`). Explicit IDs avoid older CLI builds resolving
 /// bare aliases (such as `opus`) to older versions like Opus 4.8.
 const CLAUDE_MODEL_SPECS: &[ClaudeModelSpec] = &[
-    ClaudeModelSpec { id: "claude-sonnet-5-5", name: "Sonnet (latest)", description: "Sonnet 5.5", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-opus-5-5", name: "Opus (latest)", description: "Opus 5.5", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-haiku-5-5", name: "Haiku (latest)", description: "Haiku 5.5", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-fable-5-2", name: "Fable (latest, requires usage credits)", description: "Fable 5.2 · requires usage credits", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-mythos-5-2", name: "Mythos (latest, verified organizations only)", description: "Mythos 5.2 · verified organizations only", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-fable-5-1", name: "Fable 5.1", description: "Fable 5.1", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-fable-5", name: "Fable 5", description: "Fable 5", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-opus-5", name: "Opus 5", description: "Opus 5", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-sonnet-5", name: "Sonnet 5", description: "Sonnet 5", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-opus-4-8", name: "Opus 4.8", description: "Opus 4.8", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-opus-4-7", name: "Opus 4.7", description: "Opus 4.7", efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-opus-4-6", name: "Opus 4.6", description: "Opus 4.6", efforts: CLAUDE_EFFORTS_46 },
-    ClaudeModelSpec { id: "claude-sonnet-4-6", name: "Sonnet 4.6", description: "Sonnet 4.6", efforts: CLAUDE_EFFORTS_46 },
-    ClaudeModelSpec { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", description: "Haiku 4.5", efforts: &[] },
+    ClaudeModelSpec { id: "claude-sonnet-5-5", name: "Sonnet (latest)", description: "Sonnet 5.5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-5-5", name: "Opus (latest)", description: "Opus 5.5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-haiku-5-5", name: "Haiku (latest)", description: "Haiku 5.5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-fable-5-2", name: "Fable (latest, requires usage credits)", description: "Fable 5.2 · requires usage credits", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-mythos-5-2", name: "Mythos (latest, verified organizations only)", description: "Mythos 5.2 · verified organizations only", restricted: true, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-fable-5-1", name: "Fable 5.1", description: "Fable 5.1", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-fable-5", name: "Fable 5", description: "Fable 5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-5", name: "Opus 5", description: "Opus 5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-sonnet-5", name: "Sonnet 5", description: "Sonnet 5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-4-8", name: "Opus 4.8", description: "Opus 4.8", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-4-7", name: "Opus 4.7", description: "Opus 4.7", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-4-6", name: "Opus 4.6", description: "Opus 4.6", restricted: false, efforts: CLAUDE_EFFORTS_46 },
+    ClaudeModelSpec { id: "claude-sonnet-4-6", name: "Sonnet 4.6", description: "Sonnet 4.6", restricted: false, efforts: CLAUDE_EFFORTS_46 },
+    ClaudeModelSpec { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", description: "Haiku 4.5", restricted: false, efforts: &[] },
 ];
 
 /// Supported Claude Code models (id, display label), matching Orbit mobile.
@@ -738,16 +782,21 @@ pub fn claude_default_models() -> Vec<ModelOption> {
             name: m.name.to_string(),
             description: m.description.to_string(),
             efforts: m.efforts.iter().map(|&e| e.to_string()).collect(),
+            restricted: m.restricted,
         })
         .collect()
 }
 
-/// Merges Claude Code's `initialize` `models` array onto [`claude_default_models`], matching Orbit
-/// mobile's `claudeModelList()` in `agy-pocket/bridge/server.mjs`: live effort levels enrich
-/// known entries, bare family aliases are deduped against the `(latest)` IDs (unless they resolve
-/// to an unseen newer model ID), and any additional live entries (`default`, future models) are
-/// appended.
+/// Merges Claude Code's `initialize` `models` array onto [`claude_default_models`].
 pub fn merge_claude_live_models(live: &[Value]) -> Vec<ModelOption> {
+    merge_claude_models(&[], live)
+}
+
+/// Merges Anthropic `/v1/models` API entries and Claude Code's `initialize` `models` array onto
+/// [`claude_default_models`], matching Orbit mobile's `claudeModelList()` in
+/// `agy-pocket/bridge/server.mjs`: defaults first, then API models, then live CLI models,
+/// deduped by ID with live effort levels enriching known entries.
+pub fn merge_claude_models(api_models: &[ModelOption], live: &[Value]) -> Vec<ModelOption> {
     let mut live_efforts: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
     for m in live {
@@ -787,6 +836,10 @@ pub fn merge_claude_live_models(live: &[Value]) -> Vec<ModelOption> {
         add(opt);
     }
 
+    for opt in api_models {
+        add(opt.clone());
+    }
+
     for m in live {
         let Some(id) = m.get("value").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
             continue;
@@ -810,6 +863,7 @@ pub fn merge_claude_live_models(live: &[Value]) -> Vec<ModelOption> {
                     name: name.to_string(),
                     description: description.to_string(),
                     efforts,
+                    restricted: false,
                 });
             }
             continue;
@@ -827,6 +881,7 @@ pub fn merge_claude_live_models(live: &[Value]) -> Vec<ModelOption> {
             name: label,
             description: description.to_string(),
             efforts,
+            restricted: false,
         });
     }
 
@@ -842,6 +897,8 @@ fn dispatch_claude_message(
     tx: &mpsc::UnboundedSender<AcpEvent>,
     saw_stream_deltas: &Arc<AtomicBool>,
     known_models: &Arc<std::sync::Mutex<Vec<ModelOption>>>,
+    live_claude_raw: &Arc<std::sync::Mutex<Vec<Value>>>,
+    api_claude_models: &Arc<std::sync::Mutex<Vec<ModelOption>>>,
 ) {
     let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
 
@@ -851,7 +908,11 @@ fn dispatch_claude_message(
                 && let Some(arr) = msg.pointer("/response/response/models").and_then(Value::as_array)
                 && !arr.is_empty()
             {
-                let merged = merge_claude_live_models(arr);
+                if let Ok(mut guard) = live_claude_raw.lock() {
+                    *guard = arr.clone();
+                }
+                let api = api_claude_models.lock().map(|g| g.clone()).unwrap_or_default();
+                let merged = merge_claude_models(&api, arr);
                 if let Ok(mut guard) = known_models.lock() {
                     *guard = merged.clone();
                 }

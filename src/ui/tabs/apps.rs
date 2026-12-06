@@ -66,11 +66,11 @@ fn windows(acrux: &Acrux) -> Vec<apphost::WindowInfo> {
 pub(super) fn picks(acrux: &Acrux) -> Vec<Pick> {
     let recent = acrux.prefs.recent_apps.iter().filter_map(|line| {
         let launch = apphost::Launch::parse(line)?;
-        let row = Row { key: format!("run:{line}"), name: line.clone(), desc: "Start".to_owned(), selected: false };
+        let row = Row { key: format!("run:{line}"), name: line.clone(), desc: "Start".to_owned(), selected: false, ..Default::default() };
         Some(Pick { row, command: TabCmd::NewApp(Source::Launch(launch)) })
     });
     let open = windows(acrux).into_iter().map(|w| {
-        let row = Row { key: format!("window:{}", w.id), name: w.title.clone(), desc: w.program.clone(), selected: false };
+        let row = Row { key: format!("window:{}", w.id), name: w.title.clone(), desc: w.program.clone(), selected: false, ..Default::default() };
         Pick { row, command: TabCmd::NewApp(Source::Window { id: w.id, title: w.title, program: w.program }) }
     });
     recent.chain(open).collect()

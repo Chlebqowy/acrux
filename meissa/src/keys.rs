@@ -490,7 +490,7 @@ impl Keys<'_> {
                     s.show_setup = false;
                     self.cmd(Cmd::Pick(
                         PickerKind::Backend,
-                        acrux::orbit::state::PickerOption { id, label, description: String::new(), active: false },
+                        acrux::orbit::state::PickerOption { id, label, description: String::new(), active: false, restricted: false },
                     ));
                 }
             }

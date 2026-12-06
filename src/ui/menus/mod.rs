@@ -113,18 +113,19 @@ pub fn close(acrux: &mut Acrux) {
 
 /// A list menu's rows, from the same state the sidebar's lists use.
 fn rows(kind: PickerKind, s: &AppState) -> Vec<list::Row> {
-    let row = |key: &str, name: &str, desc: &str, selected: bool| list::Row {
+    let row = |key: &str, name: &str, desc: &str, selected: bool, restricted: bool| list::Row {
         key: key.to_owned(),
         name: name.to_owned(),
         desc: desc.to_owned(),
         selected,
+        restricted,
     };
     let section = |section| {
         options(section, s)
             .into_iter()
             .map(|o| {
                 let desc = if o.description.is_empty() { o.id.clone() } else { o.description };
-                row(&o.id, &o.label, &desc, o.active)
+                row(&o.id, &o.label, &desc, o.active, o.restricted)
             })
             .collect()
     };
@@ -142,7 +143,7 @@ fn rows(kind: PickerKind, s: &AppState) -> Vec<list::Row> {
                 } else {
                     format!("{} ? {}", x.backend.label(), x.cwd)
                 };
-                row(&x.key(), &x.title, &detail, x.matches(s.backend, s.selected_session_id()))
+                row(&x.key(), &x.title, &detail, x.matches(s.backend, s.selected_session_id()), false)
             })
             .collect(),
         PickerKind::Backend => super::sidebar::AGENTS
@@ -150,7 +151,7 @@ fn rows(kind: PickerKind, s: &AppState) -> Vec<list::Row> {
             .map(|&k| {
                 let id = k.short_label().to_ascii_lowercase();
                 let status = s.agent_registry.get(k).map_or("", |a| a.availability.label());
-                row(&id, k.label(), status, s.backend == k)
+                row(&id, k.label(), status, s.backend == k, false)
             })
             .collect(),
     }
@@ -187,6 +188,7 @@ fn slash_rows(draft: &str, s: &AppState) -> Vec<list::Row> {
                 name: format!("/{name}"),
                 desc: c.description.clone(),
                 selected: false,
+                restricted: false,
             })
         })
         .collect();
@@ -230,7 +232,7 @@ fn choose(acrux: &mut Acrux, kind: PickerKind, key: &str, name: &str) {
         return;
     }
     if matches!(kind, PickerKind::Model | PickerKind::Mode | PickerKind::Effort) {
-        let opt = PickerOption { id: key.to_owned(), label: name.to_owned(), description: String::new(), active: false };
+        let opt = PickerOption { id: key.to_owned(), label: name.to_owned(), description: String::new(), active: false, restricted: false };
         super::sidebar::select(acrux, kind, opt);
         close(acrux);
         return;

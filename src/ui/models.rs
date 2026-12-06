@@ -90,6 +90,23 @@ fn option(id: &str, label: &str, description: &str, active: bool) -> PickerOptio
         label: label.to_owned(),
         description: description.to_owned(),
         active,
+        restricted: false,
+    }
+}
+
+fn model_option(
+    id: &str,
+    label: &str,
+    description: &str,
+    active: bool,
+    restricted: bool,
+) -> PickerOption {
+    PickerOption {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        description: description.to_owned(),
+        active,
+        restricted,
     }
 }
 
@@ -153,7 +170,9 @@ pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
                         && !fallback(state.backend)
                             .iter()
                             .any(|&(model, _)| state.current_model == model);
-                option(id, label, id, current)
+                let restricted = id == "claude-mythos-5-2"
+                    || label.to_ascii_lowercase().contains("verified organizations only");
+                model_option(id, label, id, current, restricted)
             })
             .collect();
     }
@@ -172,14 +191,21 @@ pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
                 .unwrap_or(&group[(group.len() - 1) / 2]);
             let description =
                 group.iter().map(|v| v.effort.as_str()).collect::<Vec<_>>().join(" · ");
-            rows.push(option(choice.id, label, &description, models.base == Some(base)));
+            rows.push(model_option(
+                choice.id,
+                label,
+                &description,
+                models.base == Some(base),
+                model.restricted,
+            ));
         } else if !models.groups.contains_key(model.id.as_str()) && seen.insert(&model.id) {
             let label = if model.name.is_empty() { &model.id } else { &model.name };
-            rows.push(option(
+            rows.push(model_option(
                 &model.id,
                 label,
                 &model.description,
                 model.id == state.current_model,
+                model.restricted,
             ));
         }
     }
@@ -455,5 +481,32 @@ mod tests {
         assert!(!merged.iter().any(|m| m.id == "opus"), "bare opus alias should not duplicate Opus (latest)");
         assert!(merged.iter().any(|m| m.id == "default"));
         assert!(merged.iter().any(|m| m.id == "claude-sonnet-6-0"));
+
+        let mythos = defaults.iter().find(|m| m.id == "claude-mythos-5-2").unwrap();
+        assert!(mythos.restricted);
+
+        let api = vec![
+            ModelOption {
+                id: "claude-sonnet-5-5".into(),
+                name: "Duplicate from API".into(),
+                description: "Models API".into(),
+                ..Default::default()
+            },
+            ModelOption {
+                id: "claude-api-preview-1".into(),
+                name: "Claude API Preview 1".into(),
+                description: "Models API".into(),
+                ..Default::default()
+            },
+        ];
+        let with_api = crate::orbit::backend::merge_claude_models(&api, &live);
+        let preview_pos = with_api.iter().position(|m| m.id == "claude-api-preview-1").unwrap();
+        let live_pos = with_api.iter().position(|m| m.id == "default").unwrap();
+        assert!(preview_pos < live_pos, "API models should appear before live CLI extras");
+        assert_eq!(
+            with_api.iter().filter(|m| m.id == "claude-sonnet-5-5").count(),
+            1,
+            "defaults should win deduplication over API duplicates"
+        );
     }
 }

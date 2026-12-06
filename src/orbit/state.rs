@@ -175,12 +175,13 @@ impl PickerKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PickerOption {
     pub id: String,
     pub label: String,
     pub description: String,
     pub active: bool,
+    pub restricted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -824,6 +825,7 @@ impl AppState {
                     label: m.name.clone(),
                     description: m.description.clone(),
                     active: m.id == self.current_model,
+                    restricted: m.restricted,
                 })
                 .collect(),
             PickerKind::Mode => self
@@ -834,6 +836,7 @@ impl AppState {
                     label: m.name.clone(),
                     description: m.description.clone(),
                     active: m.id == self.current_mode,
+                    ..Default::default()
                 })
                 .collect(),
             PickerKind::Effort => {
@@ -851,6 +854,7 @@ impl AppState {
                         label: (*name).to_string(),
                         description: (*desc).to_string(),
                         active: self.current_effort().eq_ignore_ascii_case(name),
+                        ..Default::default()
                     })
                     .collect()
             }
@@ -867,24 +871,28 @@ impl AppState {
                         label: "Antigravity".to_string(),
                         description: format!("{}agy acp --stdio", badge(BackendKind::Agy)),
                         active: self.backend == BackendKind::Agy,
+                        ..Default::default()
                     },
                     PickerOption {
                         id: "claude".to_string(),
                         label: "Claude Code".to_string(),
                         description: format!("{}claude stream-json", badge(BackendKind::Claude)),
                         active: self.backend == BackendKind::Claude,
+                        ..Default::default()
                     },
                     PickerOption {
                         id: "codex".to_string(),
                         label: "Codex".to_string(),
                         description: format!("{}codex exec --json", badge(BackendKind::Codex)),
                         active: self.backend == BackendKind::Codex,
+                        ..Default::default()
                     },
                     PickerOption {
                         id: "local".to_string(),
                         label: "Local LLM".to_string(),
                         description: format!("{}Ollama / local coder ($0)", badge(BackendKind::Local)),
                         active: self.backend == BackendKind::Local,
+                        ..Default::default()
                     },
                 ]
             }
@@ -910,6 +918,7 @@ impl AppState {
                         label: s.title.clone(),
                         description: meta.join(" · "),
                         active: s.matches(self.backend, self.selected_session_id()),
+                        ..Default::default()
                     }
                 })
                 .collect(),
@@ -926,6 +935,7 @@ impl AppState {
                         label: name,
                         description: w.clone(),
                         active: w.eq_ignore_ascii_case(&self.cwd),
+                        ..Default::default()
                     }
                 })
                 .collect(),

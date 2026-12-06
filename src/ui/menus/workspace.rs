@@ -143,6 +143,7 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, recent: &[String], env: &Env<'_>)
                                 label,
                                 description: String::new(),
                                 active: false,
+                                ..Default::default()
                             },
                         );
                     }

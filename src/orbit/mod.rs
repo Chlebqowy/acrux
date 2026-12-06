@@ -8,6 +8,7 @@ pub mod acp;
 pub mod agents;
 pub mod backend;
 pub mod checkpoint;
+pub mod claude_models_api;
 pub mod cloud;
 pub mod config;
 pub mod core;

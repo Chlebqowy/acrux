@@ -36,6 +36,7 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
             name: o.label.clone(),
             desc: if o.description.is_empty() { o.id.clone() } else { o.description.clone() },
             selected: o.active,
+            restricted: o.restricted,
         })
         .collect();
     let custom_field = Id::unique("acrux-sidebar-custom-model");
@@ -67,7 +68,7 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
     }
     if let Some(id) = out.custom {
         ui.data_mut(|data| data.remove::<String>(custom_field));
-        acts.push(Act::Pick(kind, PickerOption { id: id.clone(), label: id, description: String::new(), active: false }));
+        acts.push(Act::Pick(kind, PickerOption { id: id.clone(), label: id, description: String::new(), active: false, restricted: false }));
     }
     // Close, or a click anywhere else, closes the list (the pill's own click toggles it).
     if out.close || (out.outside && !ui.input(|i| i.pointer.interact_pos().is_some_and(|at| anchor.contains(at)))) {

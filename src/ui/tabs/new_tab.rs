@@ -196,6 +196,7 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, tab_anchor: f32, plus: Rect) -> b
                 name: choice.name.to_owned(),
                 desc,
                 selected: matches!(choice.command, TabCmd::New(Some(kind)) if active_agent == Some(kind)),
+                ..Default::default()
             }
         })
         .collect();

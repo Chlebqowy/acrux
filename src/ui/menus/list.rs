@@ -32,13 +32,15 @@ const BOTTOM: f32 = 12.0;
 /// `.model-custom-row`: margin-top 4 + border 1 + padding 8 + input 32 + padding 4.
 const CUSTOM_ROW_H: f32 = S1 + 1.0 + S2 + 32.0 + S1;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Row {
     /// The id (command name without `/`, model id...).
     pub key: String,
     pub name: String,
     pub desc: String,
     pub selected: bool,
+    /// True for restricted models (e.g. verified organizations only).
+    pub restricted: bool,
 }
 
 /// Where the menu hangs.
@@ -91,7 +93,8 @@ fn lay(ui: &Ui, rows: &[Row], text_w: f32, paths: bool) -> Vec<Laid> {
     let max_desc = (text_w * 0.48).max(10.0);
     rows.iter()
         .map(|row| {
-            let restricted = row.name.to_ascii_lowercase().contains("verified organizations only")
+            let restricted = row.restricted
+                || row.name.to_ascii_lowercase().contains("verified organizations only")
                 || row.desc.to_ascii_lowercase().contains("verified organizations only");
             let icon_w = if restricted { 11.0 + 4.0 } else { 0.0 };
             let desc = if paths {

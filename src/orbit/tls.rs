@@ -12,7 +12,8 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, Error, ServerConfig, SignatureScheme,
+    CertificateError, ClientConfig, DigitallySignedStruct, Error, RootCertStore, ServerConfig,
+    SignatureScheme,
 };
 mod identity;
 use std::sync::Arc;
@@ -57,6 +58,13 @@ pub fn client_config(pin: &str) -> Result<Arc<ClientConfig>, Error> {
         }))
         .with_no_client_auth();
     Ok(Arc::new(config))
+}
+
+/// A client config that verifies public HTTPS certificates using `webpki-roots` (copied from
+/// `agy-pocket/core/orbit-proto/src/tls.rs`, used by Direct HTTPS APIs and `/v1/models` probes).
+pub fn public_client_config() -> Arc<ClientConfig> {
+    let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    Arc::new(ClientConfig::builder().with_root_certificates(roots).with_no_client_auth())
 }
 
 // The invitation establishes trust in this certificate. Rustls still verifies that the peer

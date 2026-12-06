@@ -216,6 +216,7 @@ pub fn options(section: Section, s: &AppState) -> Vec<PickerOption> {
         label: label.to_owned(),
         description: description.to_owned(),
         active,
+        restricted: false,
     };
     match section {
         Section::Workspace => s
@@ -639,7 +640,7 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         Act::Agent(kind) => {
             acrux.sidebar.open = None;
             if has_agent {
-                let opt = PickerOption { id: kind.short_label().to_owned(), label: kind.label().to_owned(), description: String::new(), active: false };
+                let opt = PickerOption { id: kind.short_label().to_owned(), label: kind.label().to_owned(), description: String::new(), active: false, restricted: false };
                 acrux.send(Cmd::Pick(PickerKind::Backend, opt));
             } else {
                 acrux.new_tab(Some(kind));
@@ -673,7 +674,7 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
             if let Some(dir) = pick_folder(&start) {
                 let path = dir.to_string_lossy().to_string();
                 if has_agent {
-                    let opt = PickerOption { id: path.clone(), label: path, description: String::new(), active: false };
+                    let opt = PickerOption { id: path.clone(), label: path, description: String::new(), active: false, restricted: false };
                     acrux.send(Cmd::Pick(PickerKind::Workspace, opt));
                 } else {
                     open_in(acrux, path);
