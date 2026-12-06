@@ -89,7 +89,7 @@ impl AgentRegistry {
     }
 }
 
-fn find_on_path(bin: &str) -> Option<PathBuf> {
+pub fn find_on_path(bin: &str) -> Option<PathBuf> {
     let p = PathBuf::from(bin);
     if p.is_file() {
         return Some(p);

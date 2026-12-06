@@ -15,6 +15,7 @@ pub mod app;
 pub mod components;
 pub mod config;
 pub mod crash;
+pub mod terminal_log;
 pub mod error;
 pub mod event;
 pub mod event_log;

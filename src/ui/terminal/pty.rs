@@ -242,6 +242,7 @@ mod desktop {
                         match reader.read(&mut buf) {
                             Ok(0) => break,
                             Ok(n) => {
+                                crate::terminal_log::record(&buf[..n]);
                                 if tx.send(PtyMsg::Output(buf[..n].to_vec())).is_err() {
                                     break;
                                 }

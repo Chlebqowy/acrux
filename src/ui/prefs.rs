@@ -60,6 +60,8 @@ pub struct Prefs {
     /// Linux: Acrux's window on X11 (XWayland), so app tabs can hold other apps' windows.
     /// Read at startup.
     pub run_on_x11: bool,
+    /// Record what terminal tabs print to `terminal.log` (Settings → About).
+    pub terminal_log: bool,
     /// Terms of Service & safety consent keys the user has accepted (`cli:claude`, `api:anthropic`, `mode:auto`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accepted_tos: Vec<String>,
@@ -97,6 +99,7 @@ impl Default for Prefs {
             recent_files: Vec::new(),
             recent_apps: Vec::new(),
             run_on_x11: false,
+            terminal_log: false,
             accepted_tos: Vec::new(),
             tabs: Vec::new(),
             active: 0,
