@@ -555,6 +555,14 @@ pub fn focus_section(acrux: &mut super::Acrux, section: Section, open: bool) {
     acrux.sidebar.reveal = true;
 }
 
+/// Closes the rename form; opened from the chat, the composer gets the keyboard back.
+fn end_rename(acrux: &mut super::Acrux) {
+    acrux.sidebar.rename = None;
+    if acrux.mode != super::mode::Mode::Sidebar {
+        acrux.focus_composer = true;
+    }
+}
+
 /// Opens the rename form on the focused tab's session (`/rename`). False when it has none yet.
 pub fn rename_current(acrux: &mut super::Acrux) -> bool {
     let Some(session) = current_session(acrux) else { return false };
@@ -763,9 +771,9 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
                 rename.title = text;
             }
         }
-        Act::RenameCancel => acrux.sidebar.rename = None,
+        Act::RenameCancel => end_rename(acrux),
         Act::RenameSave(key, title) => {
-            acrux.sidebar.rename = None;
+            end_rename(acrux);
             if let Some(session) = acrux.active_state().and_then(|s| s.sessions.iter().find(|x| x.key() == key).cloned()) {
                 acrux.send(Cmd::RenameSession { backend: session.backend, id: session.id, title });
             }
