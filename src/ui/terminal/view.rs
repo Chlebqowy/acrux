@@ -10,11 +10,16 @@ use egui::{
     Stroke, StrokeKind, TextFormat, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::prompt::{
+    PROMPT_BODY, PROMPT_CHEVRON, PROMPT_CONTEXT, PROMPT_PAD_X, active_prompt_line, is_prompt_separator,
+    paint_prompt_separator, past_prompt_lines, prompt_band_rect,
+};
 use super::{FONT_SIZE, LINE_HEIGHT, TerminalState, TerminalStatus};
 use crate::ui::fonts::{self, Weight};
+use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line};
 use crate::ui::fx::{self, BoxShadow, Ease, Fx};
 use crate::ui::icons::{Icon, paint_icon};
-use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
+use crate::ui::paint::{Gradient, fade, gradient_rect, lerp, mix};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{CODE, CODE_LINE, CONTROL};
 
@@ -156,7 +161,18 @@ pub(crate) fn toolbar<R>(
     left: impl FnOnce(&mut Ui),
     right: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let vw = ui.available_width();
+    toolbar_in(ui, id, ui.available_width(), right_w, left, right)
+}
+
+fn toolbar_in<R>(
+    ui: &mut Ui,
+    id: Id,
+    width: f32,
+    right_w: f32,
+    left: impl FnOnce(&mut Ui),
+    right: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let vw = width.min(ui.available_width()).max(right_w.min(ui.available_width()));
     let (outer, _) = ui.allocate_exact_size(vec2(vw, KEY_H), Sense::hover());
     let right_rect = Rect::from_min_size(
         pos2((outer.right() - right_w).max(outer.left()), outer.top()),
@@ -202,11 +218,14 @@ pub fn show(
     let shell_label = term.shell_name().to_owned();
 
     // 1. `.tui-toolbar`: shell type, zoom (A− / % / A+), and Restart pinned right.
+    let guide_cards = crate::ui::mode::guide_cards(ui.ctx());
     let restart_key = TuiKey::new("Restart", KeyLook::Tone(t.warning)).enabled(!term.demo);
     let restart_w = restart_key.width(ui);
-    let restart_clicked = toolbar(
+    let bar_w = fx::toolbar_width(area, area.top(), KEY_H, restart_w + 76.0, &guide_cards, GAP);
+    let restart_clicked = toolbar_in(
         ui,
         base_id,
+        bar_w,
         restart_w,
         |ui| {
             TuiKey::new(&shell_label, KeyLook::Agent)
@@ -255,7 +274,7 @@ pub fn show(
     // 2. `.tui-window` (fills the rest of the tab; direct keyboard input, no mobile composer)
     let top = area.top() + KEY_H + GAP;
     let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), area.bottom().max(top)));
-    if let Some(msg) = show_window(ui, term, t, frost, win, window_id, running, copy_on_select) {
+    if let Some(msg) = show_window(ui, term, t, frost, win, window_id, running, copy_on_select, &guide_cards) {
         toast = Some(msg);
     }
     toast
@@ -271,6 +290,7 @@ fn show_window(
     window_id: Id,
     running: bool,
     copy_on_select: bool,
+    guide_cards: &[Rect],
 ) -> Option<String> {
     let mut toast: Option<String> = None;
     if win.height() <= 18.0 {
@@ -286,8 +306,17 @@ fn show_window(
     }
     let focused = resp.has_focus();
 
-    fx::work_surface(ui.painter(), win, t.work.background, t.fx.border, frost, fx_now);
-    let host = win.shrink(1.0 + 8.0);
+    let notched = fx::work_surface_notched(
+        ui.painter(),
+        win,
+        t.work.background,
+        t.fx.border,
+        frost,
+        fx_now,
+        guide_cards,
+        GAP,
+    );
+    let host = notched.inner.shrink(8.0);
 
     let font = fonts::mono(Weight::W400, term.font_size);
     let bold = fonts::mono(Weight::W700, term.font_size);
@@ -296,7 +325,7 @@ fn show_window(
         let h = (f.row_height(&font).ceil() * LINE_HEIGHT).floor().max(11.0);
         (w, h)
     });
-    let cols = (host.width() / cell_w).floor().max(1.0) as u16;
+    let cols = ((host.width() - PROMPT_PAD_X) / cell_w).floor().max(1.0) as u16;
     let rows = (host.height() / cell_h).floor().max(1.0) as u16;
     term.update_size(cols, rows);
 
@@ -320,22 +349,30 @@ fn show_window(
     }
 
     // Mouse drag selection on desktop.
-    let cell_at = |pos: Pos2| -> (u16, u16) {
-        let c = ((pos.x - host.left()) / cell_w).floor().clamp(0.0, f32::from(term.cols.saturating_sub(1))) as u16;
+    let cell_at = |pos: Pos2, screen: &vt100::Screen| -> (u16, u16) {
         let r = ((pos.y - host.top()) / cell_h).floor().clamp(0.0, f32::from(term.rows.saturating_sub(1))) as u16;
+        let pad = if !screen.alternate_screen()
+            && active_prompt_line(screen, true).is_some_and(|(s, e)| r >= s && r <= e)
+        {
+            PROMPT_PAD_X
+        } else {
+            0.0
+        };
+        let c = ((pos.x - host.left() - pad) / cell_w).floor().clamp(0.0, f32::from(term.cols.saturating_sub(1))) as u16;
         (r, c)
     };
     if resp.drag_started_by(egui::PointerButton::Primary)
         && let Some(pos) = resp.interact_pointer_pos()
     {
-        let p = cell_at(pos);
+        let p = cell_at(pos, term.parser.screen());
         term.selection = Some((p, p));
         term.selecting = true;
     } else if term.selecting && resp.dragged_by(egui::PointerButton::Primary)
         && let Some(pos) = resp.interact_pointer_pos()
         && let Some((start, _)) = term.selection
     {
-        term.selection = Some((start, cell_at(pos)));
+        let p = cell_at(pos, term.parser.screen());
+        term.selection = Some((start, p));
     } else if term.selecting && resp.drag_stopped() {
         term.selecting = false;
         if copy_on_select && let Some(text) = term.selected_text() {
@@ -472,20 +509,60 @@ fn show_window(
         }
     }
 
-    // Paint the VT100 grid (no custom prompt rice).
+    // Paint Orbit's prompt effects and the VT100 grid, clipped to the notched interior bands.
+    let layer_id = ui.painter().layer_id();
+    let start_idx = ui.ctx().graphics(|g| g.get(layer_id).map_or(0, |l| l.next_idx().0));
     let painter = ui.painter().clone();
-    let clip = painter.with_clip_rect(win.shrink(1.0));
+    let clip = painter.with_clip_rect(notched.inner.intersect(ui.clip_rect()));
     let screen = term.parser.screen();
     let (s_rows, s_cols) = screen.size();
     let (cur_r, cur_c) = screen.cursor_position();
     let sel = term.selection.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
+    let shell_prompt = !screen.alternate_screen();
+    let mut prompt_bands: Vec<(u16, u16)> = Vec::new();
+    if term.has_output && shell_prompt {
+        let active_rows = active_prompt_line(screen, true);
+        for rows in past_prompt_lines(screen) {
+            if Some(rows) != active_rows {
+                let rect = prompt_band_rect(host, win, rows, cell_h);
+                paint_inactive_line(&clip, rect, t.fx.agent);
+                prompt_bands.push(rows);
+            }
+        }
+        if let Some(rows) = active_rows {
+            let prompt_rect = prompt_band_rect(host, win, rows, cell_h);
+            let cursor_x = host.left() + PROMPT_PAD_X + (f32::from(cur_c) + 0.5) * cell_w;
+            paint_selected_line(&clip, prompt_rect, t.fx.agent, fx_now, Some(cursor_x));
+            fx_now.animate(ui.ctx());
+            prompt_bands.push(rows);
+        }
+    }
+    let row_pad_x = |r: u16| -> f32 {
+        if shell_prompt && prompt_bands.iter().any(|&(s, e)| r >= s && r <= e) {
+            PROMPT_PAD_X
+        } else {
+            0.0
+        }
+    };
 
     for r in 0..s_rows {
         let y = host.top() + f32::from(r) * cell_h;
-        if y + cell_h > win.bottom() {
+        if y + cell_h > notched.inner.bottom() {
             break;
         }
-        paint_row(ui, &clip, screen, r, s_cols, pos2(host.left(), y), (cell_w, cell_h), (&font, &bold), t, sel);
+        paint_row(
+            ui,
+            &clip,
+            screen,
+            r,
+            s_cols,
+            pos2(host.left() + row_pad_x(r), y),
+            (cell_w, cell_h),
+            (&font, &bold),
+            t,
+            sel,
+            shell_prompt,
+        );
     }
 
     // Blinking 1 px bar cursor when focused and at scrollback 0 (same as Orbit mobile).
@@ -494,19 +571,26 @@ fn show_window(
         if fx_now.full() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
-        let x = host.left() + f32::from(cur_c) * cell_w;
+        let x = host.left() + row_pad_x(cur_r) + f32::from(cur_c) * cell_w;
         let y = host.top() + f32::from(cur_r) * cell_h;
         if blink_on {
             clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.5, cell_h)), 0.0, t.work.terminal_ansi[0]);
         }
     }
 
-    // Scrollback badge ("↑ N lines"): click to jump back to the bottom.
+    // Scrollback badge ("↑ N lines"): click to jump back to the bottom (clear of any top-right notch).
     if screen.scrollback() > 0 {
         let text = format!("↑ {} lines", screen.scrollback());
         let g = ui.fonts_mut(|f| f.layout_no_wrap(text, CONTROL.font_id(), t.on_fill));
+        let right_top = notched
+            .bands
+            .iter()
+            .filter(|b| (b.right() - notched.inner.right()).abs() < 1.5)
+            .map(|b| b.top())
+            .fold(f32::INFINITY, f32::min);
+        let badge_top = if right_top.is_finite() { right_top } else { notched.inner.top() } + 8.0;
         let br = Rect::from_min_size(
-            pos2(win.right() - g.size().x - 20.0 - 8.0, win.top() + 8.0),
+            pos2(notched.inner.right() - g.size().x - 20.0 - 8.0, badge_top),
             vec2(g.size().x + 20.0, 22.0),
         );
         gradient_rect(&clip, br, 11.0, &t.fill_grad());
@@ -528,7 +612,7 @@ fn show_window(
             TerminalStatus::Error(err) => format!("Terminal error: {err}"),
             _ => "Starting shell…".to_owned(),
         };
-        empty_hint(ui, win, &hint, t.muted);
+        empty_hint(ui, notched.inner, &hint, t.muted);
     }
 
     // Session exited / failed notice strip at the bottom of the window.
@@ -539,8 +623,8 @@ fn show_window(
     };
     if let Some(text) = notice {
         let strip = Rect::from_min_max(
-            pos2(win.left() + 1.0, win.bottom() - 1.0 - 38.0),
-            pos2(win.right() - 1.0, win.bottom() - 1.0),
+            pos2(notched.inner.left(), notched.inner.bottom() - 38.0),
+            notched.inner.max,
         );
         clip.rect_filled(strip, CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 }, fade(t.work.background, 0.92));
         clip.rect_filled(Rect::from_min_size(strip.min, vec2(strip.width(), 1.0)), 0.0, t.border);
@@ -554,6 +638,10 @@ fn show_window(
             f.layout_job(job)
         });
         clip.galley(pos2(avail.left(), avail.center().y - g.size().y / 2.0), g, t.muted);
+    }
+
+    if notched.is_notched() || notched.bands.len() > 1 {
+        fx::clip_shapes_to_bands(ui.ctx(), layer_id, start_idx, &notched.bands);
     }
 
     toast
@@ -590,6 +678,7 @@ fn paint_row(
     fonts: (&FontId, &FontId),
     t: &Tokens,
     sel: Option<((u16, u16), (u16, u16))>,
+    shell_prompt: bool,
 ) {
     let (cell_w, cell_h) = cell;
     let default_bg = t.work.background;
@@ -638,7 +727,16 @@ fn paint_row(
         {
             fg_c = vt100::Color::Idx(i + 8);
         }
-        let mut fg = ansi_color(fg_c, default_fg, t);
+        let mut fg = if shell_prompt {
+            match fg_c {
+                PROMPT_BODY => default_fg,
+                PROMPT_CONTEXT => lerp(default_fg, default_bg, 0.22),
+                PROMPT_CHEVRON => lerp(t.fx.agent[0], default_fg, 0.28),
+                _ => ansi_color(fg_c, default_fg, t),
+            }
+        } else {
+            ansi_color(fg_c, default_fg, t)
+        };
         let mut bg = ansi_color(cell_ref.bgcolor(), Color32::TRANSPARENT, t);
         if cell_ref.inverse() {
             let real_bg = if bg == Color32::TRANSPARENT { default_bg } else { bg };
@@ -659,6 +757,17 @@ fn paint_row(
             underline: cell_ref.underline(),
         };
         let contents = cell_ref.contents();
+        if is_prompt_separator(shell_prompt, fg_c, contents) {
+            flush(&mut run, run_start, run_style);
+            run_style = None;
+            let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(c) * cell_w, origin.y), vec2(cell_w, cell_h));
+            if style.bg != Color32::TRANSPARENT {
+                painter.rect_filled(cell_rect, 0.0, style.bg);
+            }
+            paint_prompt_separator(painter, cell_rect, style.fg, lerp(t.fx.agent[0], default_fg, 0.15));
+            run_start = c + 1;
+            continue;
+        }
         let ascii = contents.is_empty() || contents.is_ascii();
         if run_style != Some(style) || !ascii {
             flush(&mut run, run_start, run_style);

@@ -2,6 +2,7 @@
 //! (`agy-pocket/android-egui/src/terminal.rs`) without custom shell rice and with direct desktop
 //! keyboard input (no mobile composer bar).
 
+pub(crate) mod prompt;
 pub mod pty;
 pub mod view;
 

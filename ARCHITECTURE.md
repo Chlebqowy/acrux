@@ -101,7 +101,8 @@ src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
-                    backed by `portable-pty` + `vt100`; shells = `pty::Shell` (Windows: PowerShell, cmd, Git Bash, WSL via the `+` menu or `/terminal cmd|bash|wsl|ps1`; elsewhere `$SHELL`) (`pty.rs`, `view.rs`, `mod.rs`)
+                    `fx::work_surface_notched` custom border routing around the floating mode guide
+                    popups, backed by `portable-pty` + `vt100`; shells = `pty::Shell` (Windows: PowerShell, cmd, Git Bash, WSL via the `+` menu or `/terminal cmd|bash|wsl|ps1`; elsewhere `$SHELL`) (`pty.rs`, `view.rs`, `mod.rs`)
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
                     local directory browsing, inline file/folder creation, `.orbit-trash` move,
