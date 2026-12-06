@@ -391,6 +391,8 @@ inspector's selected tool or its cards, the sidebar's list, the conversation's p
 Ctrl+Shift+B and Ctrl+Shift+I toggle the sidebar and inspector. In Sidebar mode N starts a
 session, S syncs the cloud and C saves to it. Tab and Shift+Tab traverse parts, Ctrl+arrows /
 Ctrl+HJKL follow positions, and arrows or HJKL move within the workspace/model/mode/effort block.
+On a local session row, Ctrl+Enter or right-clicking and choosing Open in new tab opens and
+focuses its tab. Ctrl+Shift+Enter or Shift+right-click keeps the current tab focused.
 
 `mode::vim_keys` turns H J K L into arrow events before anything reads them (not in the composer,
 terminal, editor or a text field; Ctrl+H J K L also become Ctrl+arrows in Sidebar and Inspector

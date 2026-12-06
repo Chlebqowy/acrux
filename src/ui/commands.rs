@@ -306,6 +306,8 @@ pub const COMMANDS: &[Command] = &[
     info(SIDE, "Move within the selector block", "Arrows / H J K L"),
     info(SIDE, "Choose a row", "↑ ↓ or K J"),
     info(SIDE, "Use it (open a conversation)", "Enter"),
+    info(SIDE, "Open session in a new tab", "Ctrl+Enter"),
+    info(SIDE, "Open session in a background tab", "Ctrl+Shift+Enter"),
     info(SIDE, "New session", "N"),
     info(SIDE, "Rename the session", "F2"),
     info(SIDE, "Delete the session (press twice)", "Delete"),

@@ -252,6 +252,13 @@ pub enum Overlay {
 type TokensCacheKey = (ThemeMode, Option<BackendKind>, u32, u32, [egui::Color32; 3]);
 type TokensCache = (TokensCacheKey, Tokens, Vec<Tokens>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SessionTarget {
+    Current,
+    Foreground,
+    Background,
+}
+
 pub struct Acrux {
     /// For actions that run outside a component (`commands`).
     pub ctx: egui::Context,
@@ -938,8 +945,20 @@ impl Acrux {
 
     /// Select a session using its agent, as Orbit's drawer does.
     pub fn open_session(&mut self, session: &crate::orbit::acp::SessionSummary) {
+        self.open_session_at(session, SessionTarget::Current);
+    }
+
+    fn open_session_in_tab(&mut self, session: &crate::orbit::acp::SessionSummary, background: bool) {
+        let target = if background { SessionTarget::Background } else { SessionTarget::Foreground };
+        self.open_session_at(session, target);
+    }
+
+    fn open_session_at(&mut self, session: &crate::orbit::acp::SessionSummary, target: SessionTarget) {
         let focused = self.active_state();
         if focused.as_ref().is_some_and(|s| s.remote_peer) {
+            if target != SessionTarget::Current {
+                return;
+            }
             self.send(Cmd::Pick(crate::orbit::state::PickerKind::Session, crate::orbit::state::PickerOption {
                 id: session.key(),
                 label: session.title.clone(),
@@ -953,7 +972,16 @@ impl Acrux {
             !s.remote_peer && session.matches(s.backend, s.selected_session_id())
         })).map(|tab| tab.id);
         if let Some(id) = existing {
-            self.select_session_tab(id);
+            if target == SessionTarget::Current {
+                self.select_session_tab(id);
+            } else if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                if target == SessionTarget::Foreground {
+                    self.select(index);
+                }
+            } else if let Some(index) = self.parked_sessions.iter().position(|tab| tab.id == id) {
+                let tab = self.parked_sessions.remove(index);
+                self.insert_session_tab(tab, target);
+            }
             return;
         }
         if self.demo.is_none() && focused.as_ref().is_some_and(|s| !s.agent_registry.is_installed(session.backend)) {
@@ -966,7 +994,7 @@ impl Acrux {
             focused.map(|s| s.cwd.clone()).unwrap_or_default()
         };
         let index = self.focused_index();
-        if session.backend == BackendKind::Agy
+        if target == SessionTarget::Current && session.backend == BackendKind::Agy
             && self.tabs.get(index).is_some_and(|tab| Self::can_reuse_idle_agy(tab, self.demo.is_some()))
         {
             let tab = &mut self.tabs[index];
@@ -978,9 +1006,28 @@ impl Acrux {
             self.focus_composer = true;
             return;
         }
+        let focus_composer = self.focus_composer;
         self.open_agent(session.backend, cwd, ResumeMode::ResumeId(session.id.clone()), self.demo.clone(), None);
         let tab = self.tabs.pop().expect("resumed session tab");
-        self.show_session(tab);
+        if target == SessionTarget::Current {
+            self.show_session(tab);
+        } else {
+            self.focus_composer = focus_composer;
+            self.insert_session_tab(tab, target);
+        }
+    }
+
+    fn insert_session_tab(&mut self, tab: Tab, target: SessionTarget) {
+        let index = (self.focused_index() + 1).min(self.tabs.len());
+        self.tabs.insert(index, tab);
+        if target == SessionTarget::Foreground {
+            self.select(index);
+        } else {
+            if index <= self.active {
+                self.active += 1;
+            }
+            self.save_tabs();
+        }
     }
 
     /// Agent conversations can keep running after another session takes their view.

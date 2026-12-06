@@ -249,7 +249,10 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                 };
                 let is_armed = super::session_row::armed(armed, &key);
                 let r = super::session_row::session_row(ui, &key, entry, selected, is_armed, kb == Some(i), v, acts);
-                let r = if r.hovered() {
+                if !s.remote_peer {
+                    session_tab_menu(&r, x, acts);
+                }
+                let r = if r.hovered() && !r.context_menu_opened() {
                     r.on_hover_text(format!("{}\n{}", x.title, x.cwd))
                 } else {
                     r
@@ -266,6 +269,27 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                     }
                 }
             });
+        }
+    });
+}
+
+fn session_tab_menu(row: &Response, session: &SessionSummary, acts: &mut Vec<Act>) {
+    let id = row.id.with("open in background");
+    if row.secondary_clicked() {
+        // Keep the modifier from the right-click even when Shift is released before choosing.
+        let background = row.ctx.input(|input| {
+            input.events.iter().rev().find_map(|event| match event {
+                egui::Event::PointerButton { button: egui::PointerButton::Secondary, pressed: false, modifiers, .. } => Some(modifiers.shift),
+                _ => None,
+            }).unwrap_or(input.modifiers.shift)
+        });
+        row.ctx.data_mut(|data| data.insert_temp(id, background));
+    }
+    row.context_menu(|ui| {
+        let background = ui.data_mut(|data| data.get_temp::<bool>(id)).unwrap_or_default();
+        let shortcut = if background { "Ctrl+Shift+Enter" } else { "Ctrl+Enter" };
+        if ui.add(egui::Button::new("Open in new tab").shortcut_text(shortcut)).clicked() {
+            acts.push(Act::OpenSessionInTab { session: session.clone(), background });
         }
     });
 }

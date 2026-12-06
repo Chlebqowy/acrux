@@ -138,6 +138,7 @@ pub enum Act {
     ChooseFolder,
     NewSession,
     OpenSession(crate::orbit::acp::SessionSummary),
+    OpenSessionInTab { session: crate::orbit::acp::SessionSummary, background: bool },
     Command(usize),
     Open(Option<Section>),
     /// Mouse picked a row: keyboard selection follows it.
@@ -415,6 +416,16 @@ fn keys(
         }
         moved = true;
     }
+    if nav.section == Section::Sessions
+        && let Some(s) = s.filter(|s| !s.remote_peer)
+        && let Some(session) = s.sessions.get(nav.index)
+    {
+        let background = ui.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Enter));
+        if background || ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Enter)) {
+            acts.push(Act::OpenSessionInTab { session: session.clone(), background });
+            moved = true;
+        }
+    }
     if pressed(&[Key::Enter, Key::Space]) {
         acts.extend(activate(nav, s, cloud));
         moved = true;
@@ -501,7 +512,7 @@ impl Component for Sidebar {
                     }
                     act => {
                         // Esc hands the keyboard back to the tab, not just the composer.
-                        if matches!(act, Act::Leave | Act::NewSession | Act::OpenSession(_)) {
+                        if matches!(act, Act::Leave | Act::NewSession | Act::OpenSession(_) | Act::OpenSessionInTab { background: false, .. }) {
                             acrux.tool_focused = None;
                             cx.emit(Action::Focus(Name::from_static("body")));
                         }
@@ -683,6 +694,7 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         }
         Act::NewSession => acrux.new_session(),
         Act::OpenSession(session) => acrux.open_session(&session),
+        Act::OpenSessionInTab { session, background } => acrux.open_session_in_tab(&session, background),
         Act::Command(index) => acrux.send(Cmd::Sidebar(SidebarSection::Commands, index)),
         Act::Open(section) => {
             acrux.sidebar.open = section;

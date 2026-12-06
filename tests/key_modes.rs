@@ -3,7 +3,8 @@
 use acrux::prelude::*;
 use acrux::ui::mode::Mode;
 use acrux::ui::{Overlay, Shell};
-use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
 
 struct Window {
     app: App,
@@ -15,9 +16,13 @@ struct Window {
 impl Window {
     /// The demo's three agent tabs.
     fn new() -> Self {
+        Self::with_demo("empty")
+    }
+
+    fn with_demo(scenario: &str) -> Self {
         let mut config = acrux::setup::config();
         config.app.log_errors = false;
-        let shell = Shell::with_demo(Some("empty".to_owned()));
+        let shell = Shell::with_demo(Some(scenario.to_owned()));
         let app = acrux::setup::build_with(config, shell.clone());
         let mut window = Self { app, shell, ctx: egui::Context::default(), time: 0.0 };
         for _ in 0..3 {
@@ -63,6 +68,60 @@ impl Window {
 
 const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
 const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
+
+#[test]
+fn sidebar_session_shortcuts_open_in_the_background_or_switch_to_the_tab() {
+    let mut w = Window::with_demo("populated");
+    let (source, count) = w.acrux(|a| (a.focused().unwrap().id, a.tabs.len()));
+    w.press(Key::B, CTRL);
+    w.key(Key::Num6);
+    w.key(Key::ArrowDown);
+    let session = w.acrux(|a| a.active_state().unwrap().sessions[a.sidebar.index].clone());
+
+    w.press(Key::Enter, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Sidebar);
+    let target = w.acrux(|a| {
+        assert_eq!(a.focused().unwrap().id, source);
+        assert_eq!(a.tabs.len(), count + 1);
+        a.tabs.iter().find(|t| t.state().is_some_and(|s| session.matches(s.backend, s.session_id.as_deref()))).unwrap().id
+    });
+
+    w.press(Key::Enter, CTRL);
+    assert_eq!(w.mode(), Mode::Composer);
+    w.acrux(|a| {
+        assert_eq!(a.focused().unwrap().id, target);
+        assert_eq!(a.tabs.len(), count + 1);
+    });
+}
+
+#[test]
+fn sidebar_session_menu_uses_shift_from_the_right_click() {
+    for (modifiers, background) in [(Modifiers::NONE, false), (Modifiers::SHIFT, true)] {
+        let shell = Shell::with_demo(Some("populated".to_owned()));
+        let mut config = acrux::setup::config();
+        config.app.log_errors = false;
+        let app = acrux::setup::build_with(config, shell.clone());
+        let mut harness = Harness::builder()
+            .with_size(vec2(1440.0, 900.0))
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_eframe(|cc| app.start(cc));
+        harness.run_ok();
+        let (source, count) = shell.with(&harness.ctx, |a| (a.focused().unwrap().id, a.tabs.len()));
+        harness.get_by_label("Open session Audit token telemetry parser")
+            .click_button_modifiers(PointerButton::Secondary, modifiers);
+        harness.run_ok();
+        let label = if background { "Open in new tab Ctrl+Shift+Enter" } else { "Open in new tab Ctrl+Enter" };
+        harness.get_by_label(label).click();
+        harness.run_ok();
+
+        shell.with(&harness.ctx, |a| {
+            assert_eq!(a.tabs.len(), count + 1);
+            assert_eq!(a.focused().unwrap().id == source, background);
+            assert_eq!(a.tabs[1].state().unwrap().session_id.as_deref(), Some("sess_01jb7p9w4c"));
+        });
+    }
+}
 
 #[test]
 fn app_mode_without_capture_hides_the_guide_and_allows_acrux_shortcuts() {
