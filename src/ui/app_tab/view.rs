@@ -10,7 +10,8 @@ use super::{AppAction, AppTab, Fullscreen, Phase};
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::Icon;
 use crate::ui::style::Tokens;
-use crate::ui::terminal::view::{GAP, KEY_H, KeyLook, TuiKey, empty_hint, toolbar};
+use crate::ui::terminal::view::{GAP, empty_hint, toolbar};
+use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
 
 /// How often a starting app is looked for, a drifting one resettled, and a shown one checked.
 const WAITING: Duration = Duration::from_millis(250);

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Color32, CornerRadius, FontId, Id, Key, Layout, Modifiers, Pos2, Rect, Response, Sense,
-    Stroke, StrokeKind, TextFormat, Ui, UiBuilder, pos2, vec2,
+    Align, Color32, CornerRadius, FontId, Id, Key, Layout, Modifiers, Pos2, Rect, Sense,
+    Stroke, TextFormat, Ui, UiBuilder, pos2, vec2,
 };
 
 use super::prompt::{
@@ -19,143 +19,16 @@ use super::wrap;
 use super::{FONT_SIZE, LINE_HEIGHT, TerminalState, TerminalStatus};
 use crate::ui::fonts::{self, Weight};
 use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line_busy};
-use crate::ui::fx::{self, BoxShadow, Ease, Fx};
-use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::fx::{self, Fx};
+use crate::ui::icons::Icon;
 use crate::ui::menus::context::{self, Entry};
-use crate::ui::paint::{Gradient, fade, gradient_rect, lerp, mix};
+use crate::ui::paint::{fade, gradient_rect, lerp};
 use crate::ui::style::Tokens;
+use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
 use crate::ui::typography::{CODE, CODE_LINE, CONTROL};
 
 /// Gap between the `.tui-toolbar` and the `.tui-window` (shared with the app tab).
 pub(crate) const GAP: f32 = 8.0;
-/// `.tui-key` height.
-pub(crate) const KEY_H: f32 = 30.0;
-
-/// `.tui-key`'s two looks: the agent gradient, or glass tinted with a tone.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum KeyLook {
-    Agent,
-    Tone(Color32),
-}
-
-/// A `.tui-key` (copied from Orbit mobile's `terminal.rs`); the app tab's toolbar uses it too.
-pub(crate) struct TuiKey<'a> {
-    label: &'a str,
-    look: KeyLook,
-    icon: Option<(Icon, f32)>,
-    enabled: bool,
-    clickable: bool,
-}
-
-impl<'a> TuiKey<'a> {
-    pub(crate) fn new(label: &'a str, look: KeyLook) -> Self {
-        Self { label, look, icon: None, enabled: true, clickable: true }
-    }
-
-    pub(crate) fn icon(mut self, icon: Icon, size: f32) -> Self {
-        self.icon = Some((icon, size));
-        self
-    }
-
-    pub(crate) fn enabled(mut self, yes: bool) -> Self {
-        self.enabled = yes;
-        self
-    }
-
-    pub(crate) fn static_label(mut self) -> Self {
-        self.clickable = false;
-        self
-    }
-
-    fn lead(&self) -> f32 {
-        match self.icon {
-            Some((_, s)) if !self.label.is_empty() => s + 4.0,
-            Some((_, s)) => s,
-            None => 0.0,
-        }
-    }
-
-    pub(crate) fn width(&self, ui: &Ui) -> f32 {
-        let g = CONTROL.galley(ui, self.label, Color32::WHITE);
-        (26.0 + self.lead() + g.size().x).max(KEY_H).ceil()
-    }
-
-    pub(crate) fn show(self, ui: &mut Ui, t: &Tokens) -> Response {
-        let w = self.width(ui);
-        let sense = if self.enabled && self.clickable { Sense::click() } else { Sense::hover() };
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, KEY_H), sense);
-        let role = if self.clickable { egui::Role::Button } else { egui::Role::Label };
-        resp.widget_info(|| egui::WidgetInfo::labeled(role, self.enabled, self.label));
-        if !ui.is_rect_visible(rect) {
-            return resp;
-        }
-        let interactive = self.enabled && self.clickable;
-        if resp.hovered() && interactive {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let ctx = ui.ctx().clone();
-        let hover = fx::tween(&ctx, resp.id.with("hover"), if interactive && resp.hovered() { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
-        let pressed = interactive && resp.is_pointer_button_down_on();
-        let press = fx::tween(&ctx, resp.id.with("press"), if pressed { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
-        // `:active { transform: scale(0.96) }` (copied from Orbit mobile's `terminal.rs` `TuiKey::show`)
-        let r = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.04 * press));
-        let radius = 16.0_f32.min(r.height() / 2.0);
-        let o = if self.enabled { 1.0 } else { 0.42 };
-        let p = ui.painter();
-        let fg = match self.look {
-            KeyLook::Agent => {
-                if self.enabled {
-                    fx::box_shadows(p, r, radius, &[BoxShadow::new(0.0, 4.0, 14.0, 0.0, fade(t.fx.agent[1], 0.30))]);
-                }
-                let scale = 1.0 + 0.12 * hover;
-                let brighten = |c: Color32| {
-                    let f = |v: u8| ((v as f32 * scale).round() as u32).min(255) as u8;
-                    Color32::from_rgba_unmultiplied(f(c.r()), f(c.g()), f(c.b()), c.a())
-                };
-                let fill = Gradient::even(120.0, &[brighten(t.fill[0]), brighten(t.fill[1])]).gamma_multiply(o);
-                gradient_rect(p, r, radius, &fill);
-                if self.enabled {
-                    let (pr, pc) = fx::padding_box(r, radius, 1.0);
-                    fx::inset_highlight(p, pr, pc, 1.0, Color32::from_white_alpha(51));
-                }
-                t.on_fill
-            }
-            KeyLook::Tone(tone) => {
-                let glass = Gradient::even(150.0, &t.fx.glass_grad).gamma_multiply(o);
-                gradient_rect(p, r, radius, &glass);
-                let tint = Gradient::new(
-                    135.0,
-                    &[
-                        (0.0, fade(tone, (0.16 + 0.10 * hover) * o)),
-                        (1.0, fade(tone, (0.12 + 0.08 * hover) * o)),
-                    ],
-                );
-                gradient_rect(p, r, radius, &tint);
-                p.rect_stroke(
-                    r,
-                    radius,
-                    Stroke::new(1.0, mix(tone, 0.34, t.fx.border).gamma_multiply(o)),
-                    StrokeKind::Inside,
-                );
-                mix(tone, 0.70, t.text)
-            }
-        };
-        let fg = fg.gamma_multiply(o);
-        let max_text = (w - 24.0 - self.lead()).max(8.0);
-        let g = CONTROL.galley_ellipsized(ui, self.label, fg, max_text);
-        let content = self.lead() + g.size().x;
-        let mut x = r.center().x - content / 2.0;
-        if let Some((icon, size)) = self.icon {
-            paint_icon(p, icon, pos2(x + size / 2.0, r.center().y), size, fg);
-            x += size + 4.0;
-        }
-        if !self.label.is_empty() {
-            p.galley(pos2(x, r.center().y - g.size().y / 2.0), g, fg);
-        }
-        resp
-    }
-}
-
 /// `.tui-toolbar`: horizontal scroll on the left with a pinned right-aligned action.
 pub(crate) fn toolbar<R>(
     ui: &mut Ui,
@@ -238,7 +111,7 @@ pub fn show(
                 .static_label()
                 .show(ui, t)
                 .tip(term.cwd());
-            if TuiKey::new("A−", KeyLook::Tone(t.accent))
+            if TuiKey::new("A−", KeyLook::Tone(t.info))
                 .show(ui, t)
                 .tip("Zoom out terminal text (Alt+Shift+-)")
                 .clicked()
@@ -257,7 +130,7 @@ pub fn show(
                     term.focus_requested = true;
                 }
             }
-            if TuiKey::new("A+", KeyLook::Tone(t.accent))
+            if TuiKey::new("A+", KeyLook::Tone(t.info))
                 .show(ui, t)
                 .tip("Zoom in terminal text (Alt+Shift+=)")
                 .clicked()

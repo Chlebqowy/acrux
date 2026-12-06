@@ -21,122 +21,15 @@ use crate::ui::fx::{self, BoxShadow, Ease, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::markdown;
 use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
+use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{CODE, CODE_LINE, COMMAND, CONTROL, META, PATH_VALUE, TEXT, TEXT_BOLD};
 
 const GAP: f32 = 8.0;
-const SEG_H: f32 = 30.0;
 const FOOTER_H: f32 = 38.0;
 /// Room around the status bar for its ring and glow, which the tab would otherwise clip.
 const FOOTER_PAD: egui::Vec2 = vec2(2.0, 4.0);
 const RADIUS_PILL: f32 = 999.0;
-
-#[derive(Debug, Clone, Copy)]
-enum KeyLook {
-    Agent,
-    Tone(Color32),
-}
-
-struct TuiKey<'a> {
-    label: &'a str,
-    look: KeyLook,
-    icon: Option<(Icon, f32)>,
-    enabled: bool,
-    static_label: bool,
-    max_width: Option<f32>,
-}
-
-impl<'a> TuiKey<'a> {
-    fn new(label: &'a str, look: KeyLook) -> Self {
-        Self { label, look, icon: None, enabled: true, static_label: false, max_width: None }
-    }
-
-    fn icon(mut self, icon: Icon, size: f32) -> Self {
-        self.icon = Some((icon, size));
-        self
-    }
-
-    fn enabled(mut self, yes: bool) -> Self {
-        self.enabled = yes;
-        self
-    }
-
-    fn static_label(mut self) -> Self {
-        self.static_label = true;
-        self
-    }
-
-    fn max_width(mut self, w: f32) -> Self {
-        self.max_width = Some(w);
-        self
-    }
-
-    fn lead(&self) -> f32 {
-        match self.icon {
-            Some((_, s)) if !self.label.is_empty() => s + 4.0,
-            Some((_, s)) => s,
-            None => 0.0,
-        }
-    }
-
-    fn width(&self, ui: &Ui) -> f32 {
-        let g = CONTROL.galley(ui, self.label, Color32::WHITE);
-        let natural = (22.0 + self.lead() + g.size().x).max(SEG_H);
-        self.max_width.map_or(natural, |m| natural.min(m))
-    }
-
-    fn show(self, ui: &mut Ui, t: &Tokens) -> Response {
-        let w = self.width(ui);
-        let sense = if self.static_label || !self.enabled { Sense::hover() } else { Sense::click() };
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, SEG_H), sense);
-        if resp.hovered() && self.enabled && !self.static_label {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let o = if self.enabled { 1.0 } else { 0.42 };
-        let hover = if self.enabled && !self.static_label && resp.hovered() { 1.0 } else { 0.0 };
-        let p = ui.painter();
-        let radius = fx::RADIUS_SM;
-        let fg = match self.look {
-            KeyLook::Agent => {
-                let g = Gradient::even(120.0, &[t.fill[0], t.fill[1]]).gamma_multiply(o);
-                gradient_rect(p, rect, radius, &g);
-                p.rect_stroke(rect, radius, Stroke::new(1.0, fade(t.ramp[0], 0.45 * o)), StrokeKind::Inside);
-                t.on_fill
-            }
-            KeyLook::Tone(tone) => {
-                p.rect_filled(rect, radius, t.raised.gamma_multiply(o));
-                let tint = Gradient::new(
-                    135.0,
-                    &[
-                        (0.0, fade(tone, (0.14 + 0.10 * hover) * o)),
-                        (1.0, fade(tone, (0.06 + 0.08 * hover) * o)),
-                    ],
-                );
-                gradient_rect(p, rect, radius, &tint);
-                p.rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(1.0, mix(tone, 0.34, t.border).gamma_multiply(o)),
-                    StrokeKind::Inside,
-                );
-                mix(tone, 0.65, t.text)
-            }
-        };
-        let fg = fg.gamma_multiply(o);
-        let max_text = (w - 20.0 - self.lead()).max(8.0);
-        let g = CONTROL.galley_ellipsized(ui, self.label, fg, max_text);
-        let content = self.lead() + g.size().x;
-        let mut x = rect.center().x - content / 2.0;
-        if let Some((icon, size)) = self.icon {
-            paint_icon(p, icon, pos2(x + size / 2.0, rect.center().y), size, fg);
-            x += size + 4.0;
-        }
-        if !self.label.is_empty() {
-            p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
-        }
-        resp
-    }
-}
 
 /// Mobile's `.segmented` pill switch (`Visual | View`); hex has its own tab.
 fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode> {
@@ -145,7 +38,7 @@ fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode
     let galleys: Vec<_> = galleys.collect();
     let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 14.0;
     let n = segments.len() as f32;
-    let size = vec2(2.0 + 6.0 + n * btn_w + (n - 1.0) * 2.0, SEG_H);
+    let size = vec2(2.0 + 6.0 + n * btn_w + (n - 1.0) * 2.0, KEY_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter().clone();
     let track = Gradient::new(120.0, &[(0.0, t.raised), (1.0, mix(t.ramp[1], 0.10, t.bg))]);
@@ -156,7 +49,7 @@ fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode
     for (i, ((mode, label), g)) in segments.iter().copied().zip(galleys).enumerate() {
         let b = Rect::from_min_size(
             pos2(rect.left() + 4.0 + i as f32 * (btn_w + 2.0), rect.top() + 4.0),
-            vec2(btn_w, SEG_H - 8.0),
+            vec2(btn_w, KEY_H - 8.0),
         );
         let selected = active == mode;
         let resp = ui.interact(b, ui.scope_id().with(("ed-seg", label)), Sense::click());
@@ -190,8 +83,8 @@ fn toolbar<R>(
     right: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let vw = width.min(ui.available_width()).max(right_w.min(ui.available_width()));
-    let (outer, _) = ui.allocate_exact_size(vec2(vw, SEG_H), Sense::hover());
-    let right_rect = Rect::from_min_size(pos2((outer.right() - right_w).max(outer.left()), outer.top()), vec2(right_w.min(vw), SEG_H));
+    let (outer, _) = ui.allocate_exact_size(vec2(vw, KEY_H), Sense::hover());
+    let right_rect = Rect::from_min_size(pos2((outer.right() - right_w).max(outer.left()), outer.top()), vec2(right_w.min(vw), KEY_H));
     let left_rect = Rect::from_min_max(outer.min, pos2((right_rect.left() - 6.0).max(outer.left()), outer.bottom()));
 
     let mut left_ui = ui.new_child(UiBuilder::new().max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
@@ -201,7 +94,7 @@ fn toolbar<R>(
         .id_salt((id, "ed-toolbar"))
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(&mut left_ui, |ui| {
-            ui.set_min_height(SEG_H);
+            ui.set_min_height(KEY_H);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
                 left(ui);
@@ -320,7 +213,7 @@ pub fn show(
     let save_key = TuiKey::new(save_label, KeyLook::Agent).enabled(!locked && dirty);
     let save_w = save_key.width(ui);
     let bar_top = ui.cursor().top();
-    let bar_w = fx::toolbar_width(area, bar_top, SEG_H, save_w + 76.0, &guide_cards, GAP);
+    let bar_w = fx::toolbar_width(area, bar_top, KEY_H, save_w + 76.0, &guide_cards, GAP);
 
     let mut want_open = false;
     let mut want_close = false;
@@ -662,7 +555,7 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
             let controls_w = prev.width(ui) + next.width(ui) + close.width(ui) + 18.0 + count_w;
 
             ui.horizontal(|ui| {
-                let (sr, _) = ui.allocate_exact_size(vec2(16.0, SEG_H), Sense::hover());
+                let (sr, _) = ui.allocate_exact_size(vec2(16.0, KEY_H), Sense::hover());
                 paint_icon(ui.painter(), Icon::Search, sr.center(), 13.0, t.muted);
                 let avail = (ui.available_width() - controls_w - 6.0).max(80.0);
                 let resp = ui.add_sized(

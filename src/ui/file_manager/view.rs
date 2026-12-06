@@ -15,118 +15,20 @@ use crate::ui::editor::{highlight::leaf_name, is_previewable};
 use crate::ui::fx::selected_line::paint_selected_line;
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
-use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
+use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
 use crate::ui::style::Tokens;
-use crate::ui::typography::{CODE_INLINE, CONTROL, META, TEXT};
+use crate::ui::typography::{CODE_INLINE, META, TEXT};
 use crate::ui::widgets::{self, Btn, R_CTRL};
 
 const GAP: f32 = 8.0;
-const SEG_H: f32 = 30.0;
 const ROW_H: f32 = 40.0;
 /// Width of one file action button (icon only, full row height).
 const ACTION_W: f32 = 34.0;
 
-#[derive(Debug, Clone, Copy)]
-enum KeyLook {
-    Agent,
-    Tone(Color32),
-}
-
-struct TuiKey<'a> {
-    label: &'a str,
-    look: KeyLook,
-    icon: Option<(Icon, f32)>,
-    enabled: bool,
-    max_width: Option<f32>,
-}
-
-impl<'a> TuiKey<'a> {
-    fn new(label: &'a str, look: KeyLook) -> Self {
-        Self { label, look, icon: None, enabled: true, max_width: None }
-    }
-
-    fn icon(mut self, icon: Icon, size: f32) -> Self {
-        self.icon = Some((icon, size));
-        self
-    }
-
-    fn max_width(mut self, w: f32) -> Self {
-        self.max_width = Some(w);
-        self
-    }
-
-    fn lead(&self) -> f32 {
-        match self.icon {
-            Some((_, s)) if !self.label.is_empty() => s + 4.0,
-            Some((_, s)) => s,
-            None => 0.0,
-        }
-    }
-
-    fn width(&self, ui: &Ui) -> f32 {
-        let g = CONTROL.galley(ui, self.label, Color32::WHITE);
-        let natural = (22.0 + self.lead() + g.size().x).max(SEG_H);
-        self.max_width.map_or(natural, |m| natural.min(m))
-    }
-
-    fn show(self, ui: &mut Ui, t: &Tokens) -> Response {
-        let w = self.width(ui);
-        let sense = if !self.enabled { Sense::hover() } else { Sense::click() };
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, SEG_H), sense);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.label));
-        if resp.hovered() && self.enabled {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let o = if self.enabled { 1.0 } else { 0.42 };
-        let hover = if self.enabled && resp.hovered() { 1.0 } else { 0.0 };
-        let p = ui.painter();
-        let radius = fx::RADIUS_SM;
-        let fg = match self.look {
-            KeyLook::Agent => {
-                let g = Gradient::even(120.0, &[t.fill[0], t.fill[1]]).gamma_multiply(o);
-                gradient_rect(p, rect, radius, &g);
-                p.rect_stroke(rect, radius, Stroke::new(1.0, fade(t.ramp[0], 0.45 * o)), StrokeKind::Inside);
-                t.on_fill
-            }
-            KeyLook::Tone(tone) => {
-                p.rect_filled(rect, radius, t.raised.gamma_multiply(o));
-                let tint = Gradient::new(
-                    135.0,
-                    &[
-                        (0.0, fade(tone, (0.14 + 0.10 * hover) * o)),
-                        (1.0, fade(tone, (0.06 + 0.08 * hover) * o)),
-                    ],
-                );
-                gradient_rect(p, rect, radius, &tint);
-                p.rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(1.0, mix(tone, 0.34, t.border).gamma_multiply(o)),
-                    StrokeKind::Inside,
-                );
-                mix(tone, 0.65, t.text)
-            }
-        };
-        let fg = fg.gamma_multiply(o);
-        let max_text = (w - 20.0 - self.lead()).max(8.0);
-        let g = CONTROL.galley_ellipsized(ui, self.label, fg, max_text);
-        let content = self.lead() + g.size().x;
-        let mut x = rect.center().x - content / 2.0;
-        if let Some((icon, size)) = self.icon {
-            paint_icon(p, icon, pos2(x + size / 2.0, rect.center().y), size, fg);
-            x += size + 4.0;
-        }
-        if !self.label.is_empty() {
-            p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
-        }
-        resp
-    }
-}
-
 /// Mobile's `.tui-toolbar`: horizontal scrolling strip of action keys.
 fn toolbar(ui: &mut Ui, id: Id, left: impl FnOnce(&mut Ui)) {
     let vw = ui.available_width();
-    let (outer, _) = ui.allocate_exact_size(vec2(vw, SEG_H), Sense::hover());
+    let (outer, _) = ui.allocate_exact_size(vec2(vw, KEY_H), Sense::hover());
     let mut left_ui = ui.new_child(UiBuilder::new().max_rect(outer).layout(Layout::left_to_right(Align::Center)));
     left_ui.set_clip_rect(outer.intersect(ui.clip_rect()));
     left_ui.style_mut().always_scroll_the_only_direction = true;
@@ -134,7 +36,7 @@ fn toolbar(ui: &mut Ui, id: Id, left: impl FnOnce(&mut Ui)) {
         .id_salt((id, "fm-toolbar"))
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(&mut left_ui, |ui| {
-            ui.set_min_height(SEG_H);
+            ui.set_min_height(KEY_H);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
                 left(ui);

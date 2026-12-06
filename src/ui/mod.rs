@@ -38,6 +38,7 @@ pub mod terminal;
 pub mod tip;
 pub mod tool;
 pub mod tos;
+mod tui_key;
 pub mod typography;
 pub mod usage;
 pub mod widgets;
