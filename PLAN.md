@@ -1,0 +1,1 @@
+- Maybe add a manual-centric mode where the app is oriented around actual coding and the agent is secondary
