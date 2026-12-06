@@ -47,7 +47,15 @@ pub fn build_with(config: Config, shell: Shell) -> App {
         .with_error_view(errors)
         .with_keymap_filter(move |ui, focus| {
             let mut mode = Mode::default();
-            filter_shell.with_loaded(|acrux| mode = mode::update(acrux, ui, focus));
+            filter_shell.with_loaded(|acrux| {
+                mode = mode::update(acrux, ui, focus);
+                if mode == Mode::App && acrux.overlay == Overlay::None
+                    && let Some(app) = acrux.focused_mut().and_then(|tab| tab.app_mut())
+                {
+                    let events = app.shortcut_events(ui.ctx());
+                    ui.input_mut(|input| input.events.extend(events));
+                }
+            });
             let shell = filter_shell.clone();
             Box::new(move |key, mods| {
                 let mut claim = false;
@@ -164,6 +172,11 @@ impl RenderPass for SkyPass {
         let frost = frost_tex.map(|texture| fx::Frost { texture, screen: rect, tint: None });
         self.shell.with(&ctx, |acrux| acrux.frost = frost);
     }
+
+    fn after(&mut self, _scene: &mut Scene<'_>, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.shell.with_loaded(|acrux| app_tab::preserve_cursor(&ctx, &acrux.tabs));
+    }
 }
 
 pub fn components(shell: Shell) -> Components {
@@ -208,7 +221,7 @@ impl Component for Body {
                 match &tab.kind {
                     TabKind::Agent(handle) => {
                         let state = handle.state();
-                        let id = egui::Id::unique("acrux-stream").with(tab.id);
+                        let id = stream::id(tab.id);
                         let look = composer::Look {
                             theme: acrux.theme.mode,
                             frost: acrux.frost,

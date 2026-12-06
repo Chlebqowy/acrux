@@ -300,7 +300,7 @@ impl KeyCard {
         Self { title, rows, key_w, size: vec2(width, height) }
     }
 
-    pub fn show(self, ui: &mut Ui, t: &Tokens) {
+    pub fn show(self, ui: &mut Ui, t: &Tokens) -> Rect {
         let (rect, _) = ui.allocate_exact_size(self.size, Sense::hover());
         // The real clock: the blobs drift (and ask for frames) while the card is shown.
         let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
@@ -316,5 +316,6 @@ impl KeyCard {
             p.galley(pos2(left + self.key_w + CARD_COL_GAP, y), what, t.text2);
             y += h + CARD_ROW_GAP;
         }
+        rect
     }
 }

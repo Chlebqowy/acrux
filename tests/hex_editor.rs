@@ -171,7 +171,7 @@ fn line_editing_keys_leave_a_hex_buffer_alone() {
 #[test]
 fn keys_stay_with_the_panel_that_has_the_app_focus() {
     let mut hex = Hex::new();
-    hex.press(Key::B, Modifiers::CTRL | Modifiers::SHIFT);
+    hex.press(Key::B, Modifiers::CTRL);
     hex.key(Key::ArrowDown);
     hex.text("f");
     hex.text("f");

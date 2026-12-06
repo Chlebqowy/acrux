@@ -65,6 +65,29 @@ const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE
 const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
 
 #[test]
+fn app_mode_shows_one_card_and_reserves_three_shortcuts() {
+    let mut window = Window::new();
+    window.acrux(|acrux| acrux.open_app(acrux::ui::app_tab::Source::Launch(apphost::Launch::parse("demo").unwrap())));
+    window.run(Vec::new());
+    window.run(Vec::new());
+    assert_eq!(window.mode(), Mode::App);
+    assert_eq!(acrux::ui::mode::guide_cards(&window.ctx).len(), 1);
+    window.press(Key::B, CTRL);
+    assert_eq!(window.mode(), Mode::App);
+    window.press(Key::Space, CTRL);
+    assert_eq!(window.mode(), Mode::Tabs);
+    window.key(Key::Escape);
+    assert_eq!(window.mode(), Mode::App);
+    window.press(Key::I, CTRL);
+    assert_eq!(window.mode(), Mode::Inspector);
+    window.key(Key::Escape);
+    assert_eq!(window.mode(), Mode::App);
+    window.press(Key::Num1, CTRL);
+    assert_eq!(window.acrux(|acrux| acrux.active), 0);
+    assert_eq!(window.mode(), Mode::Composer);
+}
+
+#[test]
 fn an_arrow_means_what_the_mode_says() {
     let mut w = Window::new();
     assert_eq!(w.mode(), Mode::Composer);
@@ -168,7 +191,7 @@ fn every_mode_has_a_command_and_a_key() {
         w.press(Key::Space, CTRL_SHIFT);
         assert_eq!(w.mode(), Mode::Composer, "after {line}");
     }
-    w.press(Key::Backtick, CTRL);
+    w.press(Key::J, CTRL_SHIFT);
     assert_eq!(w.mode(), Mode::Terminal);
     w.press(Key::M, CTRL_SHIFT);
     assert_eq!(w.mode(), Mode::Conversation);
@@ -195,4 +218,117 @@ fn hjkl_move_everywhere_but_the_composer() {
     let section = w.acrux(|a| a.sidebar.section);
     w.key(Key::L);
     assert_ne!(w.acrux(|a| a.sidebar.section), section);
+}
+
+#[test]
+fn ctrl_hjkl_match_ctrl_arrows_in_sidebar_and_inspector() {
+    use acrux::ui::inspector::Section as Card;
+    use acrux::ui::sidebar::Section;
+
+    let mut w = Window::new();
+    // Sidebar mode: Ctrl+J/K move between parts, Ctrl+H/L stay in sidebar (not Ctrl+L -> composer).
+    w.press(Key::B, CTRL);
+    assert_eq!(w.mode(), Mode::Sidebar);
+    assert_eq!(w.acrux(|a| a.sidebar.section), Section::Agents);
+    w.press(Key::J, CTRL);
+    assert_eq!(w.acrux(|a| a.sidebar.section), Section::Workspace);
+    w.press(Key::J, CTRL);
+    assert_eq!(w.acrux(|a| a.sidebar.section), Section::Sessions);
+    w.press(Key::K, CTRL);
+    assert_ne!(w.acrux(|a| a.sidebar.section), Section::Sessions);
+    w.press(Key::H, CTRL);
+    assert_eq!(w.mode(), Mode::Sidebar);
+    w.press(Key::L, CTRL);
+    assert_eq!(w.mode(), Mode::Sidebar);
+
+    // Inspector mode: Ctrl+J/K move to the card below/above (stopping at ends); Ctrl+H/L stay put.
+    w.press(Key::I, CTRL);
+    assert_eq!(w.mode(), Mode::Inspector);
+    assert_eq!(w.acrux(|a| a.inspector.section), Card::Sessions);
+    w.press(Key::J, CTRL);
+    assert_eq!(w.acrux(|a| a.inspector.section), Card::Limits);
+    w.press(Key::J, CTRL);
+    assert_eq!(w.acrux(|a| a.inspector.section), Card::Remote);
+    w.press(Key::J, CTRL);
+    assert_eq!(w.acrux(|a| a.inspector.section), Card::Remote);
+    w.press(Key::K, CTRL);
+    assert_eq!(w.acrux(|a| a.inspector.section), Card::Limits);
+    w.press(Key::H, CTRL);
+    w.press(Key::L, CTRL);
+    assert_eq!((w.mode(), w.acrux(|a| a.inspector.section)), (Mode::Inspector, Card::Limits));
+
+    // Outside sidebar/inspector, Ctrl+L still enters Composer mode.
+    w.press(Key::M, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Conversation);
+    w.press(Key::L, CTRL);
+    assert_eq!(w.mode(), Mode::Composer);
+}
+
+#[test]
+fn editor_mode_shows_guide_popup_and_cycles_multiple_editors() {
+    let mut w = Window::new();
+    // Entering Editor mode with Ctrl+Shift+E opens an editor tab and shows both guide cards
+    // ("Editor mode" + "Change mode").
+    w.press(Key::E, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Editor);
+    let first_id = w.acrux(|a| a.focused().unwrap().id);
+    assert!(w.acrux(|a| a.mode_card));
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+
+    // With only one editor tab open, Ctrl+Shift+E again leaves back to Composer.
+    w.press(Key::E, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Composer);
+
+    // Open a second editor tab with F4 (on top of the existing one).
+    w.press(Key::E, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Editor);
+    w.key(Key::F4);
+    assert_eq!(w.mode(), Mode::Editor);
+    let second_id = w.acrux(|a| a.focused().unwrap().id);
+    assert_ne!(second_id, first_id);
+
+    // With multiple editor tabs open, Ctrl+Shift+E cycles through them and keeps the popup shown.
+    w.press(Key::E, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Editor);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().id), first_id);
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+
+    w.press(Key::E, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Editor);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().id), second_id);
+
+    // Terminal mode shortcut (Ctrl+Shift+J) leaves Editor mode directly to a terminal tab,
+    // showing the Terminal mode popup and cycling when multiple terminal tabs are open.
+    w.press(Key::J, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Terminal);
+    let first_term = w.acrux(|a| a.focused().unwrap().id);
+    assert!(w.acrux(|a| a.mode_card));
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+
+    // With only one terminal tab open, Ctrl+Shift+J leaves back to Composer.
+    w.press(Key::J, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Composer);
+
+    // Open a second terminal tab (F5 from Composer opens a terminal tab).
+    w.press(Key::J, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Terminal);
+    w.press(Key::Space, CTRL_SHIFT);
+    w.key(Key::F5);
+    assert_eq!(w.mode(), Mode::Terminal);
+    let second_term = w.acrux(|a| a.focused().unwrap().id);
+    assert_ne!(second_term, first_term);
+
+    // With multiple terminal tabs open, Ctrl+Shift+J cycles through them.
+    w.press(Key::J, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Terminal);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().id), first_term);
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+
+    w.press(Key::J, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Terminal);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().id), second_term);
+
+    // And Ctrl+Shift+E jumps back to an editor tab from Terminal mode.
+    w.press(Key::E, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Editor);
 }

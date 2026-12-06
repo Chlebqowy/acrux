@@ -116,6 +116,23 @@ fn page_keys_scroll_and_the_workspace_browser_takes_the_keyboard() {
 }
 
 #[test]
+fn the_workspace_picker_opens_from_a_tool_tab() {
+    let mut w = Window::new();
+    let overlay = |w: &Window| w.acrux(|a| a.overlay.clone());
+    let on_agent = |w: &Window| w.acrux(|a| a.active_state().is_some());
+    w.press(Key::F4, Modifiers::NONE);
+    assert!(!on_agent(&w));
+    // Ctrl+D is the editor's own there; Ctrl+Shift+O works anywhere.
+    w.press(Key::D, CTRL);
+    assert_eq!(overlay(&w), acrux::ui::Overlay::None);
+    w.press(Key::O, CTRL_SHIFT);
+    assert_eq!(overlay(&w), acrux::ui::Overlay::Workspace);
+    assert!(on_agent(&w));
+    w.press(Key::O, CTRL_SHIFT);
+    assert_eq!(overlay(&w), acrux::ui::Overlay::None);
+}
+
+#[test]
 fn setup_and_bare_menu_commands_open_ui_and_f1_closes_settings() {
     let mut w = Window::new();
     w.type_line("/setup");

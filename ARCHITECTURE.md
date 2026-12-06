@@ -341,11 +341,12 @@ Ctrl+. (`/fold`, every mode but a terminal) expands or collapses what is current
 inspector's selected tool or its cards, the sidebar's list, the conversation's part.
 
 Ctrl+Shift+B and Ctrl+Shift+I toggle the sidebar and inspector. In Sidebar mode N starts a
-session, S syncs the cloud and C saves to it. Tab and Shift+Tab traverse parts, Ctrl+arrows
-follow positions, and arrows or HJKL move within the workspace/model/mode/effort block.
+session, S syncs the cloud and C saves to it. Tab and Shift+Tab traverse parts, Ctrl+arrows /
+Ctrl+HJKL follow positions, and arrows or HJKL move within the workspace/model/mode/effort block.
 
 `mode::vim_keys` turns H J K L into arrow events before anything reads them (not in the composer,
-terminal, editor or a text field), so components only handle arrows.
+terminal, editor or a text field; Ctrl+H J K L also become Ctrl+arrows in Sidebar and Inspector
+modes), so components only handle arrows.
 
 ## Commands and keys
 

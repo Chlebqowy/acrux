@@ -110,7 +110,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 12] = [
+    pub const ALL: [Group; 13] = [
         Group::Switch,
         Group::Global,
         Group::Notices,
@@ -122,6 +122,7 @@ impl Group {
         Group::In(Mode::Files),
         Group::In(Mode::Terminal),
         Group::In(Mode::Editor),
+        Group::In(Mode::App),
         Group::In(Mode::Settings),
     ];
 
@@ -138,6 +139,7 @@ impl Group {
             Group::In(Mode::Files) => "Files mode",
             Group::In(Mode::Terminal) => "Terminal mode",
             Group::In(Mode::Editor) => "Editor mode",
+            Group::In(Mode::App) => "App mode",
             Group::In(Mode::Settings) => "Settings mode",
             Group::In(Mode::Usage) => "Usage",
         }
@@ -173,6 +175,7 @@ const LOOK: Group = Group::In(Mode::Inspector);
 const FILES: Group = Group::In(Mode::Files);
 const TERM: Group = Group::In(Mode::Terminal);
 const EDIT: Group = Group::In(Mode::Editor);
+const APP: Group = Group::In(Mode::App);
 const PREFS: Group = Group::In(Mode::Settings);
 
 pub const ALLOW_KINDS: [&str; 2] = ["allow_once", "allow_always"];
@@ -189,13 +192,10 @@ pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Sidebar mode", "/sidebar-mode", "ctrl+b", Run::FocusSidebar),
     cmd(SWITCH, "Inspector mode", "/inspector-mode", "ctrl+i", Run::FocusInspector),
     cmd(SWITCH, "Files mode", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
-    cmd(SWITCH, "Terminal mode", "/terminal-mode", "ctrl+backtick", Run::ModeTerminal),
-    cmd(SWITCH, "Editor mode", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
+    cmd(SWITCH, "Terminal mode (cycles tabs)", "/terminal-mode", "ctrl+shift+j", Run::ModeTerminal),
+    cmd(SWITCH, "Editor mode (cycles tabs)", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
     cmd(SWITCH, "Settings mode", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
-    cmd(NOTICES, "Go to the newest notification's conversation", "/notice open", "alt+shift+g", Run::Notice(Do::Open)),
-    cmd(NOTICES, "Dismiss the newest notification", "/notice dismiss", "alt+shift+d", Run::Notice(Do::Dismiss)),
-    cmd(NOTICES, "Allow the newest notification's approval", "/notice allow", "alt+shift+y", Run::Notice(Do::Allow)),
-    cmd(NOTICES, "Deny the newest notification's approval", "/notice deny", "alt+shift+n", Run::Notice(Do::Deny)),
+    cmd(SWITCH, "Workspace picker (also Ctrl+D in a chat)", "/workspace", "ctrl+shift+o", Run::Workspace),
     cmd(GLOBAL, "Keys in the sidebar", "/keys", "f1", Run::Keys),
     cmd(GLOBAL, "Expand or collapse the current item", "/fold", "ctrl+period", Run::Fold),
     cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
@@ -223,6 +223,10 @@ pub const COMMANDS: &[Command] = &[
     info(GLOBAL, "Next / previous panel", "F6 / Shift+F6"),
     info(GLOBAL, "Layout debug overlay", "F12"),
     info(GLOBAL, "Quit Acrux", "Ctrl+Q"),
+    cmd(NOTICES, "Go to the newest notification's conversation", "/notice open", "alt+shift+g", Run::Notice(Do::Open)),
+    cmd(NOTICES, "Dismiss the newest notification", "/notice dismiss", "alt+shift+d", Run::Notice(Do::Dismiss)),
+    cmd(NOTICES, "Allow the newest notification's approval", "/notice allow", "alt+shift+y", Run::Notice(Do::Allow)),
+    cmd(NOTICES, "Deny the newest notification's approval", "/notice deny", "alt+shift+n", Run::Notice(Do::Deny)),
     info(CHAT, "Send, or queue while working", "Enter"),
     info(CHAT, "New line", "Shift+Enter"),
     info(CHAT, "Earlier / later prompts", "↑ / ↓"),
@@ -244,7 +248,6 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Suggestion: plan a feature", "/suggest-4", "shift+f4", Run::Suggest(3)),
     cmd(CHAT, "New session", "/new", "ctrl+n", Run::NewSession),
     cmd(CHAT, "Resume a session", "/resume", "ctrl+s", Run::Sessions),
-    cmd(CHAT, "Switch workspace", "/workspace", "ctrl+d", Run::Workspace),
     cmd(CHAT, "Open a folder", "/open-folder", "ctrl+shift+d", Run::OpenFolder),
     cmd(CHAT, "Pause or resume all work", "/pause", "alt+z", Run::Pause),
     cmd(CHAT, "Link or unlink phone", "/remote", "ctrl+shift+l", Run::Remote),
@@ -297,7 +300,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(TABS, "Close tabs to the right", "/close-tabs-right", "", Run::Tab),
     info(SIDE, "Agents, folder, model, mode, effort, sessions, cloud, commands", "1 … 8"),
     info(SIDE, "Previous / next part", "← →, H L, Tab / Shift+Tab"),
-    info(SIDE, "Move to the part in that direction", "Ctrl+arrows"),
+    info(SIDE, "Move to the part in that direction", "Ctrl + arrows or H J K L"),
     info(SIDE, "Move within the selector block", "Arrows / H J K L"),
     info(SIDE, "Choose a row", "↑ ↓ or K J"),
     info(SIDE, "Use it (open a conversation)", "Enter"),
@@ -313,7 +316,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(SIDE, "Taller command list", "/more-commands", "alt+minus", Run::Split(-0.08)),
     info(LOOK, "Plan, sessions, limits, remote (again: open or close)", "1 … 4"),
     info(LOOK, "Previous / next card", "← →, H L, Tab / Shift+Tab"),
-    info(LOOK, "Card above / below", "Ctrl + ↑ ↓"),
+    info(LOOK, "Card above / below", "Ctrl + ↑ ↓ or K J"),
     info(LOOK, "Choose a row (the header is the first)", "↑ ↓ or K J"),
     info(LOOK, "Use it (switch, copy, share, open or close)", "Enter / Space"),
     info(LOOK, "Back to the tab", "Esc"),
@@ -327,23 +330,43 @@ pub const COMMANDS: &[Command] = &[
     info(FILES, "Folder up / open", "← → or H L, Enter"),
     info(FILES, "Edit / default app / link to chat", "E / O / C"),
     info(FILES, "New file / folder", "N / M"),
-    info(FILES, "Trash / refresh / path", "Del / R / /"),
+    info(FILES, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
+    info(FILES, "Trash / refresh", "Del / R"),
     info(TERM, "Every other key goes to the shell", "Any key"),
     info(TERM, "Copy the selection / paste", "Ctrl+Shift+C / V"),
     info(TERM, "Scroll back", "Shift+PageUp / Down"),
-    info(EDIT, "micro's keys (bindings.json)", "Ctrl+S, Ctrl+F …"),
+    info(TERM, "Zoom text in / out / reset", "Alt+Shift+= - 0"),
+    info(EDIT, "Save / open / close", "Ctrl+S / O / Q"),
+    info(EDIT, "Find / go to line", "Ctrl+F / L"),
+    info(EDIT, "Next / previous match", "Ctrl+N / P"),
+    info(EDIT, "Undo / redo", "Ctrl+Z / Y"),
+    info(EDIT, "Move line / comment", "Alt+↑ ↓ / Ctrl+/"),
+    info(EDIT, "Command (>) / shell ($)", "Ctrl+E / Alt+E"),
+    info(EDIT, "Multi-cursor / wrap", "Alt+S W C / Alt+Z"),
+    info(EDIT, "Splits / all micro keys", "Ctrl+A D / Ctrl+G"),
+    info(APP, "Select tab", "Ctrl+1–8"),
+    info(APP, "Tab mode", "Ctrl+Space"),
+    info(APP, "Inspector mode", "Ctrl+I"),
     info(PREFS, "Scroll / choose / use", "↑ ↓ or K J / Tab / Space"),
     info(PREFS, "Next / previous Settings tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
     info(PREFS, "Search / open a tab by command", "/ / /settings <tab>"),
     info(PREFS, "Close", "Esc"),
 ];
 
-/// Whether the key of `c` works in `mode`.
-fn active_in(c: &Command, mode: Mode) -> bool {
+/// Second keys of listed commands (their titles mention them), with where they work.
+const ALIASES: &[(&str, &str, Group)] = &[
+    // The older composer key; terminal (clear), editor (go to line), files (path bar) and sidebar/inspector (Ctrl+→) keep it.
+    ("ctrl+l", "/composer-mode", GLOBAL),
+    // The chat's workspace key; an editor (duplicate line) or a terminal (EOF) keeps it.
+    ("ctrl+d", "/workspace", CHAT),
+];
+
+/// Whether a key of `group` that does `run` works in `mode`.
+fn active_in(group: Group, run: Run, mode: Mode) -> bool {
     if mode == Mode::Terminal {
-        return matches!(c.group, Group::Switch | Group::Notices) || matches!(c.run, Run::PanelZoom(_));
+        return matches!(group, Group::Switch | Group::Notices) || matches!(run, Run::PanelZoom(_));
     }
-    match c.group {
+    match group {
         Group::Switch | Group::Global | Group::Notices => true,
         // The agent tab's commands, from anywhere that shows or drives it.
         CHAT => matches!(mode, Mode::Composer | Mode::Conversation | Mode::Sidebar),
@@ -355,11 +378,23 @@ fn active_in(c: &Command, mode: Mode) -> bool {
 /// Whether the app's keymap may take this key press in `mode`. Keys the table doesn't list
 /// (F6, Ctrl+Q, a config file's own) work everywhere but in a terminal.
 pub fn key_active(key: egui::Key, mods: egui::Modifiers, mode: Mode) -> bool {
-    COMMANDS
+    if mode == Mode::App {
+        return mods.ctrl && !mods.alt && !mods.shift && !mods.mac_cmd
+            && matches!(key, egui::Key::Space | egui::Key::I |
+                egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4 |
+                egui::Key::Num5 | egui::Key::Num6 | egui::Key::Num7 | egui::Key::Num8);
+    }
+    let pressed = |spec: &str| KeySpec::parse(spec).is_ok_and(|k| k.matches(key, mods));
+    let listed = COMMANDS
         .iter()
         .filter(|c| c.run != Run::Info && !c.key.is_empty())
-        .find(|c| KeySpec::parse(c.key).is_ok_and(|k| k.matches(key, mods)))
-        .map_or(mode != Mode::Terminal, |c| active_in(c, mode))
+        .find(|c| pressed(c.key))
+        .map(|c| (c.group, c.run));
+    let alias = || {
+        let &(_, slash, group) = ALIASES.iter().find(|(k, ..)| pressed(k))?;
+        Some((group, find(slash)?.run))
+    };
+    listed.or_else(alias).map_or(mode != Mode::Terminal, |(group, run)| active_in(group, run, mode))
 }
 
 /// The guide of `mode`: (keys, what they do).
@@ -469,16 +504,13 @@ pub fn advertise(list: &mut Vec<SlashCommandInfo>) {
 
 /// The bindings of every command that has a key (the menus bind their own).
 pub fn bind(mut keymap: Keymap) -> Keymap {
-    for c in COMMANDS.iter().filter(|c| !matches!(c.run, Run::Info | Run::Menu(_)) && !c.key.is_empty()) {
-        keymap = keymap.bind(c.key, action(c.slash));
+    let listed = COMMANDS.iter().filter(|c| !matches!(c.run, Run::Info | Run::Menu(_)) && !c.key.is_empty());
+    let aliases = ALIASES.iter().map(|&(key, slash, _)| (key, slash));
+    for (key, slash) in listed.map(|c| (c.key, c.slash)).chain(aliases) {
+        keymap = keymap.bind(key, action(slash));
         if let Some(binding) = keymap.bindings.last_mut() {
             binding.while_typing = Some(true);
         }
-    }
-    // The older composer key; a terminal keeps it (clear).
-    keymap = keymap.bind("ctrl+l", action("/composer-mode"));
-    if let Some(binding) = keymap.bindings.last_mut() {
-        binding.while_typing = Some(true);
     }
     // Listed as one row.
     for n in 1..=8 {
@@ -546,6 +578,9 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             let mut focus_body = false;
             shell.with_loaded(|acrux| match parsed {
                 Ok(cmd) => {
+                    if acrux.mode == Mode::App && matches!(cmd, TabCmd::Select(_)) {
+                        focus_body = true;
+                    }
                     run_tab(acrux, cmd);
                     if acrux.focused().is_some_and(|t| t.files().is_some()) {
                         leave_text(acrux);
@@ -562,7 +597,16 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             shell.with_loaded(|acrux| {
                 let nav = &acrux.sidebar;
                 let on_keys = acrux.mode == Mode::Sidebar && nav.show_keys && nav.section == Section::Commands;
-                chosen = if on_keys && c.run == Run::Keys { Run::HideKeys } else { toggled(acrux.mode, c.run) };
+                let can_cycle = match (acrux.mode, c.run) {
+                    (Mode::Editor, Run::ModeEditor) => acrux.tabs.iter().filter(|t| t.editor().is_some()).count() > 1,
+                    (Mode::Terminal, Run::ModeTerminal) => acrux.tabs.iter().filter(|t| t.terminal().is_some()).count() > 1,
+                    _ => false,
+                };
+                chosen = if on_keys && c.run == Run::Keys {
+                    Run::HideKeys
+                } else {
+                    toggled(acrux.mode, c.run, can_cycle)
+                };
             });
             let focus = match chosen {
                 Run::Keys | Run::FocusSidebar | Run::QuickCommands | Run::Sessions => Some("sidebar"),
@@ -589,14 +633,13 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
     }
 }
 
-/// Selecting the mode already in use leaves it.
-fn toggled(mode: Mode, run: Run) -> Run {
+/// Selecting the mode already in use leaves it, except Editor and Terminal modes cycle open tabs
+/// of their kind when more than one is open.
+fn toggled(mode: Mode, run: Run, can_cycle: bool) -> Run {
     match (mode, run) {
         (Mode::Composer, Run::FocusComposer) => Run::FocusConversation,
-        (Mode::Conversation, Run::FocusConversation)
-        | (Mode::Files, Run::ModeFiles)
-        | (Mode::Terminal, Run::ModeTerminal)
-        | (Mode::Editor, Run::ModeEditor) => Run::FocusComposer,
+        (Mode::Conversation, Run::FocusConversation) | (Mode::Files, Run::ModeFiles) => Run::FocusComposer,
+        (Mode::Terminal, Run::ModeTerminal) | (Mode::Editor, Run::ModeEditor) if !can_cycle => Run::FocusComposer,
         (Mode::Sidebar, Run::FocusSidebar) | (Mode::Inspector, Run::FocusInspector) => Run::Leave,
         _ => run,
     }
@@ -610,12 +653,13 @@ pub fn close_all(acrux: &mut Acrux) {
     acrux.inspector.keyboard = false;
 }
 
-/// Brings the nearest tab that `is` the kind to the front (the active one first), or opens one,
-/// with any menu closed.
-fn go_tab(acrux: &mut Acrux, is: fn(&Tab) -> bool, open: fn(&mut Acrux)) {
+/// Brings the nearest tab that `is` the kind to the front (the active one first unless
+/// `skip_active` is set), or opens one, with any menu closed.
+fn go_tab(acrux: &mut Acrux, is: fn(&Tab) -> bool, open: fn(&mut Acrux), skip_active: bool) {
     close_all(acrux);
     let (len, at) = (acrux.tabs.len(), acrux.active);
-    match (0..len).map(|i| (at + i) % len).find(|&i| is(&acrux.tabs[i])) {
+    let start = usize::from(skip_active && len > 1);
+    match (start..len).map(|i| (at + i) % len).find(|&i| is(&acrux.tabs[i])) {
         Some(i) => acrux.select(i),
         None => open(acrux),
     }
@@ -624,7 +668,7 @@ fn go_tab(acrux: &mut Acrux, is: fn(&Tab) -> bool, open: fn(&mut Acrux)) {
 }
 
 fn agent_tab(acrux: &mut Acrux) {
-    go_tab(acrux, |t| t.agent().is_some(), |a| a.new_tab(None));
+    go_tab(acrux, |t| t.agent().is_some(), |a| a.new_tab(None), false);
 }
 
 /// Takes egui's keyboard focus away from a text field, so list keys reach the panel.
@@ -705,16 +749,23 @@ fn run(acrux: &mut Acrux, run: Run) {
             }
         }
         Run::ModeFiles => {
-            go_tab(acrux, |t| t.files().is_some(), |a| a.open_files(None));
+            go_tab(acrux, |t| t.files().is_some(), |a| a.open_files(None), false);
             leave_text(acrux);
         }
         Run::ModeTerminal => {
-            go_tab(acrux, |t| t.terminal().is_some(), |a| a.open_terminal(None, terminal::Shell::Default));
+            let cycle = acrux.mode == Mode::Terminal;
+            go_tab(acrux, |t| t.terminal().is_some(), |a| a.open_terminal(None, terminal::Shell::Default), cycle);
             leave_text(acrux);
+            if let Some(term) = acrux.focused_mut().and_then(|t| t.terminal_mut()) {
+                term.focus_requested = true;
+            }
+            acrux.mode_card = true;
         }
         Run::ModeEditor => {
-            go_tab(acrux, |t| t.editor().is_some(), |a| a.open_editor(None, None));
+            let cycle = acrux.mode == Mode::Editor;
+            go_tab(acrux, |t| t.editor().is_some(), |a| a.open_editor(None, None), cycle);
             acrux.focus_composer = false;
+            acrux.mode_card = true;
         }
         Run::Leave => {
             close_all(acrux);
@@ -737,7 +788,13 @@ fn run(acrux: &mut Acrux, run: Run) {
             leave_text(acrux);
             sidebar::focus_section(acrux, Section::Sessions, false);
         }
-        Run::Workspace => menus::open_workspace(acrux),
+        Run::Workspace => {
+            // The picker belongs to an agent tab: from a tool tab or the usage view, go to one.
+            if acrux.active_state().is_none() {
+                agent_tab(acrux);
+            }
+            menus::open_workspace(acrux);
+        }
         Run::FocusInspector => {
             close_all(acrux);
             leave_text(acrux);
@@ -942,6 +999,13 @@ mod tests {
         assert!(on(Key::PageUp, Modifiers::NONE, Mode::Conversation) && !on(Key::PageUp, Modifiers::NONE, Mode::Sidebar));
         // Globals and keys the table doesn't know work in every other mode.
         assert!(on(Key::B, ctrl | Modifiers::SHIFT, Mode::Files) && on(Key::Q, ctrl, Mode::Composer));
+        for key in [Key::Num1, Key::Num8, Key::Space, Key::I] {
+            assert!(on(key, ctrl, Mode::App));
+            assert!(!on(key, ctrl | Modifiers::SHIFT, Mode::App));
+        }
+        for key in [Key::Num0, Key::Num9, Key::B, Key::Comma, Key::F1] {
+            assert!(!on(key, ctrl, Mode::App));
+        }
     }
 
     #[test]

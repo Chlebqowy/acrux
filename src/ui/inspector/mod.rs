@@ -2,7 +2,7 @@
 //! `.steps-card`-style card (glass, 44 px header with a gradient badge, title, meta, chevron).
 //! Keys while it has focus are the left sidebar's: the keyboard stands on a card and a row in
 //! it (the card's header is row 0). 1…4 jump to a card (again: open or close it), ←/→, H/L and
-//! Tab/Shift+Tab change card, Ctrl+↑/↓ go to the card above or below, ↑/↓ (K/J) choose a row,
+//! Tab/Shift+Tab change card, Ctrl+↑/↓ (K/J) go to the card above or below, ↑/↓ (K/J) choose a row,
 //! Enter/Space use it (switch to a session, copy the phone URL, share, open or close a card),
 //! Esc goes back. Ctrl+Shift+I hides the panel (all keys: `ui::commands`). The header has
 //! collapse-all and hide buttons. Spec: `docs/design/renderers.md`.
@@ -62,7 +62,7 @@ impl Section {
         Self::ALL[(self.position() as isize + by).rem_euclid(Self::ALL.len() as isize) as usize]
     }
 
-    /// The card above (-1) or below (1), if any (Ctrl+↑/↓, like the sidebar's Ctrl+arrows).
+    /// The card above (-1) or below (1), if any (Ctrl+↑/↓ or K/J, like the sidebar's Ctrl+arrows).
     fn neighbor(self, by: isize) -> Option<Section> {
         Self::ALL.get(self.position().checked_add_signed(by)?).copied()
     }
@@ -344,10 +344,10 @@ fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>, sessions: &[ses
         }
         moved = true;
     }
-    // Ctrl+↑/↓: the card above or below (read before the plain arrows); ←/→ have none.
+    // Ctrl+↑/↓ (K/J): the card above or below (read before the plain arrows); ←/→ have none.
     let direction = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight]
         .into_iter()
-        .find(|key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, *key)));
+        .find(|key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, *key) || i.consume_key(Modifiers::CTRL, *key)));
     let vertical = match direction {
         Some(Key::ArrowUp) => nav.section.neighbor(-1),
         Some(Key::ArrowDown) => nav.section.neighbor(1),

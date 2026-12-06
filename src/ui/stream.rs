@@ -930,6 +930,10 @@ fn waiting(s: &AppState) -> bool {
         && !matches!(s.items.last(), Some(StreamItem::Assistant { markdown, .. }) if !markdown.trim().is_empty())
 }
 
+pub fn id(tab: u64) -> egui::Id {
+    egui::Id::unique("acrux-stream").with(tab)
+}
+
 /// Draw the conversation over all of `ui`. Returns commands and any clicked file open request.
 pub fn conversation(
     ui: &mut Ui,
@@ -942,6 +946,7 @@ pub fn conversation(
 ) -> StreamOutput {
     let mut out = StreamOutput::default();
     let guide = super::mode::guide_rect(ui.ctx());
+    let mut queue_top = None;
     egui::ScrollArea::vertical()
         .id_salt(follow_id)
         .auto_shrink([false, false])
@@ -956,8 +961,24 @@ pub fn conversation(
                     out.cmds.extend(home::show(ui, s, t));
                 }
                 stream_parts(ui, s, t, reading, reading_mode, guide, fold, &mut out);
+                for prompt in &s.queued_prompts {
+                    let row = ui.push_id(("queued", &prompt.id), |ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            show_user_message(ui, &prompt.text, t);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                ui.label(egui::RichText::new("Queued").size(11.0).color(t.muted));
+                            });
+                        }).response.rect
+                    }).inner.intersect(ui.clip_rect());
+                    if row.is_positive() && queue_top.is_none() {
+                        queue_top = Some(row.top().floor());
+                    }
+                    ui.add_space(MSG_GAP);
+                }
                 ui.add_space(S2);
             });
         });
+    super::mode::set_queue_top(ui.ctx(), follow_id, queue_top);
     out
 }

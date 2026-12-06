@@ -333,7 +333,7 @@ fn keys(
     // Read modified arrows before the plain commands.
     let direction = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight]
         .into_iter()
-        .find(|key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, *key)));
+        .find(|key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, *key) || i.consume_key(Modifiers::CTRL, *key)));
     let direction = direction.and_then(|key| neighbor(ui, rect, nav, s, split, key, false));
     let tabbed = ui.input_mut(|i| {
         let reverse = i.modifiers.shift;
