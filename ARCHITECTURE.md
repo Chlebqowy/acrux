@@ -207,8 +207,6 @@ src/orbit/session_store.rs  local transcripts and per-session queued prompts in 
                     store by `(mtime, len)`. Legacy title overrides and removals
                     move to `session-meta.json` with a `sessions.metadata-v0.json` backup.
 src/orbit/session_journal.rs  batches live transcript updates per tab, persists queued prompts on every queue change (with a `SavedTab.queued` fallback before a real session ID arrives), restores them as queued bubbles on reopen and auto-drains FIFO once the session is ready, and replays stored history
-                    Queued edits use runtime IDs in the desktop transcript and on PC links.
-                    The engine changes the text in place and publishes the updated queue.
                     through the same app state handlers. `acp/transcript.rs` encodes and decodes
                     the Orbit update objects. The shared catalog scans native history and saved
                     rows on launch and once per minute. Every local tab, active or in the background,
@@ -216,6 +214,8 @@ src/orbit/session_journal.rs  batches live transcript updates per tab, persists 
                     Tabs and /resume show the selected session first, then rows by update time.
                     Open and New reuse the current chat tab. Displaced work and drafts stay in Active
                     Sessions. Phone tabs use the peer's session list broadcasts and history messages.
+                    Queued edits use runtime IDs in the desktop transcript and on PC links.
+                    The engine changes the text in place and publishes the updated queue.
 src/orbit/history.rs  backfills older Claude and Codex transcripts from their JSONL files.
                     Antigravity and Local hand their native replay to the same history path.
                     Native session IDs and transcripts still restore the agent's model context.
