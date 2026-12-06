@@ -251,15 +251,22 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let body_w = strip.width().min(viewport.width());
     let pair_avail = ((body_w - gap) / 2.0).max(140.0);
     let can_pair = !portrait && details && pair_avail >= 240.0;
+    let two_col = acrux.mode == Mode::Terminal && fit == super::fx::GuideFit::Shrink;
     let available = if can_pair { pair_avail } else { body_w.max(140.0) };
+    let switch_avail = if two_col && can_pair { ((body_w - gap) / 3.0).max(200.0) } else { available };
     let switches = commands::switch_guide();
     let rows: Vec<_> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
-    let switch = KeyCard::lay(ui, "Change mode", &rows, available, t);
+    let switch = KeyCard::lay(ui, "Change mode", &rows, switch_avail, t);
     let detail = details.then(|| {
         let title = format!("{} mode", acrux.mode.label());
         let mut rows = commands::guide(acrux.mode);
         rows.push(("F1", "All keys and commands"));
-        KeyCard::lay(ui, &title, &rows, available, t)
+        if two_col {
+            let detail_avail = if can_pair { (body_w - gap - switch.size.x).max(140.0) } else { body_w.max(140.0) };
+            KeyCard::lay_columns(ui, &title, &rows, detail_avail, 2, t)
+        } else {
+            KeyCard::lay(ui, &title, &rows, available, t)
+        }
     });
     let detail_width = detail.as_ref().map_or(0.0, |card| card.size.x);
     let switch_width = switch.size.x;

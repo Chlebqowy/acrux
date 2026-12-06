@@ -62,7 +62,7 @@ pub fn icon_button(ui: &Ui, rect: Rect, label: &str, icon: Icon, size: f32, enab
     let r = interact(ui, rect, label, label, enabled, None);
     let o = if enabled { 1.0 } else { DISABLED };
     let fg = if r.hovered() && enabled {
-        ui.painter().rect_filled(rect, R_CTRL, t.hover);
+        ui.painter().rect_filled(rect, t.surface.ctrl_radius, t.hover);
         t.text
     } else {
         t.text2
@@ -88,7 +88,7 @@ pub fn xs_button(
     t: &Tokens,
 ) -> Response {
     let r = interact(ui, rect, label, label, enabled, None);
-    paint_button_styled(ui, &r, rect, kind, 14.0, icon, label, xs_style(kind), 4.0, enabled, t);
+    paint_button_styled(ui, &r, rect, kind, t.surface.pill_radius(rect.height()), icon, label, xs_style(kind), 4.0, enabled, t);
     r
 }
 
@@ -103,7 +103,7 @@ pub fn sm_button(
     t: &Tokens,
 ) -> Response {
     let r = interact(ui, rect, label, label, enabled, None);
-    paint_button_styled(ui, &r, rect, kind, R_CTRL, icon, label, CONTROL, 8.0, enabled, t);
+    paint_button_styled(ui, &r, rect, kind, t.surface.ctrl_radius, icon, label, CONTROL, 8.0, enabled, t);
     r
 }
 
@@ -200,7 +200,7 @@ pub fn secondary_fill(p: &egui::Painter, rect: Rect, radius: f32, hot: bool, o: 
         (t.fx.surface_raised, super::paint::mix(t.fx.agent[1], 0.10, t.fx.surface), t.fx.border)
     };
     gradient_rect(p, rect, radius, &Gradient::even(120.0, &[a, b]).gamma_multiply(o));
-    p.rect_stroke(rect, radius, Stroke::new(1.0, border.gamma_multiply(o)), StrokeKind::Inside);
+    p.rect_stroke(rect, radius, Stroke::new(t.surface.border_subtle, border.gamma_multiply(o)), StrokeKind::Inside);
 }
 
 /// Width a [`button`] needs for `label` (padding 12 each side).
@@ -264,41 +264,91 @@ pub fn tag(ui: &Ui, right: f32, cy: f32, text: &str, grad: &Gradient, ink: Color
     rect
 }
 
-/// Widest a [`KeyCard`] gets.
+/// Widest a single column in a [`KeyCard`] gets.
 const KEY_CARD_W: f32 = 330.0;
 const CARD_PAD: f32 = 12.0;
 const CARD_COL_GAP: f32 = 12.0;
 const CARD_ROW_GAP: f32 = 4.0;
+/// Horizontal gap between side-by-side columns in a multi-column [`KeyCard`].
+const CARD_GROUP_GAP: f32 = 16.0;
+/// Minimum inner width of each column when laying out multiple columns.
+const MIN_COL_W: f32 = 160.0;
+
+struct KeyColumn {
+    rows: Vec<(Arc<egui::Galley>, Arc<egui::Galley>)>,
+    key_w: f32,
+    width: f32,
+    height: f32,
+}
+
+impl KeyColumn {
+    fn lay(ui: &Ui, rows: &[(&str, &str)], max_w: f32, t: &Tokens) -> Self {
+        let keys: Vec<_> =
+            rows.iter().map(|(key, _)| CODE_LINE.galley_wrapped(ui, key, t.accent_strong, max_w * 0.5)).collect();
+        let key_w = keys.iter().fold(0.0f32, |w, g| w.max(g.size().x));
+        let what_max = (max_w - key_w - CARD_COL_GAP).max(40.0);
+        let rows: Vec<_> = keys
+            .into_iter()
+            .zip(rows)
+            .map(|(key, (_, what))| (key, META.galley_wrapped(ui, what, t.text2, what_max)))
+            .collect();
+        let what_w = rows.iter().fold(0.0f32, |w, r| w.max(r.1.size().x));
+        let width = (key_w + CARD_COL_GAP + what_w).ceil();
+        let height: f32 = rows.iter().map(|r| r.0.size().y.max(r.1.size().y) + CARD_ROW_GAP).sum();
+        Self { rows, key_w, width, height }
+    }
+
+    fn paint(self, p: &egui::Painter, left: f32, top: f32, t: &Tokens) {
+        let mut y = top;
+        for (key, what) in self.rows {
+            let h = key.size().y.max(what.size().y);
+            p.galley(pos2(left, y), key, t.accent_strong);
+            p.galley(pos2(left + self.key_w + CARD_COL_GAP, y), what, t.text2);
+            y += h + CARD_ROW_GAP;
+        }
+    }
+}
 
 /// A laid out key guide: a titled card of (keys, what they do), as wide as its content, on
 /// mobile's popover surface with its drifting menu blobs.
 pub struct KeyCard {
     title: Arc<egui::Galley>,
-    rows: Vec<(Arc<egui::Galley>, Arc<egui::Galley>)>,
-    key_w: f32,
+    columns: Vec<KeyColumn>,
     pub size: egui::Vec2,
 }
 
 impl KeyCard {
     /// At most `max_w` wide (and inside the window): long titles, keys and descriptions wrap.
     pub fn lay(ui: &Ui, title: &str, rows: &[(&str, &str)], max_w: f32, t: &Tokens) -> Self {
-        let max_w = max_w.min(KEY_CARD_W).min(ui.ctx().content_rect().width() - 16.0).max(140.0);
-        let inner = max_w - 2.0 * CARD_PAD;
-        let keys: Vec<_> =
-            rows.iter().map(|(key, _)| CODE_LINE.galley_wrapped(ui, key, t.accent_strong, inner * 0.5)).collect();
-        let key_w = keys.iter().fold(0.0f32, |w, g| w.max(g.size().x));
-        let what_max = (inner - key_w - CARD_COL_GAP).max(40.0);
-        let rows: Vec<_> = keys
-            .into_iter()
-            .zip(rows)
-            .map(|(key, (_, what))| (key, META.galley_wrapped(ui, what, t.text2, what_max)))
-            .collect();
+        Self::lay_columns(ui, title, rows, max_w, 1, t)
+    }
+
+    /// Lays out `rows` across `cols` side-by-side columns, falling back to 1 column when `max_w`
+    /// is too narrow for readable columns.
+    pub fn lay_columns(ui: &Ui, title: &str, rows: &[(&str, &str)], max_w: f32, cols: usize, t: &Tokens) -> Self {
+        let win_w = (ui.ctx().content_rect().width() - 16.0).max(140.0);
+        let cols = cols.max(1).min(rows.len().max(1));
+        let col_gaps = CARD_GROUP_GAP * cols.saturating_sub(1) as f32;
+        let max_total = (KEY_CARD_W * cols as f32 + col_gaps).min(win_w);
+        let card_max_w = max_w.min(max_total).max(140.0);
+        let inner = (card_max_w - 2.0 * CARD_PAD).max(80.0);
+        let cols = if cols > 1 && (inner - col_gaps) / cols as f32 >= MIN_COL_W { cols } else { 1 };
+        let col_gaps = CARD_GROUP_GAP * cols.saturating_sub(1) as f32;
+        let col_max_w = ((inner - col_gaps) / cols as f32).max(80.0);
+
+        let per_col = rows.len().div_ceil(cols).max(1);
+        let columns: Vec<KeyColumn> = if rows.is_empty() {
+            Vec::new()
+        } else {
+            rows.chunks(per_col).map(|chunk| KeyColumn::lay(ui, chunk, col_max_w, t)).collect()
+        };
+        let used_gaps = CARD_GROUP_GAP * columns.len().saturating_sub(1) as f32;
+        let cols_w: f32 = columns.iter().map(|c| c.width).sum::<f32>() + used_gaps;
+        let rows_h: f32 = columns.iter().fold(0.0f32, |h, c| h.max(c.height));
         let title = TEXT_BOLD.galley_wrapped(ui, title, t.accent, inner);
-        let what_w = rows.iter().fold(0.0f32, |w, r| w.max(r.1.size().x));
-        let rows_h: f32 = rows.iter().map(|r| r.0.size().y.max(r.1.size().y) + CARD_ROW_GAP).sum();
-        let width = (key_w + CARD_COL_GAP + what_w).max(title.size().x).ceil() + 2.0 * CARD_PAD;
+        let width = cols_w.max(title.size().x).ceil() + 2.0 * CARD_PAD;
         let height = (2.0 * CARD_PAD + title.size().y + CARD_ROW_GAP + rows_h).ceil();
-        Self { title, rows, key_w, size: vec2(width, height) }
+        Self { title, columns, size: vec2(width, height) }
     }
 
     pub fn show(self, ui: &mut Ui, t: &Tokens) -> Rect {
@@ -318,14 +368,16 @@ impl KeyCard {
         let title_h = self.title.size().y;
         p.galley(pos2(left, rect.top() + CARD_PAD), self.title, t.accent);
         let rows_top = rect.top() + CARD_PAD + title_h + 2.0 * CARD_ROW_GAP;
-        if self.size.y <= card_h + 0.5 {
-            let mut y = rows_top;
-            for (key, what) in self.rows {
-                let h = key.size().y.max(what.size().y);
-                p.galley(pos2(left, y), key, t.accent_strong);
-                p.galley(pos2(left + self.key_w + CARD_COL_GAP, y), what, t.text2);
-                y += h + CARD_ROW_GAP;
+        let paint_columns = |p: &egui::Painter, start_x: f32, top: f32, columns: Vec<KeyColumn>| {
+            let mut x = start_x;
+            for col in columns {
+                let col_w = col.width;
+                col.paint(p, x, top, t);
+                x += col_w + CARD_GROUP_GAP;
             }
+        };
+        if self.size.y <= card_h + 0.5 {
+            paint_columns(p, left, rows_top, self.columns);
         } else {
             let inner = Rect::from_min_max(
                 pos2(left, rows_top),
@@ -339,16 +391,9 @@ impl KeyCard {
                     .min_scrolled_height(0.0)
                     .max_height(inner.height())
                     .show(&mut child, |ui| {
-                        let rows_h: f32 = self.rows.iter().map(|(k, w)| k.size().y.max(w.size().y) + CARD_ROW_GAP).sum();
+                        let rows_h: f32 = self.columns.iter().fold(0.0f32, |h, c| h.max(c.height));
                         let (r, _) = ui.allocate_exact_size(vec2(inner.width(), rows_h), Sense::hover());
-                        let p = ui.painter();
-                        let mut y = r.top();
-                        for (key, what) in self.rows {
-                            let h = key.size().y.max(what.size().y);
-                            p.galley(pos2(r.left(), y), key, t.accent_strong);
-                            p.galley(pos2(r.left() + self.key_w + CARD_COL_GAP, y), what, t.text2);
-                            y += h + CARD_ROW_GAP;
-                        }
+                        paint_columns(ui.painter(), r.left(), r.top(), self.columns);
                     });
             }
         }

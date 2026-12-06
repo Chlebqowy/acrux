@@ -515,3 +515,43 @@ fn alt_shift_m_toggles_guide_fit_live_without_changing_saved_default() {
     w.press(Key::M, alt_shift);
     assert_eq!(w.acrux(|a| (a.prefs.guide_fit, a.guide_fit())), (GuideFit::Shrink, GuideFit::Morph));
 }
+
+#[test]
+fn shrink_window_terminal_mode_lays_guide_in_two_columns() {
+    let mut w = Window::new();
+    let alt_shift = Modifiers { alt: true, shift: true, ..Modifiers::NONE };
+
+    // Enter Terminal mode in Morph (1-column detail card).
+    w.press(Key::J, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Terminal);
+    let morph_cards = acrux::ui::mode::guide_cards(&w.ctx);
+    assert_eq!(morph_cards.len(), 2);
+    let morph_detail = morph_cards[0];
+
+    // Switch to Shrink window mode: Terminal mode guide takes 2 columns (wider and shorter).
+    w.press(Key::M, alt_shift);
+    assert_eq!(w.mode(), Mode::Terminal);
+    let shrink_cards = acrux::ui::mode::guide_cards(&w.ctx);
+    assert_eq!(shrink_cards.len(), 2);
+    let shrink_detail = shrink_cards[0];
+    assert!(
+        shrink_detail.width() > morph_detail.width() + 80.0,
+        "expected 2-column detail card to be wider: shrink={} morph={}",
+        shrink_detail.width(),
+        morph_detail.width()
+    );
+    assert!(
+        shrink_detail.height() < morph_detail.height() * 0.7,
+        "expected 2-column detail card to be shorter: shrink={} morph={}",
+        shrink_detail.height(),
+        morph_detail.height()
+    );
+
+    // Other modes stay single-column in Shrink mode.
+    w.press(Key::E, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Editor);
+    let editor_shrink = acrux::ui::mode::guide_cards(&w.ctx)[0];
+    w.press(Key::M, alt_shift);
+    let editor_morph = acrux::ui::mode::guide_cards(&w.ctx)[0];
+    assert!((editor_shrink.width() - editor_morph.width()).abs() < 1.0);
+}
