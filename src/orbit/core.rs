@@ -206,7 +206,7 @@ impl UsageWatch {
     /// another thread; the result comes back as [`AcpEvent::SessionUsage`].
     fn tick(&mut self, state: &AppState, acp_tx: &mpsc::UnboundedSender<AcpEvent>) {
         let Some(id) = state.session_id.as_deref() else { return };
-        if state.remote_peer || state.backend == BackendKind::Local || super::session_journal::is_placeholder(id) {
+        if state.remote_peer || state.backend == BackendKind::Local || super::session_journal::is_placeholder_id(id) {
             return;
         }
         let now = Instant::now();
