@@ -13,7 +13,7 @@ use crate::orbit::checkpoint::{
     clear_paused_state_file, load_paused_state,
     mark_all_active_halted, save_last_layout, save_paused_state,
 };
-use crate::orbit::remote::{RemoteCommand, RemotePhoneClient, RemoteServer, RemoteSnapshot};
+use crate::orbit::remote::{RemoteCommand, RemoteEvent, RemotePhoneClient, RemoteServer, RemoteSnapshot};
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::state::{
     AppState, ConnectionState, FocusPane, PickerKind, PickerOption, QueuedPrompt, RolloverPhase,
@@ -789,7 +789,7 @@ pub(crate) async fn run_palette_action(
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
     sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-    remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
+    remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
 ) {
     state.show_palette = false;
                 match id {
@@ -1350,7 +1350,7 @@ pub(crate) async fn execute_slash_command(
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
     sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-    remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
+    remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
 ) {
     let parts: Vec<&str> = cmd.split_whitespace().collect();
     let head = parts.first().copied().unwrap_or_default();
@@ -1997,7 +1997,7 @@ pub(crate) async fn activate_sidebar_selection(
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
     sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-    remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
+    remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
 ) {
     match state.sidebar_section {
         SidebarSection::Workspaces => {
@@ -2063,7 +2063,7 @@ pub(crate) async fn start_remote_server(
     bins: &BinPaths,
     state: &mut AppState,
     remote_srv: &mut Option<RemoteServer>,
-    remote_tx: mpsc::UnboundedSender<RemoteCommand>,
+    remote_tx: mpsc::UnboundedSender<RemoteEvent>,
 ) {
     let snap = build_remote_snapshot(state);
     // Always authenticate the bridge: generate+persist a token on first use instead of the
@@ -2093,7 +2093,7 @@ pub(crate) async fn toggle_remote_server(
     bins: &BinPaths,
     state: &mut AppState,
     remote_srv: &mut Option<RemoteServer>,
-    remote_tx: mpsc::UnboundedSender<RemoteCommand>,
+    remote_tx: mpsc::UnboundedSender<RemoteEvent>,
 ) {
     if let Some(srv) = remote_srv.take() {
         srv.stop().await;

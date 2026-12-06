@@ -7,11 +7,12 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc, Mutex, Semaphore};
+use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
 
 /// Cap on concurrent client connections, so a hostile peer can't exhaust tasks/sockets.
@@ -46,6 +47,31 @@ pub enum RemoteCommand {
     },
 }
 
+static NEXT_SERVER_ID: AtomicU64 = AtomicU64::new(1);
+
+pub struct RemoteEvent {
+    server_id: u64,
+    command: RemoteCommand,
+}
+
+impl RemoteEvent {
+    pub fn for_server(self, server: Option<&RemoteServer>) -> Option<RemoteCommand> {
+        server.filter(|server| server.id == self.server_id).map(|_| self.command)
+    }
+}
+
+#[derive(Clone)]
+struct RemoteSender {
+    server_id: u64,
+    events: mpsc::UnboundedSender<RemoteEvent>,
+}
+
+impl RemoteSender {
+    fn send(&self, command: RemoteCommand) {
+        let _ = self.events.send(RemoteEvent { server_id: self.server_id, command });
+    }
+}
+
 /// Snapshot of live `agytui` state exposed to `/health`, `/api/sessions`, and `bridge:hello`.
 #[derive(Debug, Clone)]
 pub struct RemoteSnapshot {
@@ -65,6 +91,7 @@ pub struct RemoteSnapshot {
 }
 
 pub struct RemoteServer {
+    id: u64,
     pub bind_addr: String,
     pub lan_url: String,
     pub port: u16,
@@ -73,6 +100,7 @@ pub struct RemoteServer {
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     client_count: Arc<AtomicUsize>,
     shutdown_tx: mpsc::Sender<()>,
+    listener_task: JoinHandle<()>,
 }
 
 impl RemoteServer {
@@ -80,8 +108,10 @@ impl RemoteServer {
         port: u16,
         token: String,
         initial_snapshot: RemoteSnapshot,
-        cmd_tx: mpsc::UnboundedSender<RemoteCommand>,
+        events: mpsc::UnboundedSender<RemoteEvent>,
     ) -> Result<Self> {
+        let id = NEXT_SERVER_ID.fetch_add(1, Ordering::Relaxed);
+        let cmd_tx = RemoteSender { server_id: id, events };
         let bind_addr = format!("0.0.0.0:{port}");
         let listener = TcpListener::bind(&bind_addr)
             .await
@@ -101,10 +131,13 @@ impl RemoteServer {
         let tok_clone = token.clone();
         let conn_limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
 
-        tokio::spawn(async move {
+        let listener_task = tokio::spawn(async move {
+            let mut connections = JoinSet::new();
             loop {
                 tokio::select! {
+                    biased;
                     _ = shutdown_rx.recv() => break,
+                    _ = connections.join_next(), if !connections.is_empty() => {}
                     accept_res = listener.accept() => {
                         let Ok((stream, _peer)) = accept_res else {
                             continue;
@@ -119,16 +152,18 @@ impl RemoteServer {
                         let cnt = Arc::clone(&cnt_arc);
                         let cmd_tx = cmd_tx.clone();
                         let tok = tok_clone.clone();
-                        tokio::spawn(async move {
+                        connections.spawn(async move {
                             let _permit = permit; // released when this connection ends
                             let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx).await;
                         });
                     }
                 }
             }
+            connections.shutdown().await;
         });
 
         Ok(Self {
+            id,
             bind_addr,
             lan_url,
             port,
@@ -137,6 +172,7 @@ impl RemoteServer {
             snapshot,
             client_count,
             shutdown_tx,
+            listener_task,
         })
     }
 
@@ -168,6 +204,7 @@ impl RemoteServer {
 
     pub async fn stop(self) {
         let _ = self.shutdown_tx.send(()).await;
+        let _ = self.listener_task.await;
     }
 }
 
@@ -177,7 +214,7 @@ async fn handle_connection(
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     broadcast_tx: broadcast::Sender<String>,
     client_count: Arc<AtomicUsize>,
-    cmd_tx: mpsc::UnboundedSender<RemoteCommand>,
+    cmd_tx: RemoteSender,
 ) -> Result<()> {
     // Bound the handshake phase so a slow/stalled client can't hold the connection (and its
     // semaphore permit) open indefinitely.
@@ -313,10 +350,10 @@ async fn run_ws_session(
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     broadcast_tx: broadcast::Sender<String>,
     client_count: Arc<AtomicUsize>,
-    cmd_tx: mpsc::UnboundedSender<RemoteCommand>,
+    cmd_tx: RemoteSender,
 ) -> Result<()> {
     let count = client_count.fetch_add(1, Ordering::Relaxed) + 1;
-    let _ = cmd_tx.send(RemoteCommand::ClientCountChanged(count));
+    cmd_tx.send(RemoteCommand::ClientCountChanged(count));
 
     // Send bridge:hello (matches agy-pocket bridge/server.mjs)
     {
@@ -339,7 +376,7 @@ async fn run_ws_session(
     let (mut reader, mut writer) = stream.into_split();
     let (direct_tx, mut direct_rx) = mpsc::unbounded_channel::<String>();
 
-    let writer_task = tokio::spawn(async move {
+    let write = async move {
         loop {
             tokio::select! {
                 Some(msg) = direct_rx.recv() => {
@@ -360,106 +397,111 @@ async fn run_ws_session(
                 }
             }
         }
-    });
+    };
 
-    while let Ok(Some(frame)) = read_ws_frame(&mut reader).await {
-        match frame {
-            WsFrame::Text(txt) => {
-                if let Ok(msg) = serde_json::from_str::<Value>(&txt) {
-                    let req_id = msg.get("reqId").cloned();
-                    let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
-                    let reply = |mut payload: Value| {
-                        if let (Some(rid), Some(obj)) = (&req_id, payload.as_object_mut()) {
-                            obj.insert("reqId".to_string(), rid.clone());
-                        }
-                        let _ = direct_tx.send(payload.to_string());
-                    };
+    let read = async {
+        while let Ok(Some(frame)) = read_ws_frame(&mut reader).await {
+            match frame {
+                WsFrame::Text(txt) => {
+                    if let Ok(msg) = serde_json::from_str::<Value>(&txt) {
+                        let req_id = msg.get("reqId").cloned();
+                        let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
+                        let reply = |mut payload: Value| {
+                            if let (Some(rid), Some(obj)) = (&req_id, payload.as_object_mut()) {
+                                obj.insert("reqId".to_string(), rid.clone());
+                            }
+                            let _ = direct_tx.send(payload.to_string());
+                        };
 
-                    match msg_type {
-                        "session:prompt" => {
-                            if let Some(text) = msg.get("text").and_then(Value::as_str) {
-                                let _ = cmd_tx.send(RemoteCommand::Prompt {
-                                    text: text.to_string(),
-                                });
-                                reply(json!({ "type": "session:prompt_result", "result": { "ok": true } }));
+                        match msg_type {
+                            "session:prompt" => {
+                                if let Some(text) = msg.get("text").and_then(Value::as_str) {
+                                    cmd_tx.send(RemoteCommand::Prompt {
+                                        text: text.to_string(),
+                                    });
+                                    reply(json!({ "type": "session:prompt_result", "result": { "ok": true } }));
+                                }
                             }
-                        }
-                        "session:new" => {
-                            let cwd = msg.get("cwd").and_then(Value::as_str).map(ToString::to_string);
-                            let _ = cmd_tx.send(RemoteCommand::NewSession { cwd });
-                            let s = snapshot.lock().await.clone();
-                            reply(json!({ "type": "session:created", "session": session_json(&s) }));
-                        }
-                        "session:cancel" => {
-                            let _ = cmd_tx.send(RemoteCommand::Cancel);
-                            reply(json!({ "type": "session:cancelled" }));
-                        }
-                        "session:set_mode" => {
-                            if let Some(mode_id) = msg.get("modeId").and_then(Value::as_str) {
-                                let _ = cmd_tx.send(RemoteCommand::SetMode {
-                                    mode_id: mode_id.to_string(),
-                                });
-                                reply(json!({ "type": "session:mode_updated", "modeId": mode_id }));
+                            "session:new" => {
+                                let cwd = msg.get("cwd").and_then(Value::as_str).map(ToString::to_string);
+                                cmd_tx.send(RemoteCommand::NewSession { cwd });
+                                let s = snapshot.lock().await.clone();
+                                reply(json!({ "type": "session:created", "session": session_json(&s) }));
                             }
-                        }
-                        "session:set_model" => {
-                            if let Some(model_id) = msg.get("modelId").and_then(Value::as_str) {
-                                let _ = cmd_tx.send(RemoteCommand::SetModel {
-                                    model_id: model_id.to_string(),
-                                });
-                                reply(json!({ "type": "session:model_updated", "modelId": model_id }));
+                            "session:cancel" => {
+                                cmd_tx.send(RemoteCommand::Cancel);
+                                reply(json!({ "type": "session:cancelled" }));
                             }
-                        }
-                        "permission:respond" => {
-                            let rpc_id = msg.get("rpcId").cloned().unwrap_or(Value::Null);
-                            let option_id = msg
-                                .get("optionId")
-                                .and_then(Value::as_str)
-                                .map(ToString::to_string);
-                            let cancelled = msg
-                                .get("cancelled")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false);
-                            let answers = msg.get("answers").and_then(Value::as_object).map(|map| {
-                                map.iter()
-                                    .filter_map(|(q, a)| Some((q.clone(), vec![a.as_str()?.to_string()])))
-                                    .collect()
-                            });
-                            let _ = cmd_tx.send(RemoteCommand::PermissionRespond {
-                                answers,
-                                rpc_id,
-                                option_id,
-                                cancelled,
-                            });
-                            reply(json!({ "type": "permission:ack", "ok": true }));
-                        }
-                        "session:history" => {
-                            let s = snapshot.lock().await.clone();
-                            reply(json!({
-                                "type": "session:history",
-                                "sessionId": s.session_id,
-                                "events": s.history_events
-                            }));
-                            if !s.queued_prompts.is_empty() {
+                            "session:set_mode" => {
+                                if let Some(mode_id) = msg.get("modeId").and_then(Value::as_str) {
+                                    cmd_tx.send(RemoteCommand::SetMode {
+                                        mode_id: mode_id.to_string(),
+                                    });
+                                    reply(json!({ "type": "session:mode_updated", "modeId": mode_id }));
+                                }
+                            }
+                            "session:set_model" => {
+                                if let Some(model_id) = msg.get("modelId").and_then(Value::as_str) {
+                                    cmd_tx.send(RemoteCommand::SetModel {
+                                        model_id: model_id.to_string(),
+                                    });
+                                    reply(json!({ "type": "session:model_updated", "modelId": model_id }));
+                                }
+                            }
+                            "permission:respond" => {
+                                let rpc_id = msg.get("rpcId").cloned().unwrap_or(Value::Null);
+                                let option_id = msg
+                                    .get("optionId")
+                                    .and_then(Value::as_str)
+                                    .map(ToString::to_string);
+                                let cancelled = msg
+                                    .get("cancelled")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                let answers = msg.get("answers").and_then(Value::as_object).map(|map| {
+                                    map.iter()
+                                        .filter_map(|(q, a)| Some((q.clone(), vec![a.as_str()?.to_string()])))
+                                        .collect()
+                                });
+                                cmd_tx.send(RemoteCommand::PermissionRespond {
+                                    answers,
+                                    rpc_id,
+                                    option_id,
+                                    cancelled,
+                                });
+                                reply(json!({ "type": "permission:ack", "ok": true }));
+                            }
+                            "session:history" => {
+                                let s = snapshot.lock().await.clone();
                                 reply(json!({
-                                    "type": "acp:queue",
+                                    "type": "session:history",
                                     "sessionId": s.session_id,
-                                    "queued": s.queued_prompts
+                                    "events": s.history_events
                                 }));
+                                if !s.queued_prompts.is_empty() {
+                                    reply(json!({
+                                        "type": "acp:queue",
+                                        "sessionId": s.session_id,
+                                        "queued": s.queued_prompts
+                                    }));
+                                }
                             }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
+                WsFrame::Close => break,
+                WsFrame::Ping(_) | WsFrame::Pong => {}
             }
-            WsFrame::Close => break,
-            WsFrame::Ping(_) | WsFrame::Pong => {}
         }
-    }
+    };
 
-    writer_task.abort();
+    tokio::select! {
+        () = write => {}
+        () = read => {}
+    }
     let remaining = client_count.fetch_sub(1, Ordering::Relaxed).saturating_sub(1);
-    let _ = cmd_tx.send(RemoteCommand::ClientCountChanged(remaining));
+    cmd_tx.send(RemoteCommand::ClientCountChanged(remaining));
     Ok(())
 }
 

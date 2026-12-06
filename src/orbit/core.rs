@@ -15,7 +15,7 @@ use crate::orbit::cloud;
 use crate::orbit::config::AppConfig;
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::engine::*;
-use crate::orbit::remote::{RemoteCommand, RemoteServer};
+use crate::orbit::remote::{RemoteEvent, RemoteServer};
 use crate::orbit::state::{AppState, PickerKind, PickerOption, RolloverPhase, SidebarSection};
 use crate::orbit::usage::{AUTO_REFRESH_INTERVAL, IDLE_REFRESH_INTERVAL, LimitsSnapshot, UsageCommand, UsageTracker, now_ms};
 
@@ -211,7 +211,7 @@ impl Core {
         let bins = self.globals.bins.clone();
         let (acp_tx, mut acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
         let (sec_acp_tx, _sec_acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
-        let (remote_tx, mut remote_rx) = mpsc::unbounded_channel::<RemoteCommand>();
+        let (remote_tx, mut remote_rx) = mpsc::unbounded_channel::<RemoteEvent>();
         let mut client: Option<AgentClient> = None;
         // Orbit Deck's second tile is replaced by Acrux's tabs; it is never opened here.
         let mut sec_client: Option<AgentClient> = None;
@@ -329,9 +329,11 @@ impl Core {
                     super::session_journal::flush_queue_async(&mut self.state).await;
                 }
                 Some(rcmd) = remote_rx.recv() => {
-                    handle_remote_command(rcmd, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
-                    self.notify();
-                    self.changed();
+                    if let Some(command) = rcmd.for_server(remote_srv.as_ref()) {
+                        handle_remote_command(command, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
+                        self.notify();
+                        self.changed();
+                    }
                 }
                 cmd = cmd_rx.recv() => {
                     let Some(cmd) = cmd else { break };
@@ -706,7 +708,7 @@ impl Core {
         bins: &BinPaths,
         acp_tx: &mpsc::UnboundedSender<AcpEvent>,
         sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-        remote_tx: &mpsc::UnboundedSender<RemoteCommand>,
+        remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
     ) {
         let persist = !self.demo;
         let state = &mut self.state;
