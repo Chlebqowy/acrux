@@ -27,6 +27,7 @@ pub(crate) enum Ask {
     ToggleShare,
     CopyPairing,
     OpenUrl(String),
+    OpenEventLog,
     CopyFolder,
     Cloud(shared::Job),
     ConfigSync,
@@ -102,6 +103,15 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             }
         }
         Ask::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+        Ask::OpenEventLog => {
+            if demo {
+                acrux.set_toast("Not in the demo");
+            } else if let Some(path) = crate::event_log::path()
+                && let Err(error) = crate::ui::files::open("", &path.to_string_lossy())
+            {
+                acrux.set_toast(error);
+            }
+        }
         Ask::CopyFolder => {
             if let Some(dir) = crate::config_dir() {
                 ctx.copy_text(dir.display().to_string());

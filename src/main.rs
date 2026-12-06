@@ -66,6 +66,11 @@ fn main() -> ExitCode {
     if let Some(dir) = acrux::state_dir() {
         acrux::crash::install(&dir);
     }
+    if std::env::var_os("ACRUX_DEMO").is_none_or(|value| value.is_empty())
+        && let Err(error) = acrux::event_log::install()
+    {
+        eprintln!("Couldn't open Acrux event log: {error}");
+    }
     let outcome = std::panic::catch_unwind(|| run(config_path.as_deref()));
     for report in panic::drain() {
         eprintln!("{report}");

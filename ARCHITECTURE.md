@@ -384,3 +384,5 @@ owns are taken in `setup.rs` before they reach the engine; the rest go to the ag
   `Parent::Unknown` and never embed. On Linux the X11 pref (`Prefs::run_on_x11` ->
   `WindowConfig::x11`) is read only at startup.
 * Errors are also printed to stderr (`AppSettings::log_errors`); the screenshot run shows them.
+* Desktop Diagnostics opens `~/.config/acrux-ai/events.log`. Acrux appends reported errors,
+  raw agent traffic and connection failures there before the per-tab preview buffer trims entries.

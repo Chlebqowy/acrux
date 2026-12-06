@@ -626,6 +626,9 @@ impl App {
         if self.errors.push(error, self.now) {
             if let Some(line) = line {
                 eprintln!("{line}");
+                if let Err(error) = crate::event_log::append("App", &line) {
+                    eprintln!("Couldn't write Acrux event log: {error}");
+                }
             }
             self.request_repaint();
         }

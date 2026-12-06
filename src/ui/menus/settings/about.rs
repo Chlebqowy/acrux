@@ -3,7 +3,7 @@
 use egui::Ui;
 
 use super::Ask;
-use super::kit::{button, hint, pair, pre, row, section, wip};
+use super::kit::{button, hint, pair, pre, row, section};
 use crate::orbit::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::sidebar::AGENTS;
@@ -14,8 +14,10 @@ use crate::ui::widgets::Btn;
 pub fn show(ui: &mut Ui, state: Option<&AppState>, t: &Tokens) -> Option<Ask> {
     let mut asked = None;
     section(ui, Category::Search, Icon::Terminal, "Diagnostics", "", t, |ui| {
-        hint(ui, "The crash log keeps Acrux's crashes.", t);
-        crash_log(ui, t);
+        hint(ui, "The event log contains agent traffic and app errors. The crash log keeps Acrux's crashes.", t);
+        if log_buttons(ui, t) {
+            asked = Some(Ask::OpenEventLog);
+        }
     });
     section(ui, Category::Read, Icon::Orbit, "System & versions", "", t, |ui| {
         pair(ui, crate::APP_TITLE, &format!("v{} · P{}", env!("CARGO_PKG_VERSION"), crate::PEER_COMPAT), t);
@@ -45,13 +47,14 @@ pub fn show(ui: &mut Ui, state: Option<&AppState>, t: &Tokens) -> Option<Ask> {
 }
 
 /// Mobile's Diagnostics log view: the crash log button, and the log with Copy once opened.
-fn crash_log(ui: &mut Ui, t: &Tokens) {
+fn log_buttons(ui: &mut Ui, t: &Tokens) -> bool {
     // The text read when the view was opened; `None` while it is closed.
     let id = egui::Id::unique("acrux-crash-log");
     let mut text: Option<String> = ui.data(|d| d.get_temp(id));
+    let mut open_events = false;
     row(ui, |ui| {
-        button(ui, Btn::Secondary, None, "Event log", false, t);
-        wip(ui, "Acrux keeps no event log yet; errors are printed to the terminal.", t);
+        let available = crate::event_log::is_available();
+        open_events = button(ui, Btn::Secondary, None, "Open event log", available, t);
         if button(ui, Btn::Secondary, None, "Crash log", true, t) {
             text = match text {
                 Some(_) => None,
@@ -76,4 +79,5 @@ fn crash_log(ui: &mut Ui, t: &Tokens) {
             d.remove::<String>(id);
         }
     });
+    open_events
 }

@@ -359,6 +359,19 @@ impl Core {
             }
             other => other,
         };
+        if !self.demo {
+            let entry = match &ev {
+                AcpEvent::RawLog(raw) => Some((format!("{} {:?}", state.backend.label(), raw.direction), raw.payload.as_str())),
+                AcpEvent::RpcError { message, .. } => Some((format!("{} error", state.backend.label()), message.as_str())),
+                AcpEvent::Disconnected(reason) => Some((format!("{} disconnected", state.backend.label()), reason.as_str())),
+                _ => None,
+            };
+            if let Some((source, message)) = entry
+                && let Err(error) = crate::event_log::append(&source, message)
+            {
+                eprintln!("Couldn't write Acrux event log: {error}");
+            }
+        }
         // Orbit "auto": approve non-question permission requests immediately without showing a card.
         if let AcpEvent::PermissionRequested(ref req) = ev
             && try_auto_approve_permission(req, state, client)

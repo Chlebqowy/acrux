@@ -17,6 +17,7 @@ pub mod config;
 pub mod crash;
 pub mod error;
 pub mod event;
+pub mod event_log;
 pub mod keymap;
 pub mod layout;
 pub mod name;
