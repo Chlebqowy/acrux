@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "acrux-ai"
-version = "3.2.0-b"
+version = "3.3.0-b"
 dependencies = [
  "acrux-apphost",
  "anyhow",
@@ -2609,7 +2609,7 @@ dependencies = [
 
 [[package]]
 name = "meissa"
-version = "3.2.0-b"
+version = "3.3.0-b"
 dependencies = [
  "ab_glyph",
  "acrux-ai",
