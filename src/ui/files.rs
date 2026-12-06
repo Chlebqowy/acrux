@@ -33,15 +33,14 @@ pub fn open(cwd: &str, location: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn terminal_editor_menu(response: &egui::Response) -> bool {
-    response
-        .context_menu(|ui| {
-            let clicked = ui.button("Open in terminal editor").clicked();
-            if clicked {
-                ui.close();
-            }
-            clicked
-        })
-        .is_some_and(|menu| menu.inner)
+    let mut clicked = false;
+    response.context_menu(|ui| {
+        clicked = ui.button("Open in terminal editor").clicked();
+        if clicked {
+            ui.close();
+        }
+    });
+    clicked
 }
 
 #[cfg(test)]
