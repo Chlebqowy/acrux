@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use egui::text::{CCursor, CCursorRange};
 use egui::{
     Align, Color32, CornerRadius, Id, Key, Layout, Modifiers, Rect, Response, Sense, Stroke,
     StrokeKind, Ui, UiBuilder, pos2, vec2,
@@ -166,10 +167,37 @@ pub fn show(
     let mut trash_file: Option<String> = None;
     let mut create_req: Option<(CreateKind, String)> = None;
 
-    // Arrow-key & keyboard navigation when the body has focus and no text field is active.
+    // Path bar focus shortcuts work anywhere in Files mode (even while already typing).
     let typing = ui.memory(|m| m.focused().is_some_and(|id| id == path_id || id == new_item_id));
-    if keyboard_active && !typing {
+    if keyboard_active {
+        let ctrl_l = ui.input_mut(|i| {
+            i.consume_key(Modifiers::COMMAND, Key::L) || i.consume_key(Modifiers::CTRL, Key::L)
+        });
+        let alt_d = ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::D));
+        if ctrl_l || alt_d {
+            fm.focus_path = true;
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+        }
+    }
+
+    // Arrow-key & keyboard navigation when the body has focus and no text field is active.
+    if keyboard_active && !typing && !fm.focus_path {
         let consume = |key: Key, mods: Modifiers| ui.input_mut(|i| i.consume_key(mods, key));
+        let consume_slash = || {
+            let key = consume(Key::Slash, Modifiers::NONE) || consume(Key::Slash, Modifiers::SHIFT);
+            let mut text = false;
+            ui.input_mut(|i| {
+                i.events.retain(|e| {
+                    if matches!(e, egui::Event::Text(s) if s == "/") {
+                        text = true;
+                        false
+                    } else {
+                        true
+                    }
+                });
+            });
+            key || text
+        };
         let backward_tab = ui.input(|i| i.modifiers.shift) && consume(Key::Tab, Modifiers::SHIFT);
         if backward_tab || consume(Key::ArrowUp, Modifiers::NONE) {
             fm.move_selection(-1);
@@ -224,17 +252,17 @@ pub fn show(
             fm.creating = Some(CreateKind::Dir);
             fm.new_name.clear();
             fm.focus_new_name = true;
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         } else if consume(Key::N, Modifiers::NONE) {
             fm.creating = Some(CreateKind::File);
             fm.new_name.clear();
             fm.focus_new_name = true;
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         } else if consume(Key::R, Modifiers::NONE) {
             do_refresh = true;
-        } else if consume(Key::Slash, Modifiers::NONE) {
+        } else if consume(Key::P, Modifiers::NONE) || consume_slash() {
             fm.focus_path = true;
-        } else if consume(Key::Escape, Modifiers::NONE) {
-            fm.confirm_trash = None;
-            fm.creating = None;
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         }
     }
 
@@ -310,6 +338,8 @@ pub fn show(
     let agent = [t.ramp[0], t.ramp[1], t.ramp[2]];
     let reveal = std::mem::take(&mut fm.reveal);
 
+    let mut field_escaped = false;
+
     egui::Frame::new().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
 
@@ -325,11 +355,13 @@ pub fn show(
                 avail,
                 t,
                 std::mem::take(&mut fm.focus_path),
+                true,
             );
             if submitted {
                 go_dir = Some(fm.path_input.trim().to_owned());
                 ui.ctx().memory_mut(|m| m.surrender_focus(path_id));
             } else if escaped {
+                field_escaped = true;
                 fm.path_input = fm.cwd.to_string_lossy().into_owned();
                 ui.ctx().memory_mut(|m| m.surrender_focus(path_id));
             }
@@ -354,6 +386,7 @@ pub fn show(
                     avail,
                     t,
                     std::mem::take(&mut fm.focus_new_name),
+                    false,
                 );
                 let can_create = !fm.new_name.trim().is_empty();
                 let (create_rect, _) = ui.allocate_exact_size(vec2(btn_create_w, 34.0), Sense::hover());
@@ -367,6 +400,7 @@ pub fn show(
                     create_req = Some((kind, fm.new_name.trim().to_owned()));
                     ui.ctx().memory_mut(|m| m.surrender_focus(new_item_id));
                 } else if cancel_clicked || escaped {
+                    field_escaped |= escaped;
                     fm.creating = None;
                     fm.new_name.clear();
                     ui.ctx().memory_mut(|m| m.surrender_focus(new_item_id));
@@ -486,7 +520,7 @@ pub fn show(
         // Subtle keyboard hint footer
         let (hint_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), hint_h), Sense::hover());
         let count_text = format!("{} folders · {} files", fm.dirs.len(), fm.files.len());
-        let keys_text = "↑↓ move · →/Enter open · ←/Bksp up · E edit · O app · C link · Del trash · N new";
+        let keys_text = "↑↓ move · →/Enter open · ←/Bksp up · P path · E edit · O app · C link · Del trash · N new";
         let left_g = META.galley_ellipsized(ui, keys_text, t.muted, (hint_rect.width() - 140.0).max(40.0));
         ui.painter().galley(
             pos2(hint_rect.left() + 4.0, hint_rect.center().y - left_g.size().y / 2.0),
@@ -502,6 +536,11 @@ pub fn show(
             );
         }
     });
+
+    if keyboard_active && !field_escaped && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        fm.confirm_trash = None;
+        fm.creating = None;
+    }
 
     // Apply deferred actions
     if let Some(path) = trash_file {
@@ -546,6 +585,7 @@ pub fn show(
 }
 
 /// Styled single-line input box matching mobile's `field_box`. Returns `(submitted, escaped)`.
+#[allow(clippy::too_many_arguments)]
 fn field_input(
     ui: &mut Ui,
     id: Id,
@@ -554,15 +594,10 @@ fn field_input(
     width: f32,
     t: &Tokens,
     request_focus: bool,
+    select_all: bool,
 ) -> (bool, bool) {
     let focused = ui.ctx().memory(|m| m.focused() == Some(id));
-    let (enter, escape) = if focused {
-        ui.input_mut(|i| {
-            (i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape))
-        })
-    } else {
-        (false, false)
-    };
+    let enter = focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
 
     let (rect, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
     let stroke = if focused { t.accent } else { t.border };
@@ -586,8 +621,17 @@ fn field_input(
             .margin(egui::Margin::ZERO)
             .desired_width(inner.width()),
     );
+    // egui surrenders text-edit focus on Escape before `ui` runs, so check `lost_focus()` too.
+    let escape = (focused || resp.lost_focus()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     if request_focus {
         resp.request_focus();
+        if select_all {
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()))));
+            egui::TextEdit::store_state(ui.ctx(), id, state);
+        }
     }
     (enter, escape)
 }
@@ -651,4 +695,81 @@ fn entry_row(ui: &mut Ui, t: &Tokens, id: &str, name: &str, is_dir: bool, select
         resp
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbit::config::ThemeMode;
+    use crate::orbit::theme::Theme;
+    use egui::{Event, Pos2, RawInput};
+
+    fn run_frame(ctx: &egui::Context, fm: &mut FileManagerState, t: &Tokens, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            show(ui, fm, &[], t, None, 1, true);
+        })
+        .textures_delta
+        .clear();
+    }
+
+    fn key_event(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    #[test]
+    fn keyboard_shortcuts_focus_select_submit_and_escape_path_bar() {
+        let ctx = egui::Context::default();
+        let theme = Theme::load(ThemeMode::Dark);
+        let t = Tokens::build(&theme, None, 0.0, 1.0);
+        let mut fm = FileManagerState::demo();
+        let path_id = Id::unique(("acrux-files", 1u64)).with("files-path");
+
+        // Initial frame to mount widgets.
+        run_frame(&ctx, &mut fm, &t, Vec::new());
+        assert_ne!(ctx.memory(|m| m.focused()), Some(path_id));
+
+        // `P` focuses the path bar without inserting "p", and selects all text.
+        run_frame(&ctx, &mut fm, &t, vec![key_event(Key::P, Modifiers::NONE), Event::Text("p".to_owned())]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(path_id));
+        assert_eq!(fm.path_input, "~/projects/acrux");
+
+        // Typing replaces the selected path and Enter navigates + surrenders focus.
+        run_frame(&ctx, &mut fm, &t, vec![Event::Text("~/projects/acrux/src".to_owned())]);
+        assert_eq!(fm.path_input, "~/projects/acrux/src");
+        run_frame(&ctx, &mut fm, &t, vec![key_event(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(fm.cwd, PathBuf::from("~/projects/acrux/src"));
+        assert_ne!(ctx.memory(|m| m.focused()), Some(path_id));
+
+        // `/` (even via Shift-produced Text("/") on non-US layouts) focuses path bar cleanly.
+        run_frame(&ctx, &mut fm, &t, vec![Event::Text("/".to_owned())]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(path_id));
+        assert_eq!(fm.path_input, "~/projects/acrux/src");
+
+        // Typing something and pressing Escape restores cwd and surrenders focus.
+        run_frame(&ctx, &mut fm, &t, vec![Event::Text("/bogus".to_owned())]);
+        assert_eq!(fm.path_input, "/bogus");
+        run_frame(&ctx, &mut fm, &t, vec![key_event(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(fm.path_input, "~/projects/acrux/src");
+        assert_ne!(ctx.memory(|m| m.focused()), Some(path_id));
+
+        // Ctrl+L and Alt+D both focus the path bar and are claimed by `handles_key`.
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        assert!(fm.handles_key(Key::L, ctrl));
+        assert!(fm.handles_key(Key::D, Modifiers::ALT));
+        assert!(fm.handles_key(Key::P, Modifiers::NONE));
+        assert!(fm.handles_key(Key::Slash, Modifiers::NONE));
+
+        run_frame(&ctx, &mut fm, &t, vec![key_event(Key::L, ctrl)]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(path_id));
+        run_frame(&ctx, &mut fm, &t, vec![key_event(Key::Escape, Modifiers::NONE)]);
+        assert_ne!(ctx.memory(|m| m.focused()), Some(path_id));
+
+        run_frame(&ctx, &mut fm, &t, vec![key_event(Key::D, Modifiers::ALT)]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(path_id));
+    }
 }

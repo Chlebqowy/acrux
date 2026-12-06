@@ -402,8 +402,14 @@ impl FileManagerState {
     }
 
     /// Keys claimed by the file manager so global keymap shortcuts (like PageUp/PageDown for
-    /// conversation scroll) don't swallow them while browsing files.
+    /// conversation scroll or Ctrl+L for composer mode) don't swallow them while browsing files.
     pub fn handles_key(&self, key: Key, mods: Modifiers) -> bool {
+        if (mods.ctrl || mods.command) && !mods.alt && !mods.shift && key == Key::L {
+            return true;
+        }
+        if mods.alt && !mods.ctrl && !mods.command && !mods.shift && key == Key::D {
+            return true;
+        }
         if mods.ctrl || mods.command || mods.alt {
             return false;
         }
@@ -422,6 +428,8 @@ impl FileManagerState {
                 | Key::Backspace
                 | Key::Delete
                 | Key::Escape
+                | Key::Slash
+                | Key::P
         )
     }
 }
