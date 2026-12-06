@@ -490,6 +490,10 @@ pub(crate) async fn resume_paused_work(
 
 static NEXT_QUEUE_ID: AtomicU64 = AtomicU64::new(1);
 
+pub(crate) fn next_queue_id() -> String {
+    format!("q_{}", NEXT_QUEUE_ID.fetch_add(1, Ordering::Relaxed))
+}
+
 pub(crate) fn broadcast_queue(state: &AppState, remote_srv: &Option<RemoteServer>) {
     if let Some(srv) = remote_srv.as_ref() {
         let queued: Vec<&str> = state.queued_prompts.iter().map(|q| q.text.as_str()).collect();
@@ -510,7 +514,7 @@ pub(crate) fn enqueue_prompt(
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) {
-    let id = format!("q_{}", NEXT_QUEUE_ID.fetch_add(1, Ordering::Relaxed));
+    let id = next_queue_id();
     let mut steered = false;
     let all_steered = state.queued_prompts.iter().all(|q| q.steered);
     if state.backend == BackendKind::Claude
@@ -522,6 +526,7 @@ pub(crate) fn enqueue_prompt(
         steered = true;
     }
     state.queued_prompts.push(QueuedPrompt { id, text, steered });
+    super::session_journal::persist_queue(state);
     broadcast_queue(state, remote_srv);
 }
 
@@ -537,6 +542,7 @@ pub(crate) async fn deliver_queued_prompt(
     let item = state.queued_prompts.remove(pos);
     state.push_user_message(item.text.clone());
     super::session_journal::record(state, &AcpEvent::UserMessageChunk(item.text.clone()));
+    super::session_journal::persist_queue(state);
     broadcast_queue(state, remote_srv);
     if let Some(srv) = remote_srv.as_ref() {
         srv.push_history(json!({
@@ -562,8 +568,9 @@ pub(crate) async fn drain_queued_prompt(
         return;
     }
     let next = state.queued_prompts.remove(0);
+    super::session_journal::persist_queue(state);
     broadcast_queue(state, remote_srv);
-    send_prompt_to_active_backend(next.text, state, client, remote_srv).await;
+    dispatch_prompt_now(next.text, state, client, remote_srv).await;
 }
 
 /// Drops all queued prompts (Stop / Halt). Marks Claude for restart if it already held a steered
@@ -583,6 +590,7 @@ pub(crate) fn clear_queued_prompts(
     {
         c.mark_restart_after_turn();
     }
+    super::session_journal::persist_queue(state);
     broadcast_queue(state, remote_srv);
     had_steered
 }
@@ -597,6 +605,20 @@ pub(crate) async fn send_prompt_to_active_backend(
         enqueue_prompt(text, state, client, remote_srv);
         return;
     }
+    if !state.queued_prompts.is_empty() {
+        enqueue_prompt(text, state, client, remote_srv);
+        drain_queued_prompt(state, client, remote_srv).await;
+        return;
+    }
+    dispatch_prompt_now(text, state, client, remote_srv).await;
+}
+
+async fn dispatch_prompt_now(
+    text: String,
+    state: &mut AppState,
+    client: &Option<AgentClient>,
+    remote_srv: &Option<RemoteServer>,
+) {
     state.push_user_message(text.clone());
     if let Some(srv) = remote_srv.as_ref() {
         srv.push_history(json!({
@@ -2038,6 +2060,7 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         available_models,
         pending_permissions,
         history_events: Vec::new(),
+        queued_prompts: state.queued_prompts.iter().map(|q| q.text.clone()).collect(),
     }
 }
 
@@ -2464,5 +2487,31 @@ mod queue_tests {
         assert!(clear_queued_prompts(&mut state, &client, &remote));
         assert!(state.queued_prompts.is_empty());
         assert!(!clear_queued_prompts(&mut state, &client, &remote));
+    }
+
+    #[tokio::test]
+    async fn sending_while_idle_with_restored_queue_preserves_fifo_order() {
+        let mut state = AppState::new(".".to_string(), AppConfig::default());
+        state.turn_active = false;
+        state.queued_prompts.push(QueuedPrompt {
+            id: "q_1".to_string(),
+            text: "restored first".to_string(),
+            steered: false,
+        });
+        state.queued_prompts.push(QueuedPrompt {
+            id: "q_2".to_string(),
+            text: "restored second".to_string(),
+            steered: false,
+        });
+        let client: Option<AgentClient> = None;
+        let remote: Option<RemoteServer> = None;
+
+        send_prompt_to_active_backend("new third".to_string(), &mut state, &client, &remote).await;
+        assert!(matches!(
+            state.items.last(),
+            Some(StreamItem::User { text, .. }) if text == "restored first"
+        ));
+        let remaining: Vec<&str> = state.queued_prompts.iter().map(|q| q.text.as_str()).collect();
+        assert_eq!(remaining, ["restored second", "new third"]);
     }
 }

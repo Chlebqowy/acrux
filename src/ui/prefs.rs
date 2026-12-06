@@ -116,6 +116,9 @@ pub struct SavedTab {
     pub path: Option<String>,
     pub title: Option<String>,
     pub pinned: bool,
+    /// Fallback queued prompts for tabs closed before receiving a real session ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<String>,
 }
 
 impl Prefs {

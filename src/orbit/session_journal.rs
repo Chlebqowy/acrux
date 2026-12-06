@@ -1,12 +1,87 @@
 use super::acp::{AcpEvent, transcript};
 use super::backend::BackendKind;
 use super::session_store::{self, StoredEvent};
-use super::state::{AppState, StreamItem};
+use super::state::{AppState, QueuedPrompt, StreamItem};
 
 #[derive(Clone, Default)]
 pub(super) struct Journal {
     pending: Vec<StoredEvent>,
     restored: Option<(BackendKind, String)>,
+    queue_restored: Option<(BackendKind, String)>,
+}
+
+pub(crate) fn is_placeholder_id(id: &str) -> bool {
+    matches!(id, "claude-live" | "codex-live" | "--last" | "live" | "")
+}
+
+fn real_session_id(state: &AppState) -> Option<&str> {
+    if let Some(id) = state.session_id.as_deref()
+        && !is_placeholder_id(id)
+    {
+        return Some(id);
+    }
+    if let Some(id) = state.opening_session_id.as_deref()
+        && !is_placeholder_id(id)
+    {
+        return Some(id);
+    }
+    state
+        .session_journal
+        .as_ref()
+        .and_then(|journal| journal.restored.as_ref().or(journal.queue_restored.as_ref()))
+        .filter(|(backend, _)| *backend == state.backend)
+        .map(|(_, id)| id.as_str())
+        .filter(|id| !is_placeholder_id(id))
+}
+
+pub(super) fn persist_queue(state: &mut AppState) {
+    if state.remote_peer || state.session_journal.is_none() {
+        return;
+    }
+    let Some(id) = real_session_id(state).map(str::to_owned) else { return };
+    let queued: Vec<String> = state.queued_prompts.iter().map(|q| q.text.clone()).collect();
+    if let Err(error) = session_store::save_queued(state, &id, &queued) {
+        state.set_toast(format!("Couldn't save queued messages: {error}"));
+    }
+}
+
+pub(super) fn restore_queue(state: &mut AppState, id: &str) -> bool {
+    if state.remote_peer || is_placeholder_id(id) {
+        return false;
+    }
+    let Some(journal) = &state.session_journal else { return false };
+    if journal
+        .queue_restored
+        .as_ref()
+        .is_some_and(|(backend, saved)| *backend == state.backend && saved == id)
+    {
+        return false;
+    }
+    let saved = match session_store::queued(state.backend, id) {
+        Ok(saved) => saved,
+        Err(error) => {
+            state.set_toast(format!("Couldn't read queued messages: {error}"));
+            Vec::new()
+        }
+    };
+    if let Some(journal) = state.session_journal.as_mut() {
+        journal.queue_restored = Some((state.backend, id.to_owned()));
+    }
+    if saved.is_empty() {
+        return false;
+    }
+    let mut added = false;
+    for text in saved {
+        if !state.queued_prompts.iter().any(|q| q.text == text) {
+            state.queued_prompts.push(QueuedPrompt {
+                id: super::engine::next_queue_id(),
+                text,
+                steered: false,
+            });
+            added = true;
+        }
+    }
+    added
 }
 
 pub(super) fn reset(state: &mut AppState) {
@@ -26,10 +101,7 @@ pub(super) fn record(state: &mut AppState, event: &AcpEvent) {
 pub(super) fn flush(state: &mut AppState) {
     let Some(journal) = &state.session_journal else { return };
     let Some(id) = state.session_id.as_deref() else { return };
-    if state.remote_peer
-        || matches!(id, "claude-live" | "codex-live" | "--last" | "live" | "")
-        || journal.pending.is_empty()
-    {
+    if state.remote_peer || is_placeholder_id(id) || journal.pending.is_empty() {
         return;
     }
     match session_store::append(state, id, &journal.pending, false) {
@@ -46,7 +118,7 @@ pub(super) fn flush(state: &mut AppState) {
 /// `sync_all` off the async executor onto `spawn_blocking`.
 pub(super) async fn flush_async(state: &mut AppState) {
     let Some(id) = state.session_id.clone() else { return };
-    if state.remote_peer || matches!(id.as_str(), "claude-live" | "codex-live" | "--last" | "live" | "") {
+    if state.remote_peer || is_placeholder_id(&id) {
         return;
     }
     let pending = match &mut state.session_journal {
@@ -100,6 +172,7 @@ pub(super) fn restore(state: &mut AppState, id: &str, native: Vec<AcpEvent>) {
         .into_iter()
         .filter_map(|event| Some((transcript::decode(&event.update)?, event.ts)))
         .peekable();
+    restore_queue(state, id);
     if decoded.peek().is_none() && native.is_empty() {
         return;
     }

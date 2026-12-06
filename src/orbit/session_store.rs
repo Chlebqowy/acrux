@@ -264,6 +264,83 @@ fn matches_session(row: &Value, backend: BackendKind, id: &str) -> bool {
     summary(row).is_some_and(|row| row.matches(backend, Some(id)))
 }
 
+pub(super) fn queued(backend: BackendKind, id: &str) -> io::Result<Vec<String>> {
+    queued_at(&directory()?, backend, id)
+}
+
+fn queued_at(dir: &Path, backend: BackendKind, id: &str) -> io::Result<Vec<String>> {
+    let (_lock, store, meta) = load_locked(dir)?;
+    let key = format!("{}:{id}", backend.short_label());
+    if meta.removed.contains(&key) {
+        return Ok(Vec::new());
+    }
+    let Some(row) = store.sessions.iter().find(|row| matches_session(row, backend, id)) else {
+        return Ok(Vec::new());
+    };
+    Ok(row["queued"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+pub(super) fn save_queued(state: &AppState, id: &str, queued: &[String]) -> io::Result<()> {
+    save_queued_at(&directory()?, state, id, queued)
+}
+
+fn save_queued_at(dir: &Path, state: &AppState, id: &str, queued: &[String]) -> io::Result<()> {
+    let (_lock, mut store, meta) = load_locked(dir)?;
+    let key = format!("{}:{id}", state.backend.short_label());
+    if meta.removed.contains(&key) {
+        return Ok(());
+    }
+    let index = store.sessions.iter().position(|row| matches_session(row, state.backend, id));
+    if queued.is_empty() {
+        let Some(index) = index else { return Ok(()) };
+        let changed = store.sessions[index]
+            .as_object_mut()
+            .and_then(|fields| fields.remove("queued"))
+            .is_some();
+        if !changed {
+            return Ok(());
+        }
+        return save(&dir.join(SESSIONS), &mut store);
+    }
+    let time = now();
+    let custom_title = meta.titles.get(&key);
+    let title = custom_title
+        .map(String::as_str)
+        .or_else(|| {
+            state
+                .sessions
+                .iter()
+                .find(|row| row.matches(state.backend, Some(id)))
+                .map(|row| row.title.as_str())
+        })
+        .unwrap_or("Session");
+    let row = if let Some(index) = index {
+        &mut store.sessions[index]
+    } else {
+        let mut row = json!({
+            "id": id, "backend": state.backend, "title": title, "customTitle": custom_title.is_some(),
+            "cwd": state.cwd, "createdAt": time, "events": [], "usage": null,
+        });
+        match state.backend {
+            BackendKind::Claude => row["claudeSessionId"] = json!(id),
+            BackendKind::Codex => row["codexThreadId"] = json!(id),
+            _ => {}
+        }
+        store.sessions.push(row);
+        store.sessions.last_mut().expect("session just inserted")
+    };
+    row["updatedAt"] = json!(time);
+    row["queued"] = json!(queued);
+    save(&dir.join(SESSIONS), &mut store)
+}
+
 /// Lightweight owned snapshot of session metadata for background `spawn_blocking` flushes.
 pub(super) struct SessionMetaSnapshot {
     pub backend: BackendKind,
@@ -523,6 +600,33 @@ mod tests {
         append_at(&dir, &state, "two", &events, false).unwrap();
         let (lock, store, _) = load_locked(&dir).unwrap();
         assert_eq!(store.sessions.len(), 2);
+        drop(lock);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saves_restores_and_clears_queued_prompts_per_session() {
+        let dir = scratch("queued");
+        let mut state = AppState::new("workspace".into(), AppConfig::default());
+        state.backend = BackendKind::Claude;
+
+        // Saving empty when no row exists does not create a stray session.
+        save_queued_at(&dir, &state, "s1", &[]).unwrap();
+        assert!(queued_at(&dir, BackendKind::Claude, "s1").unwrap().is_empty());
+
+        let prompts = vec!["first follow-up".to_owned(), "second follow-up".to_owned()];
+        save_queued_at(&dir, &state, "s1", &prompts).unwrap();
+        assert_eq!(queued_at(&dir, BackendKind::Claude, "s1").unwrap(), prompts);
+
+        // Appending events keeps the queued prompts intact.
+        append_at(&dir, &state, "s1", &[], false).unwrap();
+        assert_eq!(queued_at(&dir, BackendKind::Claude, "s1").unwrap(), prompts);
+
+        // Clearing removes the queued field cleanly.
+        save_queued_at(&dir, &state, "s1", &[]).unwrap();
+        assert!(queued_at(&dir, BackendKind::Claude, "s1").unwrap().is_empty());
+        let (lock, store, _) = load_locked(&dir).unwrap();
+        assert!(store.sessions[0].get("queued").is_none());
         drop(lock);
         fs::remove_dir_all(dir).unwrap();
     }

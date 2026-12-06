@@ -54,6 +54,7 @@ pub struct RemoteSnapshot {
     pub available_models: Vec<Value>,
     pub pending_permissions: Vec<Value>,
     pub history_events: Vec<Value>,
+    pub queued_prompts: Vec<String>,
 }
 
 pub struct RemoteServer {
@@ -400,6 +401,13 @@ async fn run_ws_session(
                                 "sessionId": s.session_id,
                                 "events": s.history_events
                             }));
+                            if !s.queued_prompts.is_empty() {
+                                reply(json!({
+                                    "type": "acp:queue",
+                                    "sessionId": s.session_id,
+                                    "queued": s.queued_prompts
+                                }));
+                            }
                         }
                         _ => {}
                     }

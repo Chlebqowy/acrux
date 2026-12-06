@@ -106,17 +106,26 @@ impl TabHandle {
 
 /// Build the tab's initial state (like Orbit Deck's `main`) and start its task.
 pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, globals: Globals) -> TabHandle {
-    spawn_tab_with_settings(rt, spec, config, globals, None)
+    spawn_tab_with_settings(rt, spec, config, globals, None, Vec::new())
 }
 
 pub(crate) fn spawn_tab_with_settings(
     rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, globals: Globals,
-    settings: Option<(String, String)>,
+    settings: Option<(String, String)>, initial_queued: Vec<String>,
 ) -> TabHandle {
     let mut state = AppState::new(spec.cwd.clone(), config);
     state.backend = spec.backend;
     state.session_journal = spec.demo.is_none().then(Default::default);
     state.new_session_settings = settings;
+    for text in initial_queued {
+        if !text.trim().is_empty() {
+            state.queued_prompts.push(crate::orbit::state::QueuedPrompt {
+                id: next_queue_id(),
+                text,
+                steered: false,
+            });
+        }
+    }
     if let ResumeMode::ResumeId(id) = &spec.resume {
         state.opening_session_id = Some(id.clone());
     }
@@ -214,6 +223,21 @@ impl Core {
         if !self.demo {
             self.state.update_saved_sessions(&sessions.borrow_and_update());
             self.state.agent_registry = agents_rx.borrow_and_update().clone();
+            if let ResumeMode::ResumeId(id) = &initial_resume {
+                let id_owned = id.clone();
+                let backend = self.state.backend;
+                if let Ok(Ok(saved)) = tokio::task::spawn_blocking(move || super::session_store::queued(backend, &id_owned)).await {
+                    for text in saved {
+                        if !self.state.queued_prompts.iter().any(|q| q.text == text) {
+                            self.state.queued_prompts.push(crate::orbit::state::QueuedPrompt {
+                                id: next_queue_id(),
+                                text,
+                                steered: false,
+                            });
+                        }
+                    }
+                }
+            }
             // Optional agents: if the backend isn't installed, pick the first available one.
             if matches!(initial_resume, ResumeMode::Fresh) && !self.state.agent_registry.is_installed(self.state.backend) {
                 if let Some(avail) = self.state.agent_registry.first_available() {
@@ -320,6 +344,7 @@ impl Core {
         }
 
         super::session_journal::flush(&mut self.state);
+        super::session_journal::persist_queue(&mut self.state);
         // Clean exit (Orbit Deck's shutdown path).
         if !self.demo && (self.state.config.auto_sync_cloud || self.state.config.auto_cloud()) && !self.state.items.is_empty() {
             let _ = cloud::save_current_conversation(&self.state, None, &self.state.config.active_location());
@@ -443,6 +468,15 @@ impl Core {
 
         if got_session_ready {
             if !self.demo && !state.remote_peer
+                && let Some(sid) = state.session_id.clone()
+            {
+                if state.queued_prompts.is_empty() {
+                    super::session_journal::restore_queue(state, &sid);
+                } else {
+                    super::session_journal::persist_queue(state);
+                }
+            }
+            if !self.demo && !state.remote_peer
                 && let Some(session) = state.sessions.first()
                     .filter(|s| s.matches(state.backend, state.session_id.as_deref()) && !s.id.ends_with("-live"))
                     .cloned()
@@ -542,6 +576,20 @@ impl Core {
             match client.session_set_model(id, &model).await {
                 Ok(()) => state.current_model = model,
                 Err(error) => state.set_toast(format!("Couldn't set session model: {error}")),
+            }
+        }
+        // Auto-send queued messages restored from before a close once the session is ready.
+        if got_session_ready
+            && !self.demo
+            && !state.remote_peer
+            && matches!(state.rollover, RolloverPhase::Idle)
+            && !state.turn_active
+            && !state.queued_prompts.is_empty()
+            && client.is_some()
+        {
+            drain_queued_prompt(state, client, remote_srv).await;
+            if let Some(srv) = remote_srv.as_ref() {
+                srv.update_snapshot(build_remote_snapshot(state)).await;
             }
         }
         if agy_connected_now {

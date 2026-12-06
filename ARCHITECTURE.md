@@ -160,11 +160,10 @@ src/ui/notices/     the in-app side of `orbit/notify.rs`: stacked cards in the c
                     (Settings > General > Notifications; paused while hovered, hidden or unfocused). Only
                     the bottom (newest) card takes the global keys (`Group::Notices`, also in a terminal):
                     Alt+Shift+G open, D dismiss, Y / N allow / deny
-src/orbit/session_store.rs  local transcripts in the state directory using Orbit's versioned `sessions.json` envelope and
-                    `events: [{ts, update}]` format. A file lock serializes writers and a synced
+src/orbit/session_store.rs  local transcripts and per-session queued prompts in the state directory using Orbit's versioned `sessions.json` envelope (`events: [{ts, update}]`, optional `queued: [text]`). A file lock serializes writers and a synced
                     temporary file replaces the live file. Legacy title overrides and removals
                     move to `session-meta.json` with a `sessions.metadata-v0.json` backup.
-src/orbit/session_journal.rs  batches live transcript updates per tab and replays stored history
+src/orbit/session_journal.rs  batches live transcript updates per tab, persists queued prompts on every queue change (with a `SavedTab.queued` fallback before a real session ID arrives), restores them as queued bubbles on reopen and auto-drains FIFO once the session is ready, and replays stored history
                     through the same app state handlers. `acp/transcript.rs` encodes and decodes
                     the Orbit update objects. The shared catalog scans native history and saved
                     rows on launch and once per minute. Every local tab, active or in the background,

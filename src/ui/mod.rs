@@ -487,7 +487,7 @@ impl Acrux {
                 let backend = BackendKind::parse(&saved.backend).unwrap_or(self.config.backend);
                 let cwd = if std::path::Path::new(&saved.cwd).is_dir() { saved.cwd.clone() } else { cwd.clone() };
                 let resume = saved.session_id.clone().map(ResumeMode::ResumeId).unwrap_or(ResumeMode::Fresh);
-                self.open_agent(backend, cwd, resume, None, saved.title);
+                self.open_agent_tab(TabSpec { backend, cwd, resume, demo: None }, saved.title, None, saved.queued);
             }
             for (tab, pinned) in self.tabs.iter_mut().zip(pins) {
                 tab.pinned = pinned;
@@ -512,11 +512,24 @@ impl Acrux {
         demo: Option<String>,
         title: Option<String>,
     ) -> usize {
-        self.open_agent_tab(TabSpec { backend, cwd, resume, demo }, title, None)
+        self.open_agent_tab(TabSpec { backend, cwd, resume, demo }, title, None, Vec::new())
     }
 
-    fn open_agent_tab(&mut self, spec: TabSpec, title: Option<String>, settings: Option<(String, String)>) -> usize {
-        let handle = core::spawn_tab_with_settings(self.rt.handle(), spec, self.config.clone(), self.globals.clone(), settings);
+    fn open_agent_tab(
+        &mut self,
+        spec: TabSpec,
+        title: Option<String>,
+        settings: Option<(String, String)>,
+        initial_queued: Vec<String>,
+    ) -> usize {
+        let handle = core::spawn_tab_with_settings(
+            self.rt.handle(),
+            spec,
+            self.config.clone(),
+            self.globals.clone(),
+            settings,
+            initial_queued,
+        );
         let id = self.take_id();
         self.tabs.push(Tab {
             id,
@@ -827,7 +840,7 @@ impl Acrux {
             let mode = self.config.startup_mode_for(state.backend)
                 .unwrap_or_else(|| state.current_mode.clone());
             let settings = (state.current_model.clone(), mode);
-            self.open_agent_tab(spec, None, Some(settings));
+            self.open_agent_tab(spec, None, Some(settings), Vec::new());
             let tab = self.tabs.pop().expect("new session tab");
             self.show_session(tab);
         } else {
@@ -1106,14 +1119,23 @@ impl Acrux {
                 },
                 TabKind::Agent(h) => {
                     let s = h.state();
+                    let session_id = s.session_id.clone().or_else(|| s.opening_session_id.clone());
+                    let fallback_queue = session_id
+                        .as_deref()
+                        .is_none_or(crate::orbit::session_journal::is_placeholder_id);
                     SavedTab {
                         pinned: false,
                         kind: "agent".into(),
                         backend: s.backend.short_label().to_ascii_lowercase(),
                         cwd: s.cwd.clone(),
-                        session_id: s.session_id.clone().or_else(|| s.opening_session_id.clone()),
+                        session_id,
                         path: None,
                         title: t.title.clone(),
+                        queued: if fallback_queue {
+                            s.queued_prompts.iter().map(|q| q.text.clone()).collect()
+                        } else {
+                            Vec::new()
+                        },
                     }
                 }
             } })
