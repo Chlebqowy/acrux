@@ -583,13 +583,32 @@ impl Core {
                 let _ = self.globals.sync_trigger.send(state.config.clone());
             }
         }
-        if got_session_ready && let Some((model, _)) = state.new_session_settings.take()
-            && let (Some(client), Some(id)) = (client.as_ref(), state.session_id.as_deref())
-            && !model.is_empty() && model != state.current_model
-        {
-            match client.session_set_model(id, &model).await {
-                Ok(()) => state.current_model = model,
-                Err(error) => state.set_toast(format!("Couldn't set session model: {error}")),
+        if got_session_ready {
+            let requested_model = state
+                .new_session_settings
+                .take()
+                .map(|(model, _)| model)
+                .filter(|m| !m.is_empty())
+                .or_else(|| {
+                    (state.backend == BackendKind::Agy)
+                        .then(|| state.config.default_model_for(BackendKind::Agy))
+                        .flatten()
+                        .filter(|m| !crate::orbit::backend::is_legacy_agy_model(m))
+                });
+            if let (Some(requested), Some(client), Some(id)) =
+                (requested_model, client.as_ref(), state.session_id.as_deref())
+            {
+                let resolved = crate::orbit::backend::resolve_live_model_id(
+                    &state.models,
+                    &requested,
+                    state.current_effort(),
+                );
+                if !resolved.is_empty() && resolved != state.current_model {
+                    match client.session_set_model(id, &resolved).await {
+                        Ok(()) => state.current_model = resolved,
+                        Err(error) => state.set_toast(format!("Couldn't set session model: {error}")),
+                    }
+                }
             }
         }
         // Auto-send queued messages restored from before a close once the session is ready.

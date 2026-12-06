@@ -57,6 +57,7 @@ pub enum AcpEvent {
     PlanUpdate(Vec<PlanEntry>),
     ModeChanged(String),
     ModelChanged(String),
+    ModelsUpdated(Vec<ModelOption>),
     CommandsUpdated(Vec<SlashCommandInfo>),
     UsageUpdated {
         used_tokens: u64,

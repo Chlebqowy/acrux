@@ -29,8 +29,16 @@ pub(super) fn agent_caption(
     let options = fallback(backend);
     let id = config
         .default_model_for(backend)
-        .filter(|m| backend != BackendKind::Codex || !crate::orbit::backend::is_unsupported_codex_model(m));
-    let id = id.as_deref().unwrap_or(options[0].0);
+        .filter(|m| match backend {
+            BackendKind::Agy => !crate::orbit::backend::is_legacy_agy_model(m),
+            BackendKind::Codex => !crate::orbit::backend::is_unsupported_codex_model(m),
+            _ => true,
+        });
+    let id = match (backend, id.as_deref()) {
+        (BackendKind::Claude, Some(m)) => crate::orbit::backend::resolve_claude_model(m),
+        (_, Some(m)) => m,
+        (_, None) => options[0].0,
+    };
     let label = options
         .iter()
         .find(|(model, _)| id.eq_ignore_ascii_case(model))
@@ -88,13 +96,7 @@ fn option(id: &str, label: &str, description: &str, active: bool) -> PickerOptio
 fn fallback(backend: BackendKind) -> &'static [(&'static str, &'static str)] {
     match backend {
         BackendKind::Agy => crate::orbit::backend::AGY_MODELS,
-        BackendKind::Claude => &[
-            ("claude-sonnet-5-5", "Sonnet (latest)"),
-            ("claude-opus-5-5", "Opus (latest)"),
-            ("claude-haiku-5-5", "Haiku (latest)"),
-            ("claude-fable-5-2", "Fable (latest)"),
-            ("claude-mythos-5-2", "Mythos (latest, verified organizations only)"),
-        ],
+        BackendKind::Claude => crate::orbit::backend::CLAUDE_MODELS,
         BackendKind::Codex => crate::orbit::backend::CODEX_MODELS,
         BackendKind::Local => &[("coder", "Qwen2.5-Coder 14B"), ("gemma4:12b", "Gemma 4")],
     }
@@ -197,7 +199,7 @@ pub(super) fn effort_options(state: &AppState) -> Vec<PickerOption> {
     }
     let model = models.live.iter().find(|model| model.id == state.current_model);
     let fallback = match state.backend {
-        BackendKind::Agy | BackendKind::Claude => &["low", "medium", "high", "max"][..],
+        BackendKind::Agy | BackendKind::Claude => &["low", "medium", "high", "xhigh", "max"][..],
         BackendKind::Codex => &["low", "medium", "high"][..],
         BackendKind::Local => &[],
     };
@@ -270,8 +272,9 @@ pub(super) fn mode_options(state: &AppState) -> Vec<PickerOption> {
 mod tests {
     use super::*;
     use crate::orbit::backend::{
-        AGY_DEFAULT_MODEL, AGY_MODELS, CLAUDE_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, CODEX_MODELS,
-        agy_default_models, claude_default_models, codex_default_models,
+        AGY_DEFAULT_MODEL, AGY_MODELS, CLAUDE_DEFAULT_MODEL, CLAUDE_MODELS, CODEX_DEFAULT_MODEL,
+        CODEX_MODELS, agy_default_models, claude_default_models, codex_default_models,
+        merge_claude_live_models, resolve_claude_model,
     };
 
     fn codex_state(current_model: &str, live: Vec<ModelOption>) -> AppState {
@@ -290,8 +293,9 @@ mod tests {
         assert_eq!(AGY_MODELS[0], ("gemini-4-neon", "Gemini 4 Neon"));
         assert_eq!(CODEX_DEFAULT_MODEL, "gpt-6.2-sol");
         assert_eq!(CODEX_MODELS[0], ("gpt-6.2-sol", "GPT-6.2 Sol"));
-        assert_eq!(CLAUDE_DEFAULT_MODEL, "sonnet");
-        assert_eq!(claude_default_models()[0].id, "sonnet");
+        assert_eq!(CLAUDE_DEFAULT_MODEL, "claude-sonnet-5-5");
+        assert_eq!(CLAUDE_MODELS[0], ("claude-sonnet-5-5", "Sonnet (latest)"));
+        assert_eq!(claude_default_models()[0].id, "claude-sonnet-5-5");
 
         let state = AppState::new(".".into(), AppConfig::default());
         assert_eq!(state.current_model, "gemini-4-neon");
@@ -346,9 +350,110 @@ mod tests {
     }
 
     #[test]
+    fn agy_fallback_models_are_gemini_4_and_ignore_legacy_config() {
+        assert_eq!(AGY_MODELS[0], ("gemini-4-neon", "Gemini 4 Neon"));
+        assert_eq!(AGY_MODELS[1], ("gemini-4-carbon", "Gemini 4 Carbon"));
+        assert_eq!(AGY_MODELS[2], ("gemini-4-hydrogen", "Gemini 4 Hydrogen"));
+        for &(id, _) in AGY_MODELS {
+            assert!(
+                !crate::orbit::backend::is_legacy_agy_model(id),
+                "fallback AGY_MODELS should not contain legacy model {id}"
+            );
+        }
+
+        let mut legacy_cfg = AppConfig::default();
+        legacy_cfg.default_models.insert("agy".into(), "gemini-2.5-pro".into());
+        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Agy), "Gemini 4 Neon");
+        legacy_cfg.default_models.insert("agy".into(), "gemini-3-flash".into());
+        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Agy), "Gemini 4 Neon");
+
+        let live = vec![
+            ModelOption { id: "gemini-4-carbon-low".into(), name: "Gemini 4 Carbon (Low)".into(), ..Default::default() },
+            ModelOption { id: "gemini-4-carbon-medium".into(), name: "Gemini 4 Carbon (Medium)".into(), ..Default::default() },
+            ModelOption { id: "gemini-4-carbon-high".into(), name: "Gemini 4 Carbon (High)".into(), ..Default::default() },
+        ];
+        assert_eq!(
+            crate::orbit::backend::resolve_live_model_id(&live, "gemini-4-carbon", "high"),
+            "gemini-4-carbon-high"
+        );
+        assert_eq!(
+            crate::orbit::backend::resolve_live_model_id(&live, "gemini-4-carbon", "max"),
+            "gemini-4-carbon-medium"
+        );
+    }
+
+    #[test]
     fn codex_efforts_match_mobile() {
         let state = codex_state(CODEX_DEFAULT_MODEL, codex_default_models());
         let efforts: Vec<String> = effort_options(&state).into_iter().map(|o| o.id).collect();
         assert_eq!(efforts, ["low", "medium", "high"]);
+    }
+
+    #[test]
+    fn claude_aliases_resolve_to_latest_and_catalog_lists_all_available() {
+        assert_eq!(resolve_claude_model("opus"), "claude-opus-5-5");
+        assert_eq!(resolve_claude_model("claude-opus"), "claude-opus-5-5");
+        assert_eq!(resolve_claude_model("Sonnet"), "claude-sonnet-5-5");
+        assert_eq!(resolve_claude_model("haiku"), "claude-haiku-5-5");
+        assert_eq!(resolve_claude_model("fable"), "claude-fable-5-2");
+        assert_eq!(resolve_claude_model("mythos"), "claude-mythos-5-2");
+        assert_eq!(resolve_claude_model("claude-opus-4-8"), "claude-opus-4-8");
+        assert_eq!(resolve_claude_model("default"), "default");
+
+        let defaults = claude_default_models();
+        for expected in [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-mythos-5-2",
+            "claude-fable-5-1",
+            "claude-fable-5",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5-20251001",
+        ] {
+            assert!(defaults.iter().any(|m| m.id == expected), "missing Claude model {expected}");
+            assert!(CLAUDE_MODELS.iter().any(|&(id, _)| id == expected), "missing CLAUDE_MODELS entry {expected}");
+        }
+
+        let opus55 = defaults.iter().find(|m| m.id == "claude-opus-5-5").unwrap();
+        assert_eq!(opus55.efforts, ["low", "medium", "high", "xhigh", "max"]);
+
+        let mut alias_cfg = AppConfig::default();
+        alias_cfg.default_models.insert("claude".into(), "opus".into());
+        assert_eq!(agent_caption(&alias_cfg, None, BackendKind::Claude), "Opus");
+
+        let live = vec![
+            serde_json::json!({
+                "value": "default",
+                "resolvedModel": "claude-opus-5-5",
+                "displayName": "Default (recommended)",
+                "description": "Opus 5.5",
+                "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+            }),
+            serde_json::json!({
+                "value": "opus",
+                "resolvedModel": "claude-opus-5-5",
+                "displayName": "Opus 5.5",
+                "description": "Complex work",
+                "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+            }),
+            serde_json::json!({
+                "value": "sonnet",
+                "resolvedModel": "claude-sonnet-6-0",
+                "displayName": "Sonnet 6.0",
+                "description": "Future release",
+                "supportedEffortLevels": ["low", "high"]
+            }),
+        ];
+        let merged = merge_claude_live_models(&live);
+        assert!(!merged.iter().any(|m| m.id == "opus"), "bare opus alias should not duplicate Opus (latest)");
+        assert!(merged.iter().any(|m| m.id == "default"));
+        assert!(merged.iter().any(|m| m.id == "claude-sonnet-6-0"));
     }
 }

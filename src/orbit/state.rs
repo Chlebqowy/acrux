@@ -1858,6 +1858,11 @@ impl AppState {
             AcpEvent::ModelChanged(model_id) => {
                 self.current_model = model_id;
             }
+            AcpEvent::ModelsUpdated(models) => {
+                if !models.is_empty() {
+                    self.models = models;
+                }
+            }
             AcpEvent::CommandsUpdated(cmds) => {
                 if !cmds.is_empty() {
                     for c in cmds {

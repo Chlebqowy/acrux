@@ -293,7 +293,10 @@ impl ClaudeClient {
         }
         let orbit_mode = modes::normalize_orbit_mode(mode.unwrap_or("auto"));
         let perm_mode = modes::map_claude_permission_mode(orbit_mode);
-        if let Some(m) = model.filter(|s| !s.is_empty()) {
+        let resolved_model = model
+            .map(resolve_claude_model)
+            .filter(|s| !s.is_empty());
+        if let Some(m) = resolved_model {
             cmd.args(["--model", m]);
         }
         if perm_mode != "default" {
@@ -314,6 +317,17 @@ impl ClaudeClient {
         let stderr = child.stderr.take().context("Missing Claude stderr")?;
 
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+
+        // Ask the installed Claude Code for its live model catalog + supported effort levels
+        // (same zero-token stream-json `initialize` handshake the Agent SDK and Orbit bridge use).
+        let _ = tx.send(
+            json!({
+                "type": "control_request",
+                "request_id": "acrux-models",
+                "request": { "subtype": "initialize" }
+            })
+            .to_string(),
+        );
 
         // Writer task
         let log_tx = events_tx.clone();
@@ -366,10 +380,11 @@ impl ClaudeClient {
         let suppress_disconnect = Arc::new(AtomicBool::new(false));
         let suppress_clone = Arc::clone(&suppress_disconnect);
         let initial_orbit_mode = orbit_mode.to_string();
-        let initial_model = model
-            .filter(|s| !s.is_empty())
+        let initial_model = resolved_model
             .unwrap_or(CLAUDE_DEFAULT_MODEL)
             .to_string();
+        let known_models = Arc::new(std::sync::Mutex::new(claude_default_models()));
+        let known_models_reader = Arc::clone(&known_models);
         tokio::spawn(async move {
             // Immediately announce connected so user can send first prompt (Claude emits `system/init` on first turn)
             let _ = out_tx.send(AcpEvent::Connected {
@@ -403,7 +418,7 @@ impl ClaudeClient {
                         *guard = Some(sid.to_string());
                     }
                     remember_suggestions(&msg, &seen);
-                    dispatch_claude_message(&msg, &out_tx, &saw_stream_deltas);
+                    dispatch_claude_message(&msg, &out_tx, &saw_stream_deltas, &known_models_reader);
                 }
             }
             if !suppress_clone.load(Ordering::Relaxed) {
@@ -509,12 +524,13 @@ impl ClaudeClient {
 
     pub fn set_model(&self, model: &str) -> Result<()> {
         let id = self.next_req_id.fetch_add(1, Ordering::Relaxed);
+        let resolved = resolve_claude_model(model);
         self.send_json(json!({
             "type": "control_request",
             "request_id": format!("req_{id}"),
             "request": {
                 "subtype": "set_model",
-                "model": model
+                "model": resolved
             }
         }))
     }
@@ -558,28 +574,62 @@ impl ClaudeClient {
     }
 }
 
-/// Default Antigravity model id (`"gemini-4-neon"`), matching Orbit mobile
-/// `android-egui/src/composer.rs` `fallback_models_for(Backend::Agy)`.
+/// Default Antigravity model id (`"gemini-4-neon"`), matching `agy models`.
 pub const AGY_DEFAULT_MODEL: &str = "gemini-4-neon";
 
-/// Supported Antigravity models, matching Orbit mobile `android-egui/src/composer.rs`
-/// `fallback_models_for(Backend::Agy)`.
+/// Supported Antigravity models shown when `agy` has not loaded its live model list yet.
 pub const AGY_MODELS: &[(&str, &str)] = &[
     ("gemini-4-neon", "Gemini 4 Neon"),
-    ("gemini-3-pro", "Gemini 3 Pro"),
-    ("gemini-3-flash", "Gemini 3 Flash"),
-    ("claude-opus", "Claude Opus"),
-    ("claude-sonnet", "Claude Sonnet"),
+    ("gemini-4-carbon", "Gemini 4 Carbon"),
+    ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+    ("claude-opus-5-5", "Claude Opus 5.5"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
 ];
 
 /// Model ids matching [`AGY_MODELS`], for settings pickers and cycling.
 pub const AGY_MODEL_IDS: &[&str] = &[
     "gemini-4-neon",
-    "gemini-3-pro",
-    "gemini-3-flash",
-    "claude-opus",
-    "claude-sonnet",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
 ];
+
+/// Legacy Antigravity Gemini 2.x/3.x ids that should fall back to [`AGY_DEFAULT_MODEL`].
+pub fn is_legacy_agy_model(model: &str) -> bool {
+    let m = model.trim().to_ascii_lowercase();
+    m.starts_with("gemini-2.")
+        || m.starts_with("gemini-2-")
+        || m.starts_with("gemini-3.")
+        || m.starts_with("gemini-3-")
+}
+
+/// Maps a base model id (e.g. `"gemini-4-neon"`) to a live effort-suffixed variant in `models`
+/// (e.g. `"gemini-4-neon-medium"`) when the backend exposes effort variants separately.
+pub fn resolve_live_model_id(models: &[ModelOption], requested: &str, effort: &str) -> String {
+    if models.is_empty() || models.iter().any(|m| m.id.eq_ignore_ascii_case(requested)) {
+        return requested.to_string();
+    }
+    let req_lower = requested.to_ascii_lowercase();
+    let eff_lower = effort.trim().to_ascii_lowercase();
+    let prefix = format!("{req_lower}-");
+    let matching: Vec<&ModelOption> = models
+        .iter()
+        .filter(|m| m.id.to_ascii_lowercase().starts_with(&prefix))
+        .collect();
+    if matching.is_empty() {
+        return requested.to_string();
+    }
+    if !eff_lower.is_empty()
+        && let Some(exact) = matching.iter().find(|m| m.id.to_ascii_lowercase() == format!("{prefix}{eff_lower}"))
+    {
+        return exact.id.clone();
+    }
+    if let Some(med) = matching.iter().find(|m| m.id.to_ascii_lowercase() == format!("{prefix}medium")) {
+        return med.id.clone();
+    }
+    matching[0].id.clone()
+}
 
 pub fn agy_default_models() -> Vec<ModelOption> {
     AGY_MODELS
@@ -593,33 +643,194 @@ pub fn agy_default_models() -> Vec<ModelOption> {
         .collect()
 }
 
-/// Default Claude Code model id (`"sonnet"`).
-pub const CLAUDE_DEFAULT_MODEL: &str = "sonnet";
+/// Default Claude Code model id (`"claude-sonnet-5-5"`), matching Orbit mobile
+/// (`agy-pocket/bridge/server.mjs` and `android-egui/src/composer.rs`).
+pub const CLAUDE_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
-/// Claude Code model aliases for settings pickers and cycling.
-pub const CLAUDE_MODEL_IDS: &[&str] = &["sonnet", "opus", "haiku"];
+const CLAUDE_EFFORTS_5: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+const CLAUDE_EFFORTS_46: &[&str] = &["low", "medium", "high", "max"];
+
+struct ClaudeModelSpec {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    efforts: &'static [&'static str],
+}
+
+/// Current and older available Claude models, matching Orbit mobile (`agy-pocket/bridge/server.mjs`
+/// `CLAUDE_CURRENT_MODELS` + `CLAUDE_OLDER_MODELS`). Explicit IDs avoid older CLI builds resolving
+/// bare aliases (such as `opus`) to older versions like Opus 4.8.
+const CLAUDE_MODEL_SPECS: &[ClaudeModelSpec] = &[
+    ClaudeModelSpec { id: "claude-sonnet-5-5", name: "Sonnet (latest)", description: "Sonnet 5.5", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-5-5", name: "Opus (latest)", description: "Opus 5.5", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-haiku-5-5", name: "Haiku (latest)", description: "Haiku 5.5", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-fable-5-2", name: "Fable (latest, requires usage credits)", description: "Fable 5.2 · requires usage credits", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-mythos-5-2", name: "Mythos (latest, verified organizations only)", description: "Mythos 5.2 · verified organizations only", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-fable-5-1", name: "Fable 5.1", description: "Fable 5.1", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-fable-5", name: "Fable 5", description: "Fable 5", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-5", name: "Opus 5", description: "Opus 5", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-sonnet-5", name: "Sonnet 5", description: "Sonnet 5", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-4-8", name: "Opus 4.8", description: "Opus 4.8", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-4-7", name: "Opus 4.7", description: "Opus 4.7", efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-4-6", name: "Opus 4.6", description: "Opus 4.6", efforts: CLAUDE_EFFORTS_46 },
+    ClaudeModelSpec { id: "claude-sonnet-4-6", name: "Sonnet 4.6", description: "Sonnet 4.6", efforts: CLAUDE_EFFORTS_46 },
+    ClaudeModelSpec { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", description: "Haiku 4.5", efforts: &[] },
+];
+
+/// Supported Claude Code models (id, display label), matching Orbit mobile.
+pub const CLAUDE_MODELS: &[(&str, &str)] = &[
+    ("claude-sonnet-5-5", "Sonnet (latest)"),
+    ("claude-opus-5-5", "Opus (latest)"),
+    ("claude-haiku-5-5", "Haiku (latest)"),
+    ("claude-fable-5-2", "Fable (latest, requires usage credits)"),
+    ("claude-mythos-5-2", "Mythos (latest, verified organizations only)"),
+    ("claude-fable-5-1", "Fable 5.1"),
+    ("claude-fable-5", "Fable 5"),
+    ("claude-opus-5", "Opus 5"),
+    ("claude-sonnet-5", "Sonnet 5"),
+    ("claude-opus-4-8", "Opus 4.8"),
+    ("claude-opus-4-7", "Opus 4.7"),
+    ("claude-opus-4-6", "Opus 4.6"),
+    ("claude-sonnet-4-6", "Sonnet 4.6"),
+    ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+];
+
+/// Model ids matching [`CLAUDE_MODELS`], for settings pickers and cycling.
+pub const CLAUDE_MODEL_IDS: &[&str] = &[
+    "claude-sonnet-5-5",
+    "claude-opus-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-opus-5",
+    "claude-sonnet-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+    "claude-sonnet-4-6",
+    "claude-haiku-4-5-20251001",
+];
+
+/// Resolves bare Claude family aliases (`opus`, `claude-opus`, `sonnet`, `haiku`, `fable`,
+/// `mythos`) to the latest explicit model ID so older CLI builds don't default e.g. `opus` to 4.8.
+/// Any other model ID passes through trimmed and unchanged.
+pub fn resolve_claude_model(model: &str) -> &str {
+    let trimmed = model.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let family = lower.strip_prefix("claude-").unwrap_or(&lower);
+    match family {
+        "sonnet" => "claude-sonnet-5-5",
+        "opus" => "claude-opus-5-5",
+        "haiku" => "claude-haiku-5-5",
+        "fable" => "claude-fable-5-2",
+        "mythos" => "claude-mythos-5-2",
+        _ => trimmed,
+    }
+}
 
 pub fn claude_default_models() -> Vec<ModelOption> {
-    vec![
-        ModelOption {
-            id: CLAUDE_DEFAULT_MODEL.to_string(),
-            name: "Claude Sonnet".to_string(),
-            description: "Balanced daily coding".to_string(),
-            ..ModelOption::default()
-        },
-        ModelOption {
-            id: "opus".to_string(),
-            name: "Claude Opus".to_string(),
-            description: "Deep architecture & debugging".to_string(),
-            ..ModelOption::default()
-        },
-        ModelOption {
-            id: "haiku".to_string(),
-            name: "Claude Haiku".to_string(),
-            description: "Fast lightweight tasks".to_string(),
-            ..ModelOption::default()
-        },
-    ]
+    CLAUDE_MODEL_SPECS
+        .iter()
+        .map(|m| ModelOption {
+            id: m.id.to_string(),
+            name: m.name.to_string(),
+            description: m.description.to_string(),
+            efforts: m.efforts.iter().map(|&e| e.to_string()).collect(),
+        })
+        .collect()
+}
+
+/// Merges Claude Code's `initialize` `models` array onto [`claude_default_models`], matching Orbit
+/// mobile's `claudeModelList()` in `agy-pocket/bridge/server.mjs`: live effort levels enrich
+/// known entries, bare family aliases are deduped against the `(latest)` IDs (unless they resolve
+/// to an unseen newer model ID), and any additional live entries (`default`, future models) are
+/// appended.
+pub fn merge_claude_live_models(live: &[Value]) -> Vec<ModelOption> {
+    let mut live_efforts: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    for m in live {
+        let Some(arr) = m.get("supportedEffortLevels").and_then(Value::as_array) else {
+            continue;
+        };
+        let efforts: Vec<String> = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(ToString::to_string)
+            .collect();
+        if efforts.is_empty() {
+            continue;
+        }
+        if let Some(resolved) = m.get("resolvedModel").and_then(Value::as_str) {
+            live_efforts.insert(resolved.to_ascii_lowercase(), efforts.clone());
+        }
+        if let Some(id) = m.get("value").and_then(Value::as_str) {
+            live_efforts.insert(id.to_ascii_lowercase(), efforts);
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |mut opt: ModelOption| {
+        let key = opt.id.to_ascii_lowercase();
+        if key.is_empty() || !seen.insert(key.clone()) {
+            return;
+        }
+        if let Some(efforts) = live_efforts.get(&key) {
+            opt.efforts = efforts.clone();
+        }
+        out.push(opt);
+    };
+
+    for opt in claude_default_models() {
+        add(opt);
+    }
+
+    for m in live {
+        let Some(id) = m.get("value").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let name = m.get("displayName").and_then(Value::as_str).unwrap_or(id);
+        let description = m.get("description").and_then(Value::as_str).unwrap_or_default();
+        let efforts: Vec<String> = m
+            .get("supportedEffortLevels")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).map(ToString::to_string).collect())
+            .unwrap_or_default();
+
+        if resolve_claude_model(id) != id {
+            if let Some(resolved) = m
+                .get("resolvedModel")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                add(ModelOption {
+                    id: resolved.to_string(),
+                    name: name.to_string(),
+                    description: description.to_string(),
+                    efforts,
+                });
+            }
+            continue;
+        }
+
+        let is_other_alias =
+            id != "default" && id.bytes().all(|b| b.is_ascii_lowercase());
+        let label = if is_other_alias {
+            format!("{name} (Claude Code alias)")
+        } else {
+            name.to_string()
+        };
+        add(ModelOption {
+            id: id.to_string(),
+            name: label,
+            description: description.to_string(),
+            efforts,
+        });
+    }
+
+    out
 }
 
 pub fn claude_default_modes() -> Vec<ModeOption> {
@@ -630,10 +841,24 @@ fn dispatch_claude_message(
     msg: &Value,
     tx: &mpsc::UnboundedSender<AcpEvent>,
     saw_stream_deltas: &Arc<AtomicBool>,
+    known_models: &Arc<std::sync::Mutex<Vec<ModelOption>>>,
 ) {
     let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
 
     match msg_type {
+        "control_response" => {
+            if msg.pointer("/response/request_id").and_then(Value::as_str) == Some("acrux-models")
+                && let Some(arr) = msg.pointer("/response/response/models").and_then(Value::as_array)
+                && !arr.is_empty()
+            {
+                let merged = merge_claude_live_models(arr);
+                if let Ok(mut guard) = known_models.lock() {
+                    *guard = merged.clone();
+                }
+                let _ = tx.send(AcpEvent::ModelsUpdated(merged));
+            }
+        }
+
         "system" => {
             let subtype = msg.get("subtype").and_then(Value::as_str);
             if let Some(id) = msg.get("task_id").and_then(Value::as_str).filter(|id| !id.is_empty())
@@ -662,7 +887,11 @@ fn dispatch_claude_message(
                 let model = msg
                     .get("model")
                     .and_then(Value::as_str)
-                    .map(ToString::to_string);
+                    .map(|m| resolve_claude_model(m).to_string());
+                let models = known_models
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| claude_default_models());
 
                 let _ = tx.send(AcpEvent::Connected {
                     agent_name: "Claude Code".to_string(),
@@ -674,7 +903,7 @@ fn dispatch_claude_message(
                     session_id,
                     modes: claude_default_modes(),
                     current_mode: None,
-                    models: claude_default_models(),
+                    models,
                     current_model: model,
                 });
 

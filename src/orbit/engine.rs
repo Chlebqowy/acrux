@@ -1121,6 +1121,11 @@ pub(crate) async fn apply_model_selection(
     state: &mut AppState,
     client: &Option<AgentClient>,
 ) {
+    let model_id = if state.backend == BackendKind::Claude {
+        crate::orbit::backend::resolve_claude_model(model_id)
+    } else {
+        model_id
+    };
     state.current_model = model_id.to_string();
     // Apply per-model saved default effort if configured
     let eff = state.config.effort_for_model(model_id);
@@ -1132,7 +1137,20 @@ pub(crate) async fn apply_model_selection(
         state.effort_idx = idx;
     }
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
-        let _ = c.session_set_model(sid, model_id).await;
+        let resolved = crate::orbit::backend::resolve_live_model_id(
+            &state.models,
+            model_id,
+            state.current_effort(),
+        );
+        state.current_model = resolved.clone();
+        let _ = c.session_set_model(sid, &resolved).await;
+    } else {
+        let mode = state
+            .new_session_settings
+            .as_ref()
+            .map(|(_, m)| m.clone())
+            .unwrap_or_else(|| state.current_mode.clone());
+        state.new_session_settings = Some((model_id.to_string(), mode));
     }
     state.set_toast(format!("Model: {model_name} (effort: {})", state.current_effort()));
 }
