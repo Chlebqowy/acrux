@@ -86,7 +86,9 @@ src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (`acp/pool.rs` keeps warm
                     `agy acp --stdio` processes and recycles idle ones across switches/new sessions),
-                    bridge, usage, cloud sync; core.rs runs one tab on tokio and publishes AppState snapshots
+                    bridge, usage, cloud sync; core.rs runs one tab on tokio and publishes AppState snapshots.
+                    The tab accepts events only from its current primary worker, including across provider
+                    switches and worker restarts.
 src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.rs. Pairing
                     links include its fingerprint. Plain HTTP is limited to loopback clients
                     for USB forwarding. Stopping sharing closes active sockets and discards

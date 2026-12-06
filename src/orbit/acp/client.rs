@@ -26,6 +26,11 @@ pub struct RawLogEntry {
 
 #[derive(Debug, Clone)]
 pub enum AcpEvent {
+    /// Internal envelope used by the tab's active backend worker.
+    WorkerEvent {
+        generation: u64,
+        event: Box<AcpEvent>,
+    },
     RawLog(RawLogEntry),
     Connected {
         agent_name: String,

@@ -289,7 +289,7 @@ impl Core {
             // Optional agents: if the backend isn't installed, pick the first available one.
             if matches!(initial_resume, ResumeMode::Fresh) && !self.state.agent_registry.is_installed(self.state.backend) {
                 if let Some(avail) = self.state.agent_registry.first_available() {
-                    self.state.backend = avail;
+                    self.state.set_backend(avail);
                     self.state.set_toast(format!("{} isn't installed; using {}", "That engine", avail.label()));
                 } else {
                     self.state.show_setup = true;
@@ -464,6 +464,9 @@ impl Core {
         last_auto_sync: &mut Option<Instant>,
     ) {
         let state = &mut self.state;
+        let Some(ev) = state.active_worker_event(ev) else {
+            return;
+        };
         let ev = match ev {
             AcpEvent::LocalHistory { id, events } => {
                 super::session_journal::restore(state, &id, events);
@@ -761,7 +764,7 @@ impl Core {
         let Cmd::Pick(PickerKind::Backend, opt) = cmd else { return };
         let Some(target) = BackendKind::parse(&opt.id).filter(|t| *t != self.state.backend) else { return };
         let old = self.state.clone();
-        self.state.backend = target;
+        self.state.set_backend(target);
         self.state.agent_name = target.label().to_string();
         self.state.connection = ConnectionState::Connecting;
         self.state.items.clear();

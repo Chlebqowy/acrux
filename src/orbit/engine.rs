@@ -68,6 +68,26 @@ pub(crate) async fn start_backend_session(
     start_backend_session_inner(bins, cwd, resume, acp_tx, state, false).await
 }
 
+fn worker_events(
+    state: &mut AppState,
+    tab_events: mpsc::UnboundedSender<AcpEvent>,
+) -> mpsc::UnboundedSender<AcpEvent> {
+    state.worker_generation = state.worker_generation.wrapping_add(1);
+    let generation = state.worker_generation;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if tab_events
+                .send(AcpEvent::WorkerEvent { generation, event: Box::new(event) })
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    tx
+}
+
 async fn start_backend_session_inner(
     bins: &BinPaths,
     cwd: &str,
@@ -76,6 +96,7 @@ async fn start_backend_session_inner(
     state: &mut AppState,
     keep_local_slot: bool,
 ) -> Option<AgentClient> {
+    let acp_tx = worker_events(state, acp_tx);
     state.connection = ConnectionState::Connecting;
     state.error_banner = None;
     state.agent_name = state.backend.label().to_string();
@@ -214,7 +235,7 @@ pub(crate) async fn switch_backend(
     }
     super::session_journal::flush_async(state).await;
     super::session_journal::reset(state);
-    state.backend = target;
+    state.set_backend(target);
     state.config.backend = target;
     state.config.save();
     state.items.clear();
@@ -227,6 +248,7 @@ pub(crate) async fn switch_backend(
     state.permission_queue.clear();
     state.reset_usage();
     state.turn_active = false;
+    state.local_status = None;
     state.session_id = None;
     state.opening_session_id = match resume {
         ResumeMode::ResumeId(id) => Some(id.clone()),
@@ -1308,9 +1330,10 @@ pub(crate) async fn restart_claude_worker(
             other => other.shutdown().await,
         }
     }
+    let events = worker_events(state, acp_tx.clone());
     let model = (!state.current_model.is_empty()).then_some(state.current_model.as_str());
     let mode = Some(state.current_mode.as_str());
-    match ClaudeClient::spawn(&bins.claude, &state.cwd, model, mode, &resume, acp_tx.clone()) {
+    match ClaudeClient::spawn(&bins.claude, &state.cwd, model, mode, &resume, events) {
         Ok(c) => {
             *client = Some(AgentClient::Claude(c));
         }
@@ -1377,8 +1400,11 @@ pub(crate) async fn connect_peer(
     state.items.clear();
     state.tools.clear();
     state.plan.clear();
+    state.turn_active = false;
+    state.local_status = None;
     state.connection = ConnectionState::Connecting;
-    match RemotePhoneClient::connect(url, token, fingerprint, acp_tx.clone()).await {
+    let events = worker_events(state, acp_tx.clone());
+    match RemotePhoneClient::connect(url, token, fingerprint, events).await {
         Ok(peer) => {
             state.remote_peer = true;
             state.peer_url = url.to_owned();
@@ -2690,6 +2716,31 @@ pub fn show_cloud_conversation(state: &mut AppState, conv: &cloud::CloudConversa
         }
     }
     state.set_toast(format!("Loaded cloud conversation: {}", conv.title));
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+    use crate::orbit::config::AppConfig;
+
+    #[tokio::test]
+    async fn only_current_worker_events_are_applied() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let retired = worker_events(&mut state, tx.clone());
+        let current = worker_events(&mut state, tx);
+        retired.send(AcpEvent::ModelChanged("old-model".into())).unwrap();
+        current.send(AcpEvent::ModelChanged("new-model".into())).unwrap();
+        drop(retired);
+        drop(current);
+        let mut models = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let Some(AcpEvent::ModelChanged(model)) = state.active_worker_event(event) {
+                models.push(model);
+            }
+        }
+        assert_eq!(models, ["new-model"]);
+    }
 }
 
 #[cfg(test)]

@@ -1693,27 +1693,29 @@ impl CodexClient {
                 });
             }
 
-            if let Some(stdout) = child.stdout.take() {
-                let mut reader = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
-                        timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
-                        direction: RawDirection::Rx,
-                        payload: trimmed.to_string(),
-                    }));
-                    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-                        dispatch_codex_event(&v, &tid_arc, &tx).await;
-                    }
-                }
-            }
-
-            let _ = child.wait().await;
+            let stream_result = match child.stdout.take() {
+                Some(stdout) => read_codex_turn(BufReader::new(stdout), &tid_arc, &tx).await,
+                None => Err(anyhow::anyhow!("Missing Codex stdout")),
+            };
+            let exit_result = child
+                .wait()
+                .await
+                .context("Couldn't wait for Codex")
+                .and_then(|status| {
+                    anyhow::ensure!(status.success(), "Codex exited with {status}");
+                    Ok(())
+                });
+            let stop_reason = if let Err(failure) = stream_result.and(exit_result) {
+                let _ = tx.send(AcpEvent::RpcError {
+                    context: "codex".to_string(),
+                    message: failure.to_string(),
+                });
+                "error"
+            } else {
+                "end_turn"
+            };
             let _ = tx.send(AcpEvent::PromptFinished {
-                stop_reason: "end_turn".to_string(),
+                stop_reason: stop_reason.to_string(),
             });
         });
 
@@ -1722,6 +1724,59 @@ impl CodexClient {
         }
         Ok(())
     }
+}
+
+async fn read_codex_turn(
+    stdout: impl tokio::io::AsyncBufRead + Unpin,
+    tid_arc: &Arc<Mutex<Option<String>>>,
+    tx: &mpsc::UnboundedSender<AcpEvent>,
+) -> Result<()> {
+    let mut reader = stdout.lines();
+    let mut turn_completed = false;
+    let mut turn_failure = None;
+    let mut last_error = None;
+    while let Some(line) = reader.next_line().await.context("Couldn't read Codex output")? {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
+            timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+            direction: RawDirection::Rx,
+            payload: trimmed.to_string(),
+        }));
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("turn.completed") => turn_completed = true,
+            Some("turn.failed") => {
+                turn_failure = Some(
+                    value.pointer("/error/message").and_then(Value::as_str)
+                        .unwrap_or("Codex turn failed").to_owned(),
+                );
+            }
+            Some("error") => {
+                // Codex also emits these while reconnecting. Keep the detail if the turn never completes.
+                if let Some(message) = value.get("message")
+                    .or_else(|| value.pointer("/error/message"))
+                    .and_then(Value::as_str)
+                {
+                    last_error = Some(message.to_owned());
+                }
+            }
+            _ => dispatch_codex_event(&value, tid_arc, tx).await,
+        }
+    }
+    if let Some(message) = turn_failure {
+        anyhow::bail!("{message}");
+    }
+    anyhow::ensure!(
+        turn_completed,
+        "{}",
+        last_error.as_deref().unwrap_or("Codex exited before the turn completed")
+    );
+    Ok(())
 }
 
 async fn dispatch_codex_event(
@@ -1833,18 +1888,6 @@ async fn dispatch_codex_event(
                 }
                 _ => {}
             }
-        }
-        "error" | "turn.failed" => {
-            let msg = v
-                .get("message")
-                .or_else(|| v.pointer("/error/message"))
-                .and_then(Value::as_str)
-                .unwrap_or("Codex turn failed")
-                .to_string();
-            let _ = tx.send(AcpEvent::RpcError {
-                context: "codex".to_string(),
-                message: msg,
-            });
         }
         _ => {}
     }
@@ -2623,6 +2666,47 @@ pub async fn run_agy_subcommand(agy_bin: &str, cwd: &str, args: &[String]) -> Re
         combined = format!("(exit code {})", out.status.code().unwrap_or(0));
     }
     Ok(combined)
+}
+
+#[cfg(test)]
+mod codex_turn_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn codex_turn_can_complete_after_a_reconnect() {
+        let output = r#"
+{"type":"error","message":"Reconnecting"}
+{"type":"item.completed","item":{"type":"agent_message","text":"Recovered"}}
+{"type":"turn.completed"}
+"#;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        read_codex_turn(output.as_bytes(), &Arc::new(Mutex::new(None)), &tx).await.unwrap();
+
+        let mut reply = None;
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                AcpEvent::RawLog(_) => {}
+                AcpEvent::AgentMessageChunk(text) => reply = Some(text),
+                other => panic!("Unexpected event: {other:?}"),
+            }
+        }
+        assert_eq!(reply.as_deref(), Some("Recovered"));
+    }
+
+    #[tokio::test]
+    async fn codex_turn_requires_completion_and_preserves_failure_detail() {
+        for (output, expected) in [
+            ("", "Codex exited before the turn completed"),
+            (r#"{"type":"error","message":"Connection lost"}"#, "Connection lost"),
+            (r#"{"type":"turn.failed","error":{"message":"Request rejected"}}"#, "Request rejected"),
+        ] {
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let error = read_codex_turn(output.as_bytes(), &Arc::new(Mutex::new(None)), &tx)
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
+    }
 }
 
 #[cfg(test)]

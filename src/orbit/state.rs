@@ -13,6 +13,13 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+fn is_auxiliary_rpc_error(context: &str) -> bool {
+    matches!(
+        context,
+        "JSON-RPC parse" | "rpc" | "session/list" | "session/set_mode" | "session/set_model"
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusPane {
     Composer,
@@ -408,7 +415,9 @@ impl SecondaryPane {
                 }
             }
             AcpEvent::RpcError { context, message } => {
-                self.turn_active = false;
+                if !is_auxiliary_rpc_error(&context) {
+                    self.turn_active = false;
+                }
                 self.error_banner = Some(format!("{context}: {message}"));
             }
             AcpEvent::Disconnected(reason) => {
@@ -461,6 +470,7 @@ pub struct AppState {
     pub peer_workspace: String,
     pub(crate) background_tasks: BTreeSet<String>,
     pub(crate) new_session_settings: Option<(String, String)>,
+    pub(crate) worker_generation: u64,
     pub(crate) opening_session_id: Option<String>,
     pub modes: Vec<ModeOption>,
     pub current_mode: String,
@@ -644,6 +654,7 @@ impl AppState {
             peer_workspace: String::new(),
             background_tasks: BTreeSet::new(),
             new_session_settings: None,
+            worker_generation: 0,
             opening_session_id: None,
             modes,
             current_mode: initial_mode,
@@ -753,6 +764,24 @@ impl AppState {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| self.cwd.clone())
+    }
+
+    pub(crate) fn set_backend(&mut self, backend: BackendKind) {
+        if self.backend != backend {
+            self.backend = backend;
+            self.current_model.clear();
+            self.models.clear();
+            self.new_session_settings = None;
+        }
+    }
+
+    pub(crate) fn active_worker_event(&self, event: AcpEvent) -> Option<AcpEvent> {
+        match event {
+            AcpEvent::WorkerEvent { generation, event } => {
+                (generation == self.worker_generation).then_some(*event)
+            }
+            other => Some(other),
+        }
     }
 
     pub fn current_model_name(&self) -> &str {
@@ -2068,13 +2097,15 @@ impl AppState {
                 }
             }
             AcpEvent::RpcError { context, message } => {
-                self.local_status = None;
-                self.turn_active = false;
-                if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
-                    *streaming = false;
-                }
-                if matches!(self.items.last(), Some(StreamItem::User { .. })) {
-                    self.mark_last_user_undelivered();
+                if !is_auxiliary_rpc_error(&context) {
+                    self.local_status = None;
+                    self.turn_active = false;
+                    if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
+                        *streaming = false;
+                    }
+                    if matches!(self.items.last(), Some(StreamItem::User { .. })) {
+                        self.mark_last_user_undelivered();
+                    }
                 }
                 if is_token_limit_message(&message) {
                     self.token_limit_error = Some(message);
@@ -2109,7 +2140,7 @@ impl AppState {
                 }
             }
             AcpEvent::PeerCreated(session) => {
-                self.backend = session.backend;
+                self.set_backend(session.backend);
                 self.agent_name = session.backend.label().to_owned();
                 self.session_id = Some(session.id.clone());
                 self.cwd.clone_from(&session.cwd);
@@ -2148,7 +2179,8 @@ impl AppState {
                     }
                 }
             }
-            AcpEvent::PeerUpdate { .. } | AcpEvent::LocalHistory { .. } | AcpEvent::QueuedDelivered(_) => {}
+            AcpEvent::WorkerEvent { .. } | AcpEvent::PeerUpdate { .. } | AcpEvent::LocalHistory { .. }
+            | AcpEvent::QueuedDelivered(_) => {}
         }
     }
 
@@ -2668,6 +2700,50 @@ fn uuid_colon_prefix(id: &str) -> Option<&str> {
         _ => b.is_ascii_hexdigit(),
     });
     valid.then_some(prefix)
+}
+
+#[cfg(test)]
+mod turn_state_tests {
+    use super::*;
+
+    #[test]
+    fn auxiliary_rpc_errors_do_not_end_a_turn() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.push_user_message("prompt".into());
+        for context in ["JSON-RPC parse", "rpc", "session/list", "session/set_mode", "session/set_model"] {
+            state.handle_acp_event(AcpEvent::RpcError {
+                context: context.into(),
+                message: "Failed".into(),
+            });
+            assert!(state.turn_active, "{context} ended the turn");
+            assert!(matches!(state.items.last(), Some(StreamItem::User { delivered: true, .. })));
+        }
+        state.handle_acp_event(AcpEvent::RpcError {
+            context: "session/prompt".into(),
+            message: "Prompt rejected".into(),
+        });
+        assert!(!state.turn_active);
+        assert!(matches!(state.items.last(), Some(StreamItem::User { delivered: false, .. })));
+    }
+
+    #[test]
+    fn switching_providers_clears_the_previous_model_selection() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.set_backend(BackendKind::Codex);
+        state.current_model = "codex-selection".into();
+        state.models = crate::orbit::backend::codex_default_models();
+        state.new_session_settings = Some(("pending-codex-model".into(), "default".into()));
+
+        state.set_backend(BackendKind::Codex);
+        assert_eq!(state.current_model, "codex-selection");
+        assert!(!state.models.is_empty());
+        assert!(state.new_session_settings.is_some());
+
+        state.set_backend(BackendKind::Agy);
+        assert!(state.current_model.is_empty());
+        assert!(state.models.is_empty());
+        assert!(state.new_session_settings.is_none());
+    }
 }
 
 #[cfg(test)]
