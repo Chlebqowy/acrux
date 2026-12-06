@@ -194,7 +194,8 @@ src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark
 src/ui/widgets.rs   painted controls shared by panels: buttons, chips fill, rings, tags
 src/ui/fx/          Orbit mobile's effects (`android-egui/src/fx.rs` + selected_line), copied:
-                    glass, ribbons, sheen, edges, rings, glows, pulses, presence, easing;
+                    glass, ribbons, sheen, edges, rings, glows, pulses, presence, easing, plus
+                    `notched.rs` (notched work-surface border + per-band clipping around guide cards);
                     `fx::Tokens::resolve` = mobile's per-theme glass, kept in `Tokens::fx`
 src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` (no blobs),
                     mirrored for the right sidebar by flipping the painted shapes

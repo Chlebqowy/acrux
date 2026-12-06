@@ -32,7 +32,8 @@ pub fn paint_selected_line(painter: &egui::Painter, rect: Rect, agent: [Color32;
                 90.0,
                 &[(0.0, Color32::TRANSPARENT), (0.5, fade(a2, 0.13)), (1.0, Color32::TRANSPARENT)],
             );
-            theme::gradient_rect(&painter.with_clip_rect(rect), sweep, radius, &shimmer);
+            let clip = painter.clip_rect().intersect(rect);
+            theme::gradient_rect(&painter.with_clip_rect(clip), sweep, radius, &shimmer);
         }
 
         // 3. Soft halo on the cursor. It is clipped at the row edge rather than shrunk, so its

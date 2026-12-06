@@ -76,7 +76,10 @@
 //! Fast (so Fast idle draws no frames). Blob drift is parked in Fast everywhere (user rule:
 //! "Fast = decorative loops parked on their first frame").
 
+pub mod notched;
 pub mod selected_line;
+
+pub use notched::{NotchedSurface, clip_shapes_to_bands, toolbar_width, work_surface_notched};
 
 use super::style::alpha;
 use crate::orbit::config::ThemeMode;
