@@ -225,7 +225,7 @@ fn branch_ref(dir: &Path, branch: &str) -> Result<String, String> {
     Ok(name)
 }
 
-fn assert_checkout(dir: &Path, branch: &str) -> Result<(), String> {
+pub(super) fn assert_checkout(dir: &Path, branch: &str) -> Result<(), String> {
     let checked = git(dir, &["branch", "--show-current"])?;
     if checked != branch {
         return Err(format!("Check out {branch} in this config folder first."));
@@ -335,7 +335,7 @@ fn setup_path(agent: SetupAgent, path: &str) -> bool {
         || (agent == SetupAgent::Gemini && path.starts_with("config/plugins/claude-setup/"))
 }
 
-fn stage_setup(dir: &Path, agent: SetupAgent) -> Result<(), String> {
+pub(super) fn stage_setup(dir: &Path, agent: SetupAgent) -> Result<(), String> {
     if !run_git(dir, &["diff", "--cached", "--quiet"]).0 {
         return Err(
             "Commit or unstage existing staged edits before pushing setup files.".to_owned()
@@ -388,11 +388,13 @@ fn contains_credentials(value: &serde_json::Value) -> bool {
                     | "password"
                     | "privatekey"
                     | "bearertoken"
-                    | "experimentalbearertoken"
-            );
-            let literal = value
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty() && !text.starts_with("${"));
+            ) || ["apikey", "authtoken", "accesstoken", "refreshtoken", "bearertoken", "clientsecret"]
+                .iter().any(|suffix| key.ends_with(suffix));
+            let literal = value.as_str().is_some_and(|text| {
+                let text = text.trim();
+                !text.is_empty() && !text.strip_prefix("${").and_then(|name| name.strip_suffix('}'))
+                    .is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            });
             (private && literal) || contains_credentials(value)
         }),
         serde_json::Value::Array(items) => items.iter().any(contains_credentials),
@@ -559,5 +561,22 @@ mod tests {
         assert!(!contains_credentials(
             &serde_json::json!({"api_key": "${API_KEY}", "env_key": "API_KEY"})
         ));
+        assert!(contains_credentials(
+            &serde_json::json!({"env": {"ANTHROPIC_AUTH_TOKEN": "fixture-value"}})
+        ));
+    }
+
+    #[test]
+    fn shared_staging_ignores_runtime_and_stops_before_staging_credentials() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = repo(home.path(), ".claude");
+        fs::write(dir.join("CLAUDE.md"), "Shared instructions").unwrap();
+        fs::write(dir.join("auth.json"), "{}").unwrap();
+        fs::write(dir.join("settings.json"), r#"{"env":{"ANTHROPIC_API_KEY":"fixture"}}"#).unwrap();
+        assert!(stage_setup(&dir, SetupAgent::Claude).is_err());
+        assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]).unwrap(), "");
+        fs::write(dir.join("settings.json"), "{}").unwrap();
+        stage_setup(&dir, SetupAgent::Claude).unwrap();
+        assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]).unwrap(), "CLAUDE.md\nsettings.json");
     }
 }

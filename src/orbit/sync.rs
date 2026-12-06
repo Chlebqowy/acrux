@@ -142,7 +142,7 @@ pub fn sync_all(cfg: &AppConfig) -> SyncReport {
             detected_remote
         };
 
-        let (g_ok, g_msg) = sync_gemini_setup(cfg, remote_url.as_deref());
+        let (g_ok, g_msg) = if c_ok { sync_gemini_setup(cfg, remote_url.as_deref()) } else { (false, None) };
         if let Some(msg) = g_msg {
             if g_ok {
                 parts.push("gemini ✓".to_string());
@@ -156,7 +156,7 @@ pub fn sync_all(cfg: &AppConfig) -> SyncReport {
         // 3. Live-updated stripped portable branches for Laptop & Phone:
         //    - Laptop (no local GPU AIs, keeps music/LMMS & desktop-app): `main-laptop`, `gemini-laptop`
         //    - Phone (no local GPU AIs, no music/LMMS/desktop-app): `main-phone`, `gemini-phone`
-        if cfg.auto_publish_lite_branches
+        if c_ok && g_ok && cfg.auto_publish_lite_branches
             && !is_derived_branch(&cfg.claude_branch)
             && !is_derived_branch(&cfg.gemini_branch)
             && let Some(url) = remote_url.as_deref()
@@ -220,8 +220,11 @@ fn sync_claude_setup(cfg: &AppConfig) -> (bool, Option<String>, Option<String>) 
         &["pull", "--rebase", "--autostash", "origin", branch],
     );
 
-    // Stage allow-listed files only (respects ~/.claude/.gitignore)
-    let _ = run_git(&claude_dir, &["add", "-A"]);
+    if let Err(error) = setup::assert_checkout(&claude_dir, branch)
+        .and_then(|()| setup::stage_setup(&claude_dir, SetupAgent::Claude))
+    {
+        return (false, Some(error), detected);
+    }
     let (clean, _) = run_git(&claude_dir, &["diff", "--cached", "--quiet"]);
     let mut committed = false;
     if !clean {
@@ -340,8 +343,12 @@ fn sync_gemini_setup(cfg: &AppConfig, remote_url: Option<&str>) -> (bool, Option
         }
     }
 
-    // 5. Commit & push Gemini branch changes (strictly respecting ~/.gemini/.gitignore)
-    let _ = run_git(&gemini_dir, &["add", "-A"]);
+    // 5. Commit & push only the files allowed by the same checks as manual config sync.
+    if let Err(error) = setup::assert_checkout(&gemini_dir, gemini_branch)
+        .and_then(|()| setup::stage_setup(&gemini_dir, SetupAgent::Gemini))
+    {
+        return (false, Some(error));
+    }
     let (clean, _) = run_git(&gemini_dir, &["diff", "--cached", "--quiet"]);
     let mut committed = false;
     if !clean {
