@@ -29,6 +29,8 @@ pub struct DirEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileAction {
     OpenEditor(PathBuf),
+    /// Open it rendered in an editor tab (Markdown).
+    OpenPreview(PathBuf),
     OpenExternal(PathBuf),
     OpenTerminal(PathBuf),
     LinkToChat(String),

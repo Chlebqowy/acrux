@@ -22,8 +22,9 @@ use crate::orbit::usage::{AUTO_REFRESH_INTERVAL, IDLE_REFRESH_INTERVAL, LimitsSn
 /// What the UI asks a tab to do.
 #[derive(Debug, Clone)]
 pub enum Cmd {
-    /// Composer Enter: a `/slash` command or a prompt.
+    /// Composer Enter: a `/slash` command, a `!shell` command or a prompt.
     Submit(String),
+    EditQueued { id: String, text: String },
     /// Alt+Enter: resend messages the agent never saw.
     ResendUnseen,
     /// Esc / Alt+X: stop the running turn.
@@ -322,6 +323,7 @@ impl Core {
                         handle_remote_command(command, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
                         self.notify();
                         self.changed();
+                        super::session_journal::flush_queue_async(&mut self.state).await;
                     }
                 }
                 cmd = cmd_rx.recv() => {
@@ -430,12 +432,13 @@ impl Core {
             if stop_reason != "error" {
                 return;
             }
-            let _ = clear_queued_prompts(state, client, remote_srv);
+            let _ = clear_queued_prompts(state, client, remote_srv).await;
         }
-        if matches!(ev, AcpEvent::Disconnected(_)) {
+        if matches!(ev, AcpEvent::Disconnected(_)) && state.queued_prompts.iter().any(|q| q.steered) {
             for q in &mut state.queued_prompts {
                 q.steered = false;
             }
+            broadcast_queue(state, remote_srv).await;
         }
 
         let agy_connected_now = matches!(ev, AcpEvent::Connected { .. }) && state.backend == BackendKind::Agy;
@@ -799,7 +802,7 @@ impl Core {
                     return;
                 }
                 state.record_prompt_history(&trimmed);
-                if trimmed.starts_with('/') {
+                if trimmed.starts_with(['/', '!']) {
                     execute_slash_command(
                         &trimmed, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx,
                         sec_acp_tx, remote_tx,
@@ -824,8 +827,19 @@ impl Core {
                     send_prompt_to_active_backend(trimmed, state, client, remote_srv).await;
                 }
             }
+            Cmd::EditQueued { id, text } => {
+                if let Err(message) = edit_queued_prompt(&id, text, state, remote_srv).await {
+                    state.set_toast(message);
+                }
+            }
             Cmd::ResendUnseen => resend_unseen_messages(state, client, remote_srv).await,
-            Cmd::Halt => halt_active_agent(state, client, sec_client).await,
+            Cmd::Halt => {
+                let had_queue = !state.queued_prompts.is_empty();
+                halt_active_agent(state, client, sec_client).await;
+                if had_queue && state.queued_prompts.is_empty() {
+                    broadcast_queue(state, remote_srv).await;
+                }
+            }
             Cmd::Permission(kinds) => answer_permission(state, client, &kinds),
             Cmd::Answer(answers) => answer_question(state, client, &answers),
             Cmd::Choose(option_id) => choose_option(state, client, &option_id),

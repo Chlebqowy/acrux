@@ -157,6 +157,11 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
         }
         DemoScenario::Streaming => {
             populate_conversation(state, true);
+            if std::env::var_os("QUEUE_EDIT_SCREENSHOT").is_some() {
+                state.queued_prompts.push(crate::orbit::state::QueuedPrompt {
+                    id: "screenshot-queued".into(), text: "Check the test results after the build.".into(), steered: false,
+                });
+            }
         }
         DemoScenario::Question => {
             populate_conversation(state, true);

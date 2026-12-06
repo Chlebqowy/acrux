@@ -74,6 +74,8 @@ pub enum AcpEvent {
     /// Claude echoed a mid-turn steered user message (`isReplay: true`, `uuid`).
     QueuedDelivered(String),
     LocalStatus(String),
+    /// A command typed in the composer (`shell_run`) ended; `markdown` is its output.
+    ShellFinished { id: u64, markdown: String },
     RpcError {
         context: String,
         message: String,

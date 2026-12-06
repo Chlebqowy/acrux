@@ -2,6 +2,7 @@
 //! and extended with desktop local file I/O, micro keyboard shortcuts, `~/.config/micro/settings.json`
 //! and `bindings.json` support, splits, multi-cursors, diff gutter, and command/shell bars.
 
+pub mod commands;
 pub mod config;
 pub mod hex;
 pub mod highlight;
@@ -34,7 +35,9 @@ pub enum EditorMode {
     Hex,
 }
 
-fn is_previewable(path: &str) -> bool {
+/// Whether the editor can render `path` ([`EditorMode::Preview`]); such files open rendered from
+/// the chat and the file manager, like in Orbit mobile.
+pub fn is_previewable(path: &str) -> bool {
     let clean = path.split('#').next().unwrap_or(path);
     clean.rsplit_once('.').is_some_and(|(_, ext)| {
         matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx" | "mkd")
@@ -52,6 +55,8 @@ pub struct CommandBar {
     pub kind: BarKind,
     pub input: String,
     pub focus_requested: bool,
+    /// Position in `cmd_history` while browsing it with Up / Down.
+    pub hist: Option<usize>,
 }
 
 type PendingGitBaseline = Arc<Mutex<Option<(String, Option<String>)>>>;
@@ -127,7 +132,8 @@ impl EditorPane {
         }
     }
 
-    fn switch_text_mode(&mut self, mode: EditorMode) -> bool {
+    /// Switches between the source and its rendering, keeping the draft.
+    pub fn switch_text_mode(&mut self, mode: EditorMode) -> bool {
         if self.mode == EditorMode::Hex || mode == EditorMode::Hex {
             return false;
         }
@@ -590,6 +596,16 @@ pub struct EditorState {
     pub cmd_bar: Option<CommandBar>,
     pub shell_output: Option<String>,
     pub help_open: bool,
+    /// A hex tab (`/hex`): every file opens as bytes, with its own toolbar and keys.
+    pub hex_tab: bool,
+    /// A file this tab wants opened in another tab (`true`: a hex tab), for the app to do.
+    pub pending_open: Option<(PathBuf, bool)>,
+    /// `term [command]` from the command bar (empty: the default shell), for the app to open.
+    pub pending_term: Option<String>,
+    /// The message line above the status bar (micro's info bar): text, error, time shown.
+    pub info: Option<(String, bool, f64)>,
+    /// Command bar lines already run, oldest first (Up / Down in the bar).
+    pub cmd_history: Vec<String>,
     pub want_close_tab: bool,
     /// Whether the app's focus is on this tab, so the hex grid may read keys.
     pub keyboard: bool,
@@ -611,10 +627,28 @@ impl EditorState {
             cmd_bar: None,
             shell_output: None,
             help_open: false,
+            hex_tab: false,
+            pending_open: None,
+            pending_term: None,
+            info: None,
+            cmd_history: Vec::new(),
             want_close_tab: false,
             keyboard: true,
             next_pane_id: 2,
         }
+    }
+
+    /// An editor tab that only edits bytes.
+    pub fn new_hex() -> Self {
+        let mut ed = Self::new();
+        ed.hex_tab = true;
+        ed.panes[0].mode = EditorMode::Hex;
+        ed
+    }
+
+    /// The mode a file opens in here.
+    fn file_mode(&self) -> EditorMode {
+        if self.hex_tab { EditorMode::Hex } else { EditorMode::Visual }
     }
 
     pub fn demo() -> Self {
@@ -657,7 +691,10 @@ impl EditorState {
 
     pub fn tab_label(&self) -> String {
         let pane = self.active();
-        let name = pane.display_name(self.settings.basename);
+        let mut name = pane.display_name(self.settings.basename);
+        if self.hex_tab {
+            name = format!("{name} (hex)");
+        }
         if self.is_dirty() {
             format!("{name} ●")
         } else {
@@ -689,9 +726,14 @@ impl EditorState {
     }
 
     pub fn open_file(&mut self, path: &Path, line: Option<usize>) {
-        self.active_mut().load_file(path, EditorMode::Visual);
+        let mode = self.file_mode();
+        self.active_mut().load_file(path, mode);
         if let Some(ln) = line {
-            self.active_mut().goto_line(ln);
+            if self.hex_tab {
+                self.active_mut().hex.goto(ln);
+            } else {
+                self.active_mut().goto_line(ln);
+            }
         }
     }
 
@@ -701,7 +743,14 @@ impl EditorState {
         self.next_pane_id += 1;
         let mut pane = EditorPane::new(id, &self.settings);
         if let Some(p) = path {
-            pane.load_file(p, EditorMode::Visual);
+            pane.load_file(p, self.file_mode());
+        } else if self.hex_tab {
+            let active = self.active();
+            pane.open_path = active.open_path.clone();
+            pane.mode = EditorMode::Hex;
+            pane.hex = active.hex.clone();
+            pane.unreadable = active.unreadable;
+            pane.file_error = active.file_error.clone();
         } else if let Some(cur_path) = self.active().open_path.clone() {
             pane.open_path = Some(cur_path);
             pane.saved_content = self.active().saved_content.clone();
@@ -776,6 +825,12 @@ impl EditorState {
                     return None;
                 }
                 MicroAction::Escape if !overlay_open && hex.clear_selection() => return None,
+                MicroAction::Find => return self.open_bar("find "),
+                MicroAction::JumpLine => return self.open_bar("goto "),
+                MicroAction::FindNext | MicroAction::FindPrevious => {
+                    let found = hex.find_again(action == MicroAction::FindNext);
+                    return (!found).then(|| "No match (use find first)".to_owned());
+                }
                 _ => {}
             }
         }
@@ -924,19 +979,13 @@ impl EditorState {
                 self.active_mut().clear_extra_cursors();
                 None
             }
-            MicroAction::CommandMode => {
-                self.cmd_bar = Some(CommandBar {
-                    kind: BarKind::Command,
-                    input: String::new(),
-                    focus_requested: true,
-                });
-                None
-            }
+            MicroAction::CommandMode => self.open_bar(""),
             MicroAction::ShellMode => {
                 self.cmd_bar = Some(CommandBar {
                     kind: BarKind::Shell,
                     input: String::new(),
                     focus_requested: true,
+                    hist: None,
                 });
                 None
             }
@@ -982,6 +1031,12 @@ impl EditorState {
         }
     }
 
+    /// Opens the command bar with `input` already typed.
+    pub fn open_bar(&mut self, input: &str) -> Option<String> {
+        self.cmd_bar = Some(CommandBar { kind: BarKind::Command, input: input.to_owned(), focus_requested: true, hist: None });
+        None
+    }
+
     #[cfg(not(target_os = "android"))]
     pub fn pick_and_open_file(&mut self) -> Option<String> {
         let mut dialog = rfd::FileDialog::new();
@@ -1008,15 +1063,19 @@ impl EditorState {
             kind: BarKind::Command,
             input: "open ".to_owned(),
             focus_requested: true,
+            hist: None,
         });
         None
     }
 
     /// Runs a `CommandMode` (`>`) or `ShellMode` (`$`) command line.
-    pub fn run_bar_command(&mut self, kind: BarKind, raw: &str, demo: bool) -> Option<String> {
+    pub fn run_bar_command(&mut self, kind: BarKind, raw: &str, ctx: &egui::Context, demo: bool) -> Option<String> {
         let line = raw.trim();
         if line.is_empty() {
             return None;
+        }
+        if self.cmd_history.last().map(String::as_str) != Some(line) {
+            self.cmd_history.push(line.to_owned());
         }
         match kind {
             BarKind::Shell => {
@@ -1036,84 +1095,7 @@ impl EditorState {
                 self.shell_output = Some(format!("$ {line}\n{output}"));
                 None
             }
-            BarKind::Command => self.run_micro_command(line, demo),
-        }
-    }
-
-    fn run_micro_command(&mut self, line: &str, demo: bool) -> Option<String> {
-        let (cmd, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        let arg = rest.trim();
-        match cmd.to_ascii_lowercase().as_str() {
-            "save" | "w" => {
-                if !arg.is_empty() {
-                    self.active_mut().open_path = Some(arg.to_owned());
-                }
-                match self.active_mut().save_file(demo) {
-                    Ok(p) => Some(format!("Saved {}", leaf_name(&p))),
-                    Err(e) => Some(e),
-                }
-            }
-            "quit" | "q" => {
-                self.close_active_pane();
-                None
-            }
-            "wq" => {
-                let res = self.active_mut().save_file(demo);
-                self.close_active_pane();
-                res.err()
-            }
-            "open" | "e" => {
-                if arg.is_empty() {
-                    self.pick_and_open_file()
-                } else {
-                    self.open_file(Path::new(arg), None);
-                    Some(format!("Opened {}", leaf_name(arg)))
-                }
-            }
-            "vsplit" => {
-                let path = (!arg.is_empty()).then(|| Path::new(arg));
-                self.split_pane(true, path);
-                None
-            }
-            "hsplit" => {
-                let path = (!arg.is_empty()).then(|| Path::new(arg));
-                self.split_pane(false, path);
-                None
-            }
-            "goto" => match arg.parse::<usize>() {
-                Ok(n) => {
-                    self.active_mut().goto_line(n);
-                    None
-                }
-                Err(_) => Some("Usage: goto <line>".into()),
-            },
-            "set" => {
-                let Some((k, v)) = arg.split_once(char::is_whitespace) else {
-                    return Some("Usage: set <option> <value>".into());
-                };
-                match self.settings.set_option(k.trim(), v.trim()) {
-                    Ok(msg) => {
-                        if k.eq_ignore_ascii_case("softwrap") {
-                            let w = self.settings.softwrap;
-                            self.active_mut().wrap = w;
-                        }
-                        Some(msg)
-                    }
-                    Err(e) => Some(e),
-                }
-            }
-            "replace" => {
-                let Some((from, to)) = arg.split_once(char::is_whitespace) else {
-                    return Some("Usage: replace <old> <new>".into());
-                };
-                let n = self.active_mut().replace_all(from.trim(), to.trim());
-                Some(format!("Replaced {n} occurrence(s)"))
-            }
-            "help" => {
-                self.help_open = !self.help_open;
-                None
-            }
-            _ => Some(format!("Unknown micro command: {cmd}")),
+            BarKind::Command => self.run_micro_command(line, ctx, demo),
         }
     }
 }
@@ -1234,5 +1216,25 @@ mod tests {
         ed.close_active_pane();
         assert_eq!(ed.panes.len(), 1);
         assert!(!ed.want_close_tab);
+    }
+
+    #[test]
+    fn command_bar_runs_micro_and_hex_commands() {
+        let ctx = egui::Context::default();
+        let mut ed = EditorState::demo();
+        assert_eq!(ed.complete_command("fi").as_deref(), Some("find"));
+        assert_eq!(ed.complete_command("sav").as_deref(), Some("save "));
+        assert!(ed.run_bar_command(BarKind::Command, "nope", &ctx, true).unwrap().starts_with("Unknown"));
+        ed.run_bar_command(BarKind::Command, "term htop", &ctx, true);
+        assert_eq!(ed.pending_term.as_deref(), Some("htop"));
+        ed.run_bar_command(BarKind::Command, "goto 3:2", &ctx, true);
+        assert_eq!(ed.active().active_line, 3);
+
+        let mut hex = EditorState::new_hex();
+        hex.active_mut().hex.load(vec![0, 1, 2, 3]);
+        hex.run_bar_command(BarKind::Command, "goto 0x2", &ctx, true);
+        assert_eq!(hex.active().hex.cursor, 2);
+        hex.run_bar_command(BarKind::Command, "insert ff ee", &ctx, true);
+        assert_eq!(hex.active().hex.bytes, vec![0, 1, 0xFF, 0xEE, 2, 3]);
     }
 }

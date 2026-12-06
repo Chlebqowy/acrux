@@ -37,7 +37,8 @@ const TEXT_XS: f32 = 12.0;
 /// How a file row in the conversation should open when clicked (matches Orbit mobile `chat.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileOpenMode {
-    /// Row body click: open in the system's default app.
+    /// Row body click: Markdown opens rendered in an editor tab, anything else in the system's
+    /// default app.
     Default,
     /// Right-hand `Edit` button: open in an Acrux Editor tab.
     Visual,
@@ -57,6 +58,14 @@ pub struct FileOpenRequest {
 pub struct StreamOutput {
     pub cmds: Vec<Cmd>,
     pub open_file: Option<FileOpenRequest>,
+    pub queue_edit_expired: bool,
+}
+
+#[derive(Clone)]
+struct QueueEdit {
+    id: String,
+    text: String,
+    focus: bool,
 }
 
 pub fn conn_color(s: &AppState, t: &Tokens) -> Color32 {
@@ -1000,6 +1009,12 @@ pub fn conversation(
     fold: FoldDefaults,
 ) -> StreamOutput {
     let mut out = StreamOutput::default();
+    let edit_state_id = follow_id.with("queue-edit");
+    let mut queue_edit = ui.ctx().data(|data| data.get_temp::<QueueEdit>(edit_state_id));
+    if queue_edit.as_ref().is_some_and(|edit| !s.queued_prompts.iter().any(|q| q.id == edit.id && !q.steered)) {
+        queue_edit = None;
+        out.queue_edit_expired = true;
+    }
     let area = ui.max_rect();
     let fit = super::mode::guide_fit(ui.ctx());
     let overlapping: Vec<Rect> = super::mode::guide_cards(ui.ctx())
@@ -1053,16 +1068,56 @@ pub fn conversation(
                     }
                 }
                 stream_parts(ui, s, t, reading, reading_mode, active_guide, fold, &mut out);
-                for prompt in &s.queued_prompts {
+                for (index, prompt) in s.queued_prompts.iter().enumerate() {
+                    let editing = queue_edit.as_ref().is_some_and(|edit| edit.id == prompt.id);
                     let row = ui
                         .push_id(("queued", &prompt.id), |ui| {
                             avoid_guide(ui, active_guide, |ui| {
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.0;
-                                    show_user_message(ui, &prompt.text, t);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                        ui.label(egui::RichText::new("Queued").size(11.0).color(t.muted));
-                                    });
+                                    if let Some(edit) = queue_edit.as_mut().filter(|edit| edit.id == prompt.id) {
+                                        let field = egui::Frame::new()
+                                            .inner_margin(egui::Margin::symmetric(12, 10))
+                                            .corner_radius(8)
+                                            .fill(t.raised)
+                                            .stroke(Stroke::new(1.0, t.ramp[1]))
+                                            .shadow(egui::Shadow { offset: [0, 0], blur: 0, spread: 3, color: t.soft[0] })
+                                            .show(ui, |ui| {
+                                                ui.add(egui::TextEdit::multiline(&mut edit.text)
+                                                    .id_salt("queue-editor")
+                                                    .hint_text(egui::RichText::new("Queued message").color(t.muted))
+                                                    .font(egui::FontId::proportional(15.0))
+                                                    .text_color(t.text)
+                                                    .desired_width(f32::INFINITY)
+                                                    .desired_rows(2)
+                                                    .frame(egui::Frame::NONE))
+                                            }).inner;
+                                        if std::mem::take(&mut edit.focus) {
+                                            field.request_focus();
+                                        }
+                                        let (save, cancel) = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            let save = ui.add_enabled(!edit.text.trim().is_empty(), egui::Button::new("Save").min_size(vec2(44.0, 44.0))).clicked();
+                                            let cancel = ui.add(egui::Button::new("Cancel").min_size(vec2(44.0, 44.0))).clicked();
+                                            (save, cancel)
+                                        }).inner;
+                                        if save {
+                                            out.cmds.push(Cmd::EditQueued { id: edit.id.clone(), text: edit.text.clone() });
+                                        }
+                                        if save || cancel {
+                                            queue_edit = None;
+                                        }
+                                    } else {
+                                        show_user_message(ui, &prompt.text, t);
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if !prompt.steered
+                                                && ui.add_enabled(queue_edit.is_none(), egui::Button::new("Edit").min_size(vec2(44.0, 44.0))).clicked()
+                                            {
+                                                queue_edit = Some(QueueEdit { id: prompt.id.clone(), text: prompt.text.clone(), focus: true });
+                                                ui.ctx().request_repaint();
+                                            }
+                                            ui.label(egui::RichText::new("Queued").size(11.0).color(t.muted));
+                                        });
+                                    }
                                 });
                             })
                             .response
@@ -1073,7 +1128,9 @@ pub fn conversation(
                     if row.is_positive() && queue_top.is_none() {
                         queue_top = Some(row.top().floor());
                     }
-                    ui.add_space(MSG_GAP);
+                    if !editing || index + 1 < s.queued_prompts.len() {
+                        ui.add_space(MSG_GAP);
+                    }
                 }
                 ui.add_space(S2);
             });
@@ -1085,5 +1142,12 @@ pub fn conversation(
         }
     }
     super::mode::set_stream_bounds(ui.ctx(), follow_id, area.bottom(), queue_top);
+    ui.ctx().data_mut(|data| {
+        if let Some(edit) = queue_edit {
+            data.insert_temp(edit_state_id, edit);
+        } else {
+            data.remove::<QueueEdit>(edit_state_id);
+        }
+    });
     out
 }

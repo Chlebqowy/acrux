@@ -18,7 +18,7 @@ mod modal;
 mod question;
 pub(crate) mod settings;
 mod skills;
-mod toast;
+pub(super) mod toast;
 pub(crate) mod tos_modal;
 mod workspace;
 
@@ -32,8 +32,7 @@ use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind, PickerOption};
 pub use modal::ErrorModal;
 pub use question::Picks;
-pub use settings::Report;
-pub use settings::SettingsTab;
+pub use settings::{Report, SettingsTab, join_remote_control, open_remote_control, sign_in};
 pub use skills::toggle as toggle_skills;
 pub(super) use workspace::open as open_workspace;
 
@@ -239,6 +238,14 @@ fn choose(acrux: &mut Acrux, kind: PickerKind, key: &str, name: &str) {
     if matches!(kind, PickerKind::Model | PickerKind::Mode | PickerKind::Effort) {
         let opt = PickerOption { id: key.to_owned(), label: name.to_owned(), description: String::new(), active: false, restricted: false };
         super::sidebar::select(acrux, kind, opt);
+        close(acrux);
+        return;
+    }
+    if kind == PickerKind::Backend {
+        if let Some(agent) = crate::orbit::backend::BackendKind::parse(key) {
+            let ctx = acrux.ctx.clone();
+            super::sidebar::apply(acrux, super::sidebar::Act::Agent(agent), &ctx);
+        }
         close(acrux);
         return;
     }

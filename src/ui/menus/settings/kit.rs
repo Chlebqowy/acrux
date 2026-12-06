@@ -4,6 +4,7 @@
 
 use egui::{Color32, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
 
+use super::super::super::tip::Tip;
 use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{fade, gradient_rect, text_left};
@@ -278,7 +279,7 @@ pub fn input_w(ui: &mut Ui, w: f32, name: &str, value: &mut String, placeholder:
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{tip} {name}")));
         let icon = if revealed { Icon::EyeOff } else { Icon::Eye };
         paint_icon(ui.painter(), icon, eye.center(), 15.0, if r.hovered() { t.text } else { t.text2 });
-        if r.on_hover_text(tip).clicked() {
+        if r.tip(tip).clicked() {
             ui.data_mut(|d| d.insert_temp(reveal_id, !revealed));
         }
     }

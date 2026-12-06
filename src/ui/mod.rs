@@ -35,6 +35,7 @@ pub mod style;
 pub mod system;
 pub mod tabs;
 pub mod terminal;
+pub mod tip;
 pub mod tool;
 pub mod tos;
 pub mod typography;
@@ -462,9 +463,9 @@ impl Acrux {
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
-                if saved.kind == "editor" {
+                if saved.kind == "editor" || saved.kind == "hex" {
                     let path = saved.path.as_deref().map(std::path::PathBuf::from).filter(|p| p.is_file());
-                    self.open_editor(path, None);
+                    self.open_editor_as(path, None, saved.kind == "hex");
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
@@ -596,23 +597,52 @@ impl Acrux {
     }
 
     pub fn open_editor(&mut self, path: Option<std::path::PathBuf>, line: Option<usize>) {
+        let mode = path.is_some().then_some(editor::EditorMode::Visual);
+        self.open_editor_as(path, line, false);
+        self.set_editor_mode(mode);
+    }
+
+    /// Opens `path` in an editor tab, rendered when it is Markdown (its source otherwise).
+    pub fn open_preview(&mut self, path: std::path::PathBuf) {
+        let rendered = editor::is_previewable(&path.to_string_lossy());
+        self.open_editor_as(Some(path), None, false);
+        self.set_editor_mode(rendered.then_some(editor::EditorMode::Preview));
+    }
+
+    /// Shows the focused editor tab's file in `mode`, also when the tab was already open.
+    fn set_editor_mode(&mut self, mode: Option<editor::EditorMode>) {
+        if let Some(mode) = mode
+            && let Some(pane) = self.focused_mut().and_then(Tab::editor_mut).map(|ed| ed.active_mut())
+            && pane.mode != mode
+            && !pane.unreadable
+        {
+            pane.switch_text_mode(mode);
+        }
+    }
+
+    /// Like [`Self::open_editor`]; `hex` opens a hex tab (`/hex`), where `line` is a byte offset.
+    pub fn open_editor_as(&mut self, path: Option<std::path::PathBuf>, line: Option<usize>, hex: bool) {
         if let Some(target) = &path {
             let target_str = target.to_string_lossy();
-            if let Some(i) = self
-                .tabs
-                .iter()
-                .position(|t| t.editor().is_some_and(|ed| ed.open_path() == Some(target_str.as_ref())))
-            {
+            if let Some(i) = self.tabs.iter().position(|t| {
+                t.editor().is_some_and(|ed| ed.hex_tab == hex && ed.open_path() == Some(target_str.as_ref()))
+            }) {
                 self.active = i;
                 if let Some(ln) = line
                     && let Some(ed) = self.tabs[i].editor_mut()
                 {
-                    ed.active_mut().goto_line(ln);
+                    if hex {
+                        ed.active_mut().hex.goto(ln);
+                    } else {
+                        ed.active_mut().goto_line(ln);
+                    }
                 }
                 return;
             }
         }
-        let mut ed = if self.demo.is_some() && path.is_none() {
+        let mut ed = if hex {
+            editor::EditorState::new_hex()
+        } else if self.demo.is_some() && path.is_none() {
             editor::EditorState::demo()
         } else {
             editor::EditorState::new()
@@ -638,6 +668,13 @@ impl Acrux {
         self.active = at;
         self.focus_composer = false;
         self.save_tabs();
+    }
+
+    /// micro's `term [command]`: a terminal tab in `cwd` running `command` (empty: the shell).
+    pub(crate) fn open_term_command(&mut self, cwd: Option<String>, command: &str) {
+        let launch = (!command.trim().is_empty()).then(|| apphost::Launch::parse(command)).flatten();
+        let title = launch.as_ref().map(|l| format!("term · {}", l.program));
+        self.add_terminal(cwd, terminal::Shell::Default, launch, title);
     }
 
     fn open_editor_demo(&mut self) {
@@ -1243,7 +1280,7 @@ impl Acrux {
             .map(|t| SavedTab { pinned: t.pinned, ..match &t.kind {
                 TabKind::Usage => SavedTab { kind: "usage".into(), title: t.title.clone(), ..Default::default() },
                 TabKind::Editor(ed) => SavedTab {
-                    kind: "editor".into(),
+                    kind: if ed.hex_tab { "hex" } else { "editor" }.into(),
                     path: ed.open_path().map(str::to_owned),
                     title: t.title.clone(),
                     ..Default::default()
@@ -1487,6 +1524,7 @@ impl Acrux {
             ctx.all_styles_mut(|s| s.visuals = v.clone());
             self.visuals_for = Some(self.tokens.clone());
         }
+        tip::install(ctx, &self.tokens, self.frost);
         if (effects == fx::Effects::Full && self.busy > 0.0) || t < 1.0 || fading {
             ctx.request_repaint();
         }

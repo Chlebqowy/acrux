@@ -26,6 +26,64 @@ pub fn byte_to_ascii(byte: u8) -> char {
     }
 }
 
+/// Bytes from text: hex pairs (`DE AD be ef`, `0xDE,0xAD`) or, when `ascii` or the text isn't
+/// hex, its characters.
+pub fn parse_bytes(text: &str, ascii: bool) -> Vec<u8> {
+    let hex = parse_hex_bytes(text);
+    match hex {
+        Some(bytes) if !ascii => bytes,
+        _ => text.bytes().collect(),
+    }
+}
+
+/// `DE AD be ef`, `0xDEAD`, `de,ad`: pairs of hex digits, with spaces, commas and `0x` ignored.
+pub fn parse_hex_bytes(text: &str) -> Option<Vec<u8>> {
+    let digits: String = text
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .map(|w| w.strip_prefix("0x").or_else(|| w.strip_prefix("0X")).unwrap_or(w))
+        .collect();
+    if digits.is_empty() || !digits.len().is_multiple_of(2) || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..digits.len()).step_by(2).map(|i| u8::from_str_radix(&digits[i..i + 2], 16).ok()).collect()
+}
+
+/// An offset: `255`, `0xFF`, or `+16` / `-16` relative to `from`.
+pub fn parse_offset(text: &str, from: usize) -> Option<usize> {
+    let text = text.trim();
+    let number = |s: &str| match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(h) => usize::from_str_radix(h, 16).ok(),
+        None => s.parse().ok(),
+    };
+    if let Some(rest) = text.strip_prefix('+') {
+        number(rest).map(|n| from.saturating_add(n))
+    } else if let Some(rest) = text.strip_prefix('-') {
+        number(rest).map(|n| from.saturating_sub(n))
+    } else {
+        number(text)
+    }
+}
+
+/// Keys of the hex tab, for its help panel.
+pub const HEX_KEYS: &[(&str, &str)] = &[
+    ("Arrows / h j k l", "move (Shift selects)"),
+    ("Home / End", "row start / end (Ctrl: file start / end)"),
+    ("PgUp / PgDn", "page"),
+    ("0-9 A-F", "type a byte (two digits)"),
+    ("Tab", "hex / ASCII side"),
+    ("Insert", "insert 00 (Shift: after)"),
+    ("Del", "delete selection"),
+    ("Ctrl+A", "select all"),
+    ("Ctrl+C / X / V", "copy / cut / paste (hex or text)"),
+    ("Ctrl+Z / Y", "undo / redo"),
+    ("Ctrl+F", "find bytes or text"),
+    ("Ctrl+N / P", "next / previous match"),
+    ("Ctrl+L", "go to offset"),
+    ("Ctrl+S", "save"),
+    ("Ctrl+E", "command bar"),
+    ("Ctrl+O / Q", "open / close"),
+];
+
 fn parse_hex_nibble(ch: char) -> Option<u8> {
     ch.to_digit(16).map(|v| v as u8)
 }
@@ -60,6 +118,8 @@ pub struct HexEditorState {
     hex_input: String,
     ascii_input: String,
     synced_cursor: Option<(usize, u8)>,
+    /// The last `find` pattern, for next / previous match.
+    find_pattern: Vec<u8>,
 }
 
 impl HexEditorState {
@@ -105,6 +165,105 @@ impl HexEditorState {
     pub fn toggle_side(&mut self) {
         self.focus_ascii = !self.focus_ascii;
         self.pending_nibble = None;
+    }
+
+    /// Moves the cursor to `index` (clamped), as `goto` does.
+    pub fn goto(&mut self, index: usize) {
+        self.move_to(index, false);
+    }
+
+    /// The selected bytes, copied.
+    pub fn selected_bytes(&self) -> Vec<u8> {
+        self.bytes.get(self.selection()).map(<[u8]>::to_vec).unwrap_or_default()
+    }
+
+    /// Inserts `data` before the cursor (after it when `after`), leaving the cursor on the first
+    /// inserted byte.
+    pub fn insert(&mut self, data: &[u8], after: bool) {
+        if data.is_empty() {
+            return;
+        }
+        let at = if after && !self.bytes.is_empty() { self.cursor + 1 } else { self.cursor }.min(self.bytes.len());
+        self.bytes.splice(at..at, data.iter().copied());
+        self.cursor = at;
+        self.anchor = None;
+        self.reveal = true;
+        self.pending_nibble = None;
+        self.record_history();
+        self.synced_cursor = None;
+        self.sync_inputs();
+    }
+
+    /// Overwrites bytes from the cursor on with `data` (growing the file at its end).
+    pub fn overwrite_with(&mut self, data: &[u8]) {
+        for &b in data {
+            if self.cursor >= self.bytes.len() {
+                self.bytes.push(b);
+            } else {
+                self.bytes[self.cursor] = b;
+            }
+            self.cursor += 1;
+        }
+        self.cursor = self.cursor.min(self.bytes.len().saturating_sub(1));
+        self.anchor = None;
+        self.reveal = true;
+        self.pending_nibble = None;
+        self.record_history();
+        self.synced_cursor = None;
+        self.sync_inputs();
+    }
+
+    /// Cuts or pads the file to `len` bytes.
+    pub fn truncate(&mut self, len: usize) {
+        self.bytes.resize(len, 0);
+        self.clamp_cursor();
+        self.anchor = None;
+        self.reveal = true;
+        self.pending_nibble = None;
+        self.record_history();
+        self.synced_cursor = None;
+        self.sync_inputs();
+    }
+
+    /// Deletes `count` bytes from the cursor on.
+    pub fn delete_count(&mut self, count: usize) {
+        if self.cursor < self.bytes.len() && count > 0 {
+            let end = (self.cursor + count).min(self.bytes.len());
+            self.bytes.drain(self.cursor..end);
+            self.anchor = None;
+            self.reveal = true;
+            self.clamp_cursor();
+            self.pending_nibble = None;
+            self.record_history();
+            self.synced_cursor = None;
+            self.sync_inputs();
+        }
+    }
+
+    /// Finds `pattern` after (or before) the cursor, wrapping; selects the match.
+    pub fn find(&mut self, pattern: &[u8], forward: bool) -> bool {
+        if pattern.is_empty() || pattern.len() > self.bytes.len() {
+            return false;
+        }
+        self.find_pattern = pattern.to_vec();
+        let n = self.bytes.len() - pattern.len() + 1;
+        let base = *self.selection().start();
+        let hit = |i: &usize| self.bytes[*i..].starts_with(pattern);
+        let found = if forward {
+            (base + 1..n).chain(0..base.min(n)).find(hit)
+        } else {
+            (0..base.min(n)).rev().chain((base + 1..n).rev()).find(hit)
+        };
+        let Some(at) = found else { return false };
+        self.move_to(at, false);
+        self.move_to(at + pattern.len() - 1, true);
+        true
+    }
+
+    /// Repeats the last `find` (`false` when there was none or nothing matches).
+    pub fn find_again(&mut self, forward: bool) -> bool {
+        let pattern = self.find_pattern.clone();
+        self.find(&pattern, forward)
     }
 
     /// Moves the cursor (clamped), growing the selection when `extend`.
@@ -173,6 +332,7 @@ impl HexEditorState {
         let to = match key {
             Key::A if command => return self.select_all(),
             Key::Tab => return self.toggle_side(),
+            Key::Insert => return self.insert(&[0], modifiers.shift),
             Key::Delete => return self.delete_selected(),
             Key::Backspace if self.pending_nibble.take().is_some() => return,
             Key::ArrowLeft | Key::Backspace => at.saturating_sub(1),
@@ -201,6 +361,14 @@ impl HexEditorState {
                 egui::Event::Key { key, pressed: true, modifiers, .. } => self.key(key, modifiers, cols, page),
                 egui::Event::Text(text) => text.chars().for_each(|ch| self.type_char(ch, cols)),
                 egui::Event::Copy => ui.ctx().copy_text(self.selected_text()),
+                egui::Event::Cut => {
+                    ui.ctx().copy_text(self.selected_text());
+                    self.delete_selected();
+                }
+                egui::Event::Paste(text) => {
+                    let data = parse_bytes(&text, self.focus_ascii);
+                    self.overwrite_with(&data);
+                }
                 _ => {}
             }
         }
@@ -693,5 +861,26 @@ mod tests {
         h.delete_selected();
         assert_eq!(h.bytes.len(), 3);
         assert_eq!(h.cursor, 2);
+    }
+
+    #[test]
+    fn hex_find_insert_fill_and_parsing_work() {
+        let mut h = HexEditorState::default();
+        h.load(vec![1, 2, 3, 0xDE, 0xAD, 4, 0xDE, 0xAD]);
+        assert!(h.find(&[0xDE, 0xAD], true));
+        assert_eq!(h.cursor, 4);
+        assert!(h.find_again(true));
+        assert_eq!(*h.selection().start(), 6);
+        h.goto(0);
+        h.insert(&[9, 9], false);
+        assert_eq!(h.bytes.len(), 10);
+        h.overwrite_with(&[7]);
+        assert_eq!(h.bytes[0], 7);
+        assert_eq!(parse_hex_bytes("0xDE, ad be"), Some(vec![0xDE, 0xAD, 0xBE]));
+        assert_eq!(parse_hex_bytes("xyz"), None);
+        assert_eq!(parse_offset("0x10", 0), Some(16));
+        assert_eq!(parse_offset("-4", 10), Some(6));
+        h.truncate(3);
+        assert_eq!(h.bytes.len(), 3);
     }
 }

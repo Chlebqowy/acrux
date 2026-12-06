@@ -3,6 +3,7 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::{AGENTS, Act, View};
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, gradient_rect};
@@ -51,7 +52,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         None => (Btn::Secondary, "Link phone".to_owned(), "Open an agent tab first".to_owned()),
     };
     let r = sm_button(ui, bridge, kind, Some((Icon::Phone, 14.0)), &label, s.is_some(), t);
-    let r = if s.is_some() { r.on_hover_text(hint) } else { r.on_disabled_hover_text(hint) };
+    let r = if s.is_some() { r.tip(hint) } else { r.disabled_tip(hint) };
     if r.clicked() {
         acts.push(Act::ToggleRemote);
     }
@@ -84,7 +85,7 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
         };
         paint_icon(p, Icon::agent(kind), rect.center(), 16.0, fg);
         let hint = if selected { kind.label().to_owned() } else { format!("Switch to {}", kind.label()) };
-        if r.on_hover_text(hint).clicked() && !selected {
+        if r.tip(hint).clicked() && !selected {
             acts.push(Act::Agent(kind));
         }
     }

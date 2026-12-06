@@ -3,6 +3,7 @@
 
 use egui::{Align, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::lists::{self, HEAD_H, Row};
 use super::{Act, Section, View};
 use crate::ui::paint::{galley, gradient_rect, text_left};
@@ -30,13 +31,13 @@ pub fn show(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
     let w = xs_width(ui, icon.map(|i| i.1), text, Btn::Secondary);
     let second = Rect::from_min_max(pos2(head.right() - w, head.top()), head.max);
     let hint = if ready { "Sync cloud conversations (/cloud sync)" } else { "Link a private Git repository" };
-    if xs_button(ui, second, Btn::Secondary, icon, text, !v.cloud.busy, t).on_hover_text(hint).clicked() {
+    if xs_button(ui, second, Btn::Secondary, icon, text, !v.cloud.busy, t).tip(hint).clicked() {
         acts.push(if ready { Act::CloudSync } else { Act::CloudSetUp });
     }
     let w = xs_width(ui, None, "Save", Btn::Ghost);
     let save = Rect::from_min_max(pos2(second.left() - 4.0 - w, head.top()), pos2(second.left() - 4.0, head.bottom()));
     if xs_button(ui, save, Btn::Ghost, None, "Save", !v.cloud.busy, t)
-        .on_hover_text("Save this conversation to the cloud (/cloud save)")
+        .tip("Save this conversation to the cloud (/cloud save)")
         .clicked()
     {
         acts.push(Act::CloudSave);
@@ -99,7 +100,7 @@ pub fn show(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
                 r.scroll_to_me(Some(Align::Center));
             }
         }
-        let r = r.on_hover_text(format!("Open cloud conversation {}\n{}", entry.title, entry.sub));
+        let r = r.tip(format!("Open cloud conversation {}\n{}", entry.title, entry.sub));
         if r.clicked() {
             acts.push(Act::Select(Section::Cloud, i));
             acts.push(Act::CloudOpen(entry.id.clone(), entry.location_id.clone()));

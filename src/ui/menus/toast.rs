@@ -2,10 +2,10 @@
 //! the composer. Acrux's `set_toast` messages show here.
 
 use egui::emath::TSTransform;
-use egui::{Context, Id, Sense, pos2, vec2};
+use egui::{Color32, Context, Id, Response, Sense, Ui, pos2, vec2};
 
 use super::super::Acrux;
-use super::super::fx::{self, Env, Floating, Motion};
+use super::super::fx::{self, Env, Floating, Motion, Presence};
 use super::super::typography::CONTROL;
 
 pub fn show(ctx: &Context, acrux: &mut Acrux, env: &Env<'_>, (center_x, bottom): (f32, f32)) {
@@ -28,16 +28,23 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, env: &Env<'_>, (center_x, bottom):
         .fixed_pos(pos2(center_x, bottom - 4.0))
         .show(ctx, |ui| {
             let max = (ctx.content_rect().width() - 64.0).max(120.0);
-            let g = ctx.fonts_mut(|f| f.layout_job(CONTROL.job(text, t.text, max)));
-            let size = vec2(g.size().x + 28.0, (g.size().y + 18.0).max(34.0));
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            ctx.set_transform_layer(ui.layer_id(), p.transform(rect));
-            ui.set_opacity(p.opacity);
-            ui.set_clip_rect(rect.expand(40.0));
-            fx::floating(ui.painter(), rect, Floating::Toast, env);
-            ui.painter().galley(rect.center() - g.size() / 2.0, g, t.text);
+            pill(ui, text, t.text, max, &p, env);
         });
     if !p.animating {
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Tooltip, area_id), TSTransform::IDENTITY);
     }
+}
+
+/// Paints a message on the toast surface at the top left of `ui`, which needs a layer of its own
+/// (the entry motion `p` transforms it). Hover messages (`ui::tip`) are this pill too.
+pub fn pill(ui: &mut Ui, text: &str, ink: Color32, max_w: f32, p: &Presence, env: &Env<'_>) -> Response {
+    let g = CONTROL.galley_wrapped(ui, text, ink, max_w);
+    let size = vec2(g.size().x + 28.0, (g.size().y + 18.0).max(34.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    ui.ctx().set_transform_layer(ui.layer_id(), p.transform(rect));
+    ui.set_opacity(p.opacity);
+    ui.set_clip_rect(rect.expand(40.0));
+    fx::floating(ui.painter(), rect, Floating::Toast, env);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
+    response
 }

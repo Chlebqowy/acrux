@@ -9,8 +9,9 @@ use egui::{
     StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::super::tip::Tip;
 use super::{CreateKind, FileAction, FileManagerState, open_in_editor_by_default};
-use crate::ui::editor::highlight::leaf_name;
+use crate::ui::editor::{highlight::leaf_name, is_previewable};
 use crate::ui::fx::selected_line::paint_selected_line;
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
@@ -162,6 +163,7 @@ pub fn show(
     let mut go_home = false;
     let mut do_refresh = false;
     let mut open_editor: Option<String> = None;
+    let mut open_preview: Option<String> = None;
     let mut open_external: Option<String> = None;
     let mut open_terminal: Option<String> = None;
     let mut link_file: Option<String> = None;
@@ -226,6 +228,8 @@ pub fn show(
             if let Some((entry, is_dir)) = fm.selected_entry() {
                 if is_dir {
                     go_dir = Some(entry.path.clone());
+                } else if is_previewable(&entry.path) {
+                    open_preview = Some(entry.path.clone());
                 } else if open_in_editor_by_default(&entry.path) {
                     open_editor = Some(entry.path.clone());
                 } else {
@@ -286,7 +290,7 @@ pub fn show(
         if TuiKey::new("Home", KeyLook::Tone(t.info))
             .icon(Icon::Folder, 13.0)
             .show(ui, t)
-            .on_hover_text("Go to home directory")
+            .tip("Go to home directory")
             .clicked()
         {
             go_home = true;
@@ -294,7 +298,7 @@ pub fn show(
         if fm.parent.is_some()
             && TuiKey::new("Up", KeyLook::Tone(t.info))
                 .show(ui, t)
-                .on_hover_text("Parent directory (← / Backspace)")
+                .tip("Parent directory (← / Backspace)")
                 .clicked()
         {
             go_up = true;
@@ -308,7 +312,7 @@ pub fn show(
             if TuiKey::new(label, look)
                 .icon(Icon::Plus, 12.0)
                 .show(ui, t)
-                .on_hover_text(tip)
+                .tip(tip)
                 .clicked()
             {
                 fm.creating = (!selected).then_some(kind);
@@ -319,7 +323,7 @@ pub fn show(
         if TuiKey::new("Terminal", KeyLook::Tone(t.success))
             .icon(Icon::Terminal, 13.0)
             .show(ui, t)
-            .on_hover_text("Open current folder in terminal (T / Alt+T / F5)")
+            .tip("Open current folder in terminal (T / Alt+T / F5)")
             .clicked()
         {
             open_terminal = Some(fm.cwd.to_string_lossy().into_owned());
@@ -327,7 +331,7 @@ pub fn show(
         if TuiKey::new("Refresh", KeyLook::Tone(t.muted))
             .icon(Icon::Refresh, 12.0)
             .show(ui, t)
-            .on_hover_text("Refresh directory (R)")
+            .tip("Refresh directory (R)")
             .clicked()
         {
             do_refresh = true;
@@ -339,10 +343,12 @@ pub fn show(
                 .icon(Icon::File, 12.0)
                 .max_width(145.0)
                 .show(ui, t)
-                .on_hover_text(path)
+                .tip(path)
                 .clicked()
             {
-                if open_in_editor_by_default(path) {
+                if is_previewable(path) {
+                    open_preview = Some(path.clone());
+                } else if open_in_editor_by_default(path) {
                     open_editor = Some(path.clone());
                 } else {
                     open_external = Some(path.clone());
@@ -528,7 +534,9 @@ pub fn show(
                                 ui.set_width(entry_width);
                                 if entry_row(ui, t, &f.path, &f.name, false, selected).clicked() {
                                     fm.selected_idx = idx;
-                                    if open_in_editor_by_default(&f.path) {
+                                    if is_previewable(&f.path) {
+                                        open_preview = Some(f.path.clone());
+                                    } else if open_in_editor_by_default(&f.path) {
                                         open_editor = Some(f.path.clone());
                                     } else {
                                         open_external = Some(f.path.clone());
@@ -616,6 +624,9 @@ pub fn show(
     } else if let Some(path) = link_file {
         fm.confirm_trash = None;
         actions.push(FileAction::LinkToChat(path));
+    } else if let Some(path) = open_preview {
+        fm.confirm_trash = None;
+        actions.push(FileAction::OpenPreview(PathBuf::from(path)));
     } else if let Some(path) = open_editor {
         fm.confirm_trash = None;
         actions.push(FileAction::OpenEditor(PathBuf::from(path)));
@@ -707,7 +718,7 @@ fn action_button(ui: &mut Ui, t: &Tokens, icon: Icon, label: &str, tint: Color32
     }
     let tint = if enabled { tint } else { tint.gamma_multiply(0.42) };
     paint_icon(ui.painter(), icon, rect.center(), 16.0, tint);
-    resp.on_hover_text(label).clicked()
+    resp.tip(label).clicked()
 }
 
 fn entry_row(ui: &mut Ui, t: &Tokens, id: &str, name: &str, is_dir: bool, selected: bool) -> Response {

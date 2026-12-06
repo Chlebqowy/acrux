@@ -144,3 +144,52 @@ fn setup_and_bare_menu_commands_open_ui_and_f1_closes_settings() {
     assert!(w.acrux(|a| a.sidebar.show_keys));
     w.press(Key::Escape, Modifiers::NONE);
 }
+
+#[test]
+fn shell_lines_run_in_the_folder_and_show_their_output() {
+    use acrux::orbit::state::StreamItem;
+    let mut w = Window::new();
+    w.type_line("!echo acrux-shell");
+    let reply = |w: &Window| {
+        let state = w.acrux(|a| a.active_state()).unwrap();
+        let at = state.items.iter().position(|i| matches!(i, StreamItem::User { text, .. } if text == "!echo acrux-shell"))?;
+        match state.items.get(at + 1) {
+            Some(StreamItem::Assistant { markdown, .. }) => Some(markdown.clone()),
+            _ => None,
+        }
+    };
+    let started = std::time::Instant::now();
+    while !reply(&w).is_some_and(|text| text.contains("*Exit 0")) {
+        assert!(started.elapsed().as_secs() < 60, "{:?}", reply(&w));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        w.run(Vec::new());
+    }
+    assert!(reply(&w).unwrap().starts_with("```text\nacrux-shell\n```"));
+}
+
+#[test]
+fn rename_login_and_remote_control_commands_open_their_ui() {
+    use acrux::ui::Overlay;
+    use acrux::ui::menus::SettingsTab;
+    let mut w = Window::new();
+    w.type_line("/rename");
+    assert!(w.acrux(|a| a.sidebar.rename.is_some()));
+    w.press(Key::Escape, Modifiers::NONE);
+
+    let mut w = Window::new();
+    w.type_line("/rename Better title");
+    let titled = |w: &Window| w.acrux(|a| a.active_state().unwrap().sessions.iter().any(|s| s.title == "Better title"));
+    let started = std::time::Instant::now();
+    while !titled(&w) {
+        assert!(started.elapsed().as_secs() < 20);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        w.run(Vec::new());
+    }
+
+    let mut w = Window::new();
+    w.type_line("/login");
+    assert_eq!(w.acrux(|a| (a.overlay.clone(), a.menus.tab)), (Overlay::Settings, SettingsTab::Accounts));
+    let mut w = Window::new();
+    w.type_line("/rc");
+    assert_eq!(w.acrux(|a| (a.overlay.clone(), a.menus.tab)), (Overlay::Settings, SettingsTab::Bridges));
+}

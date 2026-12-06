@@ -10,6 +10,7 @@
 use egui::emath::TSTransform;
 use egui::{Context, CornerRadius, Id, Sense, Shape, Stroke, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::super::fonts::{Family, TextStyle, Weight};
 use super::super::fx::{self, Env, Floating, Motion};
 use super::super::icons::{Icon, paint_icon};
@@ -371,7 +372,7 @@ fn paint_buttons_into(
         let (rect, _) = ui.allocate_exact_size(vec2(w, BUTTON_HEIGHT), Sense::hover());
         let mut resp = button(ui, rect, btn.kind, BUTTON_RADIUS, None, &btn.label, btn.enabled, t);
         if let Some(tip) = btn.hover {
-            resp = if btn.enabled { resp.on_hover_text(tip) } else { resp.on_disabled_hover_text(tip) };
+            resp = if btn.enabled { resp.tip(tip) } else { resp.disabled_tip(tip) };
         }
         if resp.clicked() && btn.enabled {
             match &btn.payload {

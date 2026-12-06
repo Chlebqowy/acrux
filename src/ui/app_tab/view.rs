@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use egui::{Id, Rect, Ui, pos2};
 
+use super::super::tip::Tip;
 use super::{AppAction, AppTab, Fullscreen, Phase};
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::Icon;
@@ -53,7 +54,7 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
         base_id,
         right_w,
         |ui| {
-            TuiKey::new(&name, KeyLook::Agent).icon(Icon::Laptop, 13.0).static_label().show(ui, t).on_hover_text(hover);
+            TuiKey::new(&name, KeyLook::Agent).icon(Icon::Laptop, 13.0).static_label().show(ui, t).tip(hover);
         },
         |ui| {
             ui.spacing_mut().item_spacing.x = spacing;
@@ -61,15 +62,15 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
                 release.static_label().show(ui, t);
             }
             if can_fullscreen
-                && fullscreen.show(ui, t).on_hover_text("Fill the Acrux window (Ctrl+Alt+F11)").clicked()
+                && fullscreen.show(ui, t).tip("Fill the Acrux window (Ctrl+Alt+F11)").clicked()
             {
                 actions.push(AppAction::Fullscreen);
             }
-            if shown && give_back.show(ui, t).on_hover_text("Hand the window back to the desktop and close this tab").clicked() {
+            if shown && give_back.show(ui, t).tip("Hand the window back to the desktop and close this tab").clicked() {
                 app.release();
                 actions.push(AppAction::CloseTab);
             }
-            if restartable && restart.show(ui, t).on_hover_text("Close the app and start it again").clicked() {
+            if restartable && restart.show(ui, t).tip("Close the app and start it again").clicked() {
                 app.restart();
                 actions.push(AppAction::Toast(format!("Restarting {name}")));
             }

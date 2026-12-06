@@ -23,6 +23,7 @@ pub mod runtime_env;
 pub mod session_meta;
 pub(crate) mod session_journal;
 mod session_store;
+pub mod shell_run;
 pub mod skills;
 pub mod state;
 pub mod sync;

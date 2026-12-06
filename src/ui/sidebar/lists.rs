@@ -5,6 +5,7 @@
 use crate::ui::typography::{CODE_LINE, INITIALS, ITEM, META, PATH, TEXT};
 use egui::{Align, Color32, CursorIcon, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::{Act, Section, View};
 use crate::orbit::acp::{SessionSummary, SlashCommandInfo};
 use crate::orbit::state::ConnectionState;
@@ -74,7 +75,7 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         Some(s) => format!("Create a new {} session", s.backend.label()),
         None => "Open a new agent tab".to_owned(),
     };
-    if xs_button(ui, new, Btn::Secondary, Some((Icon::Plus, 13.0)), "New", true, t).on_hover_text(hint).clicked() {
+    if xs_button(ui, new, Btn::Secondary, Some((Icon::Plus, 13.0)), "New", true, t).tip(hint).clicked() {
         acts.push(Act::NewSession);
     }
 
@@ -124,7 +125,7 @@ fn commands_pane(ui: &mut Ui, area: Rect, commands: &[SlashCommandInfo], v: &Vie
     };
     let w = xs_width(ui, Some(13.0), text, Btn::Secondary);
     let switch = Rect::from_min_max(pos2(head.right() - w, head.top()), head.max);
-    if xs_button(ui, switch, Btn::Secondary, Some((icon, 13.0)), text, true, t).on_hover_text(hint).clicked() {
+    if xs_button(ui, switch, Btn::Secondary, Some((icon, 13.0)), text, true, t).tip(hint).clicked() {
         acts.push(Act::ToggleKeys);
     }
     let list = Rect::from_min_max(pos2(area.left(), head.bottom() + 4.0), area.max);
@@ -154,7 +155,7 @@ fn border(
     let handle = ui
         .interact(at(t_height), ui.scope_id().with(("acrux-sidebar-split", salt)), Sense::drag())
         .on_hover_and_drag_cursor(CursorIcon::ResizeVertical)
-        .on_hover_text(format!("Drag to resize {salt}"));
+        .tip(format!("Drag to resize {salt}"));
     let mut height = t_height;
     if handle.dragged() && handle.drag_delta().y != 0.0 {
         height = (height + handle.drag_delta().y).clamp(limits.0, limits.1.max(limits.0));
@@ -253,7 +254,7 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                     session_tab_menu(&r, x, acts);
                 }
                 let r = if r.hovered() && !r.context_menu_opened() {
-                    r.on_hover_text(format!("{}\n{}", x.title, x.cwd))
+                    r.tip(format!("{}\n{}", x.title, x.cwd))
                 } else {
                     r
                 };
@@ -399,7 +400,7 @@ fn command_list(ui: &mut Ui, commands: &[SlashCommandInfo], v: &View<'_>, acts: 
                     r.scroll_to_me(Some(Align::Center));
                 }
             }
-            let r = if c.description.is_empty() { r } else { r.on_hover_text(&c.description) };
+            let r = if c.description.is_empty() { r } else { r.tip(&c.description) };
             if r.clicked() {
                 acts.push(Act::Select(Section::Commands, i));
                 acts.push(Act::Command(i));

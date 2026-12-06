@@ -66,13 +66,15 @@ fn queue_job(state: &mut AppState) -> Option<session_store::QueueSave> {
 }
 
 /// Writes a pending queue save on the blocking pool so the engine keeps serving commands.
-pub(super) async fn flush_queue_async(state: &mut AppState) {
-    let Some(job) = queue_job(state) else { return };
-    match tokio::task::spawn_blocking(move || session_store::save_queued(&job)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => state.set_toast(format!("Couldn't save queued messages: {error}")),
-        Err(error) => state.set_toast(format!("Couldn't save queued messages: {error}")),
-    }
+pub(super) async fn flush_queue_async(state: &mut AppState) -> bool {
+    let Some(job) = queue_job(state) else { return true };
+    let error = match tokio::task::spawn_blocking(move || session_store::save_queued(&job)).await {
+        Ok(Ok(())) => return true,
+        Ok(Err(error)) => error.to_string(),
+        Err(error) => error.to_string(),
+    };
+    state.set_toast(format!("Couldn't save queued messages: {error}"));
+    false
 }
 
 /// Blocking variant for shutdown.
@@ -105,20 +107,25 @@ pub(super) fn restore_queue(state: &mut AppState, id: &str) -> bool {
     if let Some(journal) = state.session_journal.as_mut() {
         journal.queue_restored = Some((state.backend, id.to_owned()));
     }
-    if saved.is_empty() {
-        return false;
+    merge_restored_queue(&mut state.queued_prompts, saved)
+}
+
+fn merge_restored_queue(queue: &mut Vec<QueuedPrompt>, saved: Vec<String>) -> bool {
+    let mut existing = std::collections::HashMap::<&str, usize>::new();
+    for prompt in &*queue {
+        *existing.entry(&prompt.text).or_default() += 1;
     }
-    let mut added = false;
-    for text in saved {
-        if !state.queued_prompts.iter().any(|q| q.text == text) {
-            state.queued_prompts.push(QueuedPrompt {
-                id: super::engine::next_queue_id(),
-                text,
-                steered: false,
-            });
-            added = true;
+    let missing: Vec<_> = saved.into_iter().filter(|text| {
+        if let Some(count) = existing.get_mut(text.as_str()).filter(|count| **count > 0) {
+            *count -= 1;
+            return false;
         }
-    }
+        true
+    }).collect();
+    let added = !missing.is_empty();
+    queue.extend(missing.into_iter().map(|text| QueuedPrompt {
+        id: super::engine::next_queue_id(), text, steered: false,
+    }));
     added
 }
 
@@ -236,15 +243,7 @@ pub(super) async fn restore_async(state: &mut AppState, id: &str) {
     if let Some(journal) = state.session_journal.as_mut() {
         journal.queue_restored = Some((state.backend, id.to_owned()));
     }
-    for text in saved_queued {
-        if !state.queued_prompts.iter().any(|q| q.text == text) {
-            state.queued_prompts.push(QueuedPrompt {
-                id: super::engine::next_queue_id(),
-                text,
-                steered: false,
-            });
-        }
-    }
+    merge_restored_queue(&mut state.queued_prompts, saved_queued);
     let mut decoded = saved
         .into_iter()
         .filter_map(|event| Some((transcript::decode(&event.update)?, event.ts)))

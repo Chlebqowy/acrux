@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::lists::{Row, row_back, row_content};
 use super::{Act, View};
 use crate::orbit::session_meta::clean_title;
@@ -78,10 +79,10 @@ pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: boo
             let p = ui.painter();
             p.rect(delete, R_CTRL, t.danger_tint, Stroke::new(1.0, if r.hovered() { t.border } else { Color32::TRANSPARENT }), StrokeKind::Inside);
             text_left(p, TEXT_BOLD.galley(ui, "Delete", t.danger), delete.left() + 9.0, cy, t.danger);
-            if r.on_hover_text("Click again to delete").clicked() {
+            if r.tip("Click again to delete").clicked() {
                 acts.push(Act::Delete(id.to_owned()));
             }
-        } else if row_icon_button(ui, delete, &format!("Delete {title}"), Icon::Trash, btn_o, true, t).on_hover_text("Delete session").clicked() {
+        } else if row_icon_button(ui, delete, &format!("Delete {title}"), Icon::Trash, btn_o, true, t).tip("Delete session").clicked() {
             acts.push(Act::ArmDelete(id.to_owned()));
         }
     }
@@ -149,12 +150,12 @@ pub fn rename_row(ui: &mut Ui, rename: &SessionRename, selected: bool, kb: bool,
     let o = if can_save { 1.0 } else { DISABLED };
     gradient_rect(&p, save, R_CTRL, &t.fill_grad().gamma_multiply(o));
     paint_icon(&p, Icon::Check, save.center(), 13.0, t.on_fill.gamma_multiply(o));
-    let save_clicked = r.on_hover_text("Save").clicked();
+    let save_clicked = r.tip("Save").clicked();
     let r = interact(ui, cancel, "rename-cancel", "Cancel rename", true, None);
     let (bg, fg) = if r.hovered() { (t.fx.surface_hover, t.text) } else { (t.fx.surface_raised, t.text2) };
     p.rect(cancel, R_CTRL, bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
     paint_icon(&p, Icon::Close, cancel.center(), 13.0, fg);
-    if r.on_hover_text("Cancel").clicked() || escape {
+    if r.tip("Cancel").clicked() || escape {
         acts.push(Act::RenameCancel);
     } else if can_save && (save_clicked || enter) {
         acts.push(Act::RenameSave(rename.id.clone(), title));

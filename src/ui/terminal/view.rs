@@ -1,6 +1,7 @@
 //! Terminal tab UI, ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`)
 //! without custom shell rice and with direct desktop keyboard input (no mobile composer bar).
 
+use super::super::tip::Tip;
 use super::Shell;
 use std::sync::Arc;
 
@@ -235,10 +236,10 @@ pub fn show(
                 .icon(Icon::Terminal, 13.0)
                 .static_label()
                 .show(ui, t)
-                .on_hover_text(term.cwd());
+                .tip(term.cwd());
             if TuiKey::new("A−", KeyLook::Tone(t.accent))
                 .show(ui, t)
-                .on_hover_text("Zoom out terminal text (Alt+Shift+-)")
+                .tip("Zoom out terminal text (Alt+Shift+-)")
                 .clicked()
             {
                 term.zoom_by(-1.0);
@@ -248,7 +249,7 @@ pub fn show(
                 let pct = format!("{}%", ((term.font_size / FONT_SIZE) * 100.0).round() as i32);
                 if TuiKey::new(&pct, KeyLook::Agent)
                     .show(ui, t)
-                    .on_hover_text("Reset terminal zoom to 100% (Alt+Shift+0)")
+                    .tip("Reset terminal zoom to 100% (Alt+Shift+0)")
                     .clicked()
                 {
                     term.reset_zoom();
@@ -257,14 +258,14 @@ pub fn show(
             }
             if TuiKey::new("A+", KeyLook::Tone(t.accent))
                 .show(ui, t)
-                .on_hover_text("Zoom in terminal text (Alt+Shift+=)")
+                .tip("Zoom in terminal text (Alt+Shift+=)")
                 .clicked()
             {
                 term.zoom_by(1.0);
                 term.focus_requested = true;
             }
         },
-        |ui| restart_key.show(ui, t).on_hover_text("Restart the shell").clicked(),
+        |ui| restart_key.show(ui, t).tip("Restart the shell").clicked(),
     );
 
     if restart_clicked {

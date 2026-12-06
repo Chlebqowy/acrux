@@ -298,6 +298,9 @@ impl Component for Body {
                             files_mode: acrux.prefs.files_fold_default,
                         };
                         let stream_out = stream::conversation(&mut stream_ui, &state, &t, id, &mut acrux.reading, reading_mode, fold);
+                        if stream_out.queue_edit_expired {
+                            acrux.set_toast("Message is no longer editable");
+                        }
                         let mut cmds = stream_out.cmds;
                         let open_file = stream_out.open_file;
                         let composer_top = composer_layout.rect.top();
@@ -320,6 +323,8 @@ impl Component for Body {
                                 acrux.set_toast(format!("{} doesn't exist any more", path.display()));
                             } else if req.mode == stream::FileOpenMode::Visual {
                                 acrux.open_editor(Some(path), None);
+                            } else if editor::is_previewable(&path.to_string_lossy()) {
+                                acrux.open_preview(path);
                             } else {
                                 acrux.record_recent_file(&path.to_string_lossy());
                                 if let Err(err) = files::open(&state.cwd, &req.path) {
@@ -365,10 +370,23 @@ impl Component for Body {
                         let tab_id = tab.id;
                         let mut close_tab = false;
                         let mut toast = None;
+                        let (mut open_req, mut term_req) = (None, None);
                         if let Some(ed) = acrux.tabs.get_mut(index).and_then(|t| t.editor_mut()) {
                             ed.keyboard = cx.focused && acrux.overlay == Overlay::None;
                             toast = editor::show(ui, ed, &t, frost, tab_id, demo);
                             close_tab = ed.want_close_tab;
+                            let cwd = ed
+                                .open_path()
+                                .and_then(|p| std::path::Path::new(p).parent())
+                                .map(|d| d.to_string_lossy().into_owned());
+                            open_req = ed.pending_open.take();
+                            term_req = ed.pending_term.take().map(|c| (cwd, c));
+                        }
+                        if let Some((path, hex)) = open_req {
+                            acrux.open_editor_as(Some(path), None, hex);
+                        }
+                        if let Some((cwd, command)) = term_req {
+                            acrux.open_term_command(cwd, &command);
                         }
                         if let Some(msg) = toast {
                             acrux.set_toast(msg);
@@ -436,6 +454,7 @@ impl Component for Body {
                                 file_manager::FileAction::OpenEditor(path) => {
                                     acrux.open_editor(Some(path), None);
                                 }
+                                file_manager::FileAction::OpenPreview(path) => acrux.open_preview(path),
                                 file_manager::FileAction::OpenExternal(path) => {
                                     let p = path.to_string_lossy().into_owned();
                                     acrux.record_recent_file(&p);

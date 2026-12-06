@@ -5,6 +5,7 @@
 use crate::ui::typography::{BADGE, BRAND, CAPTION, CONTROL};
 use egui::{Color32, Rect, Response, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::pill::{self, Kind, Lead, Pill, Tone};
 use super::{Act, AGENTS, Section, View, options};
 use crate::orbit::agents::AgentAvailability;
@@ -219,7 +220,7 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
         _ if s.is_none() => format!("Open a {} tab", kind.label()),
         _ => format!("Switch this tab to {}", kind.label()),
     };
-    r.on_hover_text(hover)
+    r.tip(hover)
 }
 
 /// What the pill of `section` shows.
@@ -254,7 +255,7 @@ fn chip(ui: &mut Ui, rect: Rect, section: Section, enabled: bool, hint: &str, v:
     if v.kb(section).is_some() && !open {
         focus_ring(ui, rect, pill::RADIUS, v.t);
     }
-    let r = if enabled { r.on_hover_text(hint) } else { r.on_disabled_hover_text(hint) };
+    let r = if enabled { r.tip(hint) } else { r.disabled_tip(hint) };
     if r.clicked() {
         acts.push(match section {
             Section::Workspace => Act::RunApp("/workspace".to_owned()),

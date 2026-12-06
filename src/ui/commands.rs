@@ -24,6 +24,8 @@ use crate::prelude::*;
 /// `Action::custom(RUN)` runs the command in its `cmd` param.
 pub const RUN: &str = "run-command";
 
+const NO_SESSION: &str = "Start or select a session first";
+
 /// What a command does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Run {
@@ -50,6 +52,7 @@ pub enum Run {
     Split(f32),
     Usage,
     Editor,
+    Hex,
     Terminal,
     Files,
     /// A menu of `ui::menus` (which binds its own key).
@@ -58,6 +61,12 @@ pub enum Run {
     Workspace,
     OpenFolder,
     NewSession,
+    /// The current session's rename form in the sidebar.
+    RenameSession,
+    /// Sign in to the active agent.
+    Login,
+    /// Claude Remote Control, in Settings.
+    RemoteControl,
     Sessions,
     Pause,
     Remote,
@@ -207,6 +216,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Usage", "/usage", "f3", Run::Usage),
     cmd(GLOBAL, "New tab", "/new-tab", "ctrl+shift+n", Run::Tab),
     cmd(GLOBAL, "New editor tab", "/editor", "f4", Run::Editor),
+    cmd(GLOBAL, "New hex editor tab", "/hex", "", Run::Hex),
     cmd(GLOBAL, "New terminal tab", "/terminal", "f5", Run::Terminal),
     cmd(GLOBAL, "New files tab", "/files", "alt+f", Run::Files),
     cmd(GLOBAL, "New Antigravity tab", "/new-tab agy", "f7", Run::Tab),
@@ -250,6 +260,9 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Suggestion: plan a feature", "/suggest-4", "shift+f4", Run::Suggest(3)),
     cmd(CHAT, "New session", "/new", "ctrl+n", Run::NewSession),
     cmd(CHAT, "Resume a session", "/resume", "ctrl+s", Run::Sessions),
+    cmd(CHAT, "Rename the session", "/rename", "", Run::RenameSession),
+    cmd(CHAT, "Sign in to the active agent", "/login", "", Run::Login),
+    cmd(CHAT, "Join a Claude Remote Control session", "/rc", "", Run::RemoteControl),
     cmd(CHAT, "Open a folder", "/open-folder", "ctrl+shift+d", Run::OpenFolder),
     cmd(CHAT, "Pause or resume all work", "/pause", "alt+z", Run::Pause),
     cmd(CHAT, "Link or unlink phone", "/remote", "ctrl+shift+l", Run::Remote),
@@ -465,6 +478,8 @@ fn has_argument(line: &str) -> bool {
     line.strip_prefix("/theme ").and_then(ThemeMode::parse).is_some()
         || settings_tab(line).is_some()
         || editor_arg(line).is_some()
+        || rename_arg(line).is_some()
+        || rc_arg(line).is_some()
         || files_arg(line).is_some()
         || shell_arg(line).is_some()
 }
@@ -479,6 +494,20 @@ fn editor_arg(line: &str) -> Option<&str> {
         .or_else(|| line.strip_prefix("/edit "))
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+fn hex_arg(line: &str) -> Option<&str> {
+    line.strip_prefix("/hex ").map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// `/rename <title>`.
+fn rename_arg(line: &str) -> Option<&str> {
+    line.strip_prefix("/rename ").map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// `/rc <link>`.
+fn rc_arg(line: &str) -> Option<&str> {
+    line.strip_prefix("/rc ").map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn files_arg(line: &str) -> Option<&str> {
@@ -556,12 +585,28 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             shell.with_loaded(|acrux| acrux.set_theme(mode));
         } else if let Some(which) = shell_arg(line) {
             shell.with_loaded(|acrux| acrux.open_terminal(None, which));
+        } else if let Some(loc) = hex_arg(line) {
+            shell.with_loaded(|acrux| {
+                let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
+                acrux.open_editor_as(Some(super::files::resolve(&cwd, loc)), None, true);
+            });
         } else if let Some(loc) = editor_arg(line) {
             shell.with_loaded(|acrux| {
                 let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
                 let (_, ln) = super::files::split_location(loc);
                 let path = super::files::resolve(&cwd, loc);
                 acrux.open_editor(Some(path), ln.map(|n| n as usize));
+            });
+        } else if let Some(title) = rename_arg(line) {
+            shell.with_loaded(|acrux| match sidebar::current_session(acrux) {
+                Some(s) => acrux.send(Cmd::RenameSession { backend: s.backend, id: s.id, title: title.to_owned() }),
+                None => acrux.set_toast(NO_SESSION),
+            });
+        } else if let Some(link) = rc_arg(line) {
+            shell.with_loaded(|acrux| {
+                if let Err(problem) = menus::join_remote_control(&acrux.ctx, link) {
+                    acrux.set_toast(problem);
+                }
             });
         } else if let Some(dir) = files_arg(line) {
             app.set_focus(Some(Name::from_static("body")));
@@ -631,6 +676,7 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 | Run::Leave
                 | Run::HideKeys
                 | Run::Editor
+                | Run::Hex
                 | Run::Terminal
                 | Run::Files => Some("body"),
                 _ => None,
@@ -808,6 +854,28 @@ fn run(acrux: &mut Acrux, run: Run) {
             leave_text(acrux);
             sidebar::focus_section(acrux, Section::Sessions, false);
         }
+        Run::RenameSession => {
+            acrux.overlay = Overlay::None;
+            leave_text(acrux);
+            if !sidebar::rename_current(acrux) {
+                acrux.focus_composer = true;
+                acrux.set_toast(NO_SESSION);
+            }
+        }
+        Run::Login => match &state {
+            Some(s) if s.remote_peer => acrux.set_toast("Sign in on the linked computer"),
+            Some(s) => {
+                let agent = s.backend;
+                acrux.menus.tab = SettingsTab::Accounts;
+                acrux.overlay = Overlay::Settings;
+                menus::sign_in(acrux, agent);
+            }
+            None => {}
+        },
+        Run::RemoteControl => {
+            leave_text(acrux);
+            menus::open_remote_control(acrux);
+        }
         Run::Workspace => {
             // The picker belongs to an agent tab: from a tool tab or the usage view, go to one.
             if acrux.active_state().is_none() {
@@ -827,6 +895,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         }
         Run::Usage => acrux.open_usage(&ctx),
         Run::Editor => acrux.open_editor(None, None),
+        Run::Hex => acrux.open_editor_as(None, None, true),
         Run::Terminal => acrux.open_terminal(None, terminal::Shell::Default),
         Run::Files => {
             acrux.overlay = Overlay::None;

@@ -113,7 +113,13 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     guide popups, `fx::composer` floating glass bottom status bar, diff gutter, splits
                     (`vsplit`/`hsplit`), multi-cursors, command (`>`) and shell (`$`) bars, and
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
-                    `view.rs`, `mod.rs`)
+                    `view.rs`, `mod.rs`). `commands.rs` is micro's command bar (Tab completes,
+                    Up/Down history; micro action names also work; `term [cmd]` opens a terminal tab
+                    in the file's folder). Messages show in an info bar above the status bar (cleared
+                    by the next key), not as toasts. Hex is its own tab (`EditorState::hex_tab`,
+                    `/hex [path]`, Ctrl+Shift+X, saved as kind "hex"), never a mode of a text tab:
+                    own keys (`hex::HEX_KEYS`) and hex commands (goto/find/insert/fill/delete/truncate).
+                    A tab asks the app to open another via `pending_open` / `pending_term` (setup.rs)
 src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [command]`): another app's
                     window inside the terminal's `.tui-toolbar`/`.tui-window` look (`terminal::view`
                     widgets). Starts on first show; hidden in background tabs (`hide_background`),
@@ -202,6 +208,8 @@ src/orbit/session_store.rs  local transcripts and per-session queued prompts in 
                     store by `(mtime, len)`. Legacy title overrides and removals
                     move to `session-meta.json` with a `sessions.metadata-v0.json` backup.
 src/orbit/session_journal.rs  batches live transcript updates per tab, persists queued prompts on every queue change (with a `SavedTab.queued` fallback before a real session ID arrives), restores them as queued bubbles on reopen and auto-drains FIFO once the session is ready, and replays stored history
+                    Queued edits use runtime IDs in the desktop transcript and on PC links.
+                    The engine changes the text in place and publishes the updated queue.
                     through the same app state handlers. `acp/transcript.rs` encodes and decodes
                     the Orbit update objects. The shared catalog scans native history and saved
                     rows on launch and once per minute. Every local tab, active or in the background,

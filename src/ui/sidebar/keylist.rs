@@ -4,6 +4,7 @@
 
 use egui::{Align, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::{Act, Section, View};
 use crate::ui::commands::{self, COMMANDS, Command, Run};
 use crate::ui::paint::{gradient_rect, one_line, text_left};
@@ -41,7 +42,7 @@ pub(super) fn show(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             paint(ui, row, c, lit, runs.is_some() && r.hovered(), v);
         }
         let key = commands::key_label(c);
-        let r = r.on_hover_text(format!("{}\n{} {key}", c.title, c.slash).trim().to_owned());
+        let r = r.tip(format!("{}\n{} {key}", c.title, c.slash).trim().to_owned());
         if r.clicked()
             && let Some(act) = runs
         {

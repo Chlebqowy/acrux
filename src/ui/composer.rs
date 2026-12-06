@@ -14,6 +14,7 @@ use egui::emath::TSTransform;
 use egui::text::{CCursor, CCursorRange, CharIndex, LayoutJob};
 use egui::{Color32, Event, Id, Key, Modifiers, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
+use super::tip::Tip;
 use super::fx::{self, Ease, Env, Fx};
 use super::icons::{Icon, paint_icon};
 use super::style::{S2, S3, Tokens, alpha};
@@ -257,18 +258,18 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     let mut send = false;
     if s.turn_active {
         let button = send_button(ui, t, stop_rect, id.with("stop"), "Stop generation", true, true);
-        if button.on_hover_text("Cancel current turn").clicked() {
+        if button.tip("Cancel current turn").clicked() {
             restore_queued_to_draft(tab, s);
             cmds.push(Cmd::Halt);
         }
         if queueing {
             let button = send_button(ui, t, send_rect, id.with("send"), "Queue message", false, connected);
-            send = button.on_hover_text("Send when the agent can take it").clicked();
+            send = button.tip("Send when the agent can take it").clicked();
         }
     } else {
         let enabled = connected && !tab.draft.trim().is_empty();
         let tip = if connected { "Send prompt (Enter)" } else { "Not connected" };
-        send = send_button(ui, t, send_rect, id.with("send"), "Send prompt", false, enabled).on_hover_text(tip).clicked();
+        send = send_button(ui, t, send_rect, id.with("send"), "Send prompt", false, enabled).tip(tip).clicked();
     }
 
     if (send || submit) && connected && !tab.draft.trim().is_empty() {

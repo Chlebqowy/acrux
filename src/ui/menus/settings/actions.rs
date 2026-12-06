@@ -94,7 +94,7 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
                 crate::ui::tos::TosAction::ReviewOnly,
             );
         }
-        Ask::SignIn(kind) => terminal(acrux, system::sign_in_command(kind)),
+        Ask::SignIn(kind) => sign_in(acrux, kind),
         Ask::CheckAgents => {
             acrux.send(Cmd::DetectAgents);
             acrux.set_toast("Checking the agents again");
@@ -172,6 +172,34 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
         }
     }
     false
+}
+
+/// Runs the agent's own sign-in command in a terminal (also `/login`).
+pub fn sign_in(acrux: &mut Acrux, kind: BackendKind) {
+    match system::sign_in_command(kind) {
+        Some(command) => terminal(acrux, Some(command)),
+        None => acrux.set_toast(format!("{} needs no sign-in", kind.label())),
+    }
+}
+
+/// Opens Settings on the Claude Remote Control part of Bridges (`/rc`).
+pub fn open_remote_control(acrux: &mut Acrux) {
+    let state = acrux.active_state();
+    let mut draft = draft(acrux, state.as_deref());
+    draft.link_type = 1;
+    acrux.menus.form.draft = Some(draft);
+    acrux.menus.tab = super::SettingsTab::Bridges;
+    acrux.overlay = crate::ui::Overlay::Settings;
+}
+
+/// Opens a Claude Remote Control session link in the browser (also `/rc <link>`).
+pub fn join_remote_control(ctx: &Context, link: &str) -> Result<(), &'static str> {
+    let link = link.trim();
+    if !link.starts_with("https://claude.ai/") {
+        return Err("A Remote Control link starts with https://claude.ai/");
+    }
+    ctx.open_url(egui::OpenUrl::new_tab(link));
+    Ok(())
 }
 
 fn terminal(acrux: &mut Acrux, command: Option<&str>) {

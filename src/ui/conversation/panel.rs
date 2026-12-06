@@ -4,6 +4,7 @@
 
 use egui::{Align, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::touched::{self, Changed};
 use super::{Kind, parts};
 use crate::orbit::skills::discover;
@@ -89,7 +90,11 @@ fn open_file(acrux: &mut Acrux, cwd: &str, file: &Changed, external: bool) {
         }
     } else {
         acrux.reading.panel = None;
-        acrux.open_editor(Some(path), file.line.map(|n| n as usize));
+        if crate::ui::editor::is_previewable(&path.to_string_lossy()) {
+            acrux.open_preview(path);
+        } else {
+            acrux.open_editor(Some(path), file.line.map(|n| n as usize));
+        }
     }
 }
 
@@ -168,7 +173,7 @@ pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
                             edit_terminal = Some(file.clone());
                         }
                         let hint = format!("{}\nOpen in an editor tab (Enter; O: default app)", file.path);
-                        if response.on_hover_text(hint).clicked() {
+                        if response.tip(hint).clicked() {
                             panel.index = i;
                             chosen = Some(file.clone());
                         }
@@ -202,7 +207,7 @@ fn header(ui: &mut Ui, panel: &mut Panel, scope: &str, close: &mut bool, t: &Tok
     let label = if panel.whole { "Here" } else { "All" };
     let w = widgets::button_width(ui, None, label);
     let swap = Rect::from_min_max(pos2(x.left() - 4.0 - w, rect.top() + 2.0), pos2(x.left() - 4.0, rect.bottom() - 2.0));
-    if widgets::button(ui, swap, Btn::Secondary, R_CTRL, None, label, true, t).on_hover_text("Switch scope (F)").clicked() {
+    if widgets::button(ui, swap, Btn::Secondary, R_CTRL, None, label, true, t).tip("Switch scope (F)").clicked() {
         panel.whole = !panel.whole;
         panel.index = 0;
     }

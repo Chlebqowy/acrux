@@ -1590,7 +1590,7 @@ pub struct Presence {
 }
 
 impl Presence {
-    const SHOWN: Presence = Presence { mounted: true, opacity: 1.0, offset: Vec2::ZERO, scale: 1.0, animating: false, exiting: false };
+    pub const SHOWN: Presence = Presence { mounted: true, opacity: 1.0, offset: Vec2::ZERO, scale: 1.0, animating: false, exiting: false };
     /// The layer transform for a popup whose box is `rect` (`ctx.set_transform_layer`).
     pub fn transform(&self, rect: Rect) -> TSTransform {
         let c = rect.center().to_vec2();

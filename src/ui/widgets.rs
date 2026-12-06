@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use super::tip::Tip;
 use super::fonts::{Family, TextStyle, Weight};
 use super::typography::{CODE_LINE, CONTROL, LABEL, META, TAG, TEXT_BOLD};
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -67,7 +68,7 @@ pub fn icon_button(ui: &Ui, rect: Rect, label: &str, icon: Icon, size: f32, enab
         t.text2
     };
     paint_icon(ui.painter(), icon, rect.center(), size, fg.gamma_multiply(o));
-    r.on_hover_text(label)
+    r.tip(label)
 }
 
 /// Width of Orbit mobile's `.btn-xs` (padding 0 12, gap 4, 12px, +2px border).

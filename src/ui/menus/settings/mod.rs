@@ -31,7 +31,7 @@ use crate::ui::{Acrux, Overlay};
 use crate::orbit::state::AppState;
 use form::Form;
 pub(crate) use actions::{Ask, execute_tos_action};
-pub use actions::Report;
+pub use actions::{Report, join_remote_control, open_remote_control, sign_in};
 
 const WIDTH: f32 = 760.0;
 const HEIGHT: f32 = 640.0;

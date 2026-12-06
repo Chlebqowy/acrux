@@ -7,6 +7,7 @@
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{Color32, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::{TabCmd, mode, new_tab, rename, run, start_rename};
 use crate::prelude::*;
 use crate::ui::fx::{self, Fx};
@@ -219,7 +220,7 @@ fn pill(
     let id = Id::unique(("acrux-tab", chip.id));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
     let resp = if chip.out_of_usage && !chip.waiting {
-        resp.on_hover_text("Out of usage")
+        resp.tip("Out of usage")
     } else {
         resp
     };
@@ -297,7 +298,7 @@ fn pill(
             t.muted
         };
         paint_icon(ui.painter(), Icon::Close, close.center(), 11.0, colour);
-        if button.on_hover_text("Close tab").clicked() {
+        if button.tip("Close tab").clicked() {
             acts.push(Act::On(index, TabCmd::Close));
         }
     }
@@ -397,7 +398,7 @@ fn plus_button(ui: &mut Ui, t: &Tokens, rect: Rect, acts: &mut Vec<Act>) {
     let (fill, colour) = if resp.hovered() { (t.hover, t.text) } else { (t.glass_side, t.text2) };
     ui.painter().rect(rect, RADIUS, fill, Stroke::new(1.0, t.border), StrokeKind::Inside);
     paint_icon(ui.painter(), Icon::Plus, rect.center(), 14.0, colour);
-    let resp = resp.on_hover_text("Choose a new tab type");
+    let resp = resp.tip("Choose a new tab type");
     if resp.clicked() || resp.secondary_clicked() {
         acts.push(Act::NewMenu);
     }

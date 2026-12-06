@@ -5,6 +5,7 @@
 
 use egui::{Color32, CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::{Act, Row, Section, View};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, gradient_rect, gradient_rect_shape};
@@ -36,7 +37,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>, head: Head<'_>, body
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD), Sense::click());
-        let resp = resp.on_hover_text(if open { "Collapse" } else { "Expand" });
+        let resp = resp.tip(if open { "Collapse" } else { "Expand" });
         if resp.clicked() {
             acts.push(Act::Select(head.section, 0));
             acts.push(Act::Toggle(head.section));

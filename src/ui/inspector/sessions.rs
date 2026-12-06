@@ -5,6 +5,7 @@
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::card::{self, Head};
 use super::{Act, Row, Section, View};
 use crate::orbit::backend::BackendKind;
@@ -164,7 +165,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             let r = ui.push_id(sess.tab_id, |ui| session_row(ui, sess, v.t, v.fx)).inner;
             v.ring(ui, Row::Session(i), r.rect, ROW_R);
             let hover = format!("{} · {}\n{}", sess.title, sess.status.label(), sess.cwd);
-            if r.on_hover_text(hover).clicked() {
+            if r.tip(hover).clicked() {
                 acts.push(Act::Select(Section::Sessions, i + 1));
                 acts.push(Act::SwitchTab(sess.tab_id));
             }

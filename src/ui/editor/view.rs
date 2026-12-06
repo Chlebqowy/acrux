@@ -1,7 +1,6 @@
 //! Editor tab UI, stolen and adapted from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`
 //! and `terminal.rs`) to Acrux's [`Tokens`], [`fx`], and desktop input.
 
-use std::path::Path;
 
 use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::{
@@ -9,6 +8,7 @@ use egui::{
     StrokeKind, TextFormat, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::super::tip::Tip;
 use super::config::MicroAction;
 use super::highlight::{
     DiffMark, HighlightOpts, build_editor_layout_job, find_matches, matching_bracket_line,
@@ -138,13 +138,9 @@ impl<'a> TuiKey<'a> {
     }
 }
 
-/// Mobile's `.segmented` pill switch (`Visual | [View |] Hex`).
-fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode, can_preview: bool) -> Option<EditorMode> {
-    let segments: &[(EditorMode, &str)] = if can_preview {
-        &[(EditorMode::Visual, "Visual"), (EditorMode::Preview, "View"), (EditorMode::Hex, "Hex")]
-    } else {
-        &[(EditorMode::Visual, "Visual"), (EditorMode::Hex, "Hex")]
-    };
+/// Mobile's `.segmented` pill switch (`Visual | View`); hex has its own tab.
+fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode> {
+    let segments: &[(EditorMode, &str)] = &[(EditorMode::Visual, "Visual"), (EditorMode::Preview, "View")];
     let galleys = segments.iter().map(|(_, label)| CONTROL.galley(ui, label, Color32::WHITE));
     let galleys: Vec<_> = galleys.collect();
     let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 14.0;
@@ -235,6 +231,11 @@ pub fn show(
     let foot_end = area.max - FOOTER_PAD;
     let footer = Rect::from_min_max(pos2(area.left() + FOOTER_PAD.x, foot_end.y - FOOTER_H), foot_end);
 
+    // Like micro, the next key press clears the info bar.
+    if ed.keyboard && ed.info.is_some() && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))) {
+        ed.info = None;
+    }
+
     // Handle micro keyboard shortcuts before widgets consume them.
     let mut triggered: Vec<MicroAction> = Vec::new();
     let zoom_delta = ui.input(|i| i.zoom_delta());
@@ -303,7 +304,7 @@ pub fn show(
     let locked = ed.active().unreadable;
     let hex = ed.active().mode == EditorMode::Hex;
     let preview = ed.active().mode == EditorMode::Preview;
-    let can_preview = ed.open_path().is_some_and(is_previewable);
+    let can_preview = !ed.hex_tab && ed.open_path().is_some_and(is_previewable);
     let can_undo = ed.active().can_undo();
     let can_redo = ed.active().can_redo();
     let find_open = ed.active().find_open;
@@ -324,6 +325,8 @@ pub fn show(
     let mut want_open = false;
     let mut want_close = false;
     let mut want_mode: Option<EditorMode> = None;
+    let mut want_switch_kind = false;
+    let mut want_cmd = false;
     let mut want_reload = false;
     let mut want_save = false;
 
@@ -333,76 +336,93 @@ pub fn show(
         bar_w,
         save_w,
         |ui| {
-            if TuiKey::new("Open", KeyLook::Tone(t.info)).icon(Icon::Folder, 13.0).show(ui, t).on_hover_text("Open file (Ctrl+O)").clicked() {
+            if TuiKey::new("Open", KeyLook::Tone(t.info)).icon(Icon::Folder, 13.0).show(ui, t).tip("Open file (Ctrl+O)").clicked() {
                 want_open = true;
             }
-            if TuiKey::new("Close", KeyLook::Tone(t.muted)).icon(Icon::Close, 12.0).show(ui, t).on_hover_text("Close pane / tab (Ctrl+Q)").clicked() {
+            if TuiKey::new("Close", KeyLook::Tone(t.muted)).icon(Icon::Close, 12.0).show(ui, t).tip("Close pane / tab (Ctrl+Q)").clicked() {
                 want_close = true;
             }
-            want_mode = mode_switch(ui, t, ed.active().mode, can_preview);
+            if !ed.hex_tab && can_preview {
+                want_mode = mode_switch(ui, t, ed.active().mode);
+            }
+            if TuiKey::new(if ed.hex_tab { "Text" } else { "Hex" }, KeyLook::Tone(t.info))
+                .enabled(has_path)
+                .show(ui, t)
+                .tip(if ed.hex_tab { "Open this file in a text tab (> text)" } else { "Open this file in a hex tab (> hex)" })
+                .clicked()
+            {
+                want_switch_kind = true;
+            }
+            if TuiKey::new("Cmd", KeyLook::Tone(t.info)).show(ui, t).tip("Micro command bar (Ctrl+E)").clicked() {
+                want_cmd = true;
+            }
             let badge = if dirty { format!("{file_name} ●") } else { file_name.clone() };
             TuiKey::new(&badge, KeyLook::Tone(t.warning))
                 .static_label()
                 .max_width(190.0)
                 .show(ui, t)
-                .on_hover_text(&full_path);
+                .tip(&full_path);
 
             let toggle = |on: bool| if on { KeyLook::Agent } else { KeyLook::Tone(t.info) };
-            if !preview && TuiKey::new("Find", toggle(find_open)).show(ui, t).on_hover_text("Find or :line (Ctrl+F / Ctrl+L)").clicked() {
+            if !preview && TuiKey::new("Find", toggle(find_open)).show(ui, t).tip("Find or :line (Ctrl+F / Ctrl+L)").clicked() {
+                if ed.hex_tab {
+                    ed.open_bar("find ");
+                    return;
+                }
                 let p = ed.active_mut();
                 p.find_open = !p.find_open;
                 if p.find_open {
                     p.focus_find = true;
                 }
             }
-            if !preview && TuiKey::new("Undo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_undo).show(ui, t).on_hover_text("Undo (Ctrl+Z)").clicked() {
+            if !preview && TuiKey::new("Undo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_undo).show(ui, t).tip("Undo (Ctrl+Z)").clicked() {
                 ed.active_mut().undo();
             }
-            if !preview && TuiKey::new("Redo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_redo).show(ui, t).on_hover_text("Redo (Ctrl+Y)").clicked() {
+            if !preview && TuiKey::new("Redo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_redo).show(ui, t).tip("Redo (Ctrl+Y)").clicked() {
                 ed.active_mut().redo();
             }
-            if !preview && TuiKey::new("Indent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Indent line").clicked() {
+            if !preview && TuiKey::new("Indent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).tip("Indent line").clicked() {
                 let ts = ed.settings.tabsize_for(&ed.active().filetype());
                 ed.active_mut().indent_lines(false, ts);
             }
-            if !preview && TuiKey::new("Dedent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Dedent line (Shift+Tab)").clicked() {
+            if !preview && TuiKey::new("Dedent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).tip("Dedent line (Shift+Tab)").clicked() {
                 let ts = ed.settings.tabsize_for(&ed.active().filetype());
                 ed.active_mut().indent_lines(true, ts);
             }
-            if !preview && TuiKey::new("Dup", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Duplicate active line").clicked() {
+            if !preview && TuiKey::new("Dup", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).tip("Duplicate active line").clicked() {
                 ed.active_mut().duplicate_lines();
             }
-            if TuiKey::new("Split", toggle(ed.panes.len() > 1)).show(ui, t).on_hover_text("Vertical split (Ctrl+A / Ctrl+D switch splits)").clicked() {
+            if TuiKey::new("Split", toggle(ed.panes.len() > 1)).show(ui, t).tip("Vertical split (Ctrl+A / Ctrl+D switch splits)").clicked() {
                 ed.split_pane(true, None);
             }
-            if !preview && TuiKey::new("Wrap", toggle(wrap)).show(ui, t).on_hover_text("Toggle line wrap (Alt+Z)").clicked() {
+            if !preview && !hex && TuiKey::new("Wrap", toggle(wrap)).show(ui, t).tip("Toggle line wrap (Alt+Z)").clicked() {
                 ed.active_mut().wrap = !wrap;
             }
             if !preview && !hex
-                && TuiKey::new("Highlight", toggle(highlight)).show(ui, t).on_hover_text("Toggle syntax highlighting").clicked()
+                && TuiKey::new("Highlight", toggle(highlight)).show(ui, t).tip("Toggle syntax highlighting").clicked()
             {
                 ed.active_mut().highlight = !highlight;
             }
-            if !preview && TuiKey::new("A−", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom out (Alt+Shift+-)").clicked() {
+            if !preview && TuiKey::new("A−", KeyLook::Tone(t.info)).show(ui, t).tip("Zoom out (Alt+Shift+-)").clicked() {
                 ed.active_mut().zoom_by(-1.0);
             }
             if !preview && (font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
                 let pct = format!("{}%", ((font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
-                if TuiKey::new(&pct, KeyLook::Agent).show(ui, t).on_hover_text("Reset zoom (Alt+Shift+0)").clicked() {
+                if TuiKey::new(&pct, KeyLook::Agent).show(ui, t).tip("Reset zoom (Alt+Shift+0)").clicked() {
                     ed.active_mut().reset_zoom();
                 }
             }
-            if !preview && TuiKey::new("A+", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom in (Alt+Shift+=)").clicked() {
+            if !preview && TuiKey::new("A+", KeyLook::Tone(t.info)).show(ui, t).tip("Zoom in (Alt+Shift+=)").clicked() {
                 ed.active_mut().zoom_by(1.0);
             }
-            if TuiKey::new("Reload", KeyLook::Tone(t.warning)).enabled(has_path).show(ui, t).on_hover_text("Reload from disk (Ctrl+R)").clicked() {
+            if TuiKey::new("Reload", KeyLook::Tone(t.warning)).enabled(has_path).show(ui, t).tip("Reload from disk (Ctrl+R)").clicked() {
                 want_reload = true;
             }
-            if TuiKey::new("Keys", toggle(ed.help_open)).show(ui, t).on_hover_text("Micro keybindings (Ctrl+G)").clicked() {
+            if TuiKey::new("Keys", toggle(ed.help_open)).show(ui, t).tip("Micro keybindings (Ctrl+G)").clicked() {
                 ed.help_open = !ed.help_open;
             }
         },
-        |ui| save_key.show(ui, t).on_hover_text("Save (Ctrl+S)").clicked(),
+        |ui| save_key.show(ui, t).tip("Save (Ctrl+S)").clicked(),
     );
 
     if want_open {
@@ -411,35 +431,13 @@ pub fn show(
         }
     } else if want_close {
         ed.close_active_pane();
+    } else if want_switch_kind {
+        let line = if ed.hex_tab { "text" } else { "hex" };
+        toast = ed.run_bar_command(BarKind::Command, line, &ctx, demo);
+    } else if want_cmd {
+        ed.open_bar("");
     } else if let Some(mode) = want_mode {
-        if !ed.active_mut().switch_text_mode(mode) {
-            if ed.active().is_dirty() {
-                toast = Some("Save changes before switching to or from Hex mode".into());
-            } else if let Some(p) = ed.active().open_path.clone()
-                && !demo
-            {
-                ed.active_mut().load_file(Path::new(&p), mode);
-            } else {
-                let pane = ed.active_mut();
-                match (pane.mode, mode) {
-                    (EditorMode::Visual | EditorMode::Preview, EditorMode::Hex) => {
-                        pane.hex.load(pane.draft.as_bytes().to_vec());
-                        pane.mode = EditorMode::Hex;
-                    }
-                    (EditorMode::Hex, EditorMode::Visual | EditorMode::Preview) => {
-                        if let Ok(text) = String::from_utf8(pane.hex.bytes.clone()) {
-                            pane.mode = mode;
-                            pane.saved_content = text.clone();
-                            pane.draft = text;
-                            pane.reset_history(&pane.saved_content.clone());
-                        } else {
-                            toast = Some("Hex buffer is not valid UTF-8 text".into());
-                        }
-                    }
-                    _ => pane.mode = mode,
-                }
-            }
-        }
+        ed.active_mut().switch_text_mode(mode);
     } else if want_reload {
         if let Some(msg) = ed.apply_action(MicroAction::Reload, &ctx, demo) {
             toast = Some(msg);
@@ -453,7 +451,7 @@ pub fn show(
     ui.add_space(GAP);
 
     // 2. Find & Go-to-line bar (.ve-findbar)
-    if ed.active().mode != EditorMode::Preview && ed.active().find_open {
+    if ed.active().mode == EditorMode::Visual && ed.active().find_open {
         show_find_bar(ui, ed.active_mut(), t, base_id.with("find-input"));
         ui.add_space(GAP);
     }
@@ -482,13 +480,13 @@ pub fn show(
         if retry {
             let _ = ed.apply_action(MicroAction::Reload, &ctx, demo);
         } else if switch_hex && let Some(p) = ed.active().open_path.clone() {
-            ed.active_mut().load_file(Path::new(&p), EditorMode::Hex);
+            ed.pending_open = Some((p.into(), true));
         }
         ui.add_space(GAP);
     }
 
     // Reserve height for bottom panels (optional help, shell output, command bar, and glass footer).
-    let cmd_h = if ed.cmd_bar.is_some() { 36.0 + GAP } else { 0.0 };
+    let cmd_h = if ed.cmd_bar.is_some() || ed.info.is_some() { 36.0 + GAP } else { 0.0 };
     let out_h = if ed.shell_output.is_some() { 98.0 + GAP } else { 0.0 };
     let help_h = if ed.help_open { 152.0 + GAP } else { 0.0 };
     let surface_h = (footer.top() - GAP - ui.cursor().top() - cmd_h - out_h - help_h).max(40.0);
@@ -572,11 +570,44 @@ pub fn show(
         }
     }
 
+    // 7b. Micro's info bar: the last message (saved, errors) where the command bar goes.
+    if ed.cmd_bar.is_none()
+        && let Some((msg, error, _)) = ed.info.clone()
+    {
+        ui.add_space(GAP);
+        let mut dismiss = false;
+        let tone = if error { t.danger } else { t.success };
+        egui::Frame::new()
+            .fill(fade(tone, 0.10))
+            .stroke(Stroke::new(1.0, fade(tone, 0.45)))
+            .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+            .inner_margin(egui::Margin::symmetric(10, 5))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.set_height(24.0);
+                    ui.label(egui::RichText::new(if error { "!" } else { "✓" }).font(COMMAND.font_id()).color(tone));
+                    ui.add(egui::Label::new(CODE_LINE.rich(&msg).color(t.text)).truncate());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        dismiss = TuiKey::new("", KeyLook::Tone(t.muted)).icon(Icon::Close, 11.0).show(ui, t).clicked();
+                    });
+                });
+            });
+        if dismiss {
+            ed.info = None;
+        }
+    }
+
     // 8. Floating glass status bar footer (mobile's `fx::composer` bottom bar), drawn last so
     // panels that don't fit a short window go under it instead of pushing it out.
     show_status_bar(ui, footer, ed, t, frost, base_id);
 
-    toast
+    // Messages go to the info bar, not a toast.
+    if let Some(msg) = toast.take() {
+        let now = ui.input(|i| i.time);
+        ed.info = Some((msg.clone(), super::commands::is_error(&msg), now));
+    }
+    None
 }
 
 fn split_rect(area: Rect, idx: usize, count: usize, vertical: bool, gap: f32) -> Rect {
@@ -668,15 +699,15 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
                 if !count.is_empty() {
                     ui.label(META.rich(count).color(t.text2));
                 }
-                if prev.show(ui, t).on_hover_text("Previous match (Ctrl+P)").clicked() {
+                if prev.show(ui, t).tip("Previous match (Ctrl+P)").clicked() {
                     pane.match_idx = if pane.match_idx == 0 { matches.len() - 1 } else { pane.match_idx - 1 };
                     pane.goto_line(matches[pane.match_idx].0);
                 }
-                if next.show(ui, t).on_hover_text("Next match (Ctrl+N)").clicked() {
+                if next.show(ui, t).tip("Next match (Ctrl+N)").clicked() {
                     pane.match_idx = (pane.match_idx + 1) % matches.len();
                     pane.goto_line(matches[pane.match_idx].0);
                 }
-                if close.show(ui, t).on_hover_text("Close find (Esc)").clicked() {
+                if close.show(ui, t).tip("Close find (Esc)").clicked() {
                     pane.find_open = false;
                     pane.focus_editor = true;
                 }
@@ -1095,6 +1126,9 @@ fn show_command_bar(
     base_id: Id,
     demo: bool,
 ) -> Option<String> {
+    let hex_tab = ed.hex_tab;
+    let completion = ed.cmd_bar.as_ref().and_then(|b| ed.complete_command(&b.input));
+    let history = ed.cmd_history.clone();
     let bar = ed.cmd_bar.as_mut()?;
     let kind = bar.kind;
     let prompt = match kind {
@@ -1102,7 +1136,8 @@ fn show_command_bar(
         BarKind::Shell => "$",
     };
     let hint = match kind {
-        BarKind::Command => "micro command: save, quit, open <path>, vsplit, hsplit, goto <n>, set <k> <v>, replace <a b>",
+        BarKind::Command if hex_tab => "command: goto <offset>, find <hex|\"text\">, insert, fill, delete, truncate, text, term (Tab completes)",
+        BarKind::Command => "micro command: save, quit, open, goto, find, replace, set, toggle, term, hex (Tab completes)",
         BarKind::Shell => "shell command (runs in file directory)…",
     };
 
@@ -1130,6 +1165,39 @@ fn show_command_bar(
                 if std::mem::take(&mut bar.focus_requested) {
                     resp.request_focus();
                 }
+                if resp.has_focus() {
+                    let filter = egui::EventFilter { tab: true, vertical_arrows: true, ..Default::default() };
+                    ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, filter));
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
+                        && let Some(done) = completion.clone()
+                    {
+                        bar.input = done;
+                        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
+                            let end = CCursor::new(bar.input.chars().count());
+                            state.cursor.set_char_range(Some(CCursorRange::one(end)));
+                            state.store(ui.ctx(), resp.id);
+                        }
+                    }
+                    let step = ui.input_mut(|i| {
+                        if i.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
+                            -1
+                        } else if i.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
+                            1
+                        } else {
+                            0
+                        }
+                    });
+                    if step != 0 && !history.is_empty() {
+                        let at = match (bar.hist, step) {
+                            (None, -1) => Some(history.len() - 1),
+                            (Some(i), -1) => Some(i.saturating_sub(1)),
+                            (Some(i), _) if i + 1 < history.len() => Some(i + 1),
+                            _ => None,
+                        };
+                        bar.hist = at;
+                        bar.input = at.map(|i| history[i].clone()).unwrap_or_default();
+                    }
+                }
                 if ui.input(|i| i.key_pressed(Key::Escape)) {
                     cancel = true;
                 } else if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -1146,7 +1214,7 @@ fn show_command_bar(
     if let Some(cmd) = submit {
         ed.cmd_bar = None;
         ed.active_mut().focus_editor = true;
-        return ed.run_bar_command(kind, &cmd, demo);
+        return ed.run_bar_command(kind, &cmd, ui.ctx(), demo);
     }
     None
 }
@@ -1162,10 +1230,12 @@ fn show_help_panel(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, height: f32) {
             ui.set_width(ui.available_width());
             ui.set_height(height - 16.0);
             ui.horizontal(|ui| {
-                ui.label(
-                    TEXT_BOLD.rich("Micro keybindings (★ = from your bindings.json)")
-                        .color(t.accent),
-                );
+                let title = if ed.hex_tab {
+                    "Hex keys (commands: Ctrl+E, Tab completes)"
+                } else {
+                    "Micro keybindings (★ = from your bindings.json)"
+                };
+                ui.label(TEXT_BOLD.rich(title).color(t.accent));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if TuiKey::new("", KeyLook::Tone(t.muted)).icon(Icon::Close, 11.0).show(ui, t).clicked() {
                         close = true;
@@ -1176,7 +1246,12 @@ fn show_help_panel(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, height: f32) {
             egui::ScrollArea::vertical().id_salt("ed-help-scroll").max_height(height - 46.0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(10.0, 4.0);
-                    for entry in &ed.bindings.entries {
+                    if ed.hex_tab {
+                        for (key, what) in super::hex::HEX_KEYS {
+                            ui.label(PATH_VALUE.rich(format!("{key}: {what}")).color(t.text2));
+                        }
+                    }
+                    for entry in ed.bindings.entries.iter().filter(|_| !ed.hex_tab) {
                         let key = entry.key.label();
                         let star = if entry.custom { "★ " } else { "" };
                         let col = if entry.custom { t.accent } else { t.text2 };
@@ -1353,7 +1428,7 @@ fn show_status_bar(
                     )
                     .truncate(),
                 )
-                .on_hover_text(&full_path);
+                .tip(&full_path);
             });
         });
 
@@ -1405,7 +1480,7 @@ fn status_pill_button(
         ui.painter().rect_stroke(rect, radius, Stroke::new(1.0, bc), StrokeKind::Inside);
     }
     ui.painter().galley(rect.center() - g.size() / 2.0, g, fg);
-    resp.on_hover_text(tip)
+    resp.tip(tip)
 }
 
 fn line_start_char_index(text: &str, line_1based: usize) -> usize {

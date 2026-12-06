@@ -62,12 +62,9 @@ pub fn show(
             field(ui, "Claude Remote Control link", t, |ui| {
                 hint(ui, "Run /rc in Claude Code on the other computer, then paste the session link. It opens in your browser.", t);
                 if inline_form(ui, "Remote Control link", &mut form.rc_link, "https://claude.ai/code/…", "Join session", t) {
-                    let link = form.rc_link.trim();
-                    if link.starts_with("https://claude.ai/") {
-                        asked = Some(Ask::OpenUrl(link.to_owned()));
-                        error.clear();
-                    } else {
-                        *error = "A Remote Control link starts with https://claude.ai/".into();
+                    match super::actions::join_remote_control(ui.ctx(), &form.rc_link) {
+                        Ok(()) => error.clear(),
+                        Err(problem) => *error = problem.into(),
                     }
                 }
             });

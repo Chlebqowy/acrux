@@ -4,6 +4,7 @@
 
 use egui::{Rect, Sense, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::card::{self, Head, put, put_right};
 use super::{Act, Row, Section, View};
 use crate::orbit::backend::BackendKind;
@@ -50,7 +51,7 @@ pub fn limits_card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         let btn = Rect::from_min_size(rect.min, vec2(w, rect.height()));
         v.ring(ui, Row::RefreshLimits, btn, R_CTRL);
         if widgets::button(ui, btn, Btn::Ghost, R_CTRL, Some((Icon::Refresh, 13.0)), label, true, v.t)
-            .on_hover_text("Fetch fresh usage limits now")
+            .tip("Fetch fresh usage limits now")
             .clicked()
         {
             acts.push(Act::Select(Section::Limits, 1));
@@ -106,7 +107,7 @@ fn agent_limits(
             }
         }
     });
-    let _ = block.response.on_hover_text(view.tooltip);
+    let _ = block.response.tip(view.tooltip);
 }
 
 /// `5H [meter] 85%` (or `~18%` / `N/A`) and, when known, `resets 19:30 (in 1 h 12 min)` under it.

@@ -13,6 +13,7 @@ use egui::{Color32, CornerRadius, Sense, Shape, Stroke, Ui, pos2, vec2};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 
+use super::tip::Tip;
 use super::style::{self, R_CARD, S2, S3, Tokens};
 use super::tool::{self, Category};
 use super::typography::{BODY, BODY_HEADING, BODY_STRONG, CODE, CODE_INLINE, COMMAND, CONTROL, Ink, TITLE};
@@ -294,7 +295,7 @@ fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens, doc_hash: u64)
         if response.clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(&link.url));
         }
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&link.url);
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).tip(&link.url);
     }
 }
 

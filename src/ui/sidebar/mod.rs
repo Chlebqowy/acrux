@@ -555,6 +555,22 @@ pub fn focus_section(acrux: &mut super::Acrux, section: Section, open: bool) {
     acrux.sidebar.reveal = true;
 }
 
+/// Opens the rename form on the focused tab's session (`/rename`). False when it has none yet.
+pub fn rename_current(acrux: &mut super::Acrux) -> bool {
+    let Some(session) = current_session(acrux) else { return false };
+    focus_section(acrux, Section::Sessions, false);
+    let ctx = acrux.ctx.clone();
+    let _ = apply(acrux, Act::RenameStart(session.key(), session.title), &ctx);
+    true
+}
+
+/// The focused tab's session in the list, once the agent has given it an id.
+pub fn current_session(acrux: &super::Acrux) -> Option<crate::orbit::acp::SessionSummary> {
+    let state = acrux.active_state()?;
+    let id = state.session_id.as_deref().filter(|id| !crate::orbit::session_journal::is_placeholder_id(id))?;
+    state.sessions.iter().find(|x| x.matches(state.backend, Some(id))).cloned()
+}
+
 fn toggle(acrux: &mut super::Acrux) {
     acrux.prefs.show_sidebar = !acrux.prefs.show_sidebar;
     acrux.sidebar.open = None;

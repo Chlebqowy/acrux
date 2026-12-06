@@ -8,6 +8,7 @@ use std::sync::Arc;
 use egui::emath::TSTransform;
 use egui::{Align2, Galley, Id, LayerId, Order, Pos2, Rect, Sense, Ui, pos2, vec2};
 
+use super::super::tip::Tip;
 use super::{Do, Notice, apply};
 use crate::orbit::notify::Kind;
 use crate::ui::Acrux;
@@ -229,7 +230,7 @@ fn body(ui: &Ui, notice: &Notice, layout: &Layout, rect: Rect, t: &Tokens, agent
             let w = xs_width(ui, None, label, *kind);
             let b = Rect::from_min_size(pos2(x, y), vec2(w, BUTTON_H));
             let hint = format!("{label} ({})", crate::ui::commands::key_text(what.key()));
-            if xs_button(ui, b, *kind, None, label, true, t).on_hover_text(hint).clicked() {
+            if xs_button(ui, b, *kind, None, label, true, t).tip(hint).clicked() {
                 acts.push((notice.id, *what));
             }
             x = b.right() + 6.0;

@@ -514,6 +514,9 @@ pub struct AppState {
     pub paused: bool,
     pub paused_handoff_path: Option<String>,
     pub local_status: Option<String>,
+    /// Commands typed in the composer (`!cmd`) that are still running, and the last one's id.
+    pub shell_runs: Vec<crate::orbit::shell_run::ShellRun>,
+    pub shell_seq: u64,
 
     // Layout toggles
     pub show_sidebar: bool,
@@ -670,6 +673,8 @@ impl AppState {
             paused: false,
             paused_handoff_path: None,
             local_status: None,
+            shell_runs: Vec::new(),
+            shell_seq: 0,
             show_sidebar,
             show_inspector,
             show_acp_log: false,
@@ -1904,6 +1909,7 @@ impl AppState {
                 }
             }
             AcpEvent::ClaudeRateLimit(_) => {}
+            AcpEvent::ShellFinished { id, markdown } => crate::orbit::shell_run::finish(self, id, markdown),
             AcpEvent::PermissionRequested(req) => {
                 if self.pending_permission.is_none() {
                     self.pending_permission = Some(req);
@@ -2294,6 +2300,15 @@ pub fn is_token_limit_message(msg: &str) -> bool {
 
 pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
     vec![
+        // Shell runner (Orbit mobile)
+        SlashCommandInfo {
+            name: "run".to_string(),
+            description: "Run a shell command in this folder (or !cmd)".to_string(),
+        },
+        SlashCommandInfo {
+            name: "sh".to_string(),
+            description: "Alias for /run: run a shell command".to_string(),
+        },
         // agytui local controls
         SlashCommandInfo {
             name: "new".to_string(),
@@ -2361,7 +2376,7 @@ pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
         },
         SlashCommandInfo {
             name: "local".to_string(),
-            description: "Switch to Local LLM (Ollama / coder)".to_string(),
+            description: "Switch to Local LLM (optional prompt)".to_string(),
         },
         SlashCommandInfo {
             name: "coder".to_string(),
@@ -2438,7 +2453,7 @@ pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
         // agy CLI subcommands
         SlashCommandInfo {
             name: "agy".to_string(),
-            description: "Run an agy CLI subcommand (e.g. /agy mcp list)".to_string(),
+            description: "Switch to Antigravity, or run an agy CLI subcommand (/agy mcp list)".to_string(),
         },
         SlashCommandInfo {
             name: "models".to_string(),

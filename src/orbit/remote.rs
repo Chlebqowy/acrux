@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc, Mutex, Semaphore};
+use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
 mod transport;
@@ -24,11 +24,17 @@ const MAX_CONNECTIONS: usize = 64;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Commands sent from a connected `agy-pocket` mobile client to `agytui`.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum RemoteCommand {
     ClientCountChanged(usize),
     Prompt {
         text: String,
+    },
+    EditQueued {
+        session_id: String,
+        id: String,
+        text: String,
+        result: oneshot::Sender<Result<(), &'static str>>,
     },
     NewSession {
         cwd: Option<String>,
@@ -90,6 +96,16 @@ pub struct RemoteSnapshot {
     pub pending_permissions: Vec<Value>,
     pub history_events: Vec<Value>,
     pub queued_prompts: Vec<String>,
+    pub queue_edit_ids: Vec<Option<String>>,
+}
+
+impl RemoteSnapshot {
+    fn queue_event(&self) -> Value {
+        json!({
+            "type": "acp:queue", "sessionId": self.session_id,
+            "queued": self.queued_prompts, "queuedEditIds": self.queue_edit_ids,
+        })
+    }
 }
 
 pub struct RemoteServer {
@@ -209,6 +225,15 @@ impl RemoteServer {
         *self.snapshot.lock().await = snap;
     }
 
+    pub async fn update_queue(&self, session_id: &str, queued: Vec<String>, edit_ids: Vec<Option<String>>) {
+        let mut snap = self.snapshot.lock().await;
+        if snap.session_id == session_id {
+            snap.queued_prompts = queued;
+            snap.queue_edit_ids = edit_ids;
+            self.broadcast_json(snap.queue_event());
+        }
+    }
+
     pub async fn push_history(&self, update: Value) {
         let mut s = self.snapshot.lock().await;
         s.history_events.push(json!({
@@ -277,6 +302,7 @@ async fn handle_connection(
             "agyBin": "agytui",
             "agyAvailable": true,
             "acpRunning": s.acp_running,
+            "promptQueue": true,
             "backend": if authed { s.backend_name } else { String::new() },
             "workspaceRoot": if authed { s.cwd } else { String::new() },
             "authRequired": !token.is_empty(),
@@ -447,6 +473,20 @@ async fn run_ws_session(
                                     reply(json!({ "type": "session:prompt_result", "result": { "ok": true } }));
                                 }
                             }
+                            "session:edit_queued" => {
+                                let error = if let (Some(session_id), Some(id), Some(text)) =
+                                    (msg["sessionId"].as_str(), msg["queueId"].as_str(), msg["text"].as_str())
+                                {
+                                    let (result, rx) = oneshot::channel();
+                                    cmd_tx.send(RemoteCommand::EditQueued {
+                                        session_id: session_id.into(), id: id.into(), text: text.into(), result,
+                                    });
+                                    rx.await.unwrap_or(Err("Couldn't save queued message")).err()
+                                } else {
+                                    Some("Invalid queued message edit")
+                                };
+                                reply(json!({ "type": "session:edit_queued_result", "error": error }));
+                            }
                             "session:new" => {
                                 let cwd = msg.get("cwd").and_then(Value::as_str).map(ToString::to_string);
                                 cmd_tx.send(RemoteCommand::NewSession { cwd });
@@ -503,13 +543,7 @@ async fn run_ws_session(
                                     "sessionId": s.session_id,
                                     "events": s.history_events
                                 }));
-                                if !s.queued_prompts.is_empty() {
-                                    reply(json!({
-                                        "type": "acp:queue",
-                                        "sessionId": s.session_id,
-                                        "queued": s.queued_prompts
-                                    }));
-                                }
+                                reply(s.queue_event());
                             }
                             _ => {}
                         }

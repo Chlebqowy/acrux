@@ -368,7 +368,7 @@ pub(crate) async fn halt_active_agent(
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
         let _ = c.session_cancel(sid);
     }
-    let _ = clear_queued_prompts(state, client, &None);
+    let _ = clear_queued_prompts(state, client, &None).await;
     if let Some(req) = state.pending_permission.take()
         && let Some(c) = client.as_ref() {
             let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
@@ -423,7 +423,7 @@ pub(crate) async fn pause_all_work(
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
         let _ = c.session_cancel(sid);
     }
-    let _ = clear_queued_prompts(state, client, &None);
+    let _ = clear_queued_prompts(state, client, &None).await;
     if let Some(req) = state.pending_permission.take()
         && let Some(c) = client.as_ref() {
             let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
@@ -538,26 +538,49 @@ pub(crate) async fn resume_paused_work(
 }
 
 static NEXT_QUEUE_ID: AtomicU64 = AtomicU64::new(1);
+static QUEUE_ID_PREFIX: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
+    getrandom::u64().unwrap_or_else(|_| chrono::Utc::now().timestamp_micros().unsigned_abs())
+});
 
 pub(crate) fn next_queue_id() -> String {
-    format!("q_{}", NEXT_QUEUE_ID.fetch_add(1, Ordering::Relaxed))
+    format!("q_{:x}_{}", *QUEUE_ID_PREFIX, NEXT_QUEUE_ID.fetch_add(1, Ordering::Relaxed))
 }
 
-pub(crate) fn broadcast_queue(state: &AppState, remote_srv: &Option<RemoteServer>) {
+fn queue_edit_ids(state: &AppState) -> Vec<Option<String>> {
+    state.queued_prompts.iter().map(|q| (!q.steered).then(|| q.id.clone())).collect()
+}
+
+pub(crate) async fn broadcast_queue(state: &AppState, remote_srv: &Option<RemoteServer>) {
     if let Some(srv) = remote_srv.as_ref() {
-        let queued: Vec<&str> = state.queued_prompts.iter().map(|q| q.text.as_str()).collect();
-        srv.broadcast_json(json!({
-            "type": "acp:queue",
-            "sessionId": state.session_id.as_deref().unwrap_or("live"),
-            "queued": queued,
-        }));
+        let queued = state.queued_prompts.iter().map(|q| q.text.clone()).collect();
+        srv.update_queue(state.session_id.as_deref().unwrap_or("live"), queued, queue_edit_ids(state)).await;
     }
+}
+
+pub(crate) async fn edit_queued_prompt(
+    id: &str, text: String, state: &mut AppState, remote_srv: &Option<RemoteServer>,
+) -> Result<(), &'static str> {
+    if text.trim().is_empty() {
+        return Err("Message cannot be blank");
+    }
+    let Some(index) = state.queued_prompts.iter().position(|q| q.id == id && !q.steered) else {
+        return Err("Message is no longer editable");
+    };
+    let original = std::mem::replace(&mut state.queued_prompts[index].text, text);
+    super::session_journal::persist_queue(state);
+    if !super::session_journal::flush_queue_async(state).await {
+        state.queued_prompts[index].text = original;
+        super::session_journal::persist_queue(state);
+        return Err("Couldn't save queued message");
+    }
+    broadcast_queue(state, remote_srv).await;
+    Ok(())
 }
 
 /// Queues a prompt sent while a turn is running (1:1 with `agy-pocket/bridge/server.mjs` `_enqueue`).
 /// Claude takes a steered message in after its current step without stopping; other agents wait
 /// until the current turn finishes and then drain the queue in FIFO order.
-pub(crate) fn enqueue_prompt(
+pub(crate) async fn enqueue_prompt(
     text: String,
     state: &mut AppState,
     client: &Option<AgentClient>,
@@ -577,7 +600,7 @@ pub(crate) fn enqueue_prompt(
     }
     state.queued_prompts.push(QueuedPrompt { id, text, steered });
     super::session_journal::persist_queue(state);
-    broadcast_queue(state, remote_srv);
+    broadcast_queue(state, remote_srv).await;
 }
 
 /// Claude echoed a steered message (`isReplay: true`): move it from the queue into the transcript.
@@ -593,7 +616,7 @@ pub(crate) async fn deliver_queued_prompt(
     state.push_user_message(item.text.clone());
     super::session_journal::record(state, &AcpEvent::UserMessageChunk(item.text.clone()));
     super::session_journal::persist_queue(state);
-    broadcast_queue(state, remote_srv);
+    broadcast_queue(state, remote_srv).await;
     if let Some(srv) = remote_srv.as_ref() {
         srv.push_history(json!({
             "sessionUpdate": "user_message",
@@ -619,13 +642,13 @@ pub(crate) async fn drain_queued_prompt(
     }
     let next = state.queued_prompts.remove(0);
     super::session_journal::persist_queue(state);
-    broadcast_queue(state, remote_srv);
+    broadcast_queue(state, remote_srv).await;
     dispatch_prompt_now(next.text, state, client, remote_srv).await;
 }
 
 /// Drops all queued prompts (Stop / Halt). Marks Claude for restart if it already held a steered
 /// message (`server.mjs` `_clearQueue`).
-pub(crate) fn clear_queued_prompts(
+pub(crate) async fn clear_queued_prompts(
     state: &mut AppState,
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
@@ -641,7 +664,7 @@ pub(crate) fn clear_queued_prompts(
         c.mark_restart_after_turn();
     }
     super::session_journal::persist_queue(state);
-    broadcast_queue(state, remote_srv);
+    broadcast_queue(state, remote_srv).await;
     had_steered
 }
 
@@ -656,11 +679,11 @@ pub(crate) async fn send_prompt_to_active_backend(
             && state.session_id.is_none()
             && client.is_some())
     {
-        enqueue_prompt(text, state, client, remote_srv);
+        enqueue_prompt(text, state, client, remote_srv).await;
         return;
     }
     if !state.queued_prompts.is_empty() {
-        enqueue_prompt(text, state, client, remote_srv);
+        enqueue_prompt(text, state, client, remote_srv).await;
         drain_queued_prompt(state, client, remote_srv).await;
         return;
     }
@@ -1399,6 +1422,10 @@ pub(crate) async fn execute_slash_command(
     sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
     remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
 ) {
+    if let Some(command) = super::shell_run::parse(cmd) {
+        super::shell_run::start(cmd, command, state, acp_tx);
+        return;
+    }
     let parts: Vec<&str> = cmd.split_whitespace().collect();
     let head = parts.first().copied().unwrap_or_default();
     let rest_args: Vec<String> = parts.iter().skip(1).map(|s| (*s).to_string()).collect();
@@ -1618,55 +1645,14 @@ pub(crate) async fn execute_slash_command(
             );
             state.show_setup = true;
         }
-        "/codex" => {
-            if state.backend != BackendKind::Codex {
-                switch_backend(
-                    BackendKind::Codex,
-                    &ResumeMode::Fresh,
-                    state,
-                    client,
-                    bins,
-                    acp_tx,
-                )
-                .await;
+        "/codex" | "/claude" | "/local" => {
+            if let Some(target) = BackendKind::parse(&head[1..]).filter(|target| *target != state.backend) {
+                switch_backend(target, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
             }
-            if !rest_args.is_empty() {
-                let prompt = rest_args.join(" ");
-                send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
-            }
-        }
-        "/claude" => {
-            if state.backend != BackendKind::Claude {
-                switch_backend(
-                    BackendKind::Claude,
-                    &ResumeMode::Fresh,
-                    state,
-                    client,
-                    bins,
-                    acp_tx,
-                )
-                .await;
-            }
-            if !rest_args.is_empty() {
-                let prompt = rest_args.join(" ");
-                send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
-            }
-        }
-        "/local" => {
-            if state.backend != BackendKind::Local {
-                switch_backend(
-                    BackendKind::Local,
-                    &ResumeMode::Fresh,
-                    state,
-                    client,
-                    bins,
-                    acp_tx,
-                )
-                .await;
-            }
-            if !rest_args.is_empty() {
-                let prompt = rest_args.join(" ");
-                send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
+            // The prompt as typed: its line breaks and spacing count.
+            let prompt = cmd.trim_start()[head.len()..].trim();
+            if !prompt.is_empty() {
+                send_prompt_to_active_backend(prompt.to_owned(), state, client, remote_srv).await;
             }
         }
         "/coder" => {
@@ -2196,6 +2182,7 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         pending_permissions,
         history_events: Vec::new(),
         queued_prompts: state.queued_prompts.iter().map(|q| q.text.clone()).collect(),
+        queue_edit_ids: queue_edit_ids(state),
     }
 }
 
@@ -2314,6 +2301,14 @@ pub(crate) async fn handle_remote_command(
         }
         RemoteCommand::Prompt { text } => {
             send_prompt_to_active_backend(text, state, client, remote_srv).await;
+        }
+        RemoteCommand::EditQueued { session_id, id, text, result } => {
+            let outcome = if session_id == state.session_id.as_deref().unwrap_or("live") {
+                edit_queued_prompt(&id, text, state, remote_srv).await
+            } else {
+                Err("Message is no longer editable")
+            };
+            let _ = result.send(outcome);
         }
         RemoteCommand::NewSession { cwd } => {
             if let Some(dir) = cwd
@@ -2613,8 +2608,8 @@ mod queue_tests {
         ));
     }
 
-    #[test]
-    fn clear_queued_drops_all_items_and_reports_steered() {
+    #[tokio::test]
+    async fn clear_queued_drops_all_items_and_reports_steered() {
         let mut state = AppState::new(".".to_string(), AppConfig::default());
         state.queued_prompts.push(QueuedPrompt {
             id: "q_1".to_string(),
@@ -2624,9 +2619,9 @@ mod queue_tests {
         let client: Option<AgentClient> = None;
         let remote: Option<RemoteServer> = None;
 
-        assert!(clear_queued_prompts(&mut state, &client, &remote));
+        assert!(clear_queued_prompts(&mut state, &client, &remote).await);
         assert!(state.queued_prompts.is_empty());
-        assert!(!clear_queued_prompts(&mut state, &client, &remote));
+        assert!(!clear_queued_prompts(&mut state, &client, &remote).await);
     }
 
     #[tokio::test]
@@ -2678,5 +2673,22 @@ mod queue_tests {
         assert_eq!(state.queued_prompts.len(), 1);
         assert_eq!(state.queued_prompts[0].text, "early prompt");
         assert!(!state.queued_prompts[0].steered);
+    }
+
+    #[tokio::test]
+    async fn edits_only_the_matching_waiting_item_and_keeps_its_position() {
+        let mut state = AppState::new(String::new(), crate::orbit::config::AppConfig::default());
+        state.queued_prompts = ["handed-off", "first", "second"].into_iter().map(|id| QueuedPrompt {
+            id: id.into(), text: "same message".into(), steered: id == "handed-off",
+        }).collect();
+        let remote = None;
+        assert!(edit_queued_prompt("first", " \n ".into(), &mut state, &remote).await.is_err());
+        assert!(edit_queued_prompt("handed-off", "replacement".into(), &mut state, &remote).await.is_err());
+        edit_queued_prompt("second", "edited\nmessage".into(), &mut state, &remote).await.unwrap();
+        state.queued_prompts.remove(1);
+        assert!(edit_queued_prompt("first", "stale edit".into(), &mut state, &remote).await.is_err());
+        assert_eq!(state.queued_prompts[0].text, "same message");
+        assert_eq!(state.queued_prompts[1].id, "second");
+        assert_eq!(state.queued_prompts[1].text, "edited\nmessage");
     }
 }
