@@ -25,6 +25,22 @@ cargo run --example icon -- --meissa   # Meissa's icon (meissa/assets/meissa.png
 cargo run -p meissa          # the terminal sibling (meissa/)
 ```
 
+## Desktop releases
+
+A `vX.Y.Z` tag must match the versions in `Cargo.toml` and `meissa/Cargo.toml`.
+`.github/workflows/release.yml` builds both binaries on x86-64 and ARM64, verifies the
+packages and publishes a single release with SHA-256 checksums. A manual run on a branch
+builds the same artifacts for inspection.
+
+* `packaging/windows/setup.iss` puts both executables in one per-user Inno Setup installer
+  with Start menu shortcuts. The workflow also uploads the standalone executables.
+* `bash packaging/macos/build.sh VERSION target/release dist` creates a `.pkg` that installs
+  both apps in Applications. The Meissa launcher opens its bundled command in Terminal.
+* `bash packaging/linux/build.sh deb|rpm VERSION target/release dist` stages the desktop
+  entries, icons and binaries. Run the `deb` form with dpkg-dev and desktop-file-utils and
+  the `rpm` form with Fedora's rpm-build and desktop-file-utils. The RPM spec consumes a
+  tarball of both staged payloads and emits separate packages.
+
 ## Android preview (`android/`)
 
 Looks at the UI on a phone: the real app with the `populated` demo tabs (no agents), full screen.

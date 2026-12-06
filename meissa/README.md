@@ -5,7 +5,11 @@ Meissa is Acrux AI's terminal sibling: the same engine, one session, no tabs, in
 It is named after λ Orionis, the head of Orion: a star smaller and dimmer than Acrux, inside a
 ring of dust.
 
-Not released yet. Build it from the Acrux repo:
+Install Meissa from [GitHub Releases](https://github.com/Chlebqowy/acrux/releases). The Windows
+setup and macOS installer include Acrux AI and Meissa. On Linux, download Meissa's own `.deb`
+or `.rpm`. Launch it from the app menu or run `meissa` from your Linux terminal.
+
+To run it from source, use the Acrux repo:
 
 ```sh
 cargo run -p meissa                      # in the current folder

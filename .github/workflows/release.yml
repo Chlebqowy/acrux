@@ -1,0 +1,210 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_STRIP: debuginfo
+  MACOSX_DEPLOYMENT_TARGET: '11.0'
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml)
+          meissa=$(sed -n 's/^version = "\([^"]*\)"/\1/p' meissa/Cargo.toml)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $version == "$meissa" ]]
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match the Cargo version $version" >&2
+            exit 1
+          fi
+          echo "number=$version" >>"$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+            allowed: x64compatible
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            arch: arm64
+            allowed: arm64
+            target: aarch64-pc-windows-msvc
+    env:
+      APP_VERSION: ${{ needs.version.outputs.number }}
+      ARCH: ${{ matrix.arch }}
+      ALLOWED_ARCH: ${{ matrix.allowed }}
+      RUST_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build Windows executables
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target $env:RUST_TARGET
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +stable build --release --locked --target $env:RUST_TARGET -p acrux-ai -p meissa --bins
+      - name: Build setup executable
+        shell: pwsh
+        run: |
+          $bin = Join-Path $PWD "target/$env:RUST_TARGET/release"
+          $out = Join-Path $PWD 'dist'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          foreach ($app in 'acrux-ai', 'meissa') {
+            Copy-Item "$bin\$app.exe" "$out\$app-$env:APP_VERSION-windows-$env:ARCH.exe"
+          }
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $compiler "/DAppVersion=$env:APP_VERSION" "/DArtifactArchitecture=$env:ARCH" `
+            "/DAllowedArchitecture=$env:ALLOWED_ARCH" "/DBinaryDir=$bin" "/O$out" packaging/windows/setup.iss
+      - name: Verify install, shortcuts and uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist -Filter '*-setup.exe').FullName
+          $install = Join-Path $env:RUNNER_TEMP 'Desktop package test'
+          $result = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$install`"" -WindowStyle Hidden -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Setup exited with $($result.ExitCode)" }
+          $programs = [Environment]::GetFolderPath('Programs')
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($entry in @{ 'Acrux AI' = 'acrux-ai.exe'; Meissa = 'meissa.exe' }.GetEnumerator()) {
+            $shortcut = Join-Path $programs "$($entry.Key).lnk"
+            $target = Join-Path $install $entry.Value
+            if (!(Test-Path -LiteralPath $shortcut) -or !(Test-Path -LiteralPath $target) -or
+                $shell.CreateShortcut($shortcut).TargetPath -ne $target) {
+              throw "Broken shortcut for $($entry.Key)"
+            }
+          }
+          $uninstaller = (Get-ChildItem $install -Filter 'unins*.exe').FullName
+          $result = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru
+          if ($result.ExitCode -ne 0 -or (Test-Path "$install\acrux-ai.exe") -or
+              (Test-Path "$install\meissa.exe") -or (Test-Path "$programs\Acrux AI.lnk") -or
+              (Test-Path "$programs\Meissa.lnk")) {
+            throw 'Uninstall did not remove the executables and shortcuts'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    env:
+      APP_VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and verify macOS installer
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --release --locked -p acrux-ai -p meissa --bins
+          bash packaging/macos/build.sh "$APP_VERSION" target/release dist
+          sudo installer -pkg dist/*.pkg -target /
+          codesign --verify --deep --strict "/Applications/Acrux AI.app"
+          codesign --verify --deep --strict /Applications/Meissa.app
+          test -x /Applications/Meissa.app/Contents/Resources/Meissa.command
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*.pkg
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    env:
+      APP_VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build Linux executables
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config dpkg-dev desktop-file-utils \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libfontconfig1-dev
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --release --locked -p acrux-ai -p meissa --bins
+      - name: Build and verify Debian and RPM packages
+        shell: bash
+        run: |
+          bash packaging/linux/build.sh deb "$APP_VERSION" target/release dist
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb
+          meissa --help
+          docker run --rm --volume "$PWD:/workspace" --workdir /workspace fedora:44 bash -ec '
+            dnf -y install rpm-build desktop-file-utils findutils binutils tar gzip
+            bash packaging/linux/build.sh rpm "$1" target/release dist
+            dnf -y --setopt=install_weak_deps=False install ./dist/*.rpm
+            meissa --help
+          ' _ "$APP_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release and checksums
+        shell: bash
+        run: |
+          cp packaging/linux/acrux-ai.spec dist/
+          (cd dist && sha256sum -- *.exe *.pkg *.deb *.rpm *.spec > SHA256SUMS.txt)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes \
+              --title "Acrux AI and Meissa ${GITHUB_REF_NAME#v}"
+          fi

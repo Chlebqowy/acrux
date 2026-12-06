@@ -20,6 +20,8 @@ cargo run --example icon -- --meissa      # (Acrux crate) re-render assets/meiss
 ```
 
 `MEISSA_IMAGES=sixel|kitty|iterm2|halfblocks` overrides the image protocol detection.
+Desktop packages are built with Acrux's tagged release workflow. The Windows shortcut and
+the Linux desktop entry start Meissa in a console, and the macOS app opens it in Terminal.
 
 ## Directory map
 
