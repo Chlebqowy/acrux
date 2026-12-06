@@ -33,10 +33,17 @@ pub(super) fn load(backend: BackendKind, id: &str) -> Vec<AcpEvent> {
         }
         BackendKind::Agy | BackendKind::Local => None,
     };
-    let Some(file) = path.and_then(|path| std::fs::File::open(path).ok()) else {
+    let Some(path) = path else {
         return Vec::new();
     };
-    load_from_reader(backend, std::io::BufReader::new(file))
+    let Some(file) = std::fs::File::open(&path).ok() else {
+        return Vec::new();
+    };
+    let subagents_dir = (backend == BackendKind::Claude)
+        .then(|| path.parent().map(|dir| dir.join(id).join("subagents")))
+        .flatten()
+        .filter(|dir| dir.is_dir());
+    load_from_reader_with_subagents(backend, std::io::BufReader::new(file), subagents_dir.as_deref())
 }
 
 /// Replays loaded history events through `AppState::handle_acp_event` and finalizes every
@@ -62,11 +69,22 @@ pub(super) fn apply(state: &mut AppState, events: Vec<AcpEvent>) {
 }
 
 pub(super) fn load_from_reader<R: BufRead>(backend: BackendKind, reader: R) -> Vec<AcpEvent> {
+    load_from_reader_with_subagents(backend, reader, None)
+}
+
+pub(super) fn load_from_reader_with_subagents<R: BufRead>(
+    backend: BackendKind,
+    reader: R,
+    subagents_dir: Option<&Path>,
+) -> Vec<AcpEvent> {
     let mut events = Vec::new();
+    let mut loaded_agents = std::collections::BTreeSet::new();
     for line in reader.lines().map_while(Result::ok) {
         let Ok(row) = serde_json::from_str::<Value>(&line) else { continue };
         match backend {
-            BackendKind::Claude => parse_claude_row(&row, &mut events),
+            BackendKind::Claude => {
+                parse_claude_row(&row, None, subagents_dir, &mut loaded_agents, &mut events)
+            }
             BackendKind::Codex => parse_codex_row(&row, &mut events),
             BackendKind::Agy | BackendKind::Local => {}
         }
@@ -74,7 +92,36 @@ pub(super) fn load_from_reader<R: BufRead>(backend: BackendKind, reader: R) -> V
     events
 }
 
-fn parse_claude_row(row: &Value, out: &mut Vec<AcpEvent>) {
+fn load_claude_subagent_file(
+    subagents_dir: &Path,
+    agent_id: &str,
+    parent_tool_id: &str,
+    loaded_agents: &mut std::collections::BTreeSet<String>,
+    out: &mut Vec<AcpEvent>,
+) {
+    if agent_id.is_empty()
+        || !agent_id
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+        || !loaded_agents.insert(agent_id.to_string())
+    {
+        return;
+    }
+    let path = subagents_dir.join(format!("agent-{agent_id}.jsonl"));
+    let Ok(file) = std::fs::File::open(path) else { return };
+    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+        let Ok(row) = serde_json::from_str::<Value>(&line) else { continue };
+        parse_claude_row(&row, Some(parent_tool_id), None, loaded_agents, out);
+    }
+}
+
+fn parse_claude_row(
+    row: &Value,
+    forced_parent_id: Option<&str>,
+    subagents_dir: Option<&Path>,
+    loaded_agents: &mut std::collections::BTreeSet<String>,
+    out: &mut Vec<AcpEvent>,
+) {
     if row.get("isMeta").and_then(Value::as_bool) == Some(true) {
         return;
     }
@@ -84,11 +131,12 @@ fn parse_claude_row(row: &Value, out: &mut Vec<AcpEvent>) {
     }
     let Some(message) = row.get("message") else { return };
     let is_sidechain = row.get("isSidechain").and_then(Value::as_bool) == Some(true);
-    let parent_id = row
-        .get("parent_tool_use_id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string);
+    let parent_id = forced_parent_id.map(ToString::to_string).or_else(|| {
+        row.get("parent_tool_use_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    });
 
     match row_kind {
         "assistant" => {
@@ -191,6 +239,10 @@ fn parse_claude_row(row: &Value, out: &mut Vec<AcpEvent>) {
                 }
             }
             Some(Value::Array(blocks)) => {
+                let result_agent_id = row
+                    .pointer("/toolUseResult/agentId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty());
                 let mut user_texts = Vec::new();
                 for b in blocks {
                     match b.get("type").and_then(Value::as_str).unwrap_or_default() {
@@ -202,6 +254,9 @@ fn parse_claude_row(row: &Value, out: &mut Vec<AcpEvent>) {
                             else {
                                 continue;
                             };
+                            if let (Some(dir), Some(agent_id)) = (subagents_dir, result_agent_id) {
+                                load_claude_subagent_file(dir, agent_id, id, loaded_agents, out);
+                            }
                             let is_err = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                             let output = b.get("content").map(extract_content_blocks).unwrap_or_default();
                             out.push(AcpEvent::ToolCallUpdate(ToolUpdatePayload {
@@ -308,6 +363,11 @@ fn parse_codex_row(row: &Value, out: &mut Vec<AcpEvent>) {
             }
 
             let locations = extract_codex_locations(name, raw_input.as_deref());
+            let diff_preview = name
+                .to_ascii_lowercase()
+                .contains("patch")
+                .then(|| raw_input.as_ref().filter(|s| s.contains('\n')).cloned())
+                .flatten();
             let status = codex_call_status(payload.get("status").and_then(Value::as_str));
             out.push(AcpEvent::ToolCall(ToolUpdatePayload {
                 tool_call_id: id,
@@ -316,7 +376,7 @@ fn parse_codex_row(row: &Value, out: &mut Vec<AcpEvent>) {
                 status: Some(status),
                 raw_input,
                 raw_output: None,
-                diff_preview: None,
+                diff_preview,
                 locations,
                 parent_id: None,
             }));
@@ -647,8 +707,48 @@ mod tests {
         assert_eq!(state.tools[1].title, "apply_patch");
         assert_eq!(state.tools[1].kind, ToolCallKind::Edit);
         assert_eq!(state.tools[1].locations, vec!["src/lib.rs"]);
+        assert!(state.tools[1].diff_preview.is_some());
         assert!(state.items.iter().any(|i| matches!(i, StreamItem::User { text, .. } if text == "Check git status")));
         assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { thought, .. } if thought == "Running git status first.")));
         assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, streaming: false, .. } if markdown == "Updated src/lib.rs.")));
+    }
+
+    #[test]
+    fn claude_jsonl_loads_nested_tools_from_subagent_sidecar_file() {
+        let dir = std::env::temp_dir().join(format!("acrux-subagent-hist-{}", std::process::id()));
+        let sub_dir = dir.join("subagents");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let sub_jsonl = [
+            r#"{"type":"user","isSidechain":true,"agentId":"abc123","message":{"role":"user","content":"Find main"}}"#,
+            r#"{"type":"assistant","isSidechain":true,"agentId":"abc123","message":{"role":"assistant","content":[{"type":"tool_use","id":"sub_t1","name":"Read","input":{"file_path":"src/main.rs"}}]}}"#,
+            r#"{"type":"user","isSidechain":true,"agentId":"abc123","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"sub_t1","content":"fn main() {}"}]}}"#,
+            r#"{"type":"assistant","isSidechain":true,"agentId":"abc123","message":{"role":"assistant","content":[{"type":"text","text":"Located main.rs"}]}}"#,
+        ]
+        .join("\n");
+        std::fs::write(sub_dir.join("agent-abc123.jsonl"), sub_jsonl).unwrap();
+
+        let main_jsonl = [
+            r#"{"type":"user","isSidechain":false,"message":{"role":"user","content":"Delegate search"}}"#,
+            r#"{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t_agent","name":"Agent","input":{"description":"Find entry"}}]}}"#,
+            r#"{"type":"user","isSidechain":false,"toolUseResult":{"agentId":"abc123","status":"completed"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t_agent","content":"Done"}]}}"#,
+            r#"{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"All set."}]}}"#,
+        ]
+        .join("\n");
+
+        let events =
+            load_from_reader_with_subagents(BackendKind::Claude, main_jsonl.as_bytes(), Some(&sub_dir));
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.backend = BackendKind::Claude;
+        apply(&mut state, events);
+
+        assert_eq!(state.tools.len(), 2);
+        assert_eq!(state.tools[0].id, "t_agent");
+        assert_eq!(state.tools[0].agent_text.as_deref(), Some("Located main.rs"));
+        assert_eq!(state.tools[1].id, "sub_t1");
+        assert_eq!(state.tools[1].parent_id.as_deref(), Some("t_agent"));
+        assert_eq!(state.tools[1].locations, vec!["src/main.rs"]);
+        assert_eq!(state.tools[1].status, ToolCallStatus::Completed);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
