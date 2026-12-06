@@ -2017,6 +2017,32 @@ impl AppState {
         self.opening_session_id.as_deref().or(self.session_id.as_deref())
     }
 
+    /// The current session's name, once it has one (renamed, or named by its first prompt).
+    pub fn session_title(&self) -> Option<&str> {
+        let id = self.session_id.as_deref()?;
+        let row = self.sessions.iter().find(|row| row.matches(self.backend, Some(id)))?;
+        let title = row.title.trim();
+        (!crate::orbit::session_meta::is_placeholder(title, &row.cwd)).then_some(title)
+    }
+
+    /// Orbit's automatic naming (`_runPrompt` in `agy-pocket/bridge/server.mjs`): a prompt names
+    /// the current session while it still has a placeholder title. A phone's bridge names its own
+    /// sessions. Returns the session id and its new title.
+    pub(crate) fn name_session_from_prompt(&mut self, prompt: &str) -> Option<(String, String)> {
+        if self.remote_peer {
+            return None;
+        }
+        let id = self.session_id.clone()?;
+        let backend = self.backend;
+        let row = self.sessions.iter_mut().find(|row| row.matches(backend, Some(&id)))?;
+        let title = crate::orbit::session_meta::auto_title(prompt);
+        if title.is_empty() || !crate::orbit::session_meta::is_placeholder(&row.title, &row.cwd) {
+            return None;
+        }
+        row.title.clone_from(&title);
+        Some((id, title))
+    }
+
     pub(crate) fn order_sessions(&mut self) {
         let selected = self.opening_session_id.as_ref().or(self.session_id.as_ref()).cloned();
         let selected = selected.as_deref();

@@ -97,7 +97,7 @@ pub struct ActiveSession {
 impl ActiveSession {
     pub fn collect(acrux: &crate::ui::Acrux) -> Vec<Self> {
         let focused = acrux.focused().map(|tab| tab.id);
-        acrux
+        let mut sessions: Vec<Self> = acrux
             .session_tabs()
             .filter_map(|tab| {
                 let s = tab.state()?;
@@ -106,15 +106,7 @@ impl ActiveSession {
                 let title = tab
                     .title
                     .clone()
-                    .or_else(|| {
-                        s.session_id.as_deref().and_then(|sid| {
-                            s.sessions
-                                .iter()
-                                .find(|sess| sess.matches(s.backend, Some(sid)))
-                                .map(|sess| sess.title.trim().to_owned())
-                                .filter(|t| !t.is_empty() && t != "Current session")
-                        })
-                    })
+                    .or_else(|| s.session_title().map(str::to_owned))
                     .unwrap_or_else(|| s.workspace_short_name());
                 Some(Self {
                     tab_id: tab.id,
@@ -128,7 +120,10 @@ impl ActiveSession {
                     tag_fg: wt.accent_strong,
                 })
             })
-            .collect()
+            .collect();
+        // Keep a stable order across parked/active tab swaps so picking a session never reorders it.
+        sessions.sort_by_key(|s| s.tab_id);
+        sessions
     }
 }
 
@@ -265,5 +260,27 @@ mod tests {
         assert_eq!(SessionStatus::from_state(&state, true), SessionStatus::OutOfUsage);
         state.limits.claude.resets_5h_at = Some(now_ms() - 1_000.0);
         assert_eq!(SessionStatus::from_state(&state, true), SessionStatus::Working);
+    }
+
+    #[test]
+    fn picking_a_parked_session_does_not_reorder_active_sessions() {
+        let ctx = egui::Context::default();
+        let mut acrux = crate::ui::Acrux::new(&ctx, Some("empty".to_owned()));
+        // Give the current tab a draft so `new_session` parks it instead of shutting it down.
+        let first_id = acrux.focused().unwrap().id;
+        acrux.focused_mut().unwrap().draft = "keep me parked".to_owned();
+        acrux.new_session();
+        let new_id = acrux.focused().unwrap().id;
+        acrux.focused_mut().unwrap().draft = "keep new parked too".to_owned();
+
+        let order = |a: &crate::ui::Acrux| -> Vec<u64> {
+            ActiveSession::collect(a).into_iter().map(|s| s.tab_id).collect()
+        };
+        let before = order(&acrux);
+        assert!(before.contains(&first_id) && before.contains(&new_id));
+        assert!(acrux.select_session_tab(first_id));
+        assert_eq!(order(&acrux), before);
+        assert!(acrux.select_session_tab(new_id));
+        assert_eq!(order(&acrux), before);
     }
 }

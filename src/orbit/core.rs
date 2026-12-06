@@ -645,6 +645,19 @@ impl Core {
                     )
                     .await;
                 } else {
+                    if let Some((id, title)) = state.name_session_from_prompt(&trimmed)
+                        && persist
+                    {
+                        let backend = state.backend;
+                        if let Err(error) = crate::orbit::session_meta::name_from_prompt(backend, &id, &title) {
+                            state.set_toast(error);
+                        }
+                        bins.sessions.send_modify(|saved| {
+                            if let Some(row) = saved.iter_mut().find(|s| s.matches(backend, Some(&id))) {
+                                row.title = title;
+                            }
+                        });
+                    }
                     state.randomize_thinking_anim();
                     state.fixed_turn_elapsed_secs = None;
                     send_prompt_to_active_backend(trimmed, state, client, remote_srv).await;

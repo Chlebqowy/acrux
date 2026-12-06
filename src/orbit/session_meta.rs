@@ -11,6 +11,9 @@ use crate::orbit::backend::BackendKind;
 /// The longest title kept (Orbit's bridge cuts at 80 characters too).
 pub const MAX_TITLE: usize = 80;
 
+/// How much of the first prompt names a session (Orbit's bridge, `_runPrompt`).
+pub const AUTO_TITLE: usize = 48;
+
 /// The stored edits, keyed by `<engine>:<session id>`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -26,6 +29,22 @@ fn key(backend: BackendKind, id: &str) -> String {
 /// Whitespace collapsed to single spaces, trimmed, at most [`MAX_TITLE`] characters.
 pub fn clean_title(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TITLE).collect()
+}
+
+/// Orbit's automatic session name (`_runPrompt` in `agy-pocket/bridge/server.mjs`): the first
+/// [`AUTO_TITLE`] characters of the prompt, whitespace collapsed.
+pub fn auto_title(prompt: &str) -> String {
+    clean_title(&prompt.chars().take(AUTO_TITLE).collect::<String>())
+}
+
+/// A title a session has only until its first prompt names it: empty, its folder's name, or one
+/// of the stand-ins Orbit's bridge and Acrux give a session nobody has named yet.
+pub fn is_placeholder(title: &str, cwd: &str) -> bool {
+    let title = title.trim();
+    let folder = Path::new(cwd).file_name().map(|name| name.to_string_lossy());
+    title.is_empty()
+        || folder.is_some_and(|name| name == title)
+        || ["Current session", "New session", "Claude session", "Codex session", "Local LLM"].contains(&title)
 }
 
 impl SessionMeta {
@@ -55,6 +74,11 @@ impl SessionMeta {
         }
         self.titles.insert(key(backend, id), title.clone());
         Ok(title)
+    }
+
+    /// The session has a stored title (renamed by the user, or named by its first prompt).
+    pub fn has_title(&self, backend: BackendKind, id: &str) -> bool {
+        self.titles.contains_key(&key(backend, id))
     }
 
     /// Take a session off Acrux's list (its title goes too).
@@ -95,6 +119,18 @@ pub fn rename(backend: BackendKind, id: &str, title: &str) -> Result<String, Str
         .map_err(|error| format!("Couldn't save the session title: {error}"))
 }
 
+/// Names a session after its first prompt in the user's file, unless it already has a stored
+/// title (a rename wins, as Orbit's `customTitle` does).
+pub fn name_from_prompt(backend: BackendKind, id: &str, title: &str) -> Result<(), String> {
+    super::session_store::edit_metadata(|meta| {
+        if meta.has_title(backend, id) {
+            return Ok(());
+        }
+        meta.rename(backend, id, title).map(|_| ())
+    })
+    .map_err(|error| format!("Couldn't save the session title: {error}"))
+}
+
 /// Removes a session from Acrux's list in the user's file.
 pub fn remove(backend: BackendKind, id: &str) -> Result<(), String> {
     super::session_store::edit_metadata(|meta| {
@@ -128,6 +164,19 @@ mod tests {
         meta.apply(BackendKind::Codex, &mut other);
         assert_eq!(other.len(), 2);
         assert_eq!(other[0].title, "old");
+    }
+
+    #[test]
+    fn first_prompt_names_only_placeholder_sessions() {
+        assert_eq!(auto_title("  Fix the
+
+bridge   reconnect "), "Fix the bridge reconnect");
+        assert_eq!(auto_title(&"y".repeat(100)).chars().count(), AUTO_TITLE);
+        for title in ["", "  ", "Current session", "New session", "acrux"] {
+            assert!(is_placeholder(title, "/home/me/acrux"), "{title:?}");
+        }
+        assert!(!is_placeholder("Audit the parser", "/home/me/acrux"));
+        assert!(!is_placeholder("acrux", "/"));
     }
 
     #[test]

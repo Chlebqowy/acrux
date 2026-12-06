@@ -220,7 +220,8 @@ impl Tab {
             TabKind::App(app) => app.tab_label(),
             TabKind::Agent(h) => {
                 let s = h.state();
-                format!("{} · {}", s.backend.short_label(), s.workspace_short_name())
+                s.session_title()
+                    .map_or_else(|| format!("{} · {}", s.backend.short_label(), s.workspace_short_name()), str::to_owned)
             }
         }
     }
