@@ -67,9 +67,11 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, recent: &[String], env: &Env<'_>)
     let Some(mut browser) = acrux.menus.workspace.take() else { return };
     let t = &acrux.tokens;
     let screen = ctx.content_rect();
-    let width = (screen.width() - 2.0 * S3).clamp(1.0, 480.0);
+    // Mobile's sheet (480 × 540 pt) fills a phone; on a desktop window it grows with the
+    // window, up to a comfortable reading width.
+    let width = (screen.width() * 0.6).clamp(480.0, 960.0).min(screen.width() - 2.0 * S3).max(1.0);
     let top = screen.top() + (screen.height() * 0.1).clamp(S2, 48.0);
-    let height = (screen.bottom() - top - S3).clamp(1.0, 520.0);
+    let height = (screen.height() * 0.8).clamp(520.0, 900.0).min(screen.bottom() - top - S3).max(1.0);
     let panel =
         Rect::from_min_size(pos2(screen.center().x - width / 2.0, top), vec2(width, height));
     let clicked_outside = egui::Area::new(Id::unique("acrux-workspace-scrim"))

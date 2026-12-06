@@ -2,6 +2,7 @@
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
 pub mod app_tab;
+pub mod callout;
 pub mod chat_files;
 pub mod chat_fold;
 pub mod chat_subagents;

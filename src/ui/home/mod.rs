@@ -4,19 +4,19 @@
 
 mod planet;
 
-use egui::{Align, Color32, CursorIcon, Layout, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, ConnectionState};
-use crate::ui::fx::{self, Env, Floating, Fx};
+use crate::ui::fx::Fx;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, fade, gradient_rect};
-use crate::ui::style::{R_SM, Tokens};
+use crate::ui::style::Tokens;
 use crate::ui::tool::{self, Category};
-use crate::ui::typography::{CODE_LINE, HERO, ITEM, TEXT, TEXT_BOLD, TITLE};
-use crate::ui::{stream, widgets};
+use crate::ui::typography::{HERO, ITEM, TEXT, TEXT_BOLD};
+use crate::ui::{callout, stream, widgets};
 
 /// Title, prompt sent on click, tone and icon.
 const SUGGESTIONS: [(&str, &str, Category, Icon); 4] = [
@@ -173,53 +173,20 @@ fn card(ui: &Ui, rect: Rect, name: &str, title: std::sync::Arc<egui::Galley>, to
 /// The "needs setup" card: how to install the agent's CLI, and a re-check.
 fn setup_callout(ui: &mut Ui, backend: BackendKind, hint: &str, t: &Tokens, clock: Fx, cmds: &mut Vec<Cmd>) {
     let name = backend.label();
-    let width = (ui.available_width() - 32.0).clamp(160.0, 360.0);
-    let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: clock };
-    ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::LEFT), |ui| {
-        // The surface goes under the content, whose height is only known afterwards.
-        let slot = ui.painter().add(egui::Shape::Noop);
-        let height_id = ui.scope_id().with("setup-height");
-        let known: f32 = ui.data(|d| d.get_temp(height_id)).unwrap_or(0.0);
-        if known > 0.0 {
-            let rect = Rect::from_min_size(ui.cursor().min, vec2(width, known));
-            fx::floating(ui.painter(), rect, Floating::UnavailableCallout, &env);
-        }
-        let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
-            ui.set_width((width - 32.0).max(80.0));
-            ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-            ui.horizontal(|ui| {
-                let (icon, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                ui.painter().rect_filled(icon, R_SM, fade(t.warning, 0.16));
-                paint_icon(ui.painter(), Icon::Alert, icon.center(), 15.0, t.warning);
-                ui.add(egui::Label::new(TITLE.rich(format!("{name} needs setup")).color(t.text)).wrap());
-            });
-            let body = if backend == BackendKind::Local {
-                "Make sure localcoder or Ollama is running on this computer.".to_owned()
-            } else {
-                format!("Install the {name} CLI to start chatting.")
-            };
-            ui.add(egui::Label::new(TEXT.rich(body).color(t.text2)).wrap());
-            // Selectable, so copy-on-select takes it to the terminal.
-            ui.add(egui::Label::new(CODE_LINE.rich(hint).color(t.text)).wrap().selectable(true));
-            let (rect, _) = ui.allocate_exact_size(
-                vec2(widgets::button_width(ui, Some(14.0), "Check again"), 30.0),
-                Sense::hover(),
-            );
-            let icon = Some((Icon::Refresh, 14.0));
-            if widgets::button(ui, rect, widgets::Btn::Secondary, tool::RADIUS, icon, "Check again", true, t).clicked() {
-                cmds.push(Cmd::DetectAgents);
-            }
-        });
-        let rect = inner.response.rect;
-        if (rect.height() - known).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(height_id, rect.height()));
-            ui.ctx().request_discard("setup callout height");
-        }
-        if known <= 0.0 {
-            let border = Stroke::new(1.0, fx::color_mix(t.warning, 0.36, t.border));
-            let corner = egui::CornerRadius::same(14);
-            let surface = egui::epaint::RectShape::new(rect, corner, t.fx.glass, border, StrokeKind::Inside);
-            ui.painter().set(slot, egui::Shape::Rect(surface));
-        }
-    });
+    let body = if backend == BackendKind::Local {
+        "Make sure localcoder or Ollama is running on this computer.".to_owned()
+    } else {
+        format!("Install the {name} CLI to start chatting.")
+    };
+    let card = callout::Callout {
+        icon: Icon::Alert,
+        tone: t.warning,
+        title: &format!("{name} needs setup"),
+        body: &body,
+        code: Some(hint),
+        buttons: &[(Icon::Refresh, "Check again")],
+    };
+    if callout::show(ui, &card, t, clock).is_some() {
+        cmds.push(Cmd::DetectAgents);
+    }
 }
