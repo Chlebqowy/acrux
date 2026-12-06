@@ -41,6 +41,8 @@ pub enum FileOpenMode {
     Default,
     /// Right-hand `Edit` button: open in an Acrux Editor tab.
     Visual,
+    /// File context menu: run the configured editor in a terminal tab.
+    Terminal,
 }
 
 /// Request emitted when the user clicks a file row or its `Edit` button.
@@ -630,7 +632,9 @@ fn file_row(ui: &mut Ui, t: &Tokens, f: &FileTouch) -> Option<FileOpenRequest> {
                 let eg = TextStyle::new(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Edit", t.accent);
                 p.galley(edit_rect.center() - eg.size() / 2.0, eg, t.accent);
 
-                if open_resp.clicked() {
+                if super::files::terminal_editor_menu(&open_resp.union(edit_resp.clone())) {
+                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Terminal });
+                } else if open_resp.clicked() {
                     req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Default });
                 } else if edit_resp.clicked() {
                     req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });

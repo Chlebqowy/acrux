@@ -44,7 +44,7 @@ pub struct Prefs {
     pub expand_subagents_by_default: bool,
     /// Default collapse mode for chat message file lists (`collapsed`, `changed-only`, `expanded`).
     pub files_fold_default: super::chat_fold::FilesFoldMode,
-    /// The chosen terminal editor (stored for the file cards, which don't exist yet).
+    /// The terminal editor for conversation files.
     pub editor: String,
     /// Settings overrides indexed by the original shortcut.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]

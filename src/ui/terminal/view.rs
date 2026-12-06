@@ -427,7 +427,8 @@ fn show_window(
         let mut scroll_delta: isize = 0;
         let mut copy_now = false;
         // Bash-like shells at their prompt (full-screen programs read the modifiers).
-        let readline = term.shell != Shell::Cmd
+        let readline = term.editor.is_none()
+            && term.shell != Shell::Cmd
             && (term.shell != Shell::Default || !cfg!(windows))
             && !term.parser.screen().alternate_screen();
         ui.input(|i| {

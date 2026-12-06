@@ -2,6 +2,7 @@
 //! (`agy-pocket/android-egui/src/terminal.rs`) without custom shell rice and with direct desktop
 //! keyboard input (no mobile composer bar).
 
+pub(crate) mod editor;
 pub(crate) mod prompt;
 pub mod pty;
 pub mod view;
@@ -80,6 +81,7 @@ pub struct TerminalState {
     pub rows: u16,
     pub cwd: String,
     pub shell: Shell,
+    pub(crate) editor: Option<apphost::Launch>,
     pub(crate) scroll_pixels: f32,
     pub font_size: f32,
     pub has_output: bool,
@@ -92,6 +94,10 @@ pub struct TerminalState {
 
 impl TerminalState {
     pub fn new(cwd: String, shell: Shell, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self::start(cwd, shell, None, wake)
+    }
+
+    pub(crate) fn start(cwd: String, shell: Shell, editor: Option<apphost::Launch>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let mut state = Self {
             parser: vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default()),
             pty: None,
@@ -100,6 +106,7 @@ impl TerminalState {
             rows: 28,
             cwd,
             shell,
+            editor,
             scroll_pixels: 0.0,
             font_size: FONT_SIZE,
             has_output: false,
@@ -140,6 +147,7 @@ impl TerminalState {
             font_size: FONT_SIZE,
             has_output: true,
             shell: Shell::Default,
+            editor: None,
             demo: true,
             focus_requested: true,
             selection: None,
@@ -155,7 +163,7 @@ impl TerminalState {
         self.selection = None;
         self.selecting = false;
         self.focus_requested = true;
-        match LocalPty::spawn(self.cols, self.rows, Some(&self.cwd), self.shell, wake) {
+        match LocalPty::spawn(self.cols, self.rows, Some(&self.cwd), self.shell, self.editor.as_ref(), wake) {
             Ok(pty) => {
                 self.pty = Some(pty);
                 self.status = TerminalStatus::Running;

@@ -131,6 +131,7 @@ pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
     panel.index = panel.index.min(files.len().saturating_sub(1));
     let width = WIDTH.min(area.width() - 2.0 * S2);
     let mut chosen = None;
+    let mut edit_terminal = None;
     let mut close = false;
     egui::Area::new(egui::Id::unique("acrux-touched"))
         .order(egui::Order::Foreground)
@@ -163,6 +164,9 @@ pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
                         if i == panel.index && panel.reveal {
                             response.scroll_to_me(Some(Align::Center));
                         }
+                        if files::terminal_editor_menu(&response) {
+                            edit_terminal = Some(file.clone());
+                        }
                         let hint = format!("{}\nOpen in an editor tab (Enter; O: default app)", file.path);
                         if response.on_hover_text(hint).clicked() {
                             panel.index = i;
@@ -178,7 +182,10 @@ pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
     if !close {
         acrux.reading.panel = Some(panel);
     }
-    if let Some(file) = chosen {
+    if let Some(file) = edit_terminal {
+        acrux.reading.panel = None;
+        acrux.open_terminal_editor(&files::resolve(&s.cwd, &file.path), file.line);
+    } else if let Some(file) = chosen {
         open_file(acrux, &s.cwd, &file, false);
     }
 }

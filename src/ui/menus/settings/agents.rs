@@ -5,7 +5,7 @@ use egui::Ui;
 
 use super::Ask;
 use super::form::{EDITORS, EFFORTS, Form, INHERIT, MODEL_PICKS};
-use super::kit::{Input, boxed, button, choice, field, hint, input, note, pill, row, section, wip_row};
+use super::kit::{Input, boxed, button, choice, field, hint, input, note, pill, row, section};
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::modes::modes_for;
@@ -102,7 +102,7 @@ pub fn editor(ui: &mut Ui, form: &mut Form, t: &Tokens) {
         field(ui, "Custom command (leave as auto to follow $VISUAL / $EDITOR)", t, |ui| {
             input(ui, "Editor command", &mut form.editor, "auto (or micro, nano, nvim, vim)", Input::Code, t);
         });
-        wip_row(ui, "Opening files in an editor", "The conversation has no file cards yet. The choice is saved for them.", t);
+        hint(ui, "Right-click a conversation file card and choose Open in terminal editor.", t);
     });
 }
 

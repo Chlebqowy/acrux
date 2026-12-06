@@ -634,6 +634,35 @@ impl Acrux {
 
     /// Open a new local terminal tab next to the active tab, in `cwd` (or the active tab's folder).
     pub fn open_terminal(&mut self, cwd: Option<String>, shell: terminal::Shell) {
+        self.add_terminal(cwd, shell, None, None);
+    }
+
+    pub(crate) fn open_terminal_editor(&mut self, path: &std::path::Path, line: Option<u32>) {
+        if self.demo.is_some() {
+            self.set_toast(format!("Open {} in terminal editor", path.display()));
+            return;
+        }
+        if !path.is_file() {
+            self.set_toast(format!("{} doesn't exist any more", path.display()));
+            return;
+        }
+        match terminal::editor::launch(&self.prefs.editor, path, line) {
+            Ok(launch) => {
+                let cwd = launch.cwd.as_ref().map(|dir| dir.to_string_lossy().into_owned());
+                let title = path.file_name().map(|name| format!("Edit · {}", name.to_string_lossy()));
+                self.add_terminal(cwd, terminal::Shell::Default, Some(launch), title);
+            }
+            Err(error) => self.set_toast(error),
+        }
+    }
+
+    fn add_terminal(
+        &mut self,
+        cwd: Option<String>,
+        shell: terminal::Shell,
+        editor: Option<apphost::Launch>,
+        title: Option<String>,
+    ) {
         let demo = self.demo.is_some();
         let dir = cwd
             .filter(|d| !d.is_empty() && (demo || std::path::Path::new(d).is_dir()))
@@ -652,13 +681,13 @@ impl Acrux {
         } else {
             let wake_ctx = self.ctx.clone();
             let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
-            terminal::TerminalState::new(dir, shell, wake)
+            terminal::TerminalState::start(dir, shell, editor, wake)
         };
         let id = self.take_id();
         let tab = Tab {
             id,
             kind: TabKind::Terminal(Box::new(term)),
-            title: None,
+            title,
             draft: String::new(),
             history_pos: None,
             stash: String::new(),
@@ -1089,7 +1118,10 @@ impl Acrux {
             return;
         }
         // Taken-over windows can't come back after a restart, so they aren't saved.
-        let kept = |t: &Tab| t.app().is_none_or(|app| app.command_line().is_some());
+        let kept = |t: &Tab| {
+            t.app().is_none_or(|app| app.command_line().is_some())
+                && t.terminal().is_none_or(|term| term.editor.is_none())
+        };
         self.prefs.tabs = self
             .tabs
             .iter()

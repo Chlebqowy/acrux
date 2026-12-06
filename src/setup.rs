@@ -304,25 +304,19 @@ impl Component for Body {
                         stage = above;
                         if let Some(req) = open_file {
                             let path = files::resolve(&state.cwd, &req.path);
-                            if acrux.demo.is_some() {
-                                let verb = match req.mode {
-                                    stream::FileOpenMode::Default => "Open",
-                                    stream::FileOpenMode::Visual => "Edit",
-                                };
+                            if req.mode == stream::FileOpenMode::Terminal {
+                                acrux.open_terminal_editor(&path, files::split_location(&req.path).1);
+                            } else if acrux.demo.is_some() {
+                                let verb = if req.mode == stream::FileOpenMode::Visual { "Edit" } else { "Open" };
                                 acrux.set_toast(format!("{verb} {}", path.display()));
                             } else if !path.exists() {
                                 acrux.set_toast(format!("{} doesn't exist any more", path.display()));
+                            } else if req.mode == stream::FileOpenMode::Visual {
+                                acrux.open_editor(Some(path), None);
                             } else {
-                                match req.mode {
-                                    stream::FileOpenMode::Default => {
-                                        acrux.record_recent_file(&path.to_string_lossy());
-                                        if let Err(err) = files::open(&state.cwd, &req.path) {
-                                            acrux.set_toast(err);
-                                        }
-                                    }
-                                    stream::FileOpenMode::Visual => {
-                                        acrux.open_editor(Some(path), None);
-                                    }
+                                acrux.record_recent_file(&path.to_string_lossy());
+                                if let Err(err) = files::open(&state.cwd, &req.path) {
+                                    acrux.set_toast(err);
                                 }
                             }
                         }

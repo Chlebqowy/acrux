@@ -194,21 +194,29 @@ mod desktop {
             rows: u16,
             cwd: Option<&str>,
             which: Shell,
+            editor: Option<&apphost::Launch>,
             wake: Arc<dyn Fn() + Send + Sync>,
         ) -> Result<Self, String> {
             let pty_system = native_pty_system();
             let size = PtySize { rows, cols, pixel_width: 0, pixel_height: 0 };
             let pair = pty_system.openpty(size).map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-            let (program, args) = which.program().ok_or_else(|| format!("{} is not installed", which.label()))?;
-            let shell = shell_short_name(&program);
-            let mut cmd = CommandBuilder::new(&program);
-            cmd.args(args);
-            super::use_dotfiles(&mut cmd, which, &shell);
-            if which == Shell::GitBash {
-                // Start in the tab's folder, not in the home folder.
-                cmd.env("CHERE_INVOKING", "1");
-            }
+            let (mut cmd, shell) = if let Some(editor) = editor {
+                let mut cmd = CommandBuilder::new(&editor.program);
+                cmd.args(&editor.args);
+                (cmd, shell_short_name(&editor.program))
+            } else {
+                let (program, args) = which.program().ok_or_else(|| format!("{} is not installed", which.label()))?;
+                let shell = shell_short_name(&program);
+                let mut cmd = CommandBuilder::new(&program);
+                cmd.args(args);
+                super::use_dotfiles(&mut cmd, which, &shell);
+                if which == Shell::GitBash {
+                    // Start in the tab's folder, not in the home folder.
+                    cmd.env("CHERE_INVOKING", "1");
+                }
+                (cmd, shell)
+            };
             if let Some(dir) = cwd.filter(|d| !d.is_empty() && Path::new(d).is_dir()) {
                 cmd.cwd(dir);
             } else if let Some(home) = dirs::home_dir() {
@@ -320,6 +328,7 @@ mod desktop {
             _rows: u16,
             _cwd: Option<&str>,
             _which: super::Shell,
+            _editor: Option<&apphost::Launch>,
             _wake: Arc<dyn Fn() + Send + Sync>,
         ) -> Result<Self, String> {
             Err("Local terminal is not available on Android preview.".to_owned())

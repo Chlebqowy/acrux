@@ -183,7 +183,8 @@ src/orbit/history.rs  backfills older Claude and Codex transcripts from their JS
 src/ui/dotfiles.rs  optional Acrux-only dotfiles folder (`Prefs::dotfiles`) for terminals and editor;
                     program settings use the platform config directory (`config_dir()`)
 src/ui/files.rs         tool-call file locations (`path[:line]`) opened in the system's default app (`open`);
-                    the inspector's Open button / O. The Settings editor choice is not used by it yet
+                    the inspector's Open button / O. Conversation file menus also use the editor
+                    from Settings > Editor, running it as an argument list in a local terminal tab.
 src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status chips, the
                     stream's tool card (mobile show_tool), diff colouring; shared by stream
                     and inspector
