@@ -12,6 +12,7 @@ use super::{TabCmd, mode, new_tab, rename, run, start_rename};
 use crate::prelude::*;
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::menus::context::{self, Entry};
 use crate::ui::paint::{gradient_rect, one_line, text_left};
 use crate::ui::style::Tokens;
 use crate::ui::typography::CONTROL;
@@ -327,25 +328,20 @@ fn pill(
 
 /// A tab's right-click menu.
 fn menu(resp: &Response, index: usize, acts: &mut Vec<Act>) {
-    resp.context_menu(|ui| {
-        if ui.button("Rename").clicked() {
-            acts.push(Act::Rename(index));
-        }
-        let items = [
-            ("Pin or unpin", TabCmd::Pin),
-            ("Duplicate", TabCmd::Duplicate),
-            ("Move left", TabCmd::Move(-1)),
-            ("Move right", TabCmd::Move(1)),
-            ("Close", TabCmd::Close),
-            ("Close others", TabCmd::CloseOthers),
-            ("Close to the right", TabCmd::CloseRight),
-        ];
-        for (label, cmd) in items {
-            if ui.button(label).clicked() {
-                acts.push(Act::On(index, cmd));
-            }
-        }
-    });
+    let items = [
+        ("Rename", Act::Rename(index)),
+        ("Pin or unpin", Act::On(index, TabCmd::Pin)),
+        ("Duplicate", Act::On(index, TabCmd::Duplicate)),
+        ("Move left", Act::On(index, TabCmd::Move(-1))),
+        ("Move right", Act::On(index, TabCmd::Move(1))),
+        ("Close", Act::On(index, TabCmd::Close)),
+        ("Close others", Act::On(index, TabCmd::CloseOthers)),
+        ("Close to the right", Act::On(index, TabCmd::CloseRight)),
+    ];
+    let entries = items.each_ref().map(|(label, _)| Entry::new(label));
+    if let Some(i) = context::show(resp, &entries) {
+        acts.extend(items.into_iter().nth(i).map(|(_, act)| act));
+    }
 }
 
 /// The name field in a pill's place: Enter or clicking away keeps it, Esc drops it.

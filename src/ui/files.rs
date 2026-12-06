@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::menus::context::{self, Entry};
+
 /// Splits an ACP location into the path and its line: `src/a.rs:48` → (`src/a.rs`, 48).
 /// Only a trailing all-digit part counts, so Windows drive letters (`C:\a.rs`) stay intact.
 pub fn split_location(location: &str) -> (&str, Option<u32>) {
@@ -33,14 +35,7 @@ pub fn open(cwd: &str, location: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn terminal_editor_menu(response: &egui::Response) -> bool {
-    let mut clicked = false;
-    response.context_menu(|ui| {
-        clicked = ui.button("Open in terminal editor").clicked();
-        if clicked {
-            ui.close();
-        }
-    });
-    clicked
+    context::show(response, &[Entry::new("Open in terminal editor")]).is_some()
 }
 
 #[cfg(test)]

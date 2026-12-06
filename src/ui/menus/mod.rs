@@ -18,6 +18,7 @@ mod modal;
 mod question;
 pub(crate) mod settings;
 mod skills;
+pub(super) mod context;
 pub(super) mod toast;
 pub(crate) mod tos_modal;
 mod workspace;

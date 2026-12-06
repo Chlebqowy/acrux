@@ -4,29 +4,11 @@
 //! Use [`Tip::tip`] instead of egui's `on_hover_text`, whose plain box doesn't match the other
 //! floating surfaces (`clippy.toml` disallows it).
 
-use egui::{Color32, Context, Frame, Id, Response, Tooltip};
+use egui::{Frame, Response, Tooltip};
 
-use super::fx::{self, Env, Frost, Fx, Motion};
+use super::fx::{self, Motion};
 use super::menus::toast;
-use super::style::Tokens;
-
-/// What the bubbles are painted with. Controls deep in a panel have no [`Env`] at hand, so the
-/// app installs this once per frame.
-#[derive(Debug, Clone, Copy)]
-struct Look {
-    t: fx::Tokens,
-    text: Color32,
-    frost: Option<Frost>,
-}
-
-fn look_id() -> Id {
-    Id::unique("acrux-tip-look")
-}
-
-/// Called by the app once per frame, after the tokens are settled.
-pub(super) fn install(ctx: &Context, t: &Tokens, frost: Option<Frost>) {
-    ctx.data_mut(|d| d.insert_temp(look_id(), Look { t: t.fx, text: t.text, frost }));
-}
+use super::style::Current;
 
 /// Hover messages on any control.
 pub trait Tip: Sized {
@@ -55,34 +37,14 @@ fn show(mut tooltip: Tooltip<'_>, text: &str) {
         return;
     }
     let ctx = tooltip.popup.ctx().clone();
-    let Some(look) = ctx.data(|d| d.get_temp::<Look>(look_id())) else { return };
+    let Some(look) = Current::of(&ctx) else { return };
     tooltip.popup = tooltip.popup.frame(Frame::NONE);
     tooltip.show(|ui| {
-        let id = ui.layer_id().id;
-        let shown = fx::entry_at(Motion::FloatToast, opened_for(&ctx, id));
-        let p = if fx::flat(&ctx) { fx::Presence::SHOWN } else { shown };
-        if p.animating {
-            ctx.request_repaint();
-        }
-        let env = Env { t: &look.t, frost: look.frost, busy: false, launching: false, fx: Fx::of(&ctx) };
+        let p = fx::entry(&ctx, ui.layer_id().id, Motion::FloatToast);
         let max = ui.spacing().tooltip_width.min(ctx.content_rect().width() - 64.0);
-        let pill = toast::pill(ui, text, look.text, max, &p, &env);
+        let pill = toast::pill(ui, text, look.t.text, max, &p, &look.env(&ctx));
         pill.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     });
-}
-
-/// Seconds since the tooltip `id` opened. One that wasn't drawn in the last pass opens anew.
-fn opened_for(ctx: &Context, id: Id) -> f32 {
-    let now = ctx.input(|i| i.time);
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| {
-        let (since, last) = d.get_temp_mut_or(id.with("acrux-tip-opened"), (now, pass));
-        if pass > *last + 1 {
-            *since = now;
-        }
-        *last = pass;
-        (now - *since) as f32
-    })
 }
 
 /// The message also describes the control to screen readers, and names one that has no name

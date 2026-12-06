@@ -553,6 +553,33 @@ impl Tokens {
     }
 }
 
+/// This frame's tokens and frost, for helpers that get neither (hover messages, context menus;
+/// Orbit mobile's `style::current`).
+#[derive(Debug, Clone)]
+pub struct Current {
+    pub t: std::sync::Arc<Tokens>,
+    pub frost: Option<super::fx::Frost>,
+}
+
+impl Current {
+    fn id() -> egui::Id {
+        egui::Id::unique("acrux-current-look")
+    }
+
+    /// Called by the app once per frame, after the tokens are settled.
+    pub(super) fn install(ctx: &egui::Context, t: &Tokens, frost: Option<super::fx::Frost>) {
+        ctx.data_mut(|d| d.insert_temp(Self::id(), Self { t: std::sync::Arc::new(t.clone()), frost }));
+    }
+
+    pub fn of(ctx: &egui::Context) -> Option<Self> {
+        ctx.data(|d| d.get_temp(Self::id()))
+    }
+
+    pub fn env(&self, ctx: &egui::Context) -> super::fx::Env<'_> {
+        super::fx::Env { t: &self.t.fx, frost: self.frost, busy: false, launching: false, fx: super::fx::Fx::of(ctx) }
+    }
+}
+
 pub fn ramp_sample(ramp: &[Color32; 4], t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0) * 3.0;
     let i = (t.floor() as usize).min(2);

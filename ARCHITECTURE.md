@@ -247,6 +247,7 @@ src/ui/fx/          Orbit mobile's effects (`android-egui/src/fx.rs` + selected_
                     `fx::Tokens::resolve` = mobile's per-theme glass, kept in `Tokens::fx`
 src/ui/tip.rs       hover messages (`Response::tip`): egui's tooltip logic on mobile's toast surface
                     (`menus::toast::pill`); `clippy.toml` disallows egui's `on_hover_text`
+src/ui/menus/context.rs  right-click menus (`context::show`): egui's behaviour, mobile's menu surface and rows
 src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` (no blobs),
                     mirrored for the right sidebar by flipping the painted shapes
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk

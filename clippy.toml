@@ -2,4 +2,5 @@ disallowed-methods = [
     { path = "egui::Response::on_hover_text", reason = "use `ui::tip::Tip::tip` (the app's blob surface)" },
     { path = "egui::Response::on_hover_text_at_pointer", reason = "use `ui::tip::Tip::tip` (the app's blob surface)" },
     { path = "egui::Response::on_disabled_hover_text", reason = "use `ui::tip::Tip::disabled_tip` (the app's blob surface)" },
+    { path = "egui::Response::context_menu", reason = "use `ui::menus::context::show` (the app's menu surface)" },
 ]

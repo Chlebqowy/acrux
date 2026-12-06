@@ -21,7 +21,7 @@ use crate::orbit::state::PickerKind;
 
 /// `.slash-menu` max-height, `.slash-item` min-height.
 const MENU_MAX_H: f32 = 300.0;
-const ITEM_MIN_H: f32 = 40.0;
+pub(super) const ITEM_MIN_H: f32 = 40.0;
 /// A picker's title row, side padding, card gap and padding, and bottom padding.
 const HEADER_H: f32 = 40.0;
 const SIDE: f32 = 14.0;
@@ -281,7 +281,7 @@ pub fn show(
 
 /// One `.slash-item` (copied from Orbit mobile's `composer.rs` `menu_item`).
 #[allow(clippy::too_many_arguments)]
-fn menu_item(
+pub(super) fn menu_item(
     ui: &Ui,
     t: &Tokens,
     item: Rect,

@@ -10,6 +10,7 @@ use super::{Act, Section, View};
 use crate::orbit::acp::{SessionSummary, SlashCommandInfo};
 use crate::orbit::state::ConnectionState;
 use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::menus::context::{self, Entry};
 use crate::ui::paint::{Gradient, galley, gradient_rect, hsl, one_line, path_tail, text_left};
 use crate::ui::style::Tokens;
 use crate::ui::widgets::{Btn, focus_ring, section_label, tag, xs_button, xs_width};
@@ -286,13 +287,11 @@ fn session_tab_menu(row: &Response, session: &SessionSummary, acts: &mut Vec<Act
         });
         row.ctx.data_mut(|data| data.insert_temp(id, background));
     }
-    row.context_menu(|ui| {
-        let background = ui.data_mut(|data| data.get_temp::<bool>(id)).unwrap_or_default();
-        let shortcut = if background { "Ctrl+Shift+Enter" } else { "Ctrl+Enter" };
-        if ui.add(egui::Button::new("Open in new tab").shortcut_text(shortcut)).clicked() {
-            acts.push(Act::OpenSessionInTab { session: session.clone(), background });
-        }
-    });
+    let background = row.ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
+    let shortcut = if background { "Ctrl+Shift+Enter" } else { "Ctrl+Enter" };
+    if context::show(row, &[Entry::new("Open in new tab").keys(shortcut)]).is_some() {
+        acts.push(Act::OpenSessionInTab { session: session.clone(), background });
+    }
 }
 
 /// What an Orbit session row shows (local sessions and cloud conversations).

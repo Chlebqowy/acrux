@@ -1518,7 +1518,7 @@ impl Acrux {
             ctx.all_styles_mut(|s| s.visuals = v.clone());
             self.visuals_for = Some(self.tokens.clone());
         }
-        tip::install(ctx, &self.tokens, self.frost);
+        style::Current::install(ctx, &self.tokens, self.frost);
         if (effects == fx::Effects::Full && self.busy > 0.0) || t < 1.0 || fading {
             ctx.request_repaint();
         }

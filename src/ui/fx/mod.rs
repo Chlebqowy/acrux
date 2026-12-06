@@ -1659,6 +1659,29 @@ pub fn presence(ctx: &Context, id: Id, open: bool, motion: Motion) -> Presence {
     out
 }
 
+/// The entry motion of a popup egui opens and closes itself (tooltip, context menu). One that
+/// wasn't drawn in the last pass opens anew; there is no exit motion.
+pub fn entry(ctx: &Context, id: Id, motion: Motion) -> Presence {
+    if flat(ctx) {
+        return Presence::SHOWN;
+    }
+    let now = ctx.input(|i| i.time);
+    let pass = ctx.cumulative_pass_nr();
+    let since = ctx.data_mut(|d| {
+        let (since, last) = d.get_temp_mut_or(id.with("acrux-entry"), (now, pass));
+        if pass > *last + 1 {
+            *since = now;
+        }
+        *last = pass;
+        *since
+    });
+    let p = entry_at(motion, (now - since) as f32);
+    if p.animating {
+        ctx.request_repaint();
+    }
+    p
+}
+
 /// The entry motion `elapsed` seconds after mounting.
 pub fn entry_at(motion: Motion, elapsed: f32) -> Presence {
     if motion == Motion::Scrim {

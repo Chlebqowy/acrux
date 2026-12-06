@@ -21,6 +21,7 @@ use crate::ui::fonts::{self, Weight};
 use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line_busy};
 use crate::ui::fx::{self, BoxShadow, Ease, Fx};
 use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::menus::context::{self, Entry};
 use crate::ui::paint::{Gradient, fade, gradient_rect, lerp, mix};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{CODE, CODE_LINE, CONTROL};
@@ -433,42 +434,30 @@ fn show_window(
     }
 
     // Right-click context menu (Copy / Paste / Clear / Restart).
-    let mut want_paste = false;
-    let mut want_clear = false;
-    let mut want_restart = false;
     let has_sel = term.selected_text().is_some();
-    resp.context_menu(|ui| {
-        if ui.add_enabled(has_sel, egui::Button::new("Copy")).clicked() {
+    let entries = [
+        Entry::new("Copy").enabled(has_sel),
+        Entry::new("Paste").enabled(running),
+        Entry::new("Clear").enabled(running),
+        Entry::new("Restart"),
+    ];
+    let shown = if term.demo { &entries[..3] } else { &entries[..] };
+    match context::show(&resp, shown).map(|i| shown[i].label) {
+        Some("Copy") => {
             if let Some(text) = term.selected_text() {
                 ui.ctx().copy_text(text);
                 term.selection = None;
             }
-            ui.close();
         }
-        if ui.add_enabled(running, egui::Button::new("Paste")).clicked() {
-            want_paste = true;
-            ui.close();
+        Some("Paste") => ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+        Some("Clear") => term.send(""),
+        Some("Restart") => {
+            let ctx = ui.ctx().clone();
+            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
+            term.restart(wake);
+            toast = Some("Shell restarted".to_owned());
         }
-        if ui.add_enabled(running, egui::Button::new("Clear")).clicked() {
-            want_clear = true;
-            ui.close();
-        }
-        if !term.demo && ui.button("Restart").clicked() {
-            want_restart = true;
-            ui.close();
-        }
-    });
-    if want_clear {
-        term.send("\x0c");
-    }
-    if want_restart {
-        let ctx = ui.ctx().clone();
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
-        term.restart(wake);
-        toast = Some("Shell restarted".to_owned());
-    }
-    if want_paste {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        _ => {}
     }
 
     // Direct desktop keyboard input into the PTY whenever focused.
