@@ -22,7 +22,7 @@ pub(crate) enum Ask {
     Install(BackendKind, bool),
     SignIn(BackendKind),
     CheckAgents,
-    Connect { url: String, token: String },
+    Connect { url: String, token: String, workspace: String },
     Disconnect,
     ToggleShare,
     CopyPairing,
@@ -84,10 +84,10 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             acrux.send(Cmd::DetectAgents);
             acrux.set_toast("Checking the agents again");
         }
-        Ask::Connect { url, token } => {
+        Ask::Connect { url, token, workspace } => {
             form.apply(&mut acrux.config, &mut acrux.prefs);
             acrux.apply_config();
-            acrux.send(Cmd::Connect { url, token });
+            acrux.send(Cmd::Connect { url, token, workspace });
             return true;
         }
         Ask::Disconnect => {

@@ -181,6 +181,8 @@ pub struct View<'a> {
     pub t: &'a Tokens,
     pub config: &'a AppConfig,
     pub state: Option<Arc<AppState>>,
+    pub hide_host_address: bool,
+    pub hide_peer_address: bool,
     /// Each agent's own tokens (tiles keep their colour whichever agent is active).
     pub worlds: [Tokens; 4],
     pub nav: &'a SidebarState,
@@ -464,6 +466,10 @@ impl Component for Sidebar {
                 t: &acrux.tokens,
                 config: &acrux.config,
                 state: state.clone(),
+                hide_host_address: acrux.prefs.peers.iter().any(|peer| peer.builtin && peer.hide_url),
+                hide_peer_address: acrux.prefs.peers.iter().any(|peer| {
+                    peer.hide_url && state.as_ref().is_some_and(|s| peer.url.trim() == s.peer_url)
+                }),
                 worlds: AGENTS.map(|k| acrux.agent_tokens(k)),
                 nav: &acrux.sidebar,
                 ring: cx.focused && acrux.sidebar.keyboard,

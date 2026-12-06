@@ -104,6 +104,8 @@ pub struct Peer {
     pub name: String,
     pub url: String,
     pub token: String,
+    pub default_workspace: String,
+    pub hide_url: bool,
     /// "This computer" can be edited but not renamed or removed.
     pub builtin: bool,
 }

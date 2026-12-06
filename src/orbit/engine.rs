@@ -77,6 +77,8 @@ pub(crate) async fn start_backend_session(
     state.current_mode = initial_mode.to_string();
     if state.remote_peer {
         state.remote_peer = false;
+        state.peer_url.clear();
+        state.peer_workspace.clear();
         state.sessions.clone_from(&bins.sessions.borrow());
     }
     state.order_sessions();
@@ -1253,6 +1255,55 @@ pub(crate) async fn apply_mode_selection(
     state.set_toast(format!("Mode: {label}"));
 }
 
+pub(crate) async fn connect_peer(
+    url: &str,
+    token: &str,
+    workspace: &str,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    if let Some(old) = client.take() {
+        old.shutdown().await;
+    }
+    state.peer_url.clear();
+    state.peer_workspace.clear();
+    state.items.clear();
+    state.tools.clear();
+    state.plan.clear();
+    state.connection = ConnectionState::Connecting;
+    match RemotePhoneClient::connect(url, token, acp_tx.clone()).await {
+        Ok(peer) => {
+            state.remote_peer = true;
+            state.peer_url = url.to_owned();
+            state.peer_workspace = workspace.to_owned();
+            state.sessions.clear();
+            state.background_tasks.clear();
+            state.session_id = None;
+            *client = Some(AgentClient::RemotePhone(peer));
+            state.set_toast("Connected to Orbit peer");
+        }
+        Err(error) => {
+            state.connection = ConnectionState::Error;
+            state.error_banner = Some(format!(
+                "{error}. Check the bridge URL and token, or use USB forwarding on port 8787."
+            ));
+        }
+    }
+}
+
+pub(crate) fn new_peer_session(peer: &RemotePhoneClient, state: &mut AppState) {
+    if let Err(error) = peer.session_new_for(
+        state.backend,
+        &state.peer_workspace,
+        &state.current_mode,
+        &state.current_model,
+        &state.config.effort_for_model(&state.current_model),
+    ) {
+        state.set_toast(format!("New session failed: {error}"));
+    }
+}
+
 pub(crate) async fn execute_slash_command(
     cmd: &str,
     state: &mut AppState,
@@ -1317,6 +1368,10 @@ pub(crate) async fn execute_slash_command(
             state.set_toast("Closed 2nd tiled pane");
         }
         "/new" => {
+            if let Some(AgentClient::RemotePhone(peer)) = client.as_ref() {
+                new_peer_session(peer, state);
+                return;
+            }
             super::session_journal::reset(state);
             state.items.clear();
             state.queued_prompts.clear();
@@ -1580,29 +1635,7 @@ pub(crate) async fn execute_slash_command(
                 .cloned()
                 .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
             let tok = rest_args.get(1).cloned().unwrap_or_default();
-            if let Some(old) = client.take() {
-                old.shutdown().await;
-            }
-            state.items.clear();
-            state.tools.clear();
-            state.plan.clear();
-            state.connection = ConnectionState::Connecting;
-            match RemotePhoneClient::connect(&url, &tok, acp_tx.clone()).await {
-                Ok(pc) => {
-                    state.remote_peer = true;
-                    state.sessions.clear();
-                    state.background_tasks.clear();
-                    state.session_id = None;
-                    *client = Some(AgentClient::RemotePhone(pc));
-                    state.set_toast(format!("Connected to Orbit peer: {url}"));
-                }
-                Err(e) => {
-                    state.connection = ConnectionState::Error;
-                    state.error_banner = Some(format!(
-                        "{e}. Tip: pass `<url> [token]` (PC↔PC or PC↔Phone), or over USB run `adb forward tcp:8787 tcp:8787`."
-                    ));
-                }
-            }
+            connect_peer(&url, &tok, "", state, client, acp_tx).await;
         }
         "/sync" => {
             let sub = rest_args

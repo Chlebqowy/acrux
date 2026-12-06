@@ -48,7 +48,7 @@ pub enum Cmd {
     Config(Box<AppConfig>),
     /// Settings "Use" on a bridge: drive the agent on another machine. Not a composer command, so
     /// the token never lands in the prompt history.
-    Connect { url: String, token: String },
+    Connect { url: String, token: String, workspace: String },
     /// Look for the agent CLIs again (the home screen's "Check again").
     DetectAgents,
     /// Show a saved cloud conversation in this tab.
@@ -673,10 +673,8 @@ impl Core {
                 }
             }
             Cmd::NewPeerSession => {
-                if let Some(AgentClient::RemotePhone(peer)) = client
-                    && let Err(error) = peer.session_new_for(state.backend, &state.cwd, &state.current_mode, &state.current_model, &state.config.effort_for_model(&state.current_model))
-                {
-                    state.set_toast(format!("New session failed: {error}"));
+                if let Some(AgentClient::RemotePhone(peer)) = client.as_ref() {
+                    new_peer_session(peer, state);
                 }
             }
             Cmd::Submit(text) => {
@@ -749,13 +747,8 @@ impl Core {
                     state.effort_idx = i;
                 }
             }
-            Cmd::Connect { url, token } => {
-                let line = format!("/connect-phone {url} {token}");
-                execute_slash_command(
-                    &line, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx,
-                    remote_tx,
-                )
-                .await;
+            Cmd::Connect { url, token, workspace } => {
+                connect_peer(&url, &token, &workspace, state, client, acp_tx).await;
             }
             Cmd::DetectAgents => {
                 let agy = bins.agy.clone();

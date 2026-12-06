@@ -1,12 +1,12 @@
 //! Bridges (mobile's tab): the machines running Orbit's bridge, quick pairing, Claude Remote
 //! Control and this computer's pairing link.
 
-use egui::Ui;
+use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 
 use super::Ask;
-use super::form::{Form, full_url, parse_pairing};
+use super::form::{Form, full_url, pairing_link, parse_pairing};
 use super::kit::{
-    Input, boxed, button, field, hint, inline_form, input, note, pill, pre, row, section, segmented, wip_row,
+    Input, boxed, button, checkbox, field, hint, inline_form, input, note, pill, pre, row, section, segmented,
 };
 use crate::orbit::state::AppState;
 use crate::ui::icons::Icon;
@@ -70,7 +70,6 @@ pub fn show(
                         *error = "A Remote Control link starts with https://claude.ai/".into();
                     }
                 }
-                wip_row(ui, "Joining inside Acrux", "Claude only offers Remote Control through claude.ai.", t);
             });
         }
         if !error.is_empty() {
@@ -96,12 +95,18 @@ pub fn show(
                 field(ui, "Auth token (from the pairing link or the bridge's start script)", t, |ui| {
                     input(ui, "Auth token", &mut peer.token, "Paste bearer token", Input::Secret, t);
                 });
-                wip_row(ui, "Default workspace", "A peer chooses its own folder; Acrux can't set it yet.", t);
-                wip_row(ui, "Hide this address", "The sidebar doesn't show peer addresses yet.", t);
+                field(ui, "Default workspace path (optional)", t, |ui| {
+                    input(ui, "Default workspace", &mut peer.default_workspace, "Bridge default", Input::Code, t);
+                });
+                checkbox(ui, &mut peer.hide_url, "Hide this address in the sidebar", t);
                 row(ui, |ui| {
                     let ready = state.is_some() && full_url(&peer.url) && !peer.token.trim().contains(char::is_whitespace);
                     if button(ui, Btn::Primary, None, "Use", ready, t) {
-                        asked = Some(Ask::Connect { url: peer.url.trim().to_owned(), token: peer.token.trim().to_owned() });
+                        asked = Some(Ask::Connect {
+                            url: peer.url.trim().to_owned(),
+                            token: peer.token.trim().to_owned(),
+                            workspace: peer.default_workspace.trim().to_owned(),
+                        });
                     }
                     if button(ui, Btn::Secondary, Some(Icon::Refresh), "Disconnect", state.is_some(), t) {
                         asked = Some(Ask::Disconnect);
@@ -133,7 +138,39 @@ pub fn show(
                 asked = Some(Ask::CopyPairing);
             }
         });
-        wip_row(ui, "QR code", "Acrux can't draw one yet: paste the link into Orbit instead.", t);
+        if let Some((s, url)) = state.zip(shared) {
+            field(ui, "Pair another device (QR code)", t, |ui| {
+                paint_qr_code(ui, &pairing_link(url, &s.remote_token), t);
+            });
+        }
     });
     asked
+}
+
+/// Orbit mobile's QR drawing, with a white quiet zone for scanners.
+fn paint_qr_code(ui: &mut Ui, data: &str, t: &Tokens) {
+    let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
+        note(ui, "Could not encode QR code", t.danger);
+        return;
+    };
+    let n = code.width();
+    let quiet = 4;
+    let total = n + quiet * 2;
+    let side = ui.available_width().clamp(140.0, 210.0);
+    let cell = (side / total as f32).floor().max(1.0);
+    let exact = cell * total as f32;
+    let (rect, _) = ui.allocate_exact_size(vec2(exact, exact), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 8.0, Color32::WHITE);
+    for y in 0..n {
+        for x in 0..n {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let min = pos2(
+                    rect.left() + (x + quiet) as f32 * cell,
+                    rect.top() + (y + quiet) as f32 * cell,
+                );
+                painter.rect_filled(Rect::from_min_size(min, vec2(cell, cell)), 0.0, Color32::BLACK);
+            }
+        }
+    }
 }

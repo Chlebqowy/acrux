@@ -134,7 +134,9 @@ src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings):
                     form (the draft of AppConfig + Prefs: agents, budgets, bridges, editor,
                     custom theme colours, sync), one file per tab (general+keys, look,
                     agents+accounts+editor, bridges, sync, about), actions (save, terminal
-                    install/sign-in, bridge connect, background git sync). General, theme,
+                    install/sign-in, bridge connect, background git sync). A peer's saved workspace
+                    is sent with new-session requests. The sidebar can hide peer addresses, and
+                    the QR code uses the same Orbit link as Copy pairing link. General, theme,
                     agent colours, system font and effects apply at once. None uses solid fills
                     and drops decorative rendering. Save writes the
                     draft. Per-agent startup modes override the last-used mode for new sessions

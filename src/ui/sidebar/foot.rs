@@ -33,8 +33,20 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
         Some(s) if on => (
             Btn::Primary,
             format!("Phone · {}", s.remote_clients),
-            format!("Bridge on {} · {} connected. Click to stop (Ctrl+Shift+L)", s.remote_url.as_deref().unwrap_or(""), s.remote_clients),
+            {
+                let address = s.remote_url.as_deref().filter(|_| !v.hide_host_address);
+                let label = address.map_or_else(|| "Bridge on".to_owned(), |url| format!("Bridge on {url}"));
+                format!("{label} · {} connected. Click to stop (Ctrl+Shift+L)", s.remote_clients)
+            },
         ),
+        Some(s) if s.remote_peer && !s.peer_url.is_empty() => {
+            let address = s.peer_url.split_once("://").and_then(|(_, rest)| {
+                rest.split(['/', '?', '#']).next().and_then(|host| host.rsplit('@').next())
+            });
+            let label = address.filter(|_| !v.hide_peer_address)
+                .map_or_else(|| "Orbit peer".to_owned(), |host| format!("Orbit peer · {host}"));
+            (Btn::Secondary, "Orbit peer".to_owned(), format!("{label}. Click to host this tab (Ctrl+Shift+L)"))
+        }
         Some(_) => (Btn::Secondary, "Link phone".to_owned(), "Host the bridge for Orbit on your phone (Ctrl+Shift+L)".to_owned()),
         None => (Btn::Secondary, "Link phone".to_owned(), "Open an agent tab first".to_owned()),
     };

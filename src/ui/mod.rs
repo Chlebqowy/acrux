@@ -642,6 +642,10 @@ impl Acrux {
             self.set_toast(format!("Open {} in terminal editor", path.display()));
             return;
         }
+        if self.active_state().is_some_and(|state| state.remote_peer) {
+            self.set_toast("Open this file’s terminal editor on the peer computer.");
+            return;
+        }
         if !path.is_file() {
             self.set_toast(format!("{} doesn't exist any more", path.display()));
             return;
