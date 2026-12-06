@@ -670,13 +670,6 @@ impl Acrux {
         self.save_tabs();
     }
 
-    /// micro's `term [command]`: a terminal tab in `cwd` running `command` (empty: the shell).
-    pub(crate) fn open_term_command(&mut self, cwd: Option<String>, command: &str) {
-        let launch = (!command.trim().is_empty()).then(|| apphost::Launch::parse(command)).flatten();
-        let title = launch.as_ref().map(|l| format!("term · {}", l.program));
-        self.add_terminal(cwd, terminal::Shell::Default, launch, title);
-    }
-
     fn open_editor_demo(&mut self) {
         let id = self.take_id();
         self.tabs.push(Tab {
@@ -1390,6 +1383,7 @@ impl Acrux {
         if !self.fonts_installed {
             self.install_fonts(ctx);
             install_copy_on_select(ctx);
+            crate::terminal_log::set_enabled(self.prefs.terminal_log);
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("acrux.copy_on_select"), self.prefs.copy_on_select));
             self.fonts_installed = true;
         }

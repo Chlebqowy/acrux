@@ -486,7 +486,7 @@ pub fn show(
     }
 
     // Reserve height for bottom panels (optional help, shell output, command bar, and glass footer).
-    let cmd_h = if ed.cmd_bar.is_some() || ed.info.is_some() { 36.0 + GAP } else { 0.0 };
+    let cmd_h = if ed.cmd_bar.is_some() { 36.0 + GAP } else if ed.info.is_some() { FOOTER_H + GAP } else { 0.0 };
     let out_h = if ed.shell_output.is_some() { 98.0 + GAP } else { 0.0 };
     let help_h = if ed.help_open { 152.0 + GAP } else { 0.0 };
     let surface_h = (footer.top() - GAP - ui.cursor().top() - cmd_h - out_h - help_h).max(40.0);
@@ -577,22 +577,21 @@ pub fn show(
         ui.add_space(GAP);
         let mut dismiss = false;
         let tone = if error { t.danger } else { t.success };
-        egui::Frame::new()
-            .fill(fade(tone, 0.10))
-            .stroke(Stroke::new(1.0, fade(tone, 0.45)))
-            .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
-            .inner_margin(egui::Margin::symmetric(10, 5))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.set_height(24.0);
-                    ui.label(egui::RichText::new(if error { "!" } else { "✓" }).font(COMMAND.font_id()).color(tone));
-                    ui.add(egui::Label::new(CODE_LINE.rich(&msg).color(t.text)).truncate());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        dismiss = TuiKey::new("", KeyLook::Tone(t.muted)).icon(Icon::Close, 11.0).show(ui, t).clicked();
-                    });
-                });
+        // The same floating glass as the status bar below it, as micro's info line.
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), FOOTER_H), Sense::hover());
+        let env = fx::Env { t: &t.fx, frost, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
+        fx::composer(ui.painter(), row, &env, Some(tone));
+        let mut row_ui = ui.new_child(
+            UiBuilder::new().max_rect(row.shrink2(vec2(12.0, 4.0))).layout(Layout::left_to_right(Align::Center)),
+        );
+        row_ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+        status_pill(&mut row_ui, if error { "Error" } else { "OK" }, fade(tone, 0.14), tone, Some(fade(tone, 0.36)), true);
+        row_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            dismiss = TuiKey::new("", KeyLook::Tone(t.muted)).icon(Icon::Close, 11.0).show(ui, t).clicked();
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(CODE_LINE.rich(&msg).color(t.text)).truncate());
             });
+        });
         if dismiss {
             ed.info = None;
         }

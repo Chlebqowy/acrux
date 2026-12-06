@@ -91,14 +91,16 @@ impl EditorState {
                 self.help_open = !self.help_open;
                 None
             }
-            // micro's `term [command]`: a terminal next to the file, in its folder.
-            "term" | "terminal" => {
-                self.pending_term = Some(arg.to_owned());
-                None
-            }
-            "run" | "shell" => {
+            // micro's `term` / `run`: the shell bar (`$`), or run `<command>` at once.
+            "term" | "terminal" | "run" | "shell" => {
                 if arg.is_empty() {
-                    return Some("Usage: run <shell command>".into());
+                    self.cmd_bar = Some(super::CommandBar {
+                        kind: super::BarKind::Shell,
+                        input: String::new(),
+                        focus_requested: true,
+                        hist: None,
+                    });
+                    return None;
                 }
                 self.run_bar_command(super::BarKind::Shell, arg, ctx, demo)
             }

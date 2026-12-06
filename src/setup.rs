@@ -370,23 +370,15 @@ impl Component for Body {
                         let tab_id = tab.id;
                         let mut close_tab = false;
                         let mut toast = None;
-                        let (mut open_req, mut term_req) = (None, None);
+                        let mut open_req = None;
                         if let Some(ed) = acrux.tabs.get_mut(index).and_then(|t| t.editor_mut()) {
                             ed.keyboard = cx.focused && acrux.overlay == Overlay::None;
                             toast = editor::show(ui, ed, &t, frost, tab_id, demo);
                             close_tab = ed.want_close_tab;
-                            let cwd = ed
-                                .open_path()
-                                .and_then(|p| std::path::Path::new(p).parent())
-                                .map(|d| d.to_string_lossy().into_owned());
                             open_req = ed.pending_open.take();
-                            term_req = ed.pending_term.take().map(|c| (cwd, c));
                         }
                         if let Some((path, hex)) = open_req {
                             acrux.open_editor_as(Some(path), None, hex);
-                        }
-                        if let Some((cwd, command)) = term_req {
-                            acrux.open_term_command(cwd, &command);
                         }
                         if let Some(msg) = toast {
                             acrux.set_toast(msg);

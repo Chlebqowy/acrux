@@ -600,8 +600,6 @@ pub struct EditorState {
     pub hex_tab: bool,
     /// A file this tab wants opened in another tab (`true`: a hex tab), for the app to do.
     pub pending_open: Option<(PathBuf, bool)>,
-    /// `term [command]` from the command bar (empty: the default shell), for the app to open.
-    pub pending_term: Option<String>,
     /// The message line above the status bar (micro's info bar): text, error, time shown.
     pub info: Option<(String, bool, f64)>,
     /// Command bar lines already run, oldest first (Up / Down in the bar).
@@ -629,7 +627,6 @@ impl EditorState {
             help_open: false,
             hex_tab: false,
             pending_open: None,
-            pending_term: None,
             info: None,
             cmd_history: Vec::new(),
             want_close_tab: false,
@@ -1225,8 +1222,8 @@ mod tests {
         assert_eq!(ed.complete_command("fi").as_deref(), Some("find"));
         assert_eq!(ed.complete_command("sav").as_deref(), Some("save "));
         assert!(ed.run_bar_command(BarKind::Command, "nope", &ctx, true).unwrap().starts_with("Unknown"));
-        ed.run_bar_command(BarKind::Command, "term htop", &ctx, true);
-        assert_eq!(ed.pending_term.as_deref(), Some("htop"));
+        ed.run_bar_command(BarKind::Command, "term", &ctx, true);
+        assert_eq!(ed.cmd_bar.as_ref().map(|b| b.kind), Some(BarKind::Shell));
         ed.run_bar_command(BarKind::Command, "goto 3:2", &ctx, true);
         assert_eq!(ed.active().active_line, 3);
 

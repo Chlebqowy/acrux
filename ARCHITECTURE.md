@@ -114,9 +114,8 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     (`vsplit`/`hsplit`), multi-cursors, command (`>`) and shell (`$`) bars, and
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
                     `view.rs`, `mod.rs`). `commands.rs` is micro's command bar (Tab completes,
-                    Up/Down history; micro action names also work; `term [cmd]` opens a terminal tab
-                    in the file's folder). Messages show in an info bar above the status bar (cleared
-                    by the next key), not as toasts. Hex is its own tab (`EditorState::hex_tab`,
+                    Up/Down history; micro action names also work; `term [cmd]` opens the shell bar (or runs cmd)).
+                    Messages show in a glass info line above the status bar (cleared by the next key), not as toasts. Hex is its own tab (`EditorState::hex_tab`,
                     `/hex [path]`, Ctrl+Shift+X, saved as kind "hex"), never a mode of a text tab:
                     own keys (`hex::HEX_KEYS`) and hex commands (goto/find/insert/fill/delete/truncate).
                     A tab asks the app to open another via `pending_open` / `pending_term` (setup.rs)
