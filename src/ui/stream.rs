@@ -178,8 +178,9 @@ fn selectable(ui: &mut Ui, text: String, grab: &mut bool, t: &Tokens) {
 }
 
 /// A clickable fold line: chevron and one line of `label`. True when clicked.
-fn fold_line(ui: &mut Ui, label: &str, open: bool, ink: Color32) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+fn fold_line(ui: &mut Ui, id: egui::Id, label: &str, open: bool, ink: Color32) -> bool {
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 24.0));
+    let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let cy = rect.center().y;
     let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
@@ -310,6 +311,7 @@ fn part_ui(
     ui: &mut Ui,
     s: &AppState,
     part: Part,
+    fold_id: egui::Id,
     folded: bool,
     t: &Tokens,
     fx: Fx,
@@ -321,7 +323,7 @@ fn part_ui(
         if folded {
             let first = format!("{} …", text.lines().next().unwrap_or_default());
             let color = if *delivered { t.ink(Ink::Accent) } else { t.ink(Ink::Muted) };
-            return fold_line(ui, &first, false, color);
+            return fold_line(ui, fold_id, &first, false, color);
         }
         if *delivered {
             show_user_message(ui, text, t);
@@ -340,7 +342,7 @@ fn part_ui(
         let reply = md.trim_matches('\n');
         if folded {
             let first = format!("{} …", reply.lines().next().unwrap_or_default());
-            return fold_line(ui, &first, false, t.ink(Ink::Primary));
+            return fold_line(ui, fold_id, &first, false, t.ink(Ink::Primary));
         }
         markdown::show_avoiding(ui, reply, !*streaming, t, guide_cards);
         return false;
@@ -353,7 +355,7 @@ fn part_ui(
             // The whole turn's thinking, one block (see `conversation::parts`).
             let (thought, thought_seconds) = s.turn_thought(part.item);
             let label = thought_seconds.map_or_else(|| "Thinking".to_owned(), |secs| format!("Thought for {secs:.1}s"));
-            if fold_line(ui, &label, *thought_expanded, t.ink(Ink::Muted)) {
+            if fold_line(ui, fold_id, &label, *thought_expanded, t.ink(Ink::Muted)) {
                 cmds.push(Cmd::ToggleThought(part.item));
             }
             if *thought_expanded {
@@ -376,7 +378,7 @@ fn part_ui(
     match paragraph_of {
         Some((text, color)) if folded => {
             let first = format!("{} …", text.lines().next().unwrap_or_default());
-            fold_line(ui, &first, false, color)
+            fold_line(ui, fold_id, &first, false, color)
         }
         Some((text, color)) => {
             paragraph(ui, text, color);
@@ -406,16 +408,18 @@ fn draw_part(
     let lit = cursor == Some(i);
     let folded = reading.folded.contains(&part.item);
     let per_block_markdown = part.kind == Kind::Reply && !folded && !(lit && reading.select.is_some());
+    // Keep the click target stable when earlier turns are culled between press and release.
+    let fold_id = ui.make_persistent_id(("part-fold", part.item, std::mem::discriminant(&part.kind)));
     let drawn = ui.push_id(("part", i), |ui| {
         if per_block_markdown {
-            part_ui(ui, s, part, folded, t, fx, guide_cards, tools, cmds)
+            part_ui(ui, s, part, fold_id, folded, t, fx, guide_cards, tools, cmds)
         } else {
             avoid_guide(ui, guide_cards, |ui| match reading.select.as_mut() {
                 Some(grab) if lit => {
                     selectable(ui, conversation::text(s, part), grab, t);
                     false
                 }
-                _ => part_ui(ui, s, part, folded, t, fx, &[], tools, cmds),
+                _ => part_ui(ui, s, part, fold_id, folded, t, fx, &[], tools, cmds),
             })
             .inner
         }
@@ -1150,4 +1154,61 @@ pub fn conversation(
         }
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbit::{config::AppConfig, theme::Theme};
+
+    #[test]
+    fn thought_click_survives_changes_to_widget_order() {
+        let ctx = egui::Context::default();
+        let tokens = Tokens::build(&Theme::deep_space(), None, 0.0, 1.0);
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.items.push(StreamItem::Assistant {
+            thought: "Check the transcript.".into(),
+            thought_expanded: false,
+            thought_seconds: Some(1.0),
+            markdown: String::new(),
+            streaming: true,
+            elapsed_secs: None,
+        });
+        let part = Part { item: 0, kind: Kind::Thought };
+        let mut reading = Reading::default();
+        let pos = pos2(28.0, 16.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut time = 0.0;
+        let mut frame = |state: &AppState, id_offset, events| {
+            time += 0.025;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(640.0, 480.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut cmds = Vec::new();
+            ctx.run_ui(input, |ui| {
+                ui.skip_ahead_auto_ids(id_offset);
+                draw_part(ui, state, &tokens, Fx::at(time, Fx::mode(ui.ctx())), 0, part, None, false, &mut reading, false, &[], None, &mut cmds);
+            })
+            .textures_delta
+            .clear();
+            cmds
+        };
+
+        for open in [false, true] {
+            let StreamItem::Assistant { thought_expanded, .. } = &mut state.items[0] else { unreachable!() };
+            *thought_expanded = open;
+            frame(&state, 0, vec![egui::Event::PointerMoved(pos)]);
+            assert!(frame(&state, 0, vec![button(true)]).is_empty());
+            assert!(frame(&state, 1, vec![]).is_empty());
+            assert!(matches!(frame(&state, 1, vec![button(false)]).as_slice(), [Cmd::ToggleThought(0)]));
+        }
+    }
 }
