@@ -37,7 +37,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEWHEEL, WM_NCHITTEST, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SETFOCUS, WM_XBUTTONDOWN,
     WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
     WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZE,
-    WS_MAXIMIZEBOX, WS_MINIMIZE, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
+    WS_MAXIMIZEBOX, WS_MINIMIZE, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE, WindowFromPoint,
 };
 
 use crate::{Parent, Place, WindowId, WindowInfo};
@@ -424,7 +424,8 @@ pub fn place(e: &mut Embedded, parent: Parent, place: Option<Place>) {
                 let (x, y, w, h) = clamp_to_parent(parent, x, y, w, h);
                 let client = [x, y, w, h];
                 let rect_changed = e.last_client != Some(client);
-                if rect_changed || IsWindowVisible(e.container) == 0 {
+                let container_hidden = GetWindowLongPtrW(e.container, GWL_STYLE) as u32 & WS_VISIBLE == 0;
+                if rect_changed || container_hidden {
                     SetWindowPos(e.container, HWND_TOP, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 }
                 let mut crect: RECT = zeroed();
@@ -461,7 +462,7 @@ pub fn place(e: &mut Embedded, parent: Parent, place: Option<Place>) {
                     e.retries = e.retries.saturating_add(1);
                 }
                 let settle_size = size_drifted && e.retries <= MAX_SETTLE_RETRIES;
-                let show_child = IsWindowVisible(e.window) == 0;
+                let show_child = cur_style as u32 & WS_VISIBLE == 0;
                 if frame_changed || rect_changed || moved_on_screen || settle_size || show_child {
                     let mut flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS | SWP_SHOWWINDOW;
                     // `SWP_FRAMECHANGED` forces `WM_NCCALCSIZE` + `WM_WINDOWPOSCHANGED` even

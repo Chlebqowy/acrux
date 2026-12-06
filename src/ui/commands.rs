@@ -1011,7 +1011,7 @@ mod tests {
         assert!(on(Key::PageUp, Modifiers::NONE, Mode::Conversation) && !on(Key::PageUp, Modifiers::NONE, Mode::Sidebar));
         // Globals and keys the table doesn't know work in every other mode.
         assert!(on(Key::B, ctrl | Modifiers::SHIFT, Mode::Files) && on(Key::Q, ctrl, Mode::Composer));
-        for key in [Key::Num1, Key::Num8, Key::Space, Key::I] {
+        for key in [Key::Num1, Key::Num8, Key::Space, Key::I, Key::B, Key::Comma] {
             assert!(on(key, ctrl, Mode::App));
         }
     }
