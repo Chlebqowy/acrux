@@ -1385,6 +1385,13 @@ impl Acrux {
         }
         for tab in self.session_tabs() {
             tab.send(Cmd::Config(Box::new(self.config.clone())));
+            if let Some(state) = tab.state().filter(|state| state.remote_peer) {
+                let mut matching = self.prefs.peers.iter().filter(|peer| peer.url.trim() == state.peer_url);
+                let workspace = matching.next().map_or("", |peer| peer.default_workspace.trim());
+                if matching.next().is_none() && workspace != state.peer_workspace {
+                    tab.send(Cmd::PeerWorkspace(workspace.to_owned()));
+                }
+            }
         }
         let caps = core::caps_of(&self.config);
         self.globals.caps.send_if_modified(|old| std::mem::replace(old, caps) != caps);

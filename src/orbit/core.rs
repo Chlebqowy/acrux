@@ -49,6 +49,8 @@ pub enum Cmd {
     /// Settings "Use" on a bridge: drive the agent on another machine. Not a composer command, so
     /// the token never lands in the prompt history.
     Connect { url: String, token: String, workspace: String },
+    /// Settings changed the default folder of a connected peer.
+    PeerWorkspace(String),
     /// Look for the agent CLIs again (the home screen's "Check again").
     DetectAgents,
     /// Show a saved cloud conversation in this tab.
@@ -761,6 +763,9 @@ impl Core {
             }
             Cmd::Connect { url, token, workspace } => {
                 connect_peer(&url, &token, &workspace, state, client, acp_tx).await;
+            }
+            Cmd::PeerWorkspace(workspace) => {
+                state.peer_workspace = workspace;
             }
             Cmd::DetectAgents => {
                 let agy = bins.agy.clone();
