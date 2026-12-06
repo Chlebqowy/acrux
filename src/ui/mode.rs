@@ -200,14 +200,15 @@ fn clear_guide(ctx: &egui::Context) {
 /// Each mode's own card follows keyboard entry. Portrait stacks the cards, and short
 /// windows scroll the details while leaving the switch shortcuts in view.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
-    let settings = acrux.mode == Mode::Settings;
-    if matches!(acrux.mode, Mode::App | Mode::Usage) {
+    // The Settings sheet has its own keyboard hints in the footer. Its controls need the
+    // foreground, especially at the minimum window size.
+    if matches!(acrux.mode, Mode::App | Mode::Usage | Mode::Settings) {
         clear_guide(ui.ctx());
         return;
     }
-    let details = (acrux.mode_card || settings)
+    let details = acrux.mode_card
         && !matches!(acrux.mode, Mode::Composer | Mode::Usage)
-        && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. } | Overlay::Settings)
+        && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. })
         && acrux.reading.panel.is_none()
         && acrux.reading.select.is_none();
     let viewport = ui.ctx().content_rect().shrink(8.0);
@@ -215,14 +216,10 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let top = strip.bottom() + 8.0;
     let portrait = viewport.height() > viewport.width();
     let gap = 8.0;
-    let queue_top = if settings {
-        None
-    } else {
-        acrux.focused().and_then(|tab| {
-            let (stream_id, queue_top) = ui.data(|data| data.get_temp::<(Id, f32)>(Id::unique(QUEUE_TOP)))?;
-            (stream_id == super::stream::id(tab.id)).then_some(queue_top)
-        })
-    };
+    let queue_top = acrux.focused().and_then(|tab| {
+        let (stream_id, queue_top) = ui.data(|data| data.get_temp::<(Id, f32)>(Id::unique(QUEUE_TOP)))?;
+        (stream_id == super::stream::id(tab.id)).then_some(queue_top)
+    });
     let bottom = queue_top.map_or(viewport.bottom(), |queue_top| viewport.bottom().min(queue_top - gap));
     let height = bottom - top;
     if height < ui.spacing().interact_size.y {
@@ -264,10 +261,9 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     };
     let mut cards = Vec::with_capacity(2);
     let area = egui::Area::new(Id::unique("acrux-mode-guide"))
-        .order(if settings { egui::Order::Tooltip } else { egui::Order::Foreground })
+        .order(egui::Order::Foreground)
         .pivot(Align2::RIGHT_TOP)
         .fixed_pos(pos2(right, top))
-        .interactable(!settings)
         .show(ui.ctx(), |ui| {
             ui.spacing_mut().item_spacing = vec2(gap, gap);
             if beside {
@@ -286,12 +282,7 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
             }
         });
     ui.ctx().data_mut(|d| {
-        if settings {
-            d.remove::<egui::Rect>(Id::unique(GUIDE_RECT));
-            d.remove::<Vec<egui::Rect>>(Id::unique(GUIDE_CARDS));
-        } else {
-            d.insert_temp(Id::unique(GUIDE_RECT), area.response.rect);
-            d.insert_temp(Id::unique(GUIDE_CARDS), cards);
-        }
+        d.insert_temp(Id::unique(GUIDE_RECT), area.response.rect);
+        d.insert_temp(Id::unique(GUIDE_CARDS), cards);
     });
 }
