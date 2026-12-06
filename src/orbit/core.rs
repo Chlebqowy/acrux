@@ -324,6 +324,7 @@ impl Core {
                     self.on_acp_event(ev, &mut client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &mut last_auto_sync).await;
                     self.notify();
                     self.changed();
+                    super::session_journal::flush_queue_async(&mut self.state).await;
                 }
                 Some(rcmd) = remote_rx.recv() => {
                     handle_remote_command(rcmd, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
@@ -335,16 +336,27 @@ impl Core {
                     if matches!(cmd, Cmd::Shutdown) {
                         break;
                     }
-                    super::session_journal::flush_async(&mut self.state).await;
+                    // A plain message sent mid-turn only queues; its disk writes wait until the
+                    // UI shows it. Everything else may switch sessions, so flush first.
+                    let queues_only = self.state.turn_active
+                        && matches!(&cmd, Cmd::Submit(t) if !t.trim_start().starts_with('/'));
+                    if !queues_only {
+                        super::session_journal::flush_async(&mut self.state).await;
+                    }
                     self.preview_switch(&cmd);
                     self.on_cmd(cmd, &mut client, &mut sec_client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &sec_acp_tx, &remote_tx).await;
                     self.publish();
+                    super::session_journal::flush_queue_async(&mut self.state).await;
+                    if queues_only {
+                        super::session_journal::flush_async(&mut self.state).await;
+                    }
                 }
             }
         }
 
         super::session_journal::flush(&mut self.state);
         super::session_journal::persist_queue(&mut self.state);
+        super::session_journal::persist_queue_now(&mut self.state);
         // Clean exit (Orbit Deck's shutdown path).
         if !self.demo && (self.state.config.auto_sync_cloud || self.state.config.auto_cloud()) && !self.state.items.is_empty() {
             let _ = cloud::save_current_conversation(&self.state, None, &self.state.config.active_location());

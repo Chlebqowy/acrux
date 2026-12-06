@@ -8,6 +8,9 @@ pub(super) struct Journal {
     pending: Vec<StoredEvent>,
     restored: Option<(BackendKind, String)>,
     queue_restored: Option<(BackendKind, String)>,
+    /// The queue changed since it was last written; written by [`flush_queue_async`] after the UI
+    /// has been refreshed, so queueing a message never waits on the disk.
+    queue_dirty: bool,
 }
 
 pub(crate) fn is_placeholder_id(id: &str) -> bool {
@@ -34,13 +37,48 @@ fn real_session_id(state: &AppState) -> Option<&str> {
         .filter(|id| !is_placeholder_id(id))
 }
 
+/// Marks the queue for saving; the write itself happens in [`flush_queue_async`] (or
+/// [`persist_queue_now`] on shutdown).
 pub(super) fn persist_queue(state: &mut AppState) {
-    if state.remote_peer || state.session_journal.is_none() {
-        return;
+    if let Some(journal) = &mut state.session_journal {
+        journal.queue_dirty = true;
     }
-    let Some(id) = real_session_id(state).map(str::to_owned) else { return };
-    let queued: Vec<String> = state.queued_prompts.iter().map(|q| q.text.clone()).collect();
-    if let Err(error) = session_store::save_queued(state, &id, &queued) {
+}
+
+fn queue_job(state: &mut AppState) -> Option<session_store::QueueSave> {
+    let journal = state.session_journal.as_mut()?;
+    if !std::mem::take(&mut journal.queue_dirty) || state.remote_peer {
+        return None;
+    }
+    let id = real_session_id(state)?.to_owned();
+    let title = state
+        .sessions
+        .iter()
+        .find(|row| row.matches(state.backend, Some(&id)))
+        .map(|row| row.title.clone());
+    Some(session_store::QueueSave {
+        backend: state.backend,
+        cwd: state.cwd.clone(),
+        title,
+        id,
+        queued: state.queued_prompts.iter().map(|q| q.text.clone()).collect(),
+    })
+}
+
+/// Writes a pending queue save on the blocking pool so the engine keeps serving commands.
+pub(super) async fn flush_queue_async(state: &mut AppState) {
+    let Some(job) = queue_job(state) else { return };
+    match tokio::task::spawn_blocking(move || session_store::save_queued(&job)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => state.set_toast(format!("Couldn't save queued messages: {error}")),
+        Err(error) => state.set_toast(format!("Couldn't save queued messages: {error}")),
+    }
+}
+
+/// Blocking variant for shutdown.
+pub(super) fn persist_queue_now(state: &mut AppState) {
+    let Some(job) = queue_job(state) else { return };
+    if let Err(error) = session_store::save_queued(&job) {
         state.set_toast(format!("Couldn't save queued messages: {error}"));
     }
 }

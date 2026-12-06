@@ -287,17 +287,28 @@ fn queued_at(dir: &Path, backend: BackendKind, id: &str) -> io::Result<Vec<Strin
         .collect())
 }
 
-pub(super) fn save_queued(state: &AppState, id: &str, queued: &[String]) -> io::Result<()> {
-    save_queued_at(&directory()?, state, id, queued)
+/// Owned inputs of a queue save, so the disk write can run off the engine task.
+pub(super) struct QueueSave {
+    pub backend: BackendKind,
+    pub cwd: String,
+    pub title: Option<String>,
+    pub id: String,
+    pub queued: Vec<String>,
 }
 
-fn save_queued_at(dir: &Path, state: &AppState, id: &str, queued: &[String]) -> io::Result<()> {
+pub(super) fn save_queued(job: &QueueSave) -> io::Result<()> {
+    save_queued_at(&directory()?, job)
+}
+
+fn save_queued_at(dir: &Path, job: &QueueSave) -> io::Result<()> {
+    let QueueSave { backend, cwd, title, id, queued } = job;
+    let (id, backend) = (id.as_str(), *backend);
     let (_lock, mut store, meta) = load_locked(dir)?;
-    let key = format!("{}:{id}", state.backend.short_label());
+    let key = format!("{}:{id}", backend.short_label());
     if meta.removed.contains(&key) {
         return Ok(());
     }
-    let index = store.sessions.iter().position(|row| matches_session(row, state.backend, id));
+    let index = store.sessions.iter().position(|row| matches_session(row, backend, id));
     if queued.is_empty() {
         let Some(index) = index else { return Ok(()) };
         let changed = store.sessions[index]
@@ -313,22 +324,16 @@ fn save_queued_at(dir: &Path, state: &AppState, id: &str, queued: &[String]) -> 
     let custom_title = meta.titles.get(&key);
     let title = custom_title
         .map(String::as_str)
-        .or_else(|| {
-            state
-                .sessions
-                .iter()
-                .find(|row| row.matches(state.backend, Some(id)))
-                .map(|row| row.title.as_str())
-        })
+        .or(title.as_deref())
         .unwrap_or("Session");
     let row = if let Some(index) = index {
         &mut store.sessions[index]
     } else {
         let mut row = json!({
-            "id": id, "backend": state.backend, "title": title, "customTitle": custom_title.is_some(),
-            "cwd": state.cwd, "createdAt": time, "events": [], "usage": null,
+            "id": id, "backend": backend, "title": title, "customTitle": custom_title.is_some(),
+            "cwd": cwd, "createdAt": time, "events": [], "usage": null,
         });
-        match state.backend {
+        match backend {
             BackendKind::Claude => row["claudeSessionId"] = json!(id),
             BackendKind::Codex => row["codexThreadId"] = json!(id),
             _ => {}
@@ -611,11 +616,18 @@ mod tests {
         state.backend = BackendKind::Claude;
 
         // Saving empty when no row exists does not create a stray session.
-        save_queued_at(&dir, &state, "s1", &[]).unwrap();
+        let job = |queued: &[String]| QueueSave {
+            backend: state.backend,
+            cwd: state.cwd.clone(),
+            title: None,
+            id: "s1".into(),
+            queued: queued.to_vec(),
+        };
+        save_queued_at(&dir, &job(&[])).unwrap();
         assert!(queued_at(&dir, BackendKind::Claude, "s1").unwrap().is_empty());
 
         let prompts = vec!["first follow-up".to_owned(), "second follow-up".to_owned()];
-        save_queued_at(&dir, &state, "s1", &prompts).unwrap();
+        save_queued_at(&dir, &job(&prompts)).unwrap();
         assert_eq!(queued_at(&dir, BackendKind::Claude, "s1").unwrap(), prompts);
 
         // Appending events keeps the queued prompts intact.
@@ -623,7 +635,7 @@ mod tests {
         assert_eq!(queued_at(&dir, BackendKind::Claude, "s1").unwrap(), prompts);
 
         // Clearing removes the queued field cleanly.
-        save_queued_at(&dir, &state, "s1", &[]).unwrap();
+        save_queued_at(&dir, &job(&[])).unwrap();
         assert!(queued_at(&dir, BackendKind::Claude, "s1").unwrap().is_empty());
         let (lock, store, _) = load_locked(&dir).unwrap();
         assert!(store.sessions[0].get("queued").is_none());
