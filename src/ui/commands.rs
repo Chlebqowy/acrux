@@ -191,7 +191,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Tab mode", "/tab-mode", "ctrl+space", Run::Tab),
     cmd(SWITCH, "Sidebar mode", "/sidebar-mode", "ctrl+b", Run::FocusSidebar),
     cmd(SWITCH, "Inspector mode", "/inspector-mode", "ctrl+i", Run::FocusInspector),
-    cmd(SWITCH, "Files mode", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
+    cmd(SWITCH, "Files mode (cycles tabs)", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
     cmd(SWITCH, "Terminal mode (cycles tabs)", "/terminal-mode", "ctrl+shift+j", Run::ModeTerminal),
     cmd(SWITCH, "Editor mode (cycles tabs)", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
     cmd(SWITCH, "Settings mode", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
@@ -598,6 +598,7 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 let nav = &acrux.sidebar;
                 let on_keys = acrux.mode == Mode::Sidebar && nav.show_keys && nav.section == Section::Commands;
                 let can_cycle = match (acrux.mode, c.run) {
+                    (Mode::Files, Run::ModeFiles) => acrux.tabs.iter().filter(|t| t.files().is_some()).count() > 1,
                     (Mode::Editor, Run::ModeEditor) => acrux.tabs.iter().filter(|t| t.editor().is_some()).count() > 1,
                     (Mode::Terminal, Run::ModeTerminal) => acrux.tabs.iter().filter(|t| t.terminal().is_some()).count() > 1,
                     _ => false,
@@ -633,13 +634,19 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
     }
 }
 
-/// Selecting the mode already in use leaves it, except Editor and Terminal modes cycle open tabs
-/// of their kind when more than one is open.
+/// Selecting the mode already in use leaves it, except Files, Editor and Terminal modes cycle
+/// open tabs of their kind when more than one is open.
 fn toggled(mode: Mode, run: Run, can_cycle: bool) -> Run {
     match (mode, run) {
         (Mode::Composer, Run::FocusComposer) => Run::FocusConversation,
-        (Mode::Conversation, Run::FocusConversation) | (Mode::Files, Run::ModeFiles) => Run::FocusComposer,
-        (Mode::Terminal, Run::ModeTerminal) | (Mode::Editor, Run::ModeEditor) if !can_cycle => Run::FocusComposer,
+        (Mode::Conversation, Run::FocusConversation) => Run::FocusComposer,
+        (Mode::Files, Run::ModeFiles)
+        | (Mode::Terminal, Run::ModeTerminal)
+        | (Mode::Editor, Run::ModeEditor)
+            if !can_cycle =>
+        {
+            Run::FocusComposer
+        }
         (Mode::Sidebar, Run::FocusSidebar) | (Mode::Inspector, Run::FocusInspector) => Run::Leave,
         _ => run,
     }
@@ -749,8 +756,10 @@ fn run(acrux: &mut Acrux, run: Run) {
             }
         }
         Run::ModeFiles => {
-            go_tab(acrux, |t| t.files().is_some(), |a| a.open_files(None), false);
+            let cycle = acrux.mode == Mode::Files;
+            go_tab(acrux, |t| t.files().is_some(), |a| a.open_files(None), cycle);
             leave_text(acrux);
+            acrux.mode_card = true;
         }
         Run::ModeTerminal => {
             let cycle = acrux.mode == Mode::Terminal;

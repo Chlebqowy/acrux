@@ -332,3 +332,42 @@ fn editor_mode_shows_guide_popup_and_cycles_multiple_editors() {
     w.press(Key::E, CTRL_SHIFT);
     assert_eq!(w.mode(), Mode::Editor);
 }
+
+#[test]
+fn files_mode_cycles_file_tabs_without_visiting_non_file_tabs() {
+    let mut w = Window::new();
+    // Entering Files mode with Ctrl+Shift+F opens a files tab and shows both guide cards.
+    w.press(Key::F, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Files);
+    let first_files = w.acrux(|a| a.focused().unwrap().id);
+    assert!(w.acrux(|a| a.mode_card));
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+
+    // With only one files tab open, Ctrl+Shift+F again leaves back to Composer (matching Editor & Terminal).
+    w.press(Key::F, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Composer);
+
+    // Open a second files tab separated by a non-file (terminal) tab.
+    w.press(Key::F, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Files);
+    w.key(Key::F5);
+    assert_eq!(w.mode(), Mode::Terminal);
+    w.press(Key::Space, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Composer);
+    w.press(Key::F, Modifiers::ALT);
+    assert_eq!(w.mode(), Mode::Files);
+    let second_files = w.acrux(|a| a.focused().unwrap().id);
+    assert_ne!(second_files, first_files);
+
+    // With multiple files tabs open, Ctrl+Shift+F cycles directly between them without visiting
+    // any non-file tabs (agent or terminal) and keeps the mode guide shown.
+    w.press(Key::F, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Files);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().id), first_files);
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+
+    w.press(Key::F, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Files);
+    assert_eq!(w.acrux(|a| a.focused().unwrap().id), second_files);
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+}
