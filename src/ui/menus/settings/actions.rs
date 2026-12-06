@@ -27,6 +27,9 @@ pub(crate) enum Ask {
     Disconnect,
     ToggleShare,
     CopyPairing,
+    /// Start (`true`) or stop (`false`) hosting Claude Remote Control on this computer.
+    RemoteControl(bool),
+    CopyRcLink(String),
     OpenUrl(String),
     OpenEventLog,
     CopyFolder,
@@ -121,6 +124,19 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
                 ctx.copy_text(pairing_link(url, &s.remote_token, s.remote_fingerprint.as_deref()));
                 acrux.set_toast("Copied the pairing link");
             }
+        }
+        Ask::RemoteControl(true) => {
+            let cwd = acrux.active_state().map(|s| s.cwd.clone()).filter(|c| std::path::Path::new(c).is_dir());
+            let cwd = cwd.map(std::path::PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+            let repaint = ctx.clone();
+            if let Err(error) = crate::orbit::claude_rc::start(&cwd, move || repaint.request_repaint()) {
+                acrux.set_toast(error);
+            }
+        }
+        Ask::RemoteControl(false) => crate::orbit::claude_rc::stop(),
+        Ask::CopyRcLink(url) => {
+            ctx.copy_text(url);
+            acrux.set_toast("Copied the Claude Remote Control link");
         }
         Ask::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
         Ask::OpenEventLog => {

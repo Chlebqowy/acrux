@@ -256,6 +256,7 @@ pub(super) async fn restore_async(state: &mut AppState, id: &str) {
     state.tools.clear();
     state.plan.clear();
     state.subagents.clear();
+    state.reset_usage();
     state.turn_started_at = None;
     state.fixed_turn_elapsed_secs = None;
     if decoded.peek().is_some() {
@@ -327,6 +328,7 @@ pub(super) fn restore(state: &mut AppState, id: &str, native: Vec<AcpEvent>) {
     state.tools.clear();
     state.plan.clear();
     state.subagents.clear();
+    state.reset_usage();
     state.turn_started_at = None;
     state.fixed_turn_elapsed_secs = None;
     if decoded.peek().is_some() {

@@ -10,7 +10,7 @@ use super::{Call, ClaudeData, Provider, Recording, collect_files, parse_ts};
 
 #[derive(Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(default)]
-struct Counters {
+pub struct Counters {
     input_tokens: u64,
     cached_input_tokens: u64,
     output_tokens: u64,
@@ -18,7 +18,7 @@ struct Counters {
 }
 
 impl Counters {
-    fn delta(self, previous: Self) -> Option<Self> {
+    pub fn delta(self, previous: Self) -> Option<Self> {
         Some(Self {
             input_tokens: self.input_tokens.checked_sub(previous.input_tokens)?,
             cached_input_tokens: self
@@ -31,7 +31,7 @@ impl Counters {
         })
     }
 
-    fn call(self, t: i64) -> Call {
+    pub fn call(self, t: i64) -> Call {
         let read = self.cached_input_tokens.min(self.input_tokens);
         Call {
             t,

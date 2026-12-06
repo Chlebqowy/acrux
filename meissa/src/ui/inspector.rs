@@ -248,16 +248,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let cost_str = state
         .cost_usd
-        .map(|c| format!("${c:.2}"))
-        .unwrap_or_else(|| {
-            let est = (state.input_tokens as f64 * 0.00000125)
-                + (state.output_tokens as f64 * 0.000005);
-            if est >= 0.005 {
-                format!("~${est:.2}")
-            } else {
-                String::new()
-            }
-        });
+        .map(|c| format!("last turn ${c:.2}"))
+        .unwrap_or_default();
     let usage_gap = max_w.saturating_sub(7 + cost_str.len());
     let mut usage_hdr = section_header("◉", "Usage", None, t.accent, true, t);
     usage_hdr.spans.push(Span::raw(" ".repeat(usage_gap.max(1))));
@@ -282,7 +274,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             format!(
                 "  ·  {} / {}",
                 fmt_tokens(state.used_tokens),
-                fmt_tokens(state.max_tokens)
+                fmt_tokens(state.context_window())
             ),
             Style::default().fg(t.text_muted),
         ),

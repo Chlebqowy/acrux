@@ -225,7 +225,7 @@ pub(crate) async fn switch_backend(
     state.background_tasks.clear();
     state.pending_permission = None;
     state.permission_queue.clear();
-    state.used_tokens = 0;
+    state.reset_usage();
     state.turn_active = false;
     state.session_id = None;
     state.opening_session_id = match resume {
@@ -1488,7 +1488,7 @@ pub(crate) async fn execute_slash_command(
             state.tools.clear();
             state.plan.clear();
             state.subagents.clear();
-            state.used_tokens = 0;
+            state.reset_usage();
             if state.backend == BackendKind::Claude {
                 switch_backend(
                     BackendKind::Claude,

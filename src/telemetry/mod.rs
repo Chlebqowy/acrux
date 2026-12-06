@@ -1,6 +1,6 @@
 //! Local token analysis adapted from telemetry-ui. The Usage tab owns the scan and filters.
 
-mod data;
+pub(crate) mod data;
 mod screens;
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};

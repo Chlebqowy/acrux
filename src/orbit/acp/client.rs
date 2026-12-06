@@ -61,10 +61,16 @@ pub enum AcpEvent {
     ModelChanged(String),
     ModelsUpdated(Vec<ModelOption>),
     CommandsUpdated(Vec<SlashCommandInfo>),
+    /// What the agent reports while it works; 0 and `None` leave what is known alone.
     UsageUpdated {
+        /// Prompt tokens of the last call: how full the context window is.
         used_tokens: u64,
         max_tokens: u64,
+        turn_cost: Option<f64>,
+        tokens_per_sec: Option<f32>,
     },
+    /// Exact usage of the whole conversation `id`.
+    SessionUsage { id: String, usage: Box<crate::orbit::session_usage::SessionUsage> },
     /// Claude Code `rate_limit_event.rate_limit_info` JSON payload.
     ClaudeRateLimit(Value),
     PermissionRequested(PermissionRequest),
@@ -746,11 +752,13 @@ fn handle_session_update(params: &Value, events_tx: &mpsc::UnboundedSender<AcpEv
                 .get("maxTokens")
                 .or_else(|| update.get("limit"))
                 .and_then(Value::as_u64)
-                .unwrap_or(200_000);
+                .unwrap_or(0);
             if used > 0 {
                 let _ = events_tx.send(AcpEvent::UsageUpdated {
                     used_tokens: used,
                     max_tokens: max,
+                    turn_cost: None,
+                    tokens_per_sec: None,
                 });
             }
         }

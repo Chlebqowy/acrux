@@ -105,7 +105,7 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
     state.error_banner = None;
     state.turn_active = false;
     state.fixed_turn_elapsed_secs = Some(0);
-    state.used_tokens = 0;
+    state.reset_usage();
     state.max_tokens = 200_000;
 
     match scenario {
@@ -225,6 +225,8 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
     state.cached_tokens = 38_200;
     state.turn_count = 4;
     state.cost_usd = Some(0.18);
+    state.tokens_per_sec = Some(42.1);
+    state.usage_exact = true;
     let now = crate::orbit::usage::now_ms();
     state.limits.agy = crate::orbit::usage::AgentLimits {
         pct_5h: Some(0.14),

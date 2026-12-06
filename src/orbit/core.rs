@@ -16,6 +16,7 @@ use crate::orbit::config::AppConfig;
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::engine::*;
 use crate::orbit::remote::{RemoteEvent, RemoteServer};
+use crate::orbit::session_usage::Transcript;
 use crate::orbit::state::{AppState, PickerKind, PickerOption, RolloverPhase, SidebarSection};
 use crate::orbit::usage::{AUTO_REFRESH_INTERVAL, IDLE_REFRESH_INTERVAL, LimitsSnapshot, UsageCommand, UsageTracker, now_ms};
 
@@ -167,6 +168,7 @@ pub(crate) fn spawn_tab_with_settings(
         last_publish: Instant::now(),
         dirty: false,
         watch: crate::orbit::notify::Watch::default(),
+        usage: UsageWatch::default(),
     };
     rt.spawn(core.run(spec.resume, rx));
     TabHandle { tx, snapshot, alive }
@@ -182,6 +184,60 @@ struct Core {
     dirty: bool,
     /// Finished turns, approvals and questions, for desktop notifications.
     watch: crate::orbit::notify::Watch,
+    usage: UsageWatch,
+}
+
+/// Follows the agent's transcript of the open conversation for exact token counts.
+#[derive(Default)]
+struct UsageWatch {
+    transcript: Arc<tokio::sync::Mutex<Option<Transcript>>>,
+    /// Agent, conversation and `AppState::usage_epoch` of the last look.
+    seen: Option<(BackendKind, String, u32)>,
+    last: Option<Instant>,
+    /// Keep looking until then; the last lines of a turn are written just after it ends.
+    until: Option<Instant>,
+}
+
+impl UsageWatch {
+    const EVERY: Duration = Duration::from_secs(2);
+    const AFTER_TURN: Duration = Duration::from_secs(6);
+
+    /// Look again if the conversation changed or is being worked on. The reading happens on
+    /// another thread; the result comes back as [`AcpEvent::SessionUsage`].
+    fn tick(&mut self, state: &AppState, acp_tx: &mpsc::UnboundedSender<AcpEvent>) {
+        let Some(id) = state.session_id.as_deref() else { return };
+        if state.remote_peer || state.backend == BackendKind::Local || super::session_journal::is_placeholder(id) {
+            return;
+        }
+        let now = Instant::now();
+        let changed = !self.seen.as_ref().is_some_and(|(backend, seen, epoch)| {
+            *backend == state.backend && seen == id && *epoch == state.usage_epoch
+        });
+        if changed || state.turn_active {
+            self.until = Some(now + Self::AFTER_TURN);
+        }
+        let due = changed || self.last.is_none_or(|last| now.duration_since(last) >= Self::EVERY);
+        if !due || self.until.is_none_or(|until| now >= until) {
+            return;
+        }
+        // A long transcript can take longer than this to read the first time.
+        let Ok(open) = self.transcript.clone().try_lock_owned() else { return };
+        self.last = Some(now);
+        self.seen = Some((state.backend, id.to_owned(), state.usage_epoch));
+        let (backend, id, estimated, tx) = (state.backend, id.to_owned(), !state.usage_exact, acp_tx.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut open = open;
+            if !open.as_ref().is_some_and(|open| open.is_for(backend, &id)) {
+                *open = Some(Transcript::new(backend, &id));
+            }
+            // Unchanged counts would undo the estimates added since.
+            if let Some((usage, grew)) = open.as_mut().and_then(Transcript::read)
+                && (grew || estimated)
+            {
+                let _ = tx.send(AcpEvent::SessionUsage { id, usage: Box::new(usage) });
+            }
+        });
+    }
 }
 
 impl Core {
@@ -284,6 +340,9 @@ impl Core {
                     // Toasts expire and turn timers advance, so refresh while something is live.
                     if self.state.turn_active || self.state.toast.is_some() || self.state.local_status.is_some() {
                         self.dirty = true;
+                    }
+                    if !self.demo {
+                        self.usage.tick(&self.state, &acp_tx);
                     }
                     if self.dirty {
                         self.publish();
@@ -587,7 +646,7 @@ impl Core {
                 state.tools.clear();
                 state.plan.clear();
                 state.subagents.clear();
-                state.used_tokens = 0;
+                state.reset_usage();
                 if backend == BackendKind::Agy {
                     if let Some(c) = client.as_ref() {
                         let _ = c.session_new(&cwd).await;
@@ -741,7 +800,7 @@ impl Core {
                 state.background_tasks.clear();
                 state.pending_permission = None;
                 state.permission_queue.clear();
-                state.used_tokens = 0;
+                state.reset_usage();
                 state.turn_active = false;
                 state.turn_started_at = None;
                 state.fixed_turn_elapsed_secs = None;
@@ -769,7 +828,7 @@ impl Core {
                 state.background_tasks.clear();
                 state.pending_permission = None;
                 state.permission_queue.clear();
-                state.used_tokens = 0;
+                state.reset_usage();
                 state.turn_active = false;
                 state.turn_started_at = None;
                 state.fixed_turn_elapsed_secs = None;

@@ -12,13 +12,28 @@ use super::state::{AppState, StreamItem};
 /// new output, so load the saved conversation (messages, thinking, and used tools/skills)
 /// separately as `AcpEvent`s and replay them into the tab the same way as live streaming.
 pub(super) fn load(backend: BackendKind, id: &str) -> Vec<AcpEvent> {
+    let Some(path) = transcript_path(backend, id) else {
+        return Vec::new();
+    };
+    let Some(file) = std::fs::File::open(&path).ok() else {
+        return Vec::new();
+    };
+    let subagents_dir = (backend == BackendKind::Claude)
+        .then(|| path.parent().map(|dir| dir.join(id).join("subagents")))
+        .flatten()
+        .filter(|dir| dir.is_dir());
+    load_from_reader_with_subagents(backend, std::io::BufReader::new(file), subagents_dir.as_deref())
+}
+
+/// Where the agent's own CLI keeps the conversation `id`.
+pub(super) fn transcript_path(backend: BackendKind, id: &str) -> Option<PathBuf> {
     if id.is_empty()
         || !id.bytes().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
     {
-        return Vec::new();
+        return None;
     }
-    let Some(home) = dirs::home_dir() else { return Vec::new() };
-    let path = match backend {
+    let home = dirs::home_dir()?;
+    match backend {
         BackendKind::Claude => {
             std::fs::read_dir(home.join(".claude/projects")).ok().and_then(|projects| {
                 let name = format!("{id}.jsonl");
@@ -43,18 +58,7 @@ pub(super) fn load(backend: BackendKind, id: &str) -> Vec<AcpEvent> {
             p.is_file().then_some(p)
         }
         BackendKind::Local => None,
-    };
-    let Some(path) = path else {
-        return Vec::new();
-    };
-    let Some(file) = std::fs::File::open(&path).ok() else {
-        return Vec::new();
-    };
-    let subagents_dir = (backend == BackendKind::Claude)
-        .then(|| path.parent().map(|dir| dir.join(id).join("subagents")))
-        .flatten()
-        .filter(|dir| dir.is_dir());
-    load_from_reader_with_subagents(backend, std::io::BufReader::new(file), subagents_dir.as_deref())
+    }
 }
 
 /// Replays loaded history events through `AppState::handle_acp_event` and finalizes every

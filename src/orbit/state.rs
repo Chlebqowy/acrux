@@ -492,13 +492,26 @@ pub struct AppState {
     /// Shell-modified files detected via `changed_files_since`, keyed by the turn's `User` item index
     /// (or `usize::MAX` if no preceding `User` item exists).
     pub turn_changed_files: std::collections::BTreeMap<usize, Vec<String>>,
+    /// Prompt tokens of the last call: how full the context window is.
     pub used_tokens: u64,
+    /// Size of the context window; 0 until it is known ([`Self::context_window`]).
     pub max_tokens: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_tokens: u64,
     pub turn_count: u32,
+    /// What the last turn cost.
     pub cost_usd: Option<f64>,
+    /// `cost_usd` is the agent's own figure for this turn, not worked out from list prices.
+    pub cost_reported: bool,
+    pub tokens_per_sec: Option<f32>,
+    pub stream_rate: crate::orbit::session_usage::StreamRate,
+    /// The counts come from the agent; before that they are estimates.
+    pub usage_exact: bool,
+    /// The window the agent reported, and the model it was for.
+    pub reported_window: Option<(String, u64)>,
+    /// Goes up when the counts are cleared, so they are read again.
+    pub usage_epoch: u32,
     pub limits: LimitsSnapshot,
 
     // Mobile remote control (agy-pocket bridge)
@@ -656,12 +669,18 @@ impl AppState {
             runtime_context_sent: false,
             turn_changed_files: std::collections::BTreeMap::new(),
             used_tokens: 0,
-            max_tokens: 200_000,
+            max_tokens: 0,
             input_tokens: 0,
             output_tokens: 0,
             cached_tokens: 0,
             turn_count: 0,
             cost_usd: None,
+            cost_reported: false,
+            tokens_per_sec: None,
+            stream_rate: Default::default(),
+            usage_exact: false,
+            reported_window: None,
+            usage_epoch: 0,
             limits: LimitsSnapshot::default(),
             remote_url: None,
             remote_token: String::new(),
@@ -980,10 +999,70 @@ impl AppState {
     }
 
     pub fn context_ratio(&self) -> f64 {
-        if self.max_tokens == 0 {
+        let window = self.context_window();
+        if window == 0 {
             0.0
         } else {
-            (self.used_tokens as f64 / self.max_tokens as f64).clamp(0.0, 1.0)
+            (self.used_tokens as f64 / window as f64).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Size of the context window, from the model's name until the agent says; 0 when unknown.
+    pub fn context_window(&self) -> u64 {
+        if self.max_tokens > 0 {
+            self.max_tokens
+        } else {
+            crate::orbit::session_usage::context_window(self.backend, &self.current_model)
+        }
+    }
+
+    /// Another conversation: forget this one's usage.
+    pub fn reset_usage(&mut self) {
+        self.used_tokens = 0;
+        self.max_tokens = 0;
+        self.input_tokens = 0;
+        self.output_tokens = 0;
+        self.cached_tokens = 0;
+        self.turn_count = 0;
+        self.cost_usd = None;
+        self.cost_reported = false;
+        self.tokens_per_sec = None;
+        self.stream_rate = Default::default();
+        self.usage_exact = false;
+        self.reported_window = None;
+        self.usage_epoch = self.usage_epoch.wrapping_add(1);
+    }
+
+    /// Replace the estimates with the agent's own counts.
+    pub fn apply_usage(&mut self, usage: crate::orbit::session_usage::SessionUsage) {
+        self.usage_exact = true;
+        self.input_tokens = usage.input;
+        self.output_tokens = usage.output;
+        self.cached_tokens = usage.cache_read;
+        self.turn_count = usage.turns;
+        if usage.context_tokens > 0 {
+            self.used_tokens = usage.context_tokens;
+        }
+        let reported = self.reported_window.as_ref().filter(|(model, _)| *model == self.current_model);
+        self.max_tokens = match (usage.context_window, reported) {
+            (0, Some((_, window))) => *window,
+            (0, None) => crate::orbit::session_usage::context_window(self.backend, &usage.model),
+            (window, _) => window,
+        };
+        if !self.cost_reported {
+            self.cost_usd = usage.turn_cost;
+        }
+        if usage.tokens_per_sec.is_some() {
+            self.tokens_per_sec = usage.tokens_per_sec;
+        }
+    }
+
+    /// Text just streamed in: update the speed. Replayed history has no running turn.
+    fn measure_stream(&mut self, chunk: &str) {
+        if self.turn_active
+            && let Some(tps) = self.stream_rate.chunk(chunk, Instant::now())
+        {
+            self.tokens_per_sec = Some(tps);
         }
     }
 
@@ -1632,6 +1711,8 @@ impl AppState {
         self.input_tokens = self.input_tokens.saturating_add(est_in);
         self.used_tokens = self.used_tokens.saturating_add(est_in);
         self.turn_count = self.turn_count.saturating_add(1);
+        self.cost_reported = false;
+        self.stream_rate = Default::default();
         let ts = chrono::Local::now().format("%H:%M").to_string();
         self.items.push(StreamItem::User {
             text,
@@ -1822,6 +1903,7 @@ impl AppState {
             }
             AcpEvent::AgentMessageChunk(chunk) => {
                 self.token_limit_error = None;
+                self.measure_stream(&chunk);
                 self.ensure_streaming_assistant();
                 if let Some(StreamItem::Assistant { markdown, .. }) = self.items.last_mut() {
                     markdown.push_str(&chunk);
@@ -1831,6 +1913,7 @@ impl AppState {
                 }
             }
             AcpEvent::AgentThoughtChunk(chunk) => {
+                self.measure_stream(&chunk);
                 self.ensure_streaming_assistant();
                 if let Some(StreamItem::Assistant {
                     thought,
@@ -1899,13 +1982,27 @@ impl AppState {
                     }
                 }
             }
-            AcpEvent::UsageUpdated {
-                used_tokens,
-                max_tokens,
-            } => {
-                self.used_tokens = used_tokens;
+            AcpEvent::UsageUpdated { used_tokens, max_tokens, turn_cost, tokens_per_sec } => {
+                if used_tokens > 0 {
+                    self.used_tokens = used_tokens;
+                }
                 if max_tokens > 0 {
                     self.max_tokens = max_tokens;
+                    self.reported_window = Some((self.current_model.clone(), max_tokens));
+                }
+                if let Some(cost) = turn_cost {
+                    // A message steered into the turn ends it with a second result.
+                    let earlier = self.cost_usd.filter(|_| self.cost_reported).unwrap_or(0.0);
+                    self.cost_usd = Some(earlier + cost);
+                    self.cost_reported = true;
+                }
+                if tokens_per_sec.is_some() {
+                    self.tokens_per_sec = tokens_per_sec;
+                }
+            }
+            AcpEvent::SessionUsage { id, usage } => {
+                if self.session_id.as_deref() == Some(id.as_str()) {
+                    self.apply_usage(*usage);
                 }
             }
             AcpEvent::ClaudeRateLimit(_) => {}

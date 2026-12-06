@@ -1228,6 +1228,14 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
                 .to_string();
             let _ = tx.send(AcpEvent::PromptFinished { stop_reason });
         }
+        "session:usage" => {
+            if let Some(id) = msg.get("sessionId").and_then(Value::as_str)
+                && let Some(usage) = msg.get("usage").filter(|usage| usage.is_object())
+            {
+                let usage = Box::new(super::session_usage::from_bridge(usage));
+                let _ = tx.send(AcpEvent::SessionUsage { id: id.to_owned(), usage });
+            }
+        }
         "bridge:error" => {
             let err = msg
                 .get("message")

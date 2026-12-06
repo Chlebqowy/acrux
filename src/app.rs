@@ -261,6 +261,11 @@ impl eframe::App for App {
             self.save_state(storage);
         }
     }
+
+    fn on_exit(&mut self) {
+        // Claude Remote Control hosted from Settings must not outlive the window.
+        crate::orbit::claude_rc::stop();
+    }
 }
 
 /// Running.

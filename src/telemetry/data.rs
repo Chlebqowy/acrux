@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 
-mod codex;
+pub(crate) mod codex;
 mod gemini;
 #[cfg(test)]
 mod tests_formats;
@@ -190,17 +190,18 @@ impl Call {
     pub fn tokens(&self) -> [u64; 4] {
         [self.input, self.write_5m.saturating_add(self.write_1h), self.read, self.output]
     }
-    #[cfg(test)]
     pub fn total_cost(&self) -> f64 {
         self.cost.iter().sum()
     }
-    fn price_it(&mut self, model: &str) {
-        let prompt = self
-            .input
+    /// All prompt tokens, cached or not: what the call put in the context window.
+    pub fn prompt(&self) -> u64 {
+        self.input
             .saturating_add(self.write_5m)
             .saturating_add(self.write_1h)
-            .saturating_add(self.read);
-        match price(model, prompt) {
+            .saturating_add(self.read)
+    }
+    pub fn price_it(&mut self, model: &str) {
+        match price(model, self.prompt()) {
             Some(p) => {
                 let mult = if self.fast { 2.0 } else { 1.0 } / 1e6;
                 self.cost = [
@@ -286,8 +287,9 @@ struct Msg {
     usage: Option<Usage>,
 }
 
+/// `message.usage` of a Claude response.
 #[derive(Deserialize)]
-struct Usage {
+pub struct Usage {
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
@@ -296,6 +298,38 @@ struct Usage {
     output_tokens_details: Option<OutputDetails>,
     speed: Option<String>,
     server_tool_use: Option<ServerTools>,
+}
+
+impl Usage {
+    /// The counts as a [`Call`], without time, agent, model and price.
+    pub fn call(&self) -> Call {
+        let total_write = self.cache_creation_input_tokens.unwrap_or(0);
+        let (write_5m, write_1h) = match &self.cache_creation {
+            Some(c)
+                if c.ephemeral_5m_input_tokens.is_some()
+                    || c.ephemeral_1h_input_tokens.is_some() =>
+            {
+                (
+                    c.ephemeral_5m_input_tokens.unwrap_or(0),
+                    c.ephemeral_1h_input_tokens.unwrap_or(0),
+                )
+            }
+            _ => (total_write, 0),
+        };
+        let thinking = self.output_tokens_details.as_ref().and_then(|o| o.thinking_tokens);
+        let searches = self.server_tool_use.as_ref().and_then(|s| s.web_search_requests);
+        Call {
+            input: self.input_tokens.unwrap_or(0),
+            write_5m,
+            write_1h,
+            read: self.cache_read_input_tokens.unwrap_or(0),
+            output: self.output_tokens.unwrap_or(0),
+            thinking: thinking.unwrap_or(0),
+            web_searches: searches.unwrap_or(0) as u32,
+            fast: self.speed.as_deref() == Some("fast"),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -734,19 +768,6 @@ fn load_claude_into(
                 continue;
             };
 
-            let total_write = u.cache_creation_input_tokens.unwrap_or(0);
-            let (w5, w1h) = match &u.cache_creation {
-                Some(c)
-                    if c.ephemeral_5m_input_tokens.is_some()
-                        || c.ephemeral_1h_input_tokens.is_some() =>
-                {
-                    (
-                        c.ephemeral_5m_input_tokens.unwrap_or(0),
-                        c.ephemeral_1h_input_tokens.unwrap_or(0),
-                    )
-                }
-                _ => (total_write, 0),
-            };
             let mid = msg.id.unwrap_or_default();
             let agent = match sub_agent {
                 Some(a) => a,
@@ -772,21 +793,7 @@ fn load_claude_into(
                 d.models.push(model.clone());
                 (d.models.len() - 1) as u16
             });
-            let mut call = Call {
-                t,
-                agent,
-                model: mi,
-                input: u.input_tokens.unwrap_or(0),
-                write_5m: w5,
-                write_1h: w1h,
-                read: u.cache_read_input_tokens.unwrap_or(0),
-                output: u.output_tokens.unwrap_or(0),
-                thinking: u.output_tokens_details.and_then(|o| o.thinking_tokens).unwrap_or(0),
-                web_searches: u.server_tool_use.and_then(|s| s.web_search_requests).unwrap_or(0)
-                    as u32,
-                fast: u.speed.as_deref() == Some("fast"),
-                ..Default::default()
-            };
+            let mut call = Call { t, agent, model: mi, ..u.call() };
             call.price_it(&model);
             if !call.priced {
                 d.unpriced.insert(model.clone());

@@ -1,15 +1,18 @@
 //! Active sessions: every open agent tab in Acrux, rendered with Orbit mobile's session row
 //! (`android-egui/src/drawer.rs` / `sidebar/lists.rs`: 34 px stable-hue avatar, title + agent
 //! tag, folder + live status). Clicking a row (or pressing Enter with keyboard focus) switches
-//! straight to that tab.
+//! straight to that tab. Under that, what the conversation has used so far: context window meter
+//! and the figures of Orbit mobile's usage pill (`session_usage::describe`), details in the tip.
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::super::tip::Tip;
 use super::card::{self, Head};
+use super::usage::usage_meter;
 use super::{Act, Row, Section, View};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::question;
+use crate::orbit::session_usage::{self, UsageText};
 use crate::orbit::state::{AppState, ConnectionState};
 use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon};
@@ -20,6 +23,8 @@ use crate::ui::typography::{INITIALS, ITEM, Ink, META, PATH};
 use crate::ui::widgets::tag;
 
 const ROW_H: f32 = 54.0;
+/// The usage line under a session that has used something.
+const USAGE_H: f32 = 18.0;
 const ROW_R: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +96,7 @@ pub struct ActiveSession {
     pub backend: BackendKind,
     pub active: bool,
     pub status: SessionStatus,
+    pub usage: Option<UsageText>,
     pub tag_bg: Gradient,
     pub tag_fg: Color32,
 }
@@ -117,6 +123,7 @@ impl ActiveSession {
                     backend: s.backend,
                     active: Some(tab.id) == focused,
                     status: SessionStatus::from_state(&s, tab.unread),
+                    usage: session_usage::describe(&s),
                     tag_bg: wt.soft_grad(),
                     tag_fg: wt.accent_strong,
                 })
@@ -164,7 +171,11 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         for (i, sess) in v.sessions.iter().enumerate() {
             let r = ui.push_id(sess.tab_id, |ui| session_row(ui, sess, v.t, v.fx)).inner;
             v.ring(ui, Row::Session(i), r.rect, ROW_R);
-            let hover = format!("{} · {}\n{}", sess.title, sess.status.label(), sess.cwd);
+            let mut hover = format!("{} · {}\n{}", sess.title, sess.status.label(), sess.cwd);
+            if let Some(usage) = sess.usage.as_ref().filter(|usage| !usage.tooltip.is_empty()) {
+                hover.push_str("\n\n");
+                hover.push_str(&usage.tooltip);
+            }
             if r.tip(hover).clicked() {
                 acts.push(Act::Select(Section::Sessions, i + 1));
                 acts.push(Act::SwitchTab(sess.tab_id));
@@ -174,7 +185,8 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
 }
 
 fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    let h = if x.usage.is_some() { ROW_H + USAGE_H } else { ROW_H };
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &x.title));
     if !ui.is_rect_visible(rect) {
         return r;
@@ -189,7 +201,7 @@ fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egu
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let cy = rect.center().y;
+    let cy = rect.top() + ROW_H / 2.0;
     let avatar = Rect::from_min_size(pos2(rect.left() + 8.0, cy - 17.0), Vec2::splat(34.0));
     let hue = session_hue(&x.id);
     gradient_rect(p, avatar, 10.0, &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]));
@@ -232,7 +244,25 @@ fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egu
         let sub = path_tail(ui, &x.cwd, PATH, t.muted, room);
         text_left(p, sub, text_l + indent, sub_c, t.muted);
     }
+    if let Some(usage) = &x.usage {
+        usage_line(ui, usage, text_l, side_r, sub_c + USAGE_H, t, clock);
+    }
     r
+}
+
+/// `[meter] 74.8k tok · ctx 37% · 42.1 tok/s`; without a known window, only the text.
+fn usage_line(ui: &Ui, usage: &UsageText, left: f32, right: f32, cy: f32, t: &Tokens, clock: fx::Fx) {
+    let text = META.galley_ellipsized(ui, &usage.line, t.ink(Ink::Muted), right - left);
+    let p = ui.painter();
+    let Some(context) = usage.context else {
+        card::put(p, text, left, cy);
+        return;
+    };
+    let text_l = card::put_right(p, text, right, cy);
+    let track = Rect::from_min_max(pos2(left, cy - 3.0), pos2(text_l - 8.0, cy + 3.0));
+    if track.width() >= 16.0 {
+        usage_meter(ui, track, Some(context), t, clock);
+    }
 }
 
 #[cfg(test)]

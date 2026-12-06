@@ -391,6 +391,7 @@ impl ClaudeClient {
         // Stdout NDJSON reader task
         let out_tx = events_tx.clone();
         let saw_stream_deltas = Arc::new(AtomicBool::new(false));
+        let mut meter = super::session_usage::ClaudeMeter::new(resume);
         let suggestions = Suggestions::default();
         let seen = Arc::clone(&suggestions);
         let claude_session_id: Arc<std::sync::Mutex<Option<String>>> =
@@ -480,6 +481,7 @@ impl ClaudeClient {
                         &msg,
                         &out_tx,
                         &saw_stream_deltas,
+                        &mut meter,
                         &known_models_reader,
                         &live_raw_reader,
                         &api_models_reader,
@@ -919,6 +921,7 @@ fn dispatch_claude_message(
     msg: &Value,
     tx: &mpsc::UnboundedSender<AcpEvent>,
     saw_stream_deltas: &Arc<AtomicBool>,
+    meter: &mut super::session_usage::ClaudeMeter,
     known_models: &Arc<std::sync::Mutex<Vec<ModelOption>>>,
     live_claude_raw: &Arc<std::sync::Mutex<Vec<Value>>>,
     api_claude_models: &Arc<std::sync::Mutex<Vec<ModelOption>>>,
@@ -1047,20 +1050,8 @@ fn dispatch_claude_message(
             } else {
                 false
             };
-            if let Some(usage) = msg.pointer("/message/usage") {
-                let input = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
-                let cache_read = usage
-                    .get("cache_read_input_tokens")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
-                let output = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
-                let total = input + cache_read + output;
-                if total > 0 {
-                    let _ = tx.send(AcpEvent::UsageUpdated {
-                        used_tokens: total,
-                        max_tokens: 200_000,
-                    });
-                }
+            if let Some(usage) = meter.assistant(msg) {
+                let _ = tx.send(usage);
             }
             if let Some(blocks) = msg.pointer("/message/content").and_then(Value::as_array) {
                 for b in blocks {
@@ -1247,6 +1238,7 @@ fn dispatch_claude_message(
 
         "result" => {
             saw_stream_deltas.store(false, Ordering::Relaxed);
+            let _ = tx.send(meter.result(msg));
             let is_error = msg.get("is_error").and_then(Value::as_bool).unwrap_or(false);
             if is_error {
                 let err_text = msg
@@ -1840,18 +1832,6 @@ async fn dispatch_codex_event(
                     let _ = tx.send(AcpEvent::ToolCall(payload));
                 }
                 _ => {}
-            }
-        }
-        "turn.completed" => {
-            if let Some(u) = v.get("usage") {
-                let inp = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
-                let out = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
-                if inp + out > 0 {
-                    let _ = tx.send(AcpEvent::UsageUpdated {
-                        used_tokens: inp + out,
-                        max_tokens: 200_000,
-                    });
-                }
             }
         }
         "error" | "turn.failed" => {
@@ -2448,6 +2428,16 @@ async fn stream_ollama_chat(
                         full_reply.push_str(piece);
                         let _ = tx.send(AcpEvent::AgentMessageChunk(piece.to_string()));
                     }
+                if v["done"] == true {
+                    let count = |key: &str| v[key].as_u64().unwrap_or(0);
+                    let secs = count("eval_duration") as f64 / 1e9;
+                    let _ = tx.send(AcpEvent::UsageUpdated {
+                        used_tokens: count("prompt_eval_count"),
+                        max_tokens: 0,
+                        turn_cost: None,
+                        tokens_per_sec: (secs > 0.0).then(|| (count("eval_count") as f64 / secs) as f32),
+                    });
+                }
             }
         }
         let n = stream.read(&mut tmp).await?;

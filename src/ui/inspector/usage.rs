@@ -148,7 +148,7 @@ fn window(
 }
 
 /// 6 px pill meter coloured by mobile's smooth usage ramp (empty raised track when `None`).
-fn usage_meter(ui: &Ui, track: Rect, pct: Option<f32>, t: &crate::ui::style::Tokens, clock: fx::Fx) {
+pub(super) fn usage_meter(ui: &Ui, track: Rect, pct: Option<f32>, t: &crate::ui::style::Tokens, clock: fx::Fx) {
     let p = ui.painter();
     let r = track.height() / 2.0;
     p.rect_filled(track, r, t.raised);

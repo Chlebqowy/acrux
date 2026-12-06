@@ -121,6 +121,7 @@ pub fn show(
             form.peer = 0;
         }
     });
+    claude_rc_section(ui, &mut asked, error, t);
     section(ui, Category::Web, Icon::Phone, "Pair another device", "Let a phone or PC connect to this computer", t, |ui| {
         let shared = state.and_then(|s| s.remote_url.as_deref());
         match shared {
@@ -171,4 +172,38 @@ fn paint_qr_code(ui: &mut Ui, data: &str, t: &Tokens) {
             }
         }
     }
+}
+
+/// Orbit's "Claude Remote Control on PC (`claude rc`)" box, for this computer: start or stop
+/// `claude remote-control`, then join its session or copy the link.
+fn claude_rc_section(ui: &mut Ui, asked: &mut Option<Ask>, error: &mut String, t: &Tokens) {
+    use crate::orbit::claude_rc;
+    let rc = claude_rc::status();
+    let state = if rc.running { "Running" } else { "Stopped" };
+    section(ui, Category::Exec, Icon::Terminal, "Claude Remote Control", &format!("claude remote-control · {state}"), t, |ui| {
+        hint(ui, "Lets you continue a Claude Code session from the Claude app or claude.ai/code. It stops when Acrux closes.", t);
+        row(ui, |ui| {
+            if rc.running {
+                if button(ui, Btn::Danger, None, "Stop claude rc", true, t) {
+                    *asked = Some(Ask::RemoteControl(false));
+                }
+            } else if button(ui, Btn::Primary, None, "Start claude rc", claude_rc::available(), t) {
+                *asked = Some(Ask::RemoteControl(true));
+            }
+            if !rc.url.is_empty() {
+                if button(ui, Btn::Secondary, None, "Join session", true, t) {
+                    match super::actions::join_remote_control(ui.ctx(), &rc.url) {
+                        Ok(()) => error.clear(),
+                        Err(problem) => *error = problem.into(),
+                    }
+                }
+                if button(ui, Btn::Ghost, Some(Icon::Copy), "Copy URL", true, t) {
+                    *asked = Some(Ask::CopyRcLink(rc.url.clone()));
+                }
+            }
+        });
+        if !rc.log.is_empty() {
+            pre(ui, &rc.log, t);
+        }
+    });
 }
