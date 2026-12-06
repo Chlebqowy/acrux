@@ -37,7 +37,7 @@ pub fn show(
         });
         if add {
             let name = format!("Peer {}", form.peers.len());
-            form.add_peer(Peer { name, url: "http://192.168.1.100:8787".into(), ..Peer::default() });
+            form.add_peer(Peer { name, url: "https://192.168.1.100:8787".into(), ..Peer::default() });
         }
         field(ui, "Link type", t, |ui| {
             segmented(ui, &["Orbit bridge", "Claude Remote Control"], &mut form.link_type, t);
@@ -88,7 +88,7 @@ pub fn show(
                     });
                 }
                 field(ui, "Bridge URL", t, |ui| {
-                    if input(ui, "Bridge URL", &mut peer.url, "http://100.64.0.12:8787", Input::Code, t).changed() {
+                    if input(ui, "Bridge URL", &mut peer.url, "https://100.64.0.12:8787", Input::Code, t).changed() {
                         error.clear();
                     }
                 });
@@ -106,6 +106,7 @@ pub fn show(
                             url: peer.url.trim().to_owned(),
                             token: peer.token.trim().to_owned(),
                             workspace: peer.default_workspace.trim().to_owned(),
+                            fingerprint: peer.fingerprint.clone(),
                         });
                     }
                     if button(ui, Btn::Secondary, Some(Icon::Refresh), "Disconnect", state.is_some(), t) {
@@ -140,7 +141,7 @@ pub fn show(
         });
         if let Some((s, url)) = state.zip(shared) {
             field(ui, "Pair another device (QR code)", t, |ui| {
-                paint_qr_code(ui, &pairing_link(url, &s.remote_token), t);
+                paint_qr_code(ui, &pairing_link(url, &s.remote_token, s.remote_fingerprint.as_deref()), t);
             });
         }
     });

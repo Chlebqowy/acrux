@@ -47,6 +47,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 webpki-roots = "1"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
 ring = "0.17"
+url = "2"
 unicode-width = "0.2"
 # Lifted from telemetry-ui: agent token/cost tracking (Claude Code + Antigravity transcripts)
 # Orbit's SVG icons (copied from agy-pocket/android-egui), rasterised once per size

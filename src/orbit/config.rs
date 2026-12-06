@@ -165,6 +165,8 @@ pub struct AppConfig {
     /// fills it. Never uploaded by cloud sync (it's a local secret).
     #[serde(default)]
     pub remote_token: String,
+    #[serde(default)]
+    pub remote_token_tls: bool,
 }
 
 fn default_cloud_branch() -> String {
@@ -234,6 +236,7 @@ impl Default for AppConfig {
             setup_merge_branch: String::new(),
             auto_publish_lite_branches: true,
             remote_token: String::new(),
+            remote_token_tls: false,
         }
     }
 }
@@ -383,12 +386,13 @@ impl AppConfig {
 
     /// The bridge token, generating and persisting one on first use so every remote-control
     /// session is authenticated and the pairing link stays stable across restarts.
-    pub fn ensure_remote_token(&mut self) -> String {
-        if self.remote_token.trim().is_empty() {
-            self.remote_token = crate::orbit::remote::generate_bridge_token();
+    pub fn ensure_remote_token(&mut self) -> Result<String, String> {
+        if self.remote_token.trim().is_empty() || !self.remote_token_tls {
+            self.remote_token = crate::orbit::remote::generate_bridge_token()?;
+            self.remote_token_tls = true;
             self.save();
         }
-        self.remote_token.clone()
+        Ok(self.remote_token.clone())
     }
 
     pub fn push_workspace(&mut self, path: &str) {

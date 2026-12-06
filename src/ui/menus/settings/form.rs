@@ -255,6 +255,7 @@ pub fn parse_pairing(text: &str) -> Option<Peer> {
             match key {
                 "url" => peer.url = value,
                 "token" => peer.token = value,
+                "fingerprint" => peer.fingerprint = Some(value),
                 "label" => peer.name = value,
                 _ => {}
             }
@@ -268,7 +269,7 @@ pub fn parse_pairing(text: &str) -> Option<Peer> {
 }
 
 /// The link that lets Orbit pair with this computer (mobile's `pairing_link`).
-pub fn pairing_link(url: &str, token: &str) -> String {
+pub fn pairing_link(url: &str, token: &str, fingerprint: Option<&str>) -> String {
     let encode = |s: &str| {
         s.bytes()
             .map(|b| match b {
@@ -278,7 +279,8 @@ pub fn pairing_link(url: &str, token: &str) -> String {
             .collect::<String>()
     };
     let token = if token.is_empty() { String::new() } else { format!("&token={}", encode(token)) };
-    format!("orbit://pair?url={}{token}&kind=pc", encode(url))
+    let fingerprint = fingerprint.map_or_else(String::new, |pin| format!("&fingerprint={}", encode(pin)));
+    format!("orbit://pair?url={}{token}&kind=pc{fingerprint}", encode(url))
 }
 
 fn percent_decode(s: &str) -> String {
@@ -307,7 +309,9 @@ mod tests {
         assert_eq!((p.url.as_str(), p.token.as_str(), p.name.as_str()), ("http://10.0.0.2:8787", "a b", "Work"));
         assert_eq!(parse_pairing("http://pc:1 tok").unwrap().token, "tok");
         assert!(parse_pairing("nonsense").is_none());
-        let back = parse_pairing(&pairing_link("http://10.0.0.2:8787", "a b")).unwrap();
+        let fingerprint = "ab".repeat(32);
+        let back = parse_pairing(&pairing_link("http://10.0.0.2:8787", "a b", Some(&fingerprint))).unwrap();
+        assert_eq!(back.fingerprint, Some(fingerprint));
         assert_eq!((back.url.as_str(), back.token.as_str()), ("http://10.0.0.2:8787", "a b"));
     }
 

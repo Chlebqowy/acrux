@@ -160,6 +160,7 @@ dependencies = [
  "tokio-rustls",
  "toml 0.9.12+spec-1.1.0",
  "unicode-width",
+ "url",
  "vt100",
  "webpki-roots",
  "winit",

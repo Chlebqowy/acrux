@@ -9,11 +9,13 @@ use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
+mod transport;
+use transport::{BridgeStream, Endpoint};
 
 /// Cap on concurrent client connections, so a hostile peer can't exhaust tasks/sockets.
 const MAX_CONNECTIONS: usize = 64;
@@ -73,7 +75,7 @@ impl RemoteSender {
 }
 
 /// Snapshot of live `agytui` state exposed to `/health`, `/api/sessions`, and `bridge:hello`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RemoteSnapshot {
     pub host: String,
     pub cwd: String,
@@ -96,6 +98,7 @@ pub struct RemoteServer {
     pub lan_url: String,
     pub port: u16,
     pub token: String,
+    pub fingerprint: String,
     broadcast_tx: broadcast::Sender<String>,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     client_count: Arc<AtomicUsize>,
@@ -110,15 +113,33 @@ impl RemoteServer {
         initial_snapshot: RemoteSnapshot,
         events: mpsc::UnboundedSender<RemoteEvent>,
     ) -> Result<Self> {
+        let identity = crate::orbit::tls::server_identity().map_err(anyhow::Error::msg)?;
+        Self::start_on(([0, 0, 0, 0], port).into(), token, initial_snapshot, events, identity).await
+    }
+
+    async fn start_on(
+        address: SocketAddr,
+        token: String,
+        initial_snapshot: RemoteSnapshot,
+        events: mpsc::UnboundedSender<RemoteEvent>,
+        (config, fingerprint): (Arc<rustls::ServerConfig>, String),
+    ) -> Result<Self> {
+        anyhow::ensure!(!token.trim().is_empty(), "An Orbit bridge token is required");
+        let acceptor = tokio_rustls::TlsAcceptor::from(config);
         let id = NEXT_SERVER_ID.fetch_add(1, Ordering::Relaxed);
         let cmd_tx = RemoteSender { server_id: id, events };
-        let bind_addr = format!("0.0.0.0:{port}");
-        let listener = TcpListener::bind(&bind_addr)
+        let listener = TcpListener::bind(address)
             .await
-            .with_context(|| format!("Failed to bind remote control server on {bind_addr}"))?;
+            .with_context(|| format!("Failed to bind remote control server on {address}"))?;
+        let bind_addr = listener.local_addr()?.to_string();
 
-        let lan_ip = detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
-        let lan_url = format!("http://{lan_ip}:{port}");
+        let lan_ip = if address.ip().is_loopback() {
+            address.ip().to_string()
+        } else {
+            detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_owned())
+        };
+        let port = listener.local_addr()?.port();
+        let lan_url = format!("https://{lan_ip}:{port}");
 
         let (broadcast_tx, _) = broadcast::channel::<String>(256);
         let snapshot = Arc::new(Mutex::new(initial_snapshot));
@@ -152,9 +173,12 @@ impl RemoteServer {
                         let cnt = Arc::clone(&cnt_arc);
                         let cmd_tx = cmd_tx.clone();
                         let tok = tok_clone.clone();
+                        let acceptor = acceptor.clone();
                         connections.spawn(async move {
                             let _permit = permit; // released when this connection ends
-                            let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx).await;
+                            if let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                                let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx).await;
+                            }
                         });
                     }
                 }
@@ -168,6 +192,7 @@ impl RemoteServer {
             lan_url,
             port,
             token,
+            fingerprint,
             broadcast_tx,
             snapshot,
             client_count,
@@ -209,7 +234,7 @@ impl RemoteServer {
 }
 
 async fn handle_connection(
-    mut stream: TcpStream,
+    mut stream: impl BridgeStream,
     token: String,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     broadcast_tx: broadcast::Sender<String>,
@@ -346,7 +371,7 @@ async fn handle_connection(
 }
 
 async fn run_ws_session(
-    mut stream: TcpStream,
+    mut stream: impl BridgeStream,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     broadcast_tx: broadcast::Sender<String>,
     client_count: Arc<AtomicUsize>,
@@ -373,7 +398,7 @@ async fn run_ws_session(
     }
 
     let mut rx = broadcast_tx.subscribe();
-    let (mut reader, mut writer) = stream.into_split();
+    let (mut reader, mut writer) = tokio::io::split(stream);
     let (direct_tx, mut direct_rx) = mpsc::unbounded_channel::<String>();
 
     let write = async move {
@@ -541,7 +566,7 @@ fn ct_eq(a: &str, b: &str) -> bool {
 
 fn is_authorized(token: &str, headers: &HashMap<String, String>, query: &str) -> bool {
     if token.is_empty() {
-        return true;
+        return false;
     }
     if let Some(auth) = headers.get("authorization")
         && let Some(presented) = auth.trim().strip_prefix("Bearer ")
@@ -562,20 +587,14 @@ fn is_authorized(token: &str, headers: &HashMap<String, String>, query: &str) ->
 
 /// A fresh 128-bit LAN bridge pairing token as 32 lowercase hex chars.
 /// Generated once and persisted so pairing links stay stable across restarts.
-pub fn generate_bridge_token() -> String {
+pub fn generate_bridge_token() -> Result<String, String> {
     let mut bytes = [0u8; 16];
-    // OS CSPRNG; falls back to a timestamp-seeded value only if the OS RNG is unavailable,
-    // which should never happen on a supported desktop platform.
-    if getrandom::fill(&mut bytes).is_err() {
-        let seed = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default() as u128
-            ^ (std::process::id() as u128).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        bytes = seed.to_le_bytes();
-    }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    getrandom::fill(&mut bytes).map_err(|error| format!("Could not generate an Orbit bridge token: {error}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 async fn read_http_request(
-    stream: &mut TcpStream,
+    stream: &mut impl BridgeStream,
 ) -> Result<Option<(String, String, HashMap<String, String>)>> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
@@ -610,7 +629,7 @@ async fn read_http_request(
 }
 
 async fn write_http_response(
-    stream: &mut TcpStream,
+    stream: &mut impl BridgeStream,
     status: &str,
     content_type: &str,
     body: &str,
@@ -789,8 +808,32 @@ fn sha1_digest(data: &[u8]) -> [u8; 20] {
     out
 }
 
-/// Outbound WebSocket client for controlling a phone's `agy-pocket` Termux bridge
-/// from `agytui` on PC (`ws://<phone-ip>:8787/ws`, or `ws://127.0.0.1:8787/ws` over `adb forward`).
+async fn verify_upgrade(reader: &mut (impl tokio::io::AsyncBufRead + Unpin), key: &str) -> Result<()> {
+    let mut reader = reader.take(8192);
+    let mut line = Vec::new();
+    reader.read_until(b'\n', &mut line).await?;
+    let status = std::str::from_utf8(&line)?.split_whitespace().take(2).collect::<Vec<_>>();
+    anyhow::ensure!(status == ["HTTP/1.1", "101"], "Orbit bridge rejected the WebSocket upgrade");
+    let expected = compute_ws_accept(key);
+    let mut accept = false;
+    loop {
+        line.clear();
+        anyhow::ensure!(reader.read_until(b'\n', &mut line).await? > 0, "Incomplete Orbit bridge handshake");
+        if line == b"\r\n" {
+            break;
+        }
+        if let Some((name, value)) = std::str::from_utf8(&line)?.split_once(':')
+            && name.eq_ignore_ascii_case("Sec-WebSocket-Accept")
+        {
+            anyhow::ensure!(!accept && value.trim() == expected, "Invalid WebSocket handshake response");
+            accept = true;
+        }
+    }
+    anyhow::ensure!(accept, "Missing WebSocket handshake response");
+    Ok(())
+}
+
+/// Outbound Orbit bridge client. Plaintext is reserved for loopback USB forwarding.
 pub struct RemotePhoneClient {
     tx: mpsc::UnboundedSender<String>,
     events_tx: mpsc::UnboundedSender<AcpEvent>,
@@ -801,60 +844,33 @@ impl RemotePhoneClient {
     pub async fn connect(
         url: &str,
         token: &str,
+        fingerprint: Option<&str>,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Result<Self> {
-        let trimmed = url
-            .trim()
-            .trim_start_matches("http://")
-            .trim_start_matches("https://")
-            .trim_start_matches("ws://")
-            .trim_start_matches("wss://")
-            .trim_end_matches('/');
-        let host_port = trimmed.split('/').next().unwrap_or(trimmed).to_string();
-        let ws_path = if token.is_empty() {
-            "/ws".to_string()
-        } else {
-            format!("/ws?token={token}")
-        };
-
-        let mut stream = TcpStream::connect(&host_port)
-            .await
-            .with_context(|| format!("Failed to connect to agy-pocket phone bridge at {host_port}"))?;
-
-        let key = b64_encode(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        anyhow::ensure!(token.bytes().all(|byte| byte.is_ascii_graphic()), "Invalid Orbit bridge token");
+        let endpoint = Endpoint::parse(url)?;
+        let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, endpoint.connect(fingerprint))
+            .await.context("Orbit bridge connection timed out")??;
+        let (reader, mut writer) = tokio::io::split(stream);
+        let mut reader = BufReader::new(reader);
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).map_err(|error| anyhow::anyhow!("Could not generate WebSocket nonce: {error}"))?;
+        let key = b64_encode(&nonce);
+        let host_port = endpoint.authority;
         let mut req = format!(
-            "GET {ws_path} HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+            "GET /ws HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
         );
         if !token.is_empty() {
             req.push_str(&format!("Authorization: Bearer {token}\r\n"));
         }
         req.push_str("\r\n");
-        stream.write_all(req.as_bytes()).await?;
-        stream.flush().await?;
-
-        // Read HTTP 101 Switching Protocols response
-        let mut hdr_buf = Vec::new();
-        let mut tmp = [0u8; 1024];
-        loop {
-            let n = stream.read(&mut tmp).await?;
-            if n == 0 {
-                anyhow::bail!("Phone bridge closed connection during WebSocket handshake");
-            }
-            hdr_buf.extend_from_slice(&tmp[..n]);
-            if hdr_buf.windows(4).any(|w| w == b"\r\n\r\n") || hdr_buf.len() > 8192 {
-                break;
-            }
-        }
-        let hdr_str = String::from_utf8_lossy(&hdr_buf);
-        if !hdr_str.contains("101") {
-            anyhow::bail!(
-                "Phone bridge rejected WebSocket upgrade: {}",
-                hdr_str.lines().next().unwrap_or("unknown")
-            );
-        }
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+            writer.write_all(req.as_bytes()).await?;
+            writer.flush().await?;
+            verify_upgrade(&mut reader, &key).await
+        }).await.context("Orbit bridge WebSocket upgrade timed out")??;
 
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        let (mut reader, mut writer) = stream.into_split();
 
         let tx_log = events_tx.clone();
         let writer_handle = tokio::spawn(async move {
@@ -1202,6 +1218,34 @@ fn detect_lan_ip() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pinned_local_bridge_disconnects_when_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::orbit::tls::server_identity_at(dir.path()).unwrap();
+        let (events, mut remote_rx) = mpsc::unbounded_channel();
+        let token = "local-regression-test";
+        let server = RemoteServer::start_on(
+            ([127, 0, 0, 1], 0).into(),
+            token.to_owned(),
+            RemoteSnapshot::default(),
+            events,
+            identity,
+        ).await.unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let _client = RemotePhoneClient::connect(&server.lan_url, token, Some(&server.fingerprint), tx).await.unwrap();
+        let connected = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(connected.for_server(Some(&server)), Some(RemoteCommand::ClientCountChanged(1))));
+        server.stop().await;
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+            while let Some(event) = rx.recv().await {
+                if matches!(event, AcpEvent::Disconnected(_)) {
+                    return;
+                }
+            }
+            panic!("Bridge closed without reporting disconnection");
+        }).await.unwrap();
+    }
 
     #[test]
     fn phone_session_refresh_applies_one_complete_snapshot() {

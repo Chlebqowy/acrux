@@ -1295,6 +1295,7 @@ pub(crate) async fn connect_peer(
     url: &str,
     token: &str,
     workspace: &str,
+    fingerprint: Option<&str>,
     state: &mut AppState,
     client: &mut Option<AgentClient>,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
@@ -1308,7 +1309,7 @@ pub(crate) async fn connect_peer(
     state.tools.clear();
     state.plan.clear();
     state.connection = ConnectionState::Connecting;
-    match RemotePhoneClient::connect(url, token, acp_tx.clone()).await {
+    match RemotePhoneClient::connect(url, token, fingerprint, acp_tx.clone()).await {
         Ok(peer) => {
             state.remote_peer = true;
             state.peer_url = url.to_owned();
@@ -1671,7 +1672,7 @@ pub(crate) async fn execute_slash_command(
                 .cloned()
                 .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
             let tok = rest_args.get(1).cloned().unwrap_or_default();
-            connect_peer(&url, &tok, "", state, client, acp_tx).await;
+            connect_peer(&url, &tok, "", rest_args.get(2).map(String::as_str), state, client, acp_tx).await;
         }
         "/sync" => {
             let sub = rest_args
@@ -1838,6 +1839,8 @@ pub(crate) async fn execute_slash_command(
                         srv.stop().await;
                     }
                     state.remote_url = None;
+                    state.remote_token.clear();
+                    state.remote_fingerprint = None;
                     state.remote_clients = 0;
                     state.set_toast("Remote control stopped");
                 }
@@ -2070,7 +2073,13 @@ pub(crate) async fn start_remote_server(
     // historically empty `bins.remote_token` (which disabled auth entirely). A CLI-provided
     // token still wins if one was passed.
     let token = if bins.remote_token.trim().is_empty() {
-        state.config.ensure_remote_token()
+        match state.config.ensure_remote_token() {
+            Ok(token) => token,
+            Err(error) => {
+                state.error_banner = Some(error);
+                return;
+            }
+        }
     } else {
         bins.remote_token.clone()
     };
@@ -2079,6 +2088,7 @@ pub(crate) async fn start_remote_server(
             let url = srv.lan_url.clone();
             state.remote_url = Some(url.clone());
             state.remote_token = token;
+            state.remote_fingerprint = Some(srv.fingerprint.clone());
             state.remote_clients = 0;
             *remote_srv = Some(srv);
             state.set_toast(format!("Remote control listening on {url}"));
@@ -2098,6 +2108,8 @@ pub(crate) async fn toggle_remote_server(
     if let Some(srv) = remote_srv.take() {
         srv.stop().await;
         state.remote_url = None;
+        state.remote_token.clear();
+        state.remote_fingerprint = None;
         state.remote_clients = 0;
         state.set_toast("Mobile remote control stopped");
     } else {

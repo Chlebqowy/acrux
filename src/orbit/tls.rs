@@ -28,7 +28,11 @@ pub fn fingerprint(certificate: &[u8]) -> String {
 /// pairing link already handed out — stays stable across restarts.
 pub fn server_identity() -> Result<(Arc<ServerConfig>, String), String> {
     let dir = crate::config_dir().ok_or("Cannot locate the bridge configuration directory")?;
-    let (cert_der, key_der) = identity::load_or_generate(&dir)
+    server_identity_at(&dir)
+}
+
+pub(super) fn server_identity_at(dir: &std::path::Path) -> Result<(Arc<ServerConfig>, String), String> {
+    let (cert_der, key_der) = identity::load_or_generate(dir)
         .map_err(|e| format!("Cannot load or save bridge identity in {}: {e}", dir.display()))?;
     let fingerprint = fingerprint(&cert_der);
     let config = ServerConfig::builder()

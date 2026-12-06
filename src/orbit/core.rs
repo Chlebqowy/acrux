@@ -48,7 +48,7 @@ pub enum Cmd {
     Config(Box<AppConfig>),
     /// Settings "Use" on a bridge: drive the agent on another machine. Not a composer command, so
     /// the token never lands in the prompt history.
-    Connect { url: String, token: String, workspace: String },
+    Connect { url: String, token: String, workspace: String, fingerprint: Option<String> },
     /// Settings changed the default folder of a connected peer.
     PeerWorkspace(String),
     /// Look for the agent CLIs again (the home screen's "Check again").
@@ -804,8 +804,8 @@ impl Core {
                     state.effort_idx = i;
                 }
             }
-            Cmd::Connect { url, token, workspace } => {
-                connect_peer(&url, &token, &workspace, state, client, acp_tx).await;
+            Cmd::Connect { url, token, workspace, fingerprint } => {
+                connect_peer(&url, &token, &workspace, fingerprint.as_deref(), state, client, acp_tx).await;
             }
             Cmd::PeerWorkspace(workspace) => {
                 state.peer_workspace = workspace;

@@ -255,7 +255,8 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
         resets_7d_at: Some(now + 5.0 * 86_400_000.0),
         ..Default::default()
     };
-    state.remote_url = Some("http://192.168.1.42:8787".to_string());
+    state.remote_url = Some("https://192.168.1.42:8787".to_string());
+    state.remote_fingerprint = Some("ab".repeat(32));
     state.remote_clients = 1;
     state.fixed_turn_elapsed_secs = Some(if streaming { 14 } else { 9 });
     state.turn_active = streaming;

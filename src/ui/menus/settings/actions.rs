@@ -22,7 +22,7 @@ pub(crate) enum Ask {
     Install(BackendKind, bool),
     SignIn(BackendKind),
     CheckAgents,
-    Connect { url: String, token: String, workspace: String },
+    Connect { url: String, token: String, workspace: String, fingerprint: Option<String> },
     Disconnect,
     ToggleShare,
     CopyPairing,
@@ -83,10 +83,10 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             acrux.send(Cmd::DetectAgents);
             acrux.set_toast("Checking the agents again");
         }
-        Ask::Connect { url, token, workspace } => {
+        Ask::Connect { url, token, workspace, fingerprint } => {
             form.apply(&mut acrux.config, &mut acrux.prefs);
             acrux.apply_config();
-            acrux.send(Cmd::Connect { url, token, workspace });
+            acrux.send(Cmd::Connect { url, token, workspace, fingerprint });
             return true;
         }
         Ask::Disconnect => {
@@ -98,7 +98,7 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             if let Some(s) = acrux.active_state()
                 && let Some(url) = &s.remote_url
             {
-                ctx.copy_text(pairing_link(url, &s.remote_token));
+                ctx.copy_text(pairing_link(url, &s.remote_token, s.remote_fingerprint.as_deref()));
                 acrux.set_toast("Copied the pairing link");
             }
         }
