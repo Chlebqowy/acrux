@@ -52,6 +52,10 @@ pub struct Form {
     // Look: the custom theme's colours, and as they were when the window opened.
     pub palette: [String; 4],
     pub palette_was: [String; 4],
+    /// Each agent's own colours in the Custom theme (and as they were), and the one shown.
+    pub schemes: crate::orbit::theme::Schemes,
+    pub schemes_was: crate::orbit::theme::Schemes,
+    pub scheme_agent: usize,
     // Sync
     pub cloud: bool,
     pub locations: Vec<CloudLocation>,
@@ -102,6 +106,9 @@ impl Form {
             shortcuts: prefs.shortcuts.clone(),
             palette: palette.clone(),
             palette_was: palette,
+            schemes: Default::default(),
+            schemes_was: Default::default(),
+            scheme_agent: 0,
             cloud: c.auto_sync_cloud,
             locations: c.locations(),
             location: c.locations().iter().position(|l| l.id == c.active_location().id).unwrap_or(0),
@@ -227,6 +234,10 @@ impl Form {
     pub fn problem(&self) -> Option<(super::SettingsTab, &'static str)> {
         if self.palette != self.palette_was && !self.palette.iter().all(|c| super::kit::hex_colour(c).is_some()) {
             return Some((super::SettingsTab::Look, "Custom colours are #rrggbb hex values (e.g. #1a1b26)."));
+        }
+        let hex = |c: &String| c.trim().is_empty() || super::kit::hex_colour(c).is_some();
+        if self.schemes != self.schemes_was && !self.schemes.iter().flatten().all(hex) {
+            return Some((super::SettingsTab::Look, "Agent colours are #rrggbb hex values, or empty for the default."));
         }
         if !self.peers.iter().all(|p| full_url(&p.url)) {
             let text = "Enter a full URL starting with http:// or https:// (e.g. http://100.64.0.12:8787).";

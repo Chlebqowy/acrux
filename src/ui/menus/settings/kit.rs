@@ -319,14 +319,21 @@ pub fn hex_colour(value: &str) -> Option<Color32> {
 
 /// `.color-field`: label, hex field and swatch.
 pub fn colour_field(ui: &mut Ui, name: &str, value: &mut String, t: &Tokens) {
+    colour_field_or(ui, name, value, None, t);
+}
+
+/// [`colour_field`] that may stay empty when a `default` (`#rrggbb`) is given: the field then
+/// shows it as its hint and the swatch its colour.
+pub fn colour_field_or(ui: &mut Ui, name: &str, value: &mut String, default: Option<&str>, t: &Tokens) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = S2;
         let (r, _) = ui.allocate_exact_size(vec2(84.0, FIELD_H), Sense::hover());
         text_left(ui.painter(), TEXT.galley(ui, name, t.text2), r.left(), r.center().y, t.text2);
-        input_w(ui, 110.0, name, value, "#rrggbb", Input::Code, t);
+        input_w(ui, 110.0, name, value, default.unwrap_or("#rrggbb"), Input::Code, t);
         let (sw, _) = ui.allocate_exact_size(vec2(34.0, FIELD_H), Sense::hover());
         let sw = sw.shrink2(vec2(2.0, 5.0));
-        let colour = hex_colour(value);
+        let unset = value.trim().is_empty().then(|| default.and_then(hex_colour)).flatten();
+        let colour = unset.or_else(|| hex_colour(value));
         let line = if colour.is_some() { t.border_strong } else { t.danger };
         ui.painter().rect(sw, 4.0, colour.unwrap_or(Color32::TRANSPARENT), Stroke::new(1.0, line), StrokeKind::Inside);
     });

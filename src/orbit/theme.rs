@@ -94,6 +94,9 @@ pub struct Theme {
     pub diff_del_bg: Color,
     pub warn_bg: Color,
     pub danger_bg: Color,
+
+    /// Custom theme only: each agent's own colours (see [`AgentScheme`]); empty = defaults.
+    pub schemes: Schemes,
 }
 
 impl Theme {
@@ -111,11 +114,15 @@ impl Theme {
 
     /// User-customisable theme (`~/.config/acrux-ai/custom-theme.toml`, available to all users).
     pub fn load_custom() -> Self {
-        Self::load_toml_theme(
+        let mut theme = Self::load_toml_theme(
             ThemeMode::Custom,
             AppConfig::custom_theme_path(),
             "custom (~/.config/acrux-ai/custom-theme.toml)",
-        )
+        );
+        if let Some(text) = AppConfig::custom_theme_path().and_then(|p| fs::read_to_string(p).ok()) {
+            theme.schemes = schemes_in(&text);
+        }
+        theme
     }
 
     fn load_toml_theme(mode: ThemeMode, path_opt: Option<std::path::PathBuf>, fallback_note: &str) -> Self {
@@ -250,6 +257,7 @@ impl Theme {
             diff_del_bg: rgb_color(blend(bg_rgb, danger_rgb, 0.14)),
             warn_bg: rgb_color(blend(bg_rgb, warning_rgb, 0.14)),
             danger_bg: rgb_color(blend(bg_rgb, danger_rgb, 0.16)),
+            schemes: Schemes::default(),
         }
     }
 
@@ -296,6 +304,7 @@ impl Theme {
             diff_del_bg: c(blend(p.bg, p.danger, 0.14)),
             warn_bg: c(blend(p.bg, p.warning, 0.14)),
             danger_bg: c(blend(p.bg, p.danger, 0.16)),
+            schemes: Schemes::default(),
         }
         .for_engine(kind)
     }
@@ -497,6 +506,7 @@ impl Theme {
             diff_del_bg: rgb_color(blend(bg_rgb, danger_rgb, 0.13)),
             warn_bg: rgb_color(blend(bg_rgb, warning_rgb, 0.12)),
             danger_bg: rgb_color(blend(bg_rgb, danger_rgb, 0.14)),
+            schemes: Schemes::default(),
         }
     }
 
@@ -1052,6 +1062,50 @@ impl Theme {
     }
 }
 
+/// One agent's own colours in the Custom theme, `#rrggbb` in [`SCHEME_LABELS`] order (Orbit's
+/// `AgentScheme`: agent-1..3, agent-ink, fill-1..3, bg-1..3). An empty entry keeps the default.
+pub type AgentScheme = [String; 10];
+/// The schemes of every agent, in [`scheme_index`] order.
+pub type Schemes = [AgentScheme; 4];
+
+pub const SCHEME_LABELS: [&str; 10] =
+    ["Accent 1", "Accent 2", "Accent 3", "Ink", "Fill 1", "Fill 2", "Fill 3", "Sky 1", "Sky 2", "Sky 3"];
+/// The agents with a scheme, in storage order, with their `custom-theme.toml` keys.
+pub const SCHEME_AGENTS: [(BackendKind, &str); 4] =
+    [(BackendKind::Agy, "agy"), (BackendKind::Claude, "claude"), (BackendKind::Codex, "codex"), (BackendKind::Local, "local")];
+
+pub fn scheme_index(kind: BackendKind) -> usize {
+    SCHEME_AGENTS.iter().position(|(k, _)| *k == kind).unwrap_or(0)
+}
+
+/// The `[agent]` table of a custom theme file; entries that aren't `#rrggbb` stay empty.
+pub fn schemes_in(text: &str) -> Schemes {
+    let mut schemes = Schemes::default();
+    let Ok(table) = text.parse::<toml::Table>() else { return schemes };
+    for (scheme, (_, key)) in schemes.iter_mut().zip(SCHEME_AGENTS) {
+        let list = table.get("agent").and_then(|a| a.get(key)).and_then(toml::Value::as_array);
+        for (slot, value) in scheme.iter_mut().zip(list.into_iter().flatten()) {
+            *slot = value.as_str().filter(|c| parse_hex(c).is_some()).unwrap_or_default().trim().to_owned();
+        }
+    }
+    schemes
+}
+
+impl Theme {
+    /// Whether `kind` has any colour of its own in the Custom theme.
+    pub fn has_scheme(&self, kind: BackendKind) -> bool {
+        self.schemes[scheme_index(kind)].iter().any(|c| !c.is_empty())
+    }
+
+    /// Cheap change detector for caches.
+    pub fn schemes_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.schemes.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
 /// `text` (a custom theme file, possibly empty) with `colours` set for [`CUSTOM_ROLES`]; the
 /// rest of the file is kept.
 pub fn with_custom_colours(text: &str, colours: &[String; 4]) -> Result<String, String> {
@@ -1069,10 +1123,32 @@ pub fn with_custom_colours(text: &str, colours: &[String; 4]) -> Result<String, 
     toml::to_string_pretty(&table).map_err(|e| e.to_string())
 }
 
-pub fn save_custom_colours(colours: &[String; 4]) -> Result<(), String> {
+/// `text` with the `[agent]` table set to `schemes`; removed when every entry is empty.
+pub fn with_schemes(text: &str, schemes: &Schemes) -> Result<String, String> {
+    let mut table: toml::Table = text.parse().map_err(|e| format!("custom-theme.toml: {e}"))?;
+    let mut agents = toml::Table::new();
+    for (scheme, (_, key)) in schemes.iter().zip(SCHEME_AGENTS) {
+        if scheme.iter().all(String::is_empty) {
+            continue;
+        }
+        if let Some(bad) = scheme.iter().find(|c| !c.trim().is_empty() && parse_hex(c).is_none()) {
+            return Err(format!("{bad:?} is not a #rrggbb colour"));
+        }
+        let list = scheme.iter().map(|c| toml::Value::String(c.trim().to_owned())).collect();
+        agents.insert(key.to_owned(), toml::Value::Array(list));
+    }
+    if agents.is_empty() {
+        table.remove("agent");
+    } else {
+        table.insert("agent".to_owned(), toml::Value::Table(agents));
+    }
+    toml::to_string_pretty(&table).map_err(|e| e.to_string())
+}
+
+pub fn save_custom_colours(colours: &[String; 4], schemes: &Schemes) -> Result<(), String> {
     let path = AppConfig::custom_theme_path().ok_or("no home folder")?;
     let text = fs::read_to_string(&path).unwrap_or_default();
-    let new = with_custom_colours(&text, colours)?;
+    let new = with_schemes(&with_custom_colours(&text, colours)?, schemes)?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -1092,5 +1168,19 @@ mod custom_colour_tests {
         assert_eq!(table["role"]["info"].as_str(), Some("#123456"));
         assert_eq!(table["role"]["surface"].as_str(), Some("#202020"));
         assert!(with_custom_colours("", &["red"; 4].map(str::to_owned)).is_err());
+    }
+
+    #[test]
+    fn schemes_round_trip_and_clear() {
+        let mut schemes = Schemes::default();
+        schemes[1][3] = "#112233".to_owned();
+        let out = with_schemes("bg = \"#000000\"
+", &schemes).unwrap();
+        let back = schemes_in(&out);
+        assert_eq!(back[1][3], "#112233");
+        assert!(back[0].iter().all(String::is_empty));
+        schemes[1][3] = "nope".to_owned();
+        assert!(with_schemes("", &schemes).is_err());
+        assert!(!with_schemes(&out, &Schemes::default()).unwrap().contains("agent"));
     }
 }

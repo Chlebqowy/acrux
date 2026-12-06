@@ -4,8 +4,10 @@
 use egui::Ui;
 
 use super::form::Form;
-use super::kit::{checkbox, colour_field, field, hint, pill, row, section, segmented, switch};
+use super::kit::{checkbox, colour_field, colour_field_or, field, hint, pill, row, section, segmented, switch};
+use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
+use crate::orbit::theme::{SCHEME_AGENTS, SCHEME_LABELS, Theme, scheme_index};
 use crate::ui::Acrux;
 use crate::ui::chat_fold::FilesFoldMode;
 use crate::ui::fx::Effects;
@@ -34,10 +36,11 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
                 }
                 hint(ui, "Saved to custom-theme.toml with \"Save settings\".", t);
             });
+            field(ui, "Agent colour schemes", t, |ui| scheme(ui, form, &acrux.theme, t));
         }
         field(ui, "Agent colours", t, |ui| {
             colours = checkbox(ui, &mut acrux.prefs.per_agent_colors, "Colours follow the active agent", t);
-            hint(ui, "When off, every agent uses Acrux gold. Paper and Custom always keep one accent.", t);
+            hint(ui, "When off, every agent uses Acrux gold. Paper always keeps one accent; Custom does unless an agent has colours of its own.", t);
         });
         field(ui, "Font", t, |ui| switch(ui, ["Orbit (default)", "System font"], &mut system_font, t));
         field(ui, "Effects", t, |ui| {
@@ -130,4 +133,29 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
     } else if chat_changed && acrux.demo.is_none() {
         acrux.prefs.save();
     }
+}
+
+/// Orbit's "Agent colour schemes": one agent's ten colours at a time. An empty field keeps the
+/// colour the Custom theme gives that agent (shown as the placeholder).
+fn scheme(ui: &mut Ui, form: &mut Form, theme: &Theme, t: &Tokens) {
+    let names = SCHEME_AGENTS.map(|(kind, _)| kind.label());
+    segmented(ui, &names, &mut form.scheme_agent, t);
+    let kind: BackendKind = SCHEME_AGENTS[form.scheme_agent.min(3)].0;
+    // What each empty field falls back to: the tokens without this agent's own colours.
+    let mut unset = theme.clone();
+    unset.schemes[scheme_index(kind)] = Default::default();
+    let shown = Tokens::build(&unset, Some(kind), 0.0, 1.0);
+    let defaults = [
+        shown.ramp[1], shown.ramp[2], shown.ramp[3], shown.ramp[0], shown.fill[0], shown.fill[1], shown.fill[1],
+        shown.sky.mesh[0], shown.sky.mesh[1], shown.sky.mesh[2],
+    ];
+    for ((label, value), default) in SCHEME_LABELS.iter().zip(&mut form.schemes[scheme_index(kind)]).zip(defaults) {
+        let placeholder = format!("#{:02x}{:02x}{:02x}", default.r(), default.g(), default.b());
+        colour_field_or(ui, label, value, Some(&placeholder), t);
+    }
+    hint(
+        ui,
+        "Accent: highlights and gradients. Ink: coloured text and links. Fill: buttons (Fill 3 isn't used on the desktop). Sky: backdrop. Empty fields keep the default.",
+        t,
+    );
 }
