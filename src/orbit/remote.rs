@@ -11,7 +11,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, mpsc, Mutex};
+use tokio::sync::{broadcast, mpsc, Mutex, Semaphore};
+use std::time::Duration;
+
+/// Cap on concurrent client connections, so a hostile peer can't exhaust tasks/sockets.
+const MAX_CONNECTIONS: usize = 64;
+/// How long a client may take to send its complete HTTP request line + headers before we
+/// drop it. Bounds slowloris-style connection holding during the handshake phase.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Commands sent from a connected `agy-pocket` mobile client to `agytui`.
 #[derive(Debug, Clone)]
@@ -92,6 +99,7 @@ impl RemoteServer {
         let snap_arc = Arc::clone(&snapshot);
         let cnt_arc = Arc::clone(&client_count);
         let tok_clone = token.clone();
+        let conn_limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
 
         tokio::spawn(async move {
             loop {
@@ -101,12 +109,18 @@ impl RemoteServer {
                         let Ok((stream, _peer)) = accept_res else {
                             continue;
                         };
+                        // Bound concurrent handlers; drop the connection when saturated so a
+                        // hostile peer can't exhaust tasks/sockets (slowloris, connection flood).
+                        let Ok(permit) = Arc::clone(&conn_limit).try_acquire_owned() else {
+                            continue;
+                        };
                         let b_tx = b_tx.clone();
                         let snap = Arc::clone(&snap_arc);
                         let cnt = Arc::clone(&cnt_arc);
                         let cmd_tx = cmd_tx.clone();
                         let tok = tok_clone.clone();
                         tokio::spawn(async move {
+                            let _permit = permit; // released when this connection ends
                             let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx).await;
                         });
                     }
@@ -165,7 +179,13 @@ async fn handle_connection(
     client_count: Arc<AtomicUsize>,
     cmd_tx: mpsc::UnboundedSender<RemoteCommand>,
 ) -> Result<()> {
-    let Some((method, target, headers)) = read_http_request(&mut stream).await? else {
+    // Bound the handshake phase so a slow/stalled client can't hold the connection (and its
+    // semaphore permit) open indefinitely.
+    let Ok(read_res) = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_http_request(&mut stream)).await
+    else {
+        return Ok(());
+    };
+    let Some((method, target, headers)) = read_res? else {
         return Ok(());
     };
 
@@ -177,22 +197,26 @@ async fn handle_connection(
         return Ok(());
     }
 
-    // Public health endpoint (matches agy-pocket bridge)
+    // Public health endpoint (matches agy-pocket bridge). Kept reachable without a token so a
+    // paired client can probe reachability / version / whether auth is on — but sensitive
+    // details (absolute workspace path, hostname, backend) are only revealed to an authorized
+    // caller, so an unauthenticated LAN scanner learns nothing about what's open.
     if path == "/health" {
         let s = snapshot.lock().await.clone();
+        let authed = is_authorized(&token, &headers, query);
         let body = json!({
             "ok": true,
             "name": "agytui-remote",
             "version": env!("CARGO_PKG_VERSION"),
             "peerCompat": crate::PEER_COMPAT,
-            "host": s.host,
+            "host": if authed { s.host } else { String::new() },
             "platform": if cfg!(target_os = "windows") { "win32" } else { std::env::consts::OS },
             "arch": std::env::consts::ARCH,
             "agyBin": "agytui",
             "agyAvailable": true,
             "acpRunning": s.acp_running,
-            "backend": s.backend_name,
-            "workspaceRoot": s.cwd,
+            "backend": if authed { s.backend_name } else { String::new() },
+            "workspaceRoot": if authed { s.cwd } else { String::new() },
             "authRequired": !token.is_empty(),
             "sessionCount": 1
         })
@@ -208,6 +232,21 @@ async fn handle_connection(
             "401 Unauthorized",
             "application/json",
             r#"{"error":"Unauthorized: invalid or missing bridge token"}"#,
+        )
+        .await?;
+        return Ok(());
+    }
+
+    // Reject any WebSocket upgrade that carries a browser `Origin` header. The only legitimate
+    // clients (the Orbit phone app and Acrux's own Rust client) are native and send no Origin;
+    // a cross-site script driving `new WebSocket(...)` always does. This blocks drive-by
+    // CSWSH independently of the token (defense in depth).
+    if path == "/ws" && headers.contains_key("origin") {
+        write_http_response(
+            &mut stream,
+            "403 Forbidden",
+            "application/json",
+            r#"{"error":"Forbidden: cross-origin WebSocket connections are not allowed"}"#,
         )
         .await?;
         return Ok(());
@@ -445,21 +484,52 @@ fn split_path_query(target: &str) -> (&str, &str) {
     }
 }
 
+/// Constant-time string compare, so matching a token can't be timed byte by byte.
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn is_authorized(token: &str, headers: &HashMap<String, String>, query: &str) -> bool {
     if token.is_empty() {
         return true;
     }
     if let Some(auth) = headers.get("authorization")
-        && auth.trim() == format!("Bearer {token}") {
-            return true;
-        }
+        && let Some(presented) = auth.trim().strip_prefix("Bearer ")
+        && ct_eq(presented.trim(), token)
+    {
+        return true;
+    }
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=')
-            && k == "token" && v == token {
-                return true;
-            }
+            && k == "token"
+            && ct_eq(v, token)
+        {
+            return true;
+        }
     }
     false
+}
+
+/// A fresh 128-bit LAN bridge pairing token as 32 lowercase hex chars.
+/// Generated once and persisted so pairing links stay stable across restarts.
+pub fn generate_bridge_token() -> String {
+    let mut bytes = [0u8; 16];
+    // OS CSPRNG; falls back to a timestamp-seeded value only if the OS RNG is unavailable,
+    // which should never happen on a supported desktop platform.
+    if getrandom::fill(&mut bytes).is_err() {
+        let seed = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default() as u128
+            ^ (std::process::id() as u128).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        bytes = seed.to_le_bytes();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 async fn read_http_request(

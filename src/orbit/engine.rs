@@ -2036,11 +2036,19 @@ pub(crate) async fn start_remote_server(
     remote_tx: mpsc::UnboundedSender<RemoteCommand>,
 ) {
     let snap = build_remote_snapshot(state);
-    match RemoteServer::start(bins.remote_port, bins.remote_token.clone(), snap, remote_tx).await {
+    // Always authenticate the bridge: generate+persist a token on first use instead of the
+    // historically empty `bins.remote_token` (which disabled auth entirely). A CLI-provided
+    // token still wins if one was passed.
+    let token = if bins.remote_token.trim().is_empty() {
+        state.config.ensure_remote_token()
+    } else {
+        bins.remote_token.clone()
+    };
+    match RemoteServer::start(bins.remote_port, token.clone(), snap, remote_tx).await {
         Ok(srv) => {
             let url = srv.lan_url.clone();
             state.remote_url = Some(url.clone());
-            state.remote_token = bins.remote_token.clone();
+            state.remote_token = token;
             state.remote_clients = 0;
             *remote_srv = Some(srv);
             state.set_toast(format!("Remote control listening on {url}"));
