@@ -7,12 +7,14 @@
 //! every frame ([`hide_background`]). A started app is closed with its tab (it may ask to save
 //! first, as a normal window); a taken-over window is given back to the desktop instead.
 
+mod fullscreen;
 mod view;
 
 use std::path::PathBuf;
 
-use apphost::{Hosted, Launch, Parent, Place, Status, WindowId, WindowInfo};
+use apphost::{Hosted, InputCapture, Launch, Parent, Place, Status, WindowId, WindowInfo};
 
+pub(crate) use fullscreen::Fullscreen;
 pub use view::show;
 
 /// What the tab holds.
@@ -42,6 +44,7 @@ pub enum Phase {
 /// Something the tab asks of the shell after drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppAction {
+    Fullscreen,
     CloseTab,
     Toast(String),
 }
@@ -53,7 +56,7 @@ pub struct AppTab {
     error: Option<String>,
     /// On screen last frame: showing it again gives it the keyboard.
     visible: bool,
-    input_captured: bool,
+    input_capture: InputCapture,
     demo: bool,
     /// Let go of because Acrux is quitting: never starts again.
     closing: bool,
@@ -62,13 +65,13 @@ pub struct AppTab {
 impl AppTab {
     /// A tab that starts `launch` when it is first shown.
     pub fn launch(launch: Launch) -> Self {
-        Self { source: Source::Launch(launch), hosted: None, error: None, visible: false, input_captured: false, demo: false, closing: false }
+        Self { source: Source::Launch(launch), hosted: None, error: None, visible: false, input_capture: InputCapture::default(), demo: false, closing: false }
     }
 
     /// A tab that takes over the open window `info`.
     pub fn attach(info: &WindowInfo) -> Self {
         let source = Source::Window { id: info.id, title: info.title.clone(), program: info.program.clone() };
-        Self { source, hosted: None, error: None, visible: false, input_captured: false, demo: false, closing: false }
+        Self { source, hosted: None, error: None, visible: false, input_capture: InputCapture::default(), demo: false, closing: false }
     }
 
     /// For screenshots: shows the tab's frame, starts nothing.
@@ -150,14 +153,14 @@ impl AppTab {
 
     /// Closes the app (a started one) and starts it again on the next frame.
     pub fn restart(&mut self) {
-        self.input_captured = false;
+        self.input_capture = InputCapture::default();
         self.hosted = None;
         self.error = None;
     }
 
     /// Hands the window back to the desktop as a normal window.
     pub fn release(&mut self) {
-        self.input_captured = false;
+        self.input_capture = InputCapture::default();
         if let Some(hosted) = self.hosted.as_mut() {
             hosted.release();
         }
@@ -165,7 +168,7 @@ impl AppTab {
 
     /// Closes a started app and gives a taken-over window back (Acrux is quitting).
     pub fn shut(&mut self) {
-        self.input_captured = false;
+        self.input_capture = InputCapture::default();
         self.hosted = None;
         self.closing = true;
     }
@@ -188,7 +191,9 @@ impl AppTab {
             hosted.focus();
         }
         self.visible = visible;
-        self.input_captured &= visible;
+        if !visible {
+            self.input_capture = InputCapture::default();
+        }
         changed
     }
 
@@ -205,10 +210,14 @@ impl AppTab {
 
     pub fn update_input_capture(&mut self, ctx: &egui::Context) -> bool {
         let wake = ctx.clone();
-        self.input_captured = self.visible && self.hosted.as_mut().is_some_and(|hosted| {
+        self.input_capture = self.hosted.as_mut().filter(|_| self.visible).map_or_else(InputCapture::default, |hosted| {
             hosted.capture_input(crate::window::parent(ctx), move || wake.request_repaint())
         });
-        self.input_captured
+        self.input_capture.active
+    }
+
+    fn can_fullscreen(&self) -> bool {
+        cfg!(windows) && (self.demo || self.input_capture.ready)
     }
 
     /// Whether its window is on screen now (clicks elsewhere take the keyboard back).

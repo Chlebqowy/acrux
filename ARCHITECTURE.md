@@ -101,6 +101,8 @@ src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [
                     Windows confines the pointer only while the hosted window has focus.
                     The native hook reserves Ctrl+Alt+F12 to release capture and refocus Acrux.
                     The release hint sits in the toolbar so capture does not resize the host.
+                    On Windows the toolbar can switch to a temporary one-leaf layout that fills
+                    Acrux's client area. Ctrl+Alt+F11 toggles it independently of input capture.
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),

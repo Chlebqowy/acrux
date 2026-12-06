@@ -5,7 +5,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_F12, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, VK_CONTROL, VK_F11, VK_F12, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, ClipCursor, GUITHREADINFO, GetClipCursor, GetGUIThreadInfo, GetSystemMetrics,
@@ -16,6 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::same_rect;
+use crate::InputCapture;
 
 const FOCUS_TIMER: usize = 1;
 const FOCUS_INTERVAL_MS: u32 = 32;
@@ -26,7 +27,8 @@ struct State {
     active: bool,
     release: bool,
     suspended: bool,
-    release_key_down: bool,
+    toggle_fullscreen: bool,
+    held_shortcuts: [bool; 2],
     wake: Box<dyn Fn()>,
 }
 
@@ -135,17 +137,23 @@ impl Capture {
                 active: false,
                 release: false,
                 suspended: false,
-                release_key_down: false,
+                toggle_fullscreen: false,
+                held_shortcuts: [false; 2],
                 wake: Box::new(wake),
             });
         });
         Some(Self { keyboard, window })
     }
 
-    pub(super) fn poll(&self) -> (bool, bool) {
+    pub(super) fn poll(&self) -> InputCapture {
         with_state(|state| {
             state.refresh();
-            (state.active, take(&mut state.release))
+            InputCapture {
+                ready: true,
+                active: state.active,
+                released: take(&mut state.release),
+                toggle_fullscreen: take(&mut state.toggle_fullscreen),
+            }
         })
         .unwrap_or_default()
     }
@@ -179,30 +187,38 @@ unsafe extern "system" fn check_focus(window: HWND, _: u32, _: usize, _: u32) {
 }
 
 unsafe extern "system" fn keyboard(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32
-        && unsafe { (*(data as *const KBDLLHOOKSTRUCT)).vkCode } == u32::from(VK_F12)
-        && with_state(|state| match message as u32 {
-            WM_KEYUP | WM_SYSKEYUP => take(&mut state.release_key_down),
-            WM_KEYDOWN | WM_SYSKEYDOWN if state.release_key_down => true,
-            WM_KEYDOWN | WM_SYSKEYDOWN
-                if state.active && release_modifiers() && focused(state.window) =>
-            {
-                state.release_key_down = true;
-                state.release = true;
-                state.suspended = true;
-                state.unclip();
-                (state.wake)();
-                true
-            }
-            _ => false,
-        }) == Some(true)
-    {
-        return 1;
+    if code == HC_ACTION as i32 {
+        let key = unsafe { (*(data as *const KBDLLHOOKSTRUCT)).vkCode };
+        if let Some(slot) = [VK_F11, VK_F12].iter().position(|&shortcut| u32::from(shortcut) == key)
+            && with_state(|state| match message as u32 {
+                WM_KEYUP | WM_SYSKEYUP => take(&mut state.held_shortcuts[slot]),
+                WM_KEYDOWN | WM_SYSKEYDOWN if state.held_shortcuts[slot] => true,
+                WM_KEYDOWN | WM_SYSKEYDOWN
+                    if (slot == 0 || state.active)
+                        && shortcut_modifiers()
+                        && focused(state.window) =>
+                {
+                    state.held_shortcuts[slot] = true;
+                    if slot == 0 {
+                        state.toggle_fullscreen = !state.toggle_fullscreen;
+                    } else {
+                        state.release = true;
+                        state.suspended = true;
+                        state.unclip();
+                    }
+                    (state.wake)();
+                    true
+                }
+                _ => false,
+            }) == Some(true)
+        {
+            return 1;
+        }
     }
     unsafe { CallNextHookEx(null_mut(), code, message, data) }
 }
 
-fn release_modifiers() -> bool {
+fn shortcut_modifiers() -> bool {
     let down = |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 };
     down(VK_CONTROL) && down(VK_MENU) && ![VK_SHIFT, VK_LWIN, VK_RWIN].into_iter().any(down)
 }

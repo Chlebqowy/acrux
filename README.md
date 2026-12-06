@@ -81,6 +81,8 @@ The Subagents view can copy the filtered report as CSV.
 * On Windows, focusing an embedded app captures the pointer in its window. The game receives
   keyboard input directly. Press `Ctrl+Alt+F12` to release capture and return to Acrux, then
   click the embedded app to capture again. OS shortcuts remain under system control.
+* The Windows App tab's **Fullscreen** button fills Acrux's client area at its current size.
+  Press `Ctrl+Alt+F11` to toggle fullscreen independently of input capture.
 * `Keymap` with `"cmd+shift+k"` syntax, focus-scoped bindings, later-wins overrides, and
   sensible behaviour while a text field has focus. Matched keys are consumed, so widgets don't
   see them too.

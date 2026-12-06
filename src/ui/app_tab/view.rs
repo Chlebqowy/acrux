@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use egui::{Id, Rect, Ui, pos2};
 
-use super::{AppAction, AppTab, Phase};
+use super::{AppAction, AppTab, Fullscreen, Phase};
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::Icon;
 use crate::ui::style::Tokens;
@@ -13,8 +13,8 @@ use crate::ui::terminal::view::{GAP, KEY_H, KeyLook, TuiKey, empty_hint, toolbar
 
 /// How often a starting app is looked for, a drifting one resettled, and a shown one checked.
 const WAITING: Duration = Duration::from_millis(250);
-const SETTLE: Duration = Duration::from_millis(120);
-const SHOWN: Duration = Duration::from_secs(1);
+pub(super) const SETTLE: Duration = Duration::from_millis(120);
+pub(super) const SHOWN: Duration = Duration::from_secs(1);
 
 /// Draws the tab in the body area. `covered`: a menu or dialog is open over the body, so the
 /// app's window (always on top of egui) steps aside.
@@ -29,14 +29,20 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
     let shown = phase == Phase::Shown;
     let restart = TuiKey::new(if shown { "Restart" } else { "Start again" }, KeyLook::Tone(t.warning));
     let give_back = TuiKey::new("Give back", KeyLook::Tone(t.accent));
+    let fullscreen = TuiKey::new("Fullscreen", KeyLook::Tone(t.accent));
     let close = TuiKey::new("Close tab", KeyLook::Tone(t.accent));
     let restartable = app.restartable() && matches!(phase, Phase::Shown | Phase::Closed | Phase::Failed(_));
     let stuck = !app.restartable() && matches!(phase, Phase::Closed | Phase::Failed(_));
     let release = TuiKey::new("Ctrl+Alt+F12 releases input", KeyLook::Tone(t.accent));
-    let captured = app.input_captured && !covered;
+    let captured = app.input_capture.active && !covered;
+    let fullscreen_available = app.can_fullscreen() && !covered;
+    if fullscreen_available && Fullscreen::toggle_requested(ui, app) {
+        actions.push(AppAction::Fullscreen);
+    }
+    let can_fullscreen = fullscreen_available && !captured;
     let spacing = 6.0;
     let mut right_w = 0.0;
-    for (key, on) in [(&release, captured), (&give_back, shown), (&restart, restartable), (&close, stuck)] {
+    for (key, on) in [(&release, captured), (&fullscreen, can_fullscreen), (&give_back, shown), (&restart, restartable), (&close, stuck)] {
         if on {
             right_w += key.width(ui) + if right_w > 0.0 { spacing } else { 0.0 };
         }
@@ -53,6 +59,11 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
             ui.spacing_mut().item_spacing.x = spacing;
             if captured {
                 release.static_label().show(ui, t);
+            }
+            if can_fullscreen
+                && fullscreen.show(ui, t).on_hover_text("Fill the Acrux window (Ctrl+Alt+F11)").clicked()
+            {
+                actions.push(AppAction::Fullscreen);
             }
             if shown && give_back.show(ui, t).on_hover_text("Hand the window back to the desktop and close this tab").clicked() {
                 app.release();
@@ -121,7 +132,7 @@ fn clear_of(host: Rect, guide: Option<Rect>) -> Rect {
 }
 
 /// `rect` in the window's physical pixels, and on the screen in points (macOS docking).
-fn place(ctx: &egui::Context, rect: Rect) -> apphost::Place {
+pub(super) fn place(ctx: &egui::Context, rect: Rect) -> apphost::Place {
     let ppp = ctx.pixels_per_point();
     let px = |v: f32| (v * ppp).round() as i32;
     let left = px(rect.left());

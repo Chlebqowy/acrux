@@ -65,6 +65,8 @@ pub struct App {
     /// Named layout trees; `current` is the one shown.
     pub layouts: BTreeMap<Name, Node>,
     pub current: Name,
+    /// Layout and focus to persist while a temporary view is visible.
+    pub(crate) view_to_save: Option<(Name, Option<Name>)>,
     pub theme: Theme,
     pub keymap: Keymap,
     pub errors: ErrorLog,
@@ -113,6 +115,7 @@ impl App {
         let sender = events.sender();
         Self {
             current: config.app.start_layout,
+            view_to_save: None,
             debug: config.app.debug,
             errors: ErrorLog::new(config.app.error_capacity),
             renderer: Box::new(StandardRenderer::new(config.app.draw_order)),
@@ -714,8 +717,9 @@ impl App {
 
     /// Write the persisted state (layout, focus, debug flag, `Component::save`) to `storage`.
     pub fn save_state(&self, storage: &mut dyn eframe::Storage) {
-        storage.set_string(STORAGE_LAYOUT, self.current.to_string());
-        storage.set_string(STORAGE_FOCUS, self.focus.map(|f| f.to_string()).unwrap_or_default());
+        let (layout, focus) = self.view_to_save.unwrap_or((self.current, self.focus));
+        storage.set_string(STORAGE_LAYOUT, layout.to_string());
+        storage.set_string(STORAGE_FOCUS, focus.map(|f| f.to_string()).unwrap_or_default());
         storage.set_string(STORAGE_DEBUG, self.debug.to_string());
         for name in self.components.names() {
             if let Some(state) = self.components.get(name).and_then(|c| c.save()) {

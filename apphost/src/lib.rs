@@ -40,6 +40,15 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 /// macOS).
 pub type WindowId = u64;
 
+/// Native capture state for the shown window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct InputCapture {
+    pub ready: bool,
+    pub active: bool,
+    pub released: bool,
+    pub toggle_fullscreen: bool,
+}
+
 /// How long a launched app may take to show a window.
 const SEARCH_FOR: Duration = Duration::from_secs(30);
 /// How often to look for it meanwhile.
@@ -362,13 +371,13 @@ impl Hosted {
 
     /// Updates the native capture for the visible window. The release chord returns focus to
     /// the host without hiding the window. Cursor confinement is currently supported on Win32.
-    pub fn capture_input(&mut self, parent: Parent, wake: impl Fn() + 'static) -> bool {
+    pub fn capture_input(&mut self, parent: Parent, wake: impl Fn() + 'static) -> InputCapture {
         #[cfg(windows)]
         if self.applied.is_some_and(|(place, _)| place.is_some()) && let Some(window) = &mut self.window {
             return sys::capture_input(window, parent, wake);
         }
         let _ = (parent, wake);
-        false
+        InputCapture::default()
     }
 
     /// Whether the OS cursor is currently owned by the hosted app (inside its view or held by

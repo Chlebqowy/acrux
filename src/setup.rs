@@ -40,13 +40,14 @@ pub fn build_with(config: Config, shell: Shell) -> App {
     let menu_shell = shell.clone();
     let filter_shell = shell.clone();
     let command_hook = commands::hook(shell.clone());
+    let fullscreen = app_tab::Fullscreen::new(shell.clone());
     let errors = menus::ErrorModal::new(shell.clone(), config.popup.clone());
     let app = App::new(config);
     let sender = app.sender();
     let mut previous = crate::ui::shortcuts::Overrides::new();
     let mut remapped = Vec::new();
     let mut app = app
-        .with_components(components(shell))
+        .with_components(components(shell).with(app_tab::Fullscreen::NAME, fullscreen.clone()))
         .with_renderer(renderer)
         .with_error_view(errors)
         .with_keymap_filter(move |ui, focus| {
@@ -54,6 +55,7 @@ pub fn build_with(config: Config, shell: Shell) -> App {
             let active_remaps = remapped.clone();
             let mut mode = Mode::default();
             let mut captured = false;
+            let mut app_tab_focused = false;
             filter_shell.with_loaded(|acrux| {
                 if previous != acrux.prefs.shortcuts {
                     previous.clone_from(&acrux.prefs.shortcuts);
@@ -68,13 +70,15 @@ pub fn build_with(config: Config, shell: Shell) -> App {
                 if acrux.overlay == Overlay::None
                     && let Some(app) = acrux.focused_mut().and_then(|tab| tab.app_mut())
                 {
+                    app_tab_focused = true;
                     captured = app.update_input_capture(ui.ctx());
                 }
                 mode = mode::update(acrux, ui, focus);
             });
             let shell = filter_shell.clone();
             Box::new(move |key, mods| {
-                if captured {
+                if captured || (app_tab_focused && app_tab::Fullscreen::is_toggle_key(key, mods))
+                {
                     return true;
                 }
                 let mut claim = false;
@@ -104,6 +108,7 @@ pub fn build_with(config: Config, shell: Shell) -> App {
                 claim || !commands::key_active(key, mods, mode)
             })
         })
+        .with_action_hook(fullscreen.hook())
         .with_action_hook(command_hook)
         .with_action_hook(move |_app, action| {
             if let Action::Custom { name, .. } = action {
@@ -371,6 +376,7 @@ impl Component for Body {
                             .unwrap_or_default();
                         for action in actions {
                             match action {
+                                app_tab::AppAction::Fullscreen => cx.emit(app_tab::Fullscreen::toggle()),
                                 app_tab::AppAction::CloseTab => acrux.close_tab(index),
                                 app_tab::AppAction::Toast(text) => acrux.set_toast(text),
                             }

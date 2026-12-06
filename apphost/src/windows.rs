@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_MAXIMIZEBOX, WS_MINIMIZE, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE, WindowFromPoint,
 };
 
-use crate::{Parent, Place, WindowId, WindowInfo};
+use crate::{InputCapture, Parent, Place, WindowId, WindowInfo};
 
 #[path = "windows/capture.rs"]
 mod capture;
@@ -478,6 +478,9 @@ pub fn place(e: &mut Embedded, parent: Parent, place: Option<Place>) {
                     e.last_screen = screen_origin;
                 }
                 e.frame_dirty = false;
+                if e.capture.is_some() && (rect_changed || moved_on_screen) {
+                    capture::refresh_focus();
+                }
             }
             None => {
                 let cur = GetFocus();
@@ -557,15 +560,15 @@ pub fn has_keyboard_focus(e: &Embedded) -> bool {
     capture::focused(e.container)
 }
 
-pub fn capture_input(e: &mut Embedded, parent: Parent, wake: impl Fn() + 'static) -> bool {
+pub fn capture_input(e: &mut Embedded, parent: Parent, wake: impl Fn() + 'static) -> InputCapture {
     if e.capture.is_none() {
         e.capture = capture::Capture::new(e.container, wake);
     }
-    let (active, release) = e.capture.as_ref().map_or((false, false), capture::Capture::poll);
-    if release && has_keyboard_focus(e) {
+    let input = e.capture.as_ref().map_or_else(InputCapture::default, capture::Capture::poll);
+    if input.released && has_keyboard_focus(e) {
         unfocus(parent);
     }
-    active
+    input
 }
 
 pub fn unfocus(parent: Parent) {
