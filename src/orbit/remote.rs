@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
+mod files;
 mod transport;
 use transport::{BridgeStream, Endpoint};
 
@@ -545,7 +546,15 @@ async fn run_ws_session(
                                 }));
                                 reply(s.queue_event());
                             }
-                            _ => {}
+                            other => {
+                                // Files: the bridge's `file:*` and `fs:*` messages.
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                if let Some(result) = files::handle(&msg, &workspace) {
+                                    reply(result.unwrap_or_else(|message| json!({ "type": "bridge:error", "message": message })));
+                                } else {
+                                    let _ = other;
+                                }
+                            }
                         }
                     }
                 }
@@ -701,7 +710,8 @@ async fn read_ws_frame<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Resul
         reader.read_exact(&mut ext).await?;
         len = u64::from_be_bytes(ext);
     }
-    if len > 4 * 1024 * 1024 {
+    // 8 MB cap allows 4 MB binary file writes after base64 + JSON framing.
+    if len > 8 * 1024 * 1024 {
         return Ok(Some(WsFrame::Close));
     }
     let mask_key = if masked {

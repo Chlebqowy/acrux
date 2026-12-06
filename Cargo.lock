@@ -134,6 +134,7 @@ version = "4.1.0"
 dependencies = [
  "acrux-apphost",
  "anyhow",
+ "base64",
  "chrono",
  "dirs",
  "eframe",
