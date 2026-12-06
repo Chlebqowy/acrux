@@ -206,7 +206,7 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                         }
                         SettingsTab::Editor => agents::editor(ui, &mut draft, &t),
                         SettingsTab::Sync => asked = sync::show(ui, &mut draft, &report, &t),
-                        SettingsTab::Keys => general::keys(ui, &t),
+                        SettingsTab::Keys => general::keys(ui, &mut draft.shortcuts, &t),
                         SettingsTab::About => asked = about::show(ui, state, &t),
                     }
                     ui.add_space(S4);
@@ -241,7 +241,15 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                 acrux.menus.form.error = problem.to_owned();
                 acrux.menus.tab = tab;
             }
-            None => close = actions::save(acrux, &draft),
+            None => {
+                match crate::ui::shortcuts::apply(&crate::ui::shortcuts::configured(ctx), &draft.shortcuts) {
+                    Ok(_) => close = actions::save(acrux, &draft),
+                    Err(error) => {
+                        acrux.menus.form.error = error;
+                        acrux.menus.tab = SettingsTab::Keys;
+                    }
+                }
+            }
         }
     }
     acrux.menus.form.draft = Some(draft);

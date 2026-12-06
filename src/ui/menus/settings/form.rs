@@ -47,6 +47,7 @@ pub struct Form {
     pub rc_link: String,
     // Editor
     pub editor: String,
+    pub shortcuts: crate::ui::shortcuts::Overrides,
     // Look: the custom theme's colours, and as they were when the window opened.
     pub palette: [String; 4],
     pub palette_was: [String; 4],
@@ -93,6 +94,7 @@ impl Form {
             pair: String::new(),
             rc_link: String::new(),
             editor: prefs.editor.clone(),
+            shortcuts: prefs.shortcuts.clone(),
             palette: palette.clone(),
             palette_was: palette,
             cloud: c.auto_sync_cloud,

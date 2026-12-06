@@ -36,19 +36,36 @@ pub fn build(config: Config) -> App {
 
 /// `build` with a given shell (tests pass a demo one).
 pub fn build_with(config: Config, shell: Shell) -> App {
+    let base_keys = std::sync::Arc::new(config.keymap.clone());
     let renderer = StandardRenderer::new(Order::default()).with_pass(SkyPass::new(shell.clone()));
     let menu_shell = shell.clone();
     let filter_shell = shell.clone();
     let command_hook = commands::hook(shell.clone());
     let errors = menus::ErrorModal::new(shell.clone(), config.popup.clone());
-    let mut app = App::new(config)
+    let app = App::new(config);
+    let sender = app.sender();
+    let mut previous = crate::ui::shortcuts::Overrides::new();
+    let mut remapped = Vec::new();
+    let mut app = app
         .with_components(components(shell))
         .with_renderer(renderer)
         .with_error_view(errors)
         .with_keymap_filter(move |ui, focus| {
+            crate::ui::shortcuts::remember(ui.ctx(), &base_keys);
+            let active_remaps = remapped.clone();
             let mut mode = Mode::default();
             let mut captured = false;
             filter_shell.with_loaded(|acrux| {
+                if previous != acrux.prefs.shortcuts {
+                    previous.clone_from(&acrux.prefs.shortcuts);
+                    let (keymap, changed) = crate::ui::shortcuts::apply(&base_keys, &previous)
+                        .unwrap_or_else(|_| ((*base_keys).clone(), Vec::new()));
+                    remapped = changed;
+                    sender.run(move |app| {
+                        app.keymap = keymap;
+                        Ok(())
+                    });
+                }
                 if acrux.overlay == Overlay::None
                     && let Some(app) = acrux.focused_mut().and_then(|tab| tab.app_mut())
                 {
@@ -73,6 +90,17 @@ pub fn build_with(config: Config, shell: Shell) -> App {
                             claim = fm.handles_key(key, mods);
                         }
                     }
+                });
+                let original = active_remaps.iter().find(|(new, _)| new.matches(key, mods)).map(|(_, old)| old);
+                let (key, mods) = original.map_or((key, mods), |old| {
+                    let m = old.mods;
+                    (old.key, egui::Modifiers {
+                        ctrl: m.ctrl,
+                        shift: m.shift,
+                        alt: m.alt,
+                        command: m.cmd || (m.ctrl && !cfg!(target_os = "macos")),
+                        mac_cmd: m.cmd && cfg!(target_os = "macos"),
+                    })
                 });
                 claim || !commands::key_active(key, mods, mode)
             })

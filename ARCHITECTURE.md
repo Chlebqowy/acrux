@@ -359,6 +359,8 @@ modes), so components only handle arrows.
 
 The sidebar's keys pane (F1) and Settings > Keys show the table's sections in order: mode switching,
 globals, then one per mode (`commands::Group`). Keep the table in that order (a test checks).
+Settings > Keys saves overrides in Acrux preferences. `ui::shortcuts` checks them against the
+configured keymap, then setup applies them on the next frames while keeping each command's mode.
 
 Every action the mouse can do has a `/command` and a key, listed in `ui::commands::COMMANDS`
 (F1 or `/keys` shows them in the sidebar's lower pane; Settings > Keys too). A key press becomes `Action::custom(RUN)` with

@@ -4,7 +4,9 @@
 use egui::Ui;
 
 use super::Ask;
-use super::kit::{Input, button, checkbox, field, hint, input, pair, pre, row, section, segmented, wip_row};
+use super::kit::{Input, button, checkbox, field, hint, input, pair, pre, row, section, segmented};
+use crate::keymap::KeySpec;
+use crate::ui::shortcuts::{self, Overrides};
 use crate::ui::Acrux;
 use crate::ui::commands::{self, COMMANDS, Group};
 use crate::ui::icons::Icon;
@@ -101,14 +103,36 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
 }
 
 /// The shortcuts, from `ui::commands` (the sidebar's menu shows the same table).
-pub fn keys(ui: &mut Ui, t: &Tokens) {
-    wip_row(ui, "Changing keys here", "Only a `--config` file can rebind them for now.", t);
+pub fn keys(ui: &mut Ui, overrides: &mut Overrides, t: &Tokens) {
+    let base = shortcuts::configured(ui.ctx());
+    if button(ui, Btn::Secondary, None, "Reset shortcuts", !overrides.is_empty(), t) {
+        overrides.clear();
+    }
+    hint(ui, "Enter a shortcut such as Ctrl+Shift+K or F8. Clear a field to restore its original binding.", t);
     for group in Group::ALL {
         section(ui, Category::Search, Icon::Slash, group.label(), "", t, |ui| {
             for c in COMMANDS.iter().filter(|c| c.group == group) {
-                let key = commands::key_label(c);
                 let what = if c.slash.is_empty() { c.title.to_owned() } else { format!("{}  {}", c.title, c.slash) };
-                pair(ui, &what, &key, t);
+                let editable = KeySpec::parse(c.key).ok().filter(|key| {
+                    c.run != commands::Run::Info && base.bindings.iter().any(|binding| binding.key == *key)
+                });
+                if let Some(key) = editable {
+                    let original = key.to_string();
+                    let mut value = overrides.get(&original).cloned().unwrap_or_default();
+                    ui.push_id((c.title, c.slash, c.key), |ui| {
+                        field(ui, &what, t, |ui| {
+                            if input(ui, &what, &mut value, &original, Input::Code, t).changed() {
+                                if value.trim().is_empty() {
+                                    overrides.remove(&original);
+                                } else {
+                                    overrides.insert(original.clone(), value);
+                                }
+                            }
+                        });
+                    });
+                } else {
+                    pair(ui, &what, &commands::key_label(c), t);
+                }
             }
         });
     }

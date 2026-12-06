@@ -57,6 +57,7 @@ pub fn draft(acrux: &mut Acrux, state: Option<&AppState>) -> Form {
 /// Applies and saves the draft. `false`: the custom colours couldn't be written.
 pub fn save(acrux: &mut Acrux, form: &Form) -> bool {
     form.apply(&mut acrux.config, &mut acrux.prefs);
+    acrux.prefs.shortcuts.clone_from(&form.shortcuts);
     acrux.apply_config();
     if form.palette != form.palette_was && acrux.demo.is_none() {
         if let Err(e) = save_custom_colours(&form.palette) {

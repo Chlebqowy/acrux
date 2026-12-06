@@ -29,6 +29,7 @@ pub mod notices;
 pub mod paint;
 pub mod prefs;
 pub mod sidebar;
+pub(crate) mod shortcuts;
 pub mod stream;
 pub mod style;
 pub mod system;

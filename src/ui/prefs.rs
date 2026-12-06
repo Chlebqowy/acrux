@@ -46,6 +46,9 @@ pub struct Prefs {
     pub files_fold_default: super::chat_fold::FilesFoldMode,
     /// The chosen terminal editor (stored for the file cards, which don't exist yet).
     pub editor: String,
+    /// Settings overrides indexed by the original shortcut.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shortcuts: std::collections::BTreeMap<String, String>,
     /// Other machines running Orbit's bridge (their tokens included).
     pub peers: Vec<Peer>,
     /// Recently opened files shown in the file manager toolbar.
@@ -83,6 +86,7 @@ impl Default for Prefs {
             expand_subagents_by_default: false,
             files_fold_default: super::chat_fold::FilesFoldMode::Collapsed,
             editor: "auto".to_owned(),
+            shortcuts: Default::default(),
             peers: Vec::new(),
             recent_files: Vec::new(),
             recent_apps: Vec::new(),
