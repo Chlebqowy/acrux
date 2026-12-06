@@ -11,8 +11,9 @@ use crate::ui::icons::Icon;
 use crate::ui::style::Tokens;
 use crate::ui::terminal::view::{GAP, KEY_H, KeyLook, TuiKey, empty_hint, toolbar};
 
-/// How often a starting app is looked for, and a shown one checked (title, closed).
+/// How often a starting app is looked for, a drifting one resettled, and a shown one checked.
 const WAITING: Duration = Duration::from_millis(250);
+const SETTLE: Duration = Duration::from_millis(120);
 const SHOWN: Duration = Duration::from_secs(1);
 
 /// Draws the tab in the body area. `covered`: a menu or dialog is open over the body, so the
@@ -73,9 +74,15 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
     if app.update(parent, place) {
         ctx.request_repaint();
     }
-    // Clicks on Acrux itself take the keyboard back from the app.
-    if app.visible() && ui.input(|i| i.pointer.any_pressed()) {
-        apphost::unfocus(parent);
+    // Clicks on Acrux outside the app frame take the keyboard back; clicks on the frame's
+    // thin inner margin focus the hosted app instead.
+    if app.visible() && !app.cursor_inside() && ui.input(|i| i.pointer.any_pressed()) {
+        let pos = ui.input(|i| i.pointer.interact_pos());
+        if pos.is_some_and(|p| win.contains(p)) {
+            app.focus();
+        } else {
+            apphost::unfocus(parent);
+        }
     }
 
     let hint = match app.phase() {
@@ -84,7 +91,7 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
             Some(format!("Starting {name}…"))
         }
         Phase::Shown => {
-            ctx.request_repaint_after(SHOWN);
+            ctx.request_repaint_after(if !covered && app.settling() { SETTLE } else { SHOWN });
             covered.then(|| format!("{name} steps aside while a menu is open."))
         }
         Phase::Closed if app.restartable() => Some(format!("{name} closed. Start again to reopen it.")),
@@ -112,7 +119,11 @@ fn clear_of(host: Rect, guide: Option<Rect>) -> Rect {
 fn place(ctx: &egui::Context, rect: Rect) -> apphost::Place {
     let ppp = ctx.pixels_per_point();
     let px = |v: f32| (v * ppp).round() as i32;
-    let client = [px(rect.left()), px(rect.top()), px(rect.width()), px(rect.height())];
+    let left = px(rect.left());
+    let top = px(rect.top());
+    let right = px(rect.right());
+    let bottom = px(rect.bottom());
+    let client = [left, top, (right - left).max(1), (bottom - top).max(1)];
     let screen = ctx
         .input(|i| i.viewport().inner_rect)
         .map(|inner| [inner.left() + rect.left(), inner.top() + rect.top(), rect.width(), rect.height()]);

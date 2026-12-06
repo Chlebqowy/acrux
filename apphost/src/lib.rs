@@ -40,12 +40,22 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 /// macOS).
 pub type WindowId = u64;
 
+/// Acrux shortcuts reserved while a hosted window has the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    Tab(u8),
+    Tabs,
+    Inspector,
+}
+
 /// How long a launched app may take to show a window.
 const SEARCH_FOR: Duration = Duration::from_secs(30);
 /// How often to look for it meanwhile.
 const SEARCH_EVERY: Duration = Duration::from_millis(250);
 /// Re-applies the place now and then, in case the app moved itself.
 const REAPPLY_EVERY: Duration = Duration::from_millis(1000);
+/// Faster cadence while a newly placed or moved window is still settling into its target rect.
+const SETTLE_EVERY: Duration = Duration::from_millis(100);
 
 /// The window that hosts the apps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -260,7 +270,12 @@ impl Hosted {
     pub fn update(&mut self, parent: Parent, place: Option<Place>) -> bool {
         let before = self.status.clone();
         match self.status {
-            Status::Waiting => self.search(parent),
+            Status::Waiting => {
+                self.search(parent);
+                if self.status == Status::Shown {
+                    self.keep(parent, place);
+                }
+            }
             Status::Shown => self.keep(parent, place),
             Status::Closed | Status::Failed(_) => {}
         }
@@ -317,8 +332,13 @@ impl Hosted {
             return;
         }
         let now = Instant::now();
+        let drifting = place.is_some() && sys::needs_place(window);
         let stale = match self.applied {
-            Some((applied, at)) => applied != place || (place.is_some() && now - at > REAPPLY_EVERY),
+            Some((applied, at)) => {
+                applied != place
+                    || (drifting && now - at >= SETTLE_EVERY)
+                    || (place.is_some() && now - at > REAPPLY_EVERY)
+            }
             None => true,
         };
         if stale {
@@ -336,6 +356,35 @@ impl Hosted {
         if let Some(window) = &self.window {
             sys::focus(window);
         }
+    }
+
+    pub fn has_keyboard_focus(&self) -> bool {
+        #[cfg(any(windows, all(unix, not(target_os = "android"))))]
+        if let Some(window) = &self.window {
+            return sys::has_keyboard_focus(window);
+        }
+        false
+    }
+
+    /// Reads shortcuts captured by the native host and supplies a wake callback for new input.
+    pub fn take_shortcuts(&mut self, wake: impl Fn() + Send + 'static) -> Vec<Shortcut> {
+        #[cfg(any(windows, all(unix, not(target_os = "android"))))]
+        if self.applied.is_some_and(|(place, _)| place.is_some()) && let Some(window) = &mut self.window {
+            return sys::take_shortcuts(window, wake);
+        }
+        let _ = wake;
+        Vec::new()
+    }
+
+    /// Whether the OS cursor is currently owned by the hosted app (inside its view or held by
+    /// its mouse capture during a drag).
+    pub fn cursor_inside(&self) -> bool {
+        self.window.as_ref().is_some_and(sys::cursor_inside)
+    }
+
+    /// Whether the hosted window is still settling into its target rectangle.
+    pub fn settling(&self) -> bool {
+        self.window.as_ref().is_some_and(sys::needs_place)
     }
 
     /// Hands the window back to the desktop as a normal window; the tab is done with it.

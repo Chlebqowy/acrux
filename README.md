@@ -73,6 +73,9 @@ To start a project by hand: replace `src/setup.rs` (the only app-specific file),
   details, keys, auto-dismiss) or replaceable through the `ErrorView` trait.
 
 **Input and events**
+* App mode shows a single shortcut card. Use `Ctrl+1`–`Ctrl+8` to select a tab, `Ctrl+Space`
+  for Tab mode, and `Ctrl+I` for Inspector mode. On Windows, these shortcuts also work while
+  the hosted window has keyboard focus.
 * `Keymap` with `"cmd+shift+k"` syntax, focus-scoped bindings, later-wins overrides, and
   sensible behaviour while a text field has focus. Matched keys are consumed, so widgets don't
   see them too.

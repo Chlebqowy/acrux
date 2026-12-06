@@ -32,6 +32,14 @@ pub fn embed(_: Parent, _: WindowId) -> Result<Embedded, String> {
 
 pub fn place(_: &mut Embedded, _: Parent, _: Option<Place>) {}
 
+pub fn needs_place(_: &Embedded) -> bool {
+    false
+}
+
+pub fn cursor_inside(_: &Embedded) -> bool {
+    false
+}
+
 pub fn focus(_: &Embedded) {}
 
 pub fn unfocus(_: Parent) {}

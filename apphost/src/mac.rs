@@ -9,7 +9,10 @@ use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolic
 use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType, CGPoint, CGSize};
 
-use crate::{Parent, Place, WindowId, WindowInfo};
+use crate::{Parent, Place, Shortcut, WindowId, WindowInfo};
+
+#[path = "mac/shortcuts.rs"]
+mod shortcuts;
 
 const SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
@@ -21,6 +24,7 @@ pub struct Embedded {
     shown: bool,
     frame: Option<[f32; 4]>,
     before: Option<(CGPoint, CGSize)>,
+    shortcuts: Option<shortcuts::Shortcuts>,
 }
 
 impl Embedded {
@@ -155,7 +159,7 @@ pub fn embed(_parent: Parent, id: WindowId) -> Result<Embedded, String> {
     let window = windows_of(pid).into_iter().nth(index).ok_or("That window is gone.")?;
     let before = value::<CGPoint>(&window, "AXPosition", AXValueType::CGPoint)
         .zip(value::<CGSize>(&window, "AXSize", AXValueType::CGSize));
-    Ok(Embedded { id, pid, window, shown: false, frame: None, before })
+    Ok(Embedded { id, pid, window, shown: false, frame: None, before, shortcuts: None })
 }
 
 fn frame(window: &AXUIElement, origin: CGPoint, size: CGSize) {
@@ -188,6 +192,7 @@ pub fn place(e: &mut Embedded, _parent: Parent, place: Option<Place>) {
             }
         }
         None if e.shown => {
+            e.shortcuts = None;
             if let Some(app) = app(e.pid) {
                 app.hide();
             }
@@ -209,11 +214,35 @@ pub fn focus(e: &Embedded) {
     perform(&e.window, "AXRaise");
 }
 
+pub fn has_keyboard_focus(e: &Embedded) -> bool {
+    if e.shown && NSWorkspace::sharedWorkspace().frontmostApplication().is_some_and(|app| app.processIdentifier() == e.pid) {
+        let app = unsafe { AXUIElement::new_application(e.pid) };
+        return shortcuts::window_focused(&app, &e.window);
+    }
+    false
+}
+
+pub fn take_shortcuts(e: &mut Embedded, wake: impl Fn() + 'static) -> Vec<Shortcut> {
+    if e.shown && e.shortcuts.is_none() {
+        e.shortcuts = shortcuts::Shortcuts::new(e.pid, e.window.clone(), wake);
+    }
+    e.shortcuts.as_ref().map_or_else(Vec::new, shortcuts::Shortcuts::take)
+}
+
+pub fn needs_place(_: &Embedded) -> bool {
+    false
+}
+
+pub fn cursor_inside(_: &Embedded) -> bool {
+    false
+}
+
 pub fn unfocus(_parent: Parent) {
     activate(&NSRunningApplication::currentApplication());
 }
 
-pub fn release(e: Embedded) {
+pub fn release(mut e: Embedded) {
+    e.shortcuts = None;
     if let Some(app) = app(e.pid) {
         app.unhide();
     }

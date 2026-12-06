@@ -187,9 +187,75 @@ impl AppTab {
         changed
     }
 
+    /// Gives the hosted app keyboard focus.
+    pub fn focus(&mut self) {
+        if let Some(hosted) = self.hosted.as_mut() {
+            hosted.focus();
+        }
+    }
+
+    pub fn has_keyboard_focus(&self) -> bool {
+        self.visible && self.hosted.as_ref().is_some_and(Hosted::has_keyboard_focus)
+    }
+
+    pub fn shortcut_events(&mut self, ctx: &egui::Context) -> Vec<egui::Event> {
+        let Some(hosted) = &mut self.hosted else { return Vec::new() };
+        let wake = ctx.clone();
+        hosted.take_shortcuts(move || wake.request_repaint()).into_iter().filter_map(|shortcut| {
+            use apphost::Shortcut;
+            use egui::{Key, Modifiers};
+
+            let key = match shortcut {
+                Shortcut::Tab(number) => *[
+                    Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8,
+                ].get(usize::from(number.checked_sub(1)?))?,
+                Shortcut::Tabs => Key::Space,
+                Shortcut::Inspector => Key::I,
+            };
+            if matches!(shortcut, Shortcut::Tabs | Shortcut::Inspector) {
+                apphost::unfocus(crate::window::parent(ctx));
+            }
+            Some(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers { ctrl: true, command: !cfg!(target_os = "macos"), ..Modifiers::NONE },
+            })
+        }).collect()
+    }
+
     /// Whether its window is on screen now (clicks elsewhere take the keyboard back).
     pub fn visible(&self) -> bool {
         self.visible
+    }
+
+    /// Whether the OS cursor is currently owned by this tab's hosted window.
+    pub fn cursor_inside(&self) -> bool {
+        self.visible && self.hosted.as_ref().is_some_and(Hosted::cursor_inside)
+    }
+
+    /// Whether the hosted window is still settling into its target rectangle.
+    pub fn settling(&self) -> bool {
+        self.visible && self.hosted.as_ref().is_some_and(Hosted::settling)
+    }
+}
+
+fn last_cursor_id() -> egui::Id {
+    egui::Id::unique("acrux-app-tab-last-cursor")
+}
+
+/// While the OS cursor belongs to a visible hosted app, keep egui's output cursor icon equal to
+/// the last one Acrux applied so `egui-winit` skips calling `SetCursor` and never overwrites the
+/// hosted app's cursor when the pointer crosses into the app view.
+pub fn preserve_cursor(ctx: &egui::Context, tabs: &[super::Tab]) {
+    let captured = tabs.iter().any(|tab| tab.app().is_some_and(AppTab::cursor_inside));
+    if captured {
+        let last = ctx.data(|d| d.get_temp::<egui::CursorIcon>(last_cursor_id())).unwrap_or_default();
+        ctx.set_cursor_icon(last);
+    } else {
+        let icon = ctx.output(|o| o.cursor_icon);
+        ctx.data_mut(|d| d.insert_temp(last_cursor_id(), icon));
     }
 }
 
