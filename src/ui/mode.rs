@@ -197,8 +197,9 @@ fn clear_guide(ctx: &egui::Context) {
 }
 
 /// The switch card ("Change mode") stays visible while there is room above the queue.
-/// Each mode's own card follows keyboard entry. Portrait stacks the cards, and short
-/// windows scroll the details while leaving the switch shortcuts in view.
+/// Terminal, Files and Editor always show their mode card while active; other modes'
+/// cards follow keyboard entry. Portrait stacks the cards, and short windows scroll the details
+/// while leaving the switch shortcuts in view.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
     // The Settings sheet has its own keyboard hints in the footer. Its controls need the
     // foreground, especially at the minimum window size.
@@ -206,7 +207,8 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
         clear_guide(ui.ctx());
         return;
     }
-    let details = acrux.mode_card
+    let always = matches!(acrux.mode, Mode::Terminal | Mode::Files | Mode::Editor);
+    let details = (acrux.mode_card || always)
         && !matches!(acrux.mode, Mode::Composer | Mode::Usage)
         && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. })
         && acrux.reading.panel.is_none()

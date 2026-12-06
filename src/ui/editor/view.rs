@@ -247,44 +247,48 @@ pub fn show(
     let in_aux_bar = ed.cmd_bar.is_some() || ed.active().mode != EditorMode::Preview && ed.active().find_open && ui.ctx().memory(|m| {
         m.focused().is_some_and(|fid| fid == base_id.with("find-input"))
     });
-    ui.input_mut(|input| {
-        let mut i = 0;
-        while i < input.events.len() {
-            let act = match &input.events[i] {
-                egui::Event::Key { key, pressed: true, modifiers, .. } => {
-                    if in_aux_bar {
-                        if *key == Key::Escape {
-                            Some(MicroAction::Escape)
+    if ed.keyboard {
+        ui.input_mut(|input| {
+            let mut i = 0;
+            while i < input.events.len() {
+                let act = match &input.events[i] {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                        if in_aux_bar {
+                            if *key == Key::Escape {
+                                Some(MicroAction::Escape)
+                            } else {
+                                None
+                            }
                         } else {
-                            None
+                            ed.bindings.lookup(*key, *modifiers)
                         }
-                    } else {
-                        ed.bindings.lookup(*key, *modifiers)
                     }
-                }
-                _ => None,
-            };
-            if let Some(action) = act {
-                // Let egui's TextEdit handle SelectAll and other plain text keys natively.
-                if !ed.is_text_key(action) {
-                    input.events.remove(i);
-                    // Drop any synthetic text event paired with Alt shortcuts.
-                    if i < input.events.len() && matches!(input.events[i], egui::Event::Text(_)) {
+                    _ => None,
+                };
+                if let Some(action) = act {
+                    // Let egui's TextEdit handle SelectAll and other plain text keys natively.
+                    if !ed.is_text_key(action) {
                         input.events.remove(i);
+                        // Drop any synthetic text event paired with Alt shortcuts.
+                        if i < input.events.len() && matches!(input.events[i], egui::Event::Text(_)) {
+                            input.events.remove(i);
+                        }
+                        triggered.push(action);
+                        continue;
                     }
-                    triggered.push(action);
-                    continue;
                 }
+                i += 1;
             }
-            i += 1;
-        }
-    });
+        });
 
-    // Arrow keys with nothing focused (after a toolbar click) belong to the text.
-    if ui.ctx().memory(|m| m.focused().is_none())
-        && ui.input(|i| [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight].iter().any(|k| i.key_pressed(*k)))
-    {
-        ed.active_mut().focus_editor = true;
+        // Keep keyboard focus on the editor whenever Editor mode is active and no aux bar holds it.
+        if !in_aux_bar
+            && !ed.active().focus_find
+            && ed.active().mode != EditorMode::Preview
+            && ui.ctx().memory(|m| m.focused().is_none())
+        {
+            ed.active_mut().focus_editor = true;
+        }
     }
 
     let ctx = ui.ctx().clone();
@@ -838,7 +842,11 @@ fn show_pane(
                             .layouter(&mut layouter)
                             .show(ui);
 
-                        if std::mem::take(&mut pane.focus_editor) && is_active {
+                        if !keyboard {
+                            if output.response.has_focus() {
+                                output.response.surrender_focus();
+                            }
+                        } else if std::mem::take(&mut pane.focus_editor) && is_active {
                             output.response.request_focus();
                         }
                         if output.response.clicked() || output.response.gained_focus() {

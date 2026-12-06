@@ -624,6 +624,8 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 | Run::ModeEditor
                 | Run::Leave
                 | Run::HideKeys
+                | Run::Editor
+                | Run::Terminal
                 | Run::Files => Some("body"),
                 _ => None,
             };

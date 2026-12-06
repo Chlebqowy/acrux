@@ -104,10 +104,11 @@ fn open_picker(acrux: &mut Acrux, kind: PickerKind) {
     acrux.menus.reveal = true;
 }
 
-/// Closes the open menu and gives the keyboard back to the composer.
+/// Closes the open menu and gives the keyboard back to the focused tab.
 pub fn close(acrux: &mut Acrux) {
     acrux.overlay = Overlay::None;
-    acrux.focus_composer = true;
+    acrux.focus_composer = acrux.focused().is_some_and(|t| t.agent().is_some());
+    acrux.tool_focused = None;
 }
 
 /// A list menu's rows, from the same state the sidebar's lists use.

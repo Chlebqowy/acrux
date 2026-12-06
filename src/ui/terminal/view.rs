@@ -200,6 +200,7 @@ fn toolbar_in<R>(
 }
 
 /// Draws the Terminal tab inside the body area.
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
     term: &mut TerminalState,
@@ -207,6 +208,7 @@ pub fn show(
     frost: Option<fx::Frost>,
     tab_id: u64,
     copy_on_select: bool,
+    keyboard_active: bool,
 ) -> Option<String> {
     let mut toast: Option<String> = None;
     term.poll(t.work.background, t.work.terminal_text);
@@ -274,7 +276,18 @@ pub fn show(
     // 2. `.tui-window` (fills the rest of the tab; direct keyboard input, no mobile composer)
     let top = area.top() + KEY_H + GAP;
     let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), area.bottom().max(top)));
-    if let Some(msg) = show_window(ui, term, t, frost, win, window_id, running, copy_on_select, &guide_cards) {
+    if let Some(msg) = show_window(
+        ui,
+        term,
+        t,
+        frost,
+        win,
+        window_id,
+        running,
+        copy_on_select,
+        keyboard_active,
+        &guide_cards,
+    ) {
         toast = Some(msg);
     }
     toast
@@ -290,6 +303,7 @@ fn show_window(
     window_id: Id,
     running: bool,
     copy_on_select: bool,
+    keyboard_active: bool,
     guide_cards: &[Rect],
 ) -> Option<String> {
     let mut toast: Option<String> = None;
@@ -300,11 +314,15 @@ fn show_window(
     let resp = ui.interact(win, window_id, Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Terminal"));
 
-    if term.focus_requested || resp.clicked() || resp.drag_started() {
+    if !keyboard_active {
+        if resp.has_focus() {
+            resp.surrender_focus();
+        }
+    } else if term.focus_requested || resp.clicked() || resp.drag_started() || !resp.has_focus() {
         term.focus_requested = false;
         resp.request_focus();
     }
-    let focused = resp.has_focus();
+    let focused = keyboard_active && resp.has_focus();
 
     let notched = fx::work_surface_notched(
         ui.painter(),

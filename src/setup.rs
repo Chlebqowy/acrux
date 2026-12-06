@@ -243,6 +243,9 @@ impl Component for Body {
                         if let Some(ed) = acrux.tabs[index].editor_mut() {
                             ed.active_mut().focus_editor = true;
                         }
+                        if let Some(term) = acrux.tabs[index].terminal_mut() {
+                            term.focus_requested = true;
+                        }
                     }
                 }
                 let Some(tab) = acrux.tabs.get(index) else { return };
@@ -378,9 +381,10 @@ impl Component for Body {
                         let frost = acrux.frost;
                         let copy_on_select = acrux.prefs.copy_on_select;
                         let tab_id = tab.id;
+                        let keyboard_active = cx.focused && acrux.overlay == Overlay::None;
                         let mut toast = None;
                         if let Some(term) = acrux.tabs.get_mut(index).and_then(|t| t.terminal_mut()) {
-                            toast = terminal::show(ui, term, &t, frost, tab_id, copy_on_select);
+                            toast = terminal::show(ui, term, &t, frost, tab_id, copy_on_select, keyboard_active);
                         }
                         if let Some(msg) = toast {
                             acrux.set_toast(msg);

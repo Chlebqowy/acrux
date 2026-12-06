@@ -372,3 +372,53 @@ fn files_mode_cycles_file_tabs_without_visiting_non_file_tabs() {
     assert_eq!(w.acrux(|a| a.focused().unwrap().id), second_files);
     assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
 }
+
+#[test]
+fn tool_tabs_keep_their_mode_active_unless_in_another_mode() {
+    let mut w = Window::new();
+    let click_body = |w: &mut Window| {
+        // Click open space inside the body (below the demo file list so it does not open a file).
+        let pos = egui::pos2(500.0, 820.0);
+        w.run(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+        ]);
+        w.run(Vec::new());
+    };
+
+    for (enter_key, expected) in [
+        (Key::J, Mode::Terminal),
+        (Key::F, Mode::Files),
+        (Key::E, Mode::Editor),
+    ] {
+        w.press(enter_key, CTRL_SHIFT);
+        assert_eq!(w.mode(), expected);
+        assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2, "{expected:?} shows its guide card");
+
+        // Clicking inside the tab keeps the tool mode and its guide card active.
+        click_body(&mut w);
+        assert_eq!(w.mode(), expected);
+        assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2, "{expected:?} keeps guide after mouse click");
+
+        // Entering Sidebar, Inspector, Tabs or Settings switches to that mode, and leaving
+        // returns straight to the tool tab's mode with its guide card and focus intact.
+        for (other_key, other_mode) in [
+            (Key::B, Mode::Sidebar),
+            (Key::I, Mode::Inspector),
+            (Key::Space, Mode::Tabs),
+            (Key::Comma, Mode::Settings),
+        ] {
+            w.press(other_key, CTRL);
+            assert_eq!(w.mode(), other_mode, "from {expected:?} to {other_mode:?}");
+            w.key(Key::Escape);
+            assert_eq!(w.mode(), expected, "back to {expected:?} from {other_mode:?}");
+            assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2, "{expected:?} guide restored after {other_mode:?}");
+        }
+
+        // Terminal and Editor keep egui keyboard focus automatically while their mode is active.
+        if matches!(expected, Mode::Terminal | Mode::Editor) {
+            assert!(w.ctx.memory(|m| m.focused().is_some()), "{expected:?} keeps egui focus");
+        }
+    }
+}
