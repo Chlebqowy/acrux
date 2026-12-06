@@ -166,6 +166,116 @@ fn files_and_tools_pills_expand_filter_and_collapse() {
     assert!(!items.iter().any(|(t, _)| t.contains("read_file")), "{items:?}");
 }
 
+#[test]
+fn conversation_mode_enter_expands_and_toggles_parts() {
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let shell = Shell::with_demo(Some("populated".to_owned()));
+    let mut app = acrux::setup::build_with(config, shell.clone());
+    let ctx = egui::Context::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+    let mut time = 0.0;
+    // Wait for the demo tab's background task to publish the populated conversation.
+    for _ in 0..40 {
+        time += 0.25;
+        let input = RawInput { screen_rect: Some(screen), time: Some(time), ..Default::default() };
+        ctx.run_ui(input, |ui| app.frame_ui(ui)).textures_delta.clear();
+        if shell.with(&ctx, |a| a.active_state().is_some_and(|s| !s.items.is_empty())) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    shell.with(&ctx, |a| a.focus_composer = true);
+    for _ in 0..3 {
+        time += 0.25;
+        let input = RawInput { screen_rect: Some(screen), time: Some(time), ..Default::default() };
+        ctx.run_ui(input, |ui| app.frame_ui(ui)).textures_delta.clear();
+    }
+    let mut press_mods = |key: egui::Key, modifiers: egui::Modifiers| {
+        let ev = egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        for events in [vec![ev], Vec::new(), Vec::new()] {
+            time += 0.25;
+            let input = RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+            ctx.run_ui(input, |ui| app.frame_ui(ui)).textures_delta.clear();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(app.shown_errors().is_empty());
+    };
+    let ctrl_shift = egui::Modifiers { ctrl: true, command: true, shift: true, ..egui::Modifiers::NONE };
+    let acrux = |f: &dyn Fn(&mut acrux::ui::Acrux)| shell.with(&ctx, f);
+    let mode = || shell.with(&ctx, |a| a.mode);
+
+    // Enter conversation mode (Ctrl+Shift+M).
+    press_mods(egui::Key::M, ctrl_shift);
+    assert_eq!(mode(), acrux::ui::mode::Mode::Conversation);
+
+    // Start on the latest part (a reply): Enter folds, Enter again unfolds, staying in Conversation mode.
+    let last_item = shell.with(&ctx, |a| {
+        let s = a.active_state().unwrap();
+        let list = acrux::ui::conversation::parts(&s);
+        list[a.reading.at(list.len()).unwrap()].item
+    });
+    assert!(shell.with(&ctx, |a| !a.reading.folded.contains(&last_item)));
+    press_mods(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(mode(), acrux::ui::mode::Mode::Conversation);
+    assert!(shell.with(&ctx, |a| a.reading.folded.contains(&last_item)));
+    press_mods(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(mode(), acrux::ui::mode::Mode::Conversation);
+    assert!(shell.with(&ctx, |a| !a.reading.folded.contains(&last_item)));
+
+    // Jump to a tool call: Enter expands it, Enter again collapses it.
+    press_mods(egui::Key::OpenBracket, egui::Modifiers::NONE);
+    let tool_idx = shell.with(&ctx, |a| {
+        let s = a.active_state().unwrap();
+        let list = acrux::ui::conversation::parts(&s);
+        match list[a.reading.at(list.len()).unwrap()].kind {
+            acrux::ui::conversation::Kind::Tool(i) => i,
+            other => panic!("expected tool part, got {other:?}"),
+        }
+    });
+    let was_expanded = shell.with(&ctx, |a| a.active_state().unwrap().tools[tool_idx].expanded);
+    press_mods(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(mode(), acrux::ui::mode::Mode::Conversation);
+    assert_eq!(shell.with(&ctx, |a| a.active_state().unwrap().tools[tool_idx].expanded), !was_expanded);
+    press_mods(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(mode(), acrux::ui::mode::Mode::Conversation);
+    assert_eq!(shell.with(&ctx, |a| a.active_state().unwrap().tools[tool_idx].expanded), was_expanded);
+
+    // Jump to a thought part (if present in demo) and verify Enter expands and collapses it too.
+    let thought_pos = shell.with(&ctx, |a| {
+        let s = a.active_state().unwrap();
+        acrux::ui::conversation::parts(&s)
+            .iter()
+            .enumerate()
+            .find_map(|(idx, p)| (p.kind == acrux::ui::conversation::Kind::Thought).then_some((idx, p.item)))
+    });
+    if let Some((idx, item)) = thought_pos {
+        acrux(&|a| a.reading.cursor = Some(idx));
+        let expanded = || {
+            shell.with(&ctx, |a| {
+                matches!(a.active_state().unwrap().items[item], StreamItem::Assistant { thought_expanded: true, .. })
+            })
+        };
+        assert!(!expanded());
+        press_mods(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(mode(), acrux::ui::mode::Mode::Conversation);
+        assert!(expanded());
+        press_mods(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(mode(), acrux::ui::mode::Mode::Conversation);
+        assert!(!expanded());
+    }
+
+    // Esc still leaves conversation mode back to the composer.
+    press_mods(egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(mode(), acrux::ui::mode::Mode::Composer);
+}
+
 /// Needs a signed-in `claude` and spends a little of its quota:
 /// `cargo test --test conversation -- --ignored`
 #[test]

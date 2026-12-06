@@ -1,5 +1,5 @@
-//! Conversation mode's plain keys. ↑/↓ move the cursor over the parts, ←/→ fold, letters act on
-//! the part under it, Enter or Esc goes back to the composer.
+//! Conversation mode's plain keys. ↑/↓ move the cursor over the parts, ←/→ and Enter/Space/O
+//! fold, letters act on the part under it, I or Esc goes back to the composer.
 
 use egui::{Key, Modifiers, Ui};
 
@@ -37,7 +37,7 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> Vec<Action> {
     let take = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
     move_cursor(ui, acrux, &s);
     // While a turn runs, Esc stops it (the composer reads that).
-    if take(Key::Enter) || take(Key::I) || (!s.turn_active && take(Key::Escape)) {
+    if take(Key::I) || (!s.turn_active && take(Key::Escape)) {
         // The `i` must not be typed.
         ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         acrux.focus_composer = true;
@@ -50,7 +50,7 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> Vec<Action> {
             Some(Some(false))
         } else if take(Key::ArrowRight) {
             Some(Some(true))
-        } else if take(Key::Space) || take(Key::O) {
+        } else if take(Key::Enter) || take(Key::Space) || take(Key::O) {
             Some(None)
         } else {
             None
