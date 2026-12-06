@@ -30,7 +30,7 @@ use crate::ui::widgets::{Btn, hairline};
 use crate::ui::{Acrux, Overlay};
 use crate::orbit::state::AppState;
 use form::Form;
-pub(crate) use actions::Ask;
+pub(crate) use actions::{Ask, execute_tos_action};
 pub use actions::Report;
 
 const WIDTH: f32 = 760.0;

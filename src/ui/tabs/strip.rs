@@ -78,18 +78,19 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
             let s = state.as_deref();
             let own = s.map(|s| acrux.agent_tokens(s.backend).ramp[1]);
             let editor = tab.editor();
-            let terminal = tab.terminal().is_some();
+            let terminal = tab.terminal();
             let files = tab.files().is_some();
             Chip {
                 id: tab.id,
                 label: tab.label(),
                 colour: own.unwrap_or(t.ramp[1]),
-                busy: s.is_some_and(|s| s.turn_active || s.local_status.is_some()),
+                busy: s.is_some_and(|s| s.turn_active || s.local_status.is_some())
+                    || terminal.is_some_and(crate::ui::terminal::TerminalState::command_running),
                 waiting: s.is_some_and(|s| s.pending_permission.is_some()),
                 out_of_usage: s.is_some_and(|s| s.out_of_tokens_notice().is_some()),
                 unread: tab.unread,
                 editor: editor.is_some(),
-                terminal,
+                terminal: terminal.is_some(),
                 files,
                 dirty: editor.is_some_and(|ed| ed.is_dirty()),
                 pin: tab.pinned.then_some(index + 1),
@@ -242,7 +243,16 @@ fn pill(
         let col = if chip.dirty { t.warning } else { chip.colour };
         paint_icon(p, Icon::Code, dot, 13.0, col);
     } else if chip.terminal {
-        paint_icon(p, Icon::Terminal, dot, 13.0, chip.colour);
+        if chip.busy {
+            let pulse = 0.55 + 0.45 * ((acrux.now as f32) * 4.5).sin();
+            p.circle_stroke(dot, 7.5, Stroke::new(1.2, crate::ui::paint::fade(t.ramp[0], 0.55 * pulse)));
+            paint_icon(p, Icon::Terminal, dot, 13.0, t.ramp[0]);
+            if Fx::of(ui.ctx()).full() {
+                ui.ctx().request_repaint();
+            }
+        } else {
+            paint_icon(p, Icon::Terminal, dot, 13.0, chip.colour);
+        }
     } else if chip.files {
         paint_icon(p, Icon::Folder, dot, 13.0, chip.colour);
     } else if chip.waiting {

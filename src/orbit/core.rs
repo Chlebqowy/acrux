@@ -63,6 +63,10 @@ pub enum Cmd {
     RenameSession { backend: BackendKind, id: String, title: String },
     /// Sidebar: take a past session off the list (the agent's own history stays).
     DeleteSession { backend: BackendKind, id: String },
+    /// Reuse an already-connected idle Agy ACP process for a fresh session without respawning.
+    NewSession { cwd: String, model: String, mode: String },
+    /// Reuse an already-connected idle Agy ACP process to load an inactive session without respawning.
+    LoadSession { session: crate::orbit::acp::SessionSummary, cwd: String },
     NewPeerSession,
     Shutdown,
 }
@@ -225,21 +229,6 @@ impl Core {
         if !self.demo {
             self.state.update_saved_sessions(&sessions.borrow_and_update());
             self.state.agent_registry = agents_rx.borrow_and_update().clone();
-            if let ResumeMode::ResumeId(id) = &initial_resume {
-                let id_owned = id.clone();
-                let backend = self.state.backend;
-                if let Ok(Ok(saved)) = tokio::task::spawn_blocking(move || super::session_store::queued(backend, &id_owned)).await {
-                    for text in saved {
-                        if !self.state.queued_prompts.iter().any(|q| q.text == text) {
-                            self.state.queued_prompts.push(crate::orbit::state::QueuedPrompt {
-                                id: next_queue_id(),
-                                text,
-                                steered: false,
-                            });
-                        }
-                    }
-                }
-            }
             // Optional agents: if the backend isn't installed, pick the first available one.
             if matches!(initial_resume, ResumeMode::Fresh) && !self.state.agent_registry.is_installed(self.state.backend) {
                 if let Some(avail) = self.state.agent_registry.first_available() {
@@ -255,7 +244,7 @@ impl Core {
                 client = start_backend_session(&bins, &cwd, &initial_resume, acp_tx.clone(), &mut self.state).await;
             } else {
                 if let ResumeMode::ResumeId(id) = &initial_resume {
-                    super::session_journal::restore(&mut self.state, id, Vec::new());
+                    super::session_journal::restore_async(&mut self.state, id).await;
                 }
                 self.state.connection = crate::orbit::state::ConnectionState::Error;
                 self.state.error_banner =
@@ -369,7 +358,16 @@ impl Core {
             srv.stop().await;
         }
         if let Some(c) = client {
-            c.shutdown().await;
+            match c {
+                AgentClient::Agy(acp)
+                    if !self.demo
+                        && !self.state.turn_active
+                        && self.state.pending_permission.is_none() =>
+                {
+                    bins.acp_pool.recycle(acp).await;
+                }
+                other => other.shutdown().await,
+            }
         }
         self.alive.store(false, std::sync::atomic::Ordering::SeqCst);
         (self.globals.repaint)();
@@ -729,6 +727,66 @@ impl Core {
                     bins.sessions.send_modify(|saved| saved.retain(|row| !row.matches(backend, Some(&id))));
                 }
             }
+            Cmd::NewSession { cwd, model, mode } => {
+                super::session_journal::reset(state);
+                state.cwd = cwd.clone();
+                state.items.clear();
+                state.queued_prompts.clear();
+                state.tools.clear();
+                state.plan.clear();
+                state.subagents.clear();
+                state.background_tasks.clear();
+                state.pending_permission = None;
+                state.permission_queue.clear();
+                state.used_tokens = 0;
+                state.turn_active = false;
+                state.turn_started_at = None;
+                state.fixed_turn_elapsed_secs = None;
+                state.session_id = None;
+                state.opening_session_id = None;
+                state.error_banner = None;
+                let normalized_mode = crate::orbit::modes::normalize_mode(state.backend, &mode);
+                state.current_mode = normalized_mode.to_string();
+                state.new_session_settings = Some((model, normalized_mode.to_string()));
+                state.connection = ConnectionState::Connecting;
+                if let Some(AgentClient::Agy(c)) = client.as_ref() {
+                    let _ = c.session_new(&cwd).await;
+                } else {
+                    switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+                }
+            }
+            Cmd::LoadSession { session, cwd } => {
+                super::session_journal::reset(state);
+                state.cwd = cwd.clone();
+                state.items.clear();
+                state.queued_prompts.clear();
+                state.tools.clear();
+                state.plan.clear();
+                state.subagents.clear();
+                state.background_tasks.clear();
+                state.pending_permission = None;
+                state.permission_queue.clear();
+                state.used_tokens = 0;
+                state.turn_active = false;
+                state.turn_started_at = None;
+                state.fixed_turn_elapsed_secs = None;
+                state.session_id = None;
+                state.opening_session_id = Some(session.id.clone());
+                state.error_banner = None;
+                state.connection = ConnectionState::Connecting;
+                super::session_journal::restore_async(state, &session.id).await;
+                let resume = ResumeMode::ResumeId(session.id.clone());
+                if session.backend == BackendKind::Agy
+                    && let Some(AgentClient::Agy(c)) = client.as_ref()
+                {
+                    let _ = c.session_load(&session.id, &cwd).await;
+                } else {
+                    if session.backend == BackendKind::Agy {
+                        *pending_agy_resume = resume.clone();
+                    }
+                    switch_backend(session.backend, &resume, state, client, bins, acp_tx).await;
+                }
+            }
             Cmd::NewPeerSession => {
                 if let Some(AgentClient::RemotePhone(peer)) = client.as_ref() {
                     new_peer_session(peer, state);
@@ -891,6 +949,12 @@ pub fn start_globals(
         });
     }
     let agy_available = bins.agents.borrow().is_installed(BackendKind::Agy);
+    if agy_available {
+        let pool = bins.acp_pool.clone();
+        rt.spawn(async move {
+            pool.prewarm();
+        });
+    }
     let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
     let (usage_cmd_tx, mut usage_cmd_rx) = mpsc::unbounded_channel::<UsageCommand>();
     let (caps_tx, mut caps_rx) = watch::channel(caps_of(config));

@@ -21,6 +21,7 @@ use crate::ui::{Acrux, system};
 pub(crate) enum Ask {
     Install(BackendKind, bool),
     SignIn(BackendKind),
+    ReviewTos(crate::ui::tos::TosSubject),
     CheckAgents,
     Connect { url: String, token: String, workspace: String, fingerprint: Option<String> },
     Disconnect,
@@ -77,7 +78,22 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
     // Demo runs (screenshots, tests) never touch the machine.
     let demo = acrux.demo.is_some();
     match ask {
-        Ask::Install(kind, update) => terminal(acrux, system::install_command(kind, update)),
+        Ask::Install(kind, update) => {
+            if let Some(action) = crate::ui::menus::tos_modal::request_tos_or_run(
+                acrux,
+                crate::ui::tos::TosSubject::Cli(kind),
+                crate::ui::tos::TosAction::InstallCli { backend: kind, update },
+            ) {
+                execute_tos_action(ctx, acrux, action);
+            }
+        }
+        Ask::ReviewTos(subject) => {
+            crate::ui::menus::tos_modal::request_tos_or_run(
+                acrux,
+                subject,
+                crate::ui::tos::TosAction::ReviewOnly,
+            );
+        }
         Ask::SignIn(kind) => terminal(acrux, system::sign_in_command(kind)),
         Ask::CheckAgents => {
             acrux.send(Cmd::DetectAgents);
@@ -167,6 +183,19 @@ fn terminal(acrux: &mut Acrux, command: Option<&str>) {
     match system::run_in_terminal(command) {
         Ok(()) => acrux.set_toast("Opened a terminal. Press \"Check again\" when it is done"),
         Err(e) => acrux.set_toast(format!("Run `{command}` yourself: {e}")),
+    }
+}
+
+/// Runs the action that was gated behind the Terms of Service consent modal.
+pub(crate) fn execute_tos_action(_ctx: &Context, acrux: &mut Acrux, action: crate::ui::tos::TosAction) {
+    match action {
+        crate::ui::tos::TosAction::InstallCli { backend, update } => {
+            terminal(acrux, system::install_command(backend, update));
+        }
+        crate::ui::tos::TosAction::EnableApi { provider } => {
+            acrux.set_toast(format!("{} enabled", provider.label()));
+        }
+        crate::ui::tos::TosAction::ReviewOnly => {}
     }
 }
 

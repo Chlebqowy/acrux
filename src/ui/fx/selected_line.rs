@@ -12,6 +12,19 @@ use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
 /// cursor (`cursor_x`, or the row centre for rows without a cursor), Fast mode draws a crisp
 /// static tinted band with left accent rail.
 pub fn paint_selected_line(painter: &egui::Painter, rect: Rect, agent: [Color32; 3], fx: Fx, cursor_x: Option<f32>) {
+    paint_selected_line_busy(painter, rect, agent, fx, cursor_x, false);
+}
+
+/// Same as [`paint_selected_line`], with an energized foreground-command shimmer while `busy`
+/// (e.g. OSC 133 `C` command running until `A`/`D`).
+pub fn paint_selected_line_busy(
+    painter: &egui::Painter,
+    rect: Rect,
+    agent: [Color32; 3],
+    fx: Fx,
+    cursor_x: Option<f32>,
+    busy: bool,
+) {
     let radius = 6.0;
     let a0 = agent[0];
     let a1 = agent[1];
@@ -19,19 +32,37 @@ pub fn paint_selected_line(painter: &egui::Painter, rect: Rect, agent: [Color32;
 
     if fx.full() {
         // 1. Base agent-tinted horizontal aura band
-        let base_grad = Gradient::new(90.0, &[(0.0, fade(a0, 0.16)), (0.45, fade(a1, 0.08)), (1.0, fade(a2, 0.03))]);
+        let base_grad = if busy {
+            Gradient::new(90.0, &[(0.0, fade(a0, 0.22)), (0.45, fade(a1, 0.12)), (1.0, fade(a2, 0.05))])
+        } else {
+            Gradient::new(90.0, &[(0.0, fade(a0, 0.16)), (0.45, fade(a1, 0.08)), (1.0, fade(a2, 0.03))])
+        };
         theme::gradient_rect(painter, rect, radius, &base_grad);
 
-        // Let the entire gradient leave the row before the cycle wraps.
-        let phase = (fx.time / 5.5).rem_euclid(1.0) as f32;
-        let sweep_w = (rect.width() * 0.42).clamp(64.0, 220.0);
+        // 2. Orbital shimmer sweep. Foreground commands (OSC 133) sweep faster and brighter.
+        let period = if busy { 2.2 } else { 5.5 };
+        let phase = (fx.time / period).rem_euclid(1.0) as f32;
+        let sweep_w = (rect.width() * if busy { 0.48 } else { 0.42 }).clamp(64.0, 260.0);
         let sweep_cx = rect.left() - sweep_w * 0.5 + phase * (rect.width() + sweep_w);
         let sweep = Rect::from_center_size(pos2(sweep_cx, rect.center().y), vec2(sweep_w, rect.height()));
         if sweep.intersects(rect) {
-            let shimmer = Gradient::new(
-                90.0,
-                &[(0.0, Color32::TRANSPARENT), (0.5, fade(a2, 0.13)), (1.0, Color32::TRANSPARENT)],
-            );
+            let shimmer = if busy {
+                Gradient::new(
+                    90.0,
+                    &[
+                        (0.0, Color32::TRANSPARENT),
+                        (0.35, fade(a0, 0.20)),
+                        (0.5, fade(a2, 0.28)),
+                        (0.65, fade(a1, 0.20)),
+                        (1.0, Color32::TRANSPARENT),
+                    ],
+                )
+            } else {
+                Gradient::new(
+                    90.0,
+                    &[(0.0, Color32::TRANSPARENT), (0.5, fade(a2, 0.13)), (1.0, Color32::TRANSPARENT)],
+                )
+            };
             let clip = painter.clip_rect().intersect(rect);
             theme::gradient_rect(&painter.with_clip_rect(clip), sweep, radius, &shimmer);
         }
@@ -44,25 +75,42 @@ pub fn paint_selected_line(painter: &egui::Painter, rect: Rect, agent: [Color32;
         if halo.intersect(rect).width() > 2.0 {
             let halo_grad = Gradient::new(
                 90.0,
-                &[(0.0, Color32::TRANSPARENT), (0.5, fade(a0, 0.18)), (1.0, Color32::TRANSPARENT)],
+                &[(0.0, Color32::TRANSPARENT), (0.5, fade(a0, if busy { 0.24 } else { 0.18 })), (1.0, Color32::TRANSPARENT)],
             );
             let clip = painter.clip_rect().intersect(rect);
             theme::gradient_rect(&painter.with_clip_rect(clip), halo, radius, &halo_grad);
         }
 
         // 4. Subtle top & bottom luminous hairline
-        let pulse = 0.72 + 0.28 * ((fx.time as f32) * 2.1).sin();
+        let pulse_rate = if busy { 4.5 } else { 2.1 };
+        let pulse = if busy {
+            0.65 + 0.35 * ((fx.time as f32) * pulse_rate).sin()
+        } else {
+            0.72 + 0.28 * ((fx.time as f32) * pulse_rate).sin()
+        };
         let top_line = Rect::from_min_size(pos2(rect.left() + 6.0, rect.top()), vec2((rect.width() - 12.0).max(0.0), 1.0));
         let bot_line = Rect::from_min_size(pos2(rect.left() + 6.0, rect.bottom() - 1.0), vec2((rect.width() - 12.0).max(0.0), 1.0));
-        let edge_grad = Gradient::new(
-            90.0,
-            &[(0.0, fade(a0, 0.34 * pulse)), (0.55, fade(a1, 0.20 * pulse)), (1.0, Color32::TRANSPARENT)],
-        );
+        let edge_grad = if busy {
+            Gradient::new(
+                90.0,
+                &[
+                    (0.0, fade(a0, 0.52 * pulse)),
+                    (0.5, fade(a2, 0.36 * pulse)),
+                    (1.0, fade(a1, 0.18 * pulse)),
+                ],
+            )
+        } else {
+            Gradient::new(
+                90.0,
+                &[(0.0, fade(a0, 0.34 * pulse)), (0.55, fade(a1, 0.20 * pulse)), (1.0, Color32::TRANSPARENT)],
+            )
+        };
         theme::gradient_rect(painter, top_line, 0.0, &edge_grad);
         theme::gradient_rect(painter, bot_line, 0.0, &edge_grad);
     } else {
         // Fast mode: crisp static tinted band + hairline border, zero animation cost.
-        painter.rect(rect, radius, fade(a0, 0.11), Stroke::new(1.0, fade(a1, 0.22)), StrokeKind::Inside);
+        let (fill_a, stroke_a) = if busy { (0.16, 0.38) } else { (0.11, 0.22) };
+        painter.rect(rect, radius, fade(a0, fill_a), Stroke::new(1.0, fade(a1, stroke_a)), StrokeKind::Inside);
     }
 
     // Left accent rail marks the selected row in both effects modes.

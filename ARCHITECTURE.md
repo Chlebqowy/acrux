@@ -65,8 +65,9 @@ apphost/            `acrux-apphost`: holds other apps' windows (Win32 `SetParent
                     the tab). Its own crate because those calls need `unsafe`, which acrux forbids
 src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
-src/orbit/          Orbit Deck's engine, copied: agent backends, ACP, bridge, usage, cloud sync;
-                    core.rs runs one tab on tokio and publishes AppState snapshots
+src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (`acp/pool.rs` keeps warm
+                    `agy acp --stdio` processes and recycles idle ones across switches/new sessions),
+                    bridge, usage, cloud sync; core.rs runs one tab on tokio and publishes AppState snapshots
 src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.rs. Pairing
                     links include its fingerprint. Plain HTTP is limited to loopback clients
                     for USB forwarding. Stopping sharing closes active sockets and discards
@@ -111,7 +112,11 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
                     `fx::work_surface_notched` custom border routing around the floating mode guide
-                    popups, backed by `portable-pty` + `vt100`; shells = `pty::Shell` (Windows: PowerShell, cmd, Git Bash, WSL via the `+` menu or `/terminal cmd|bash|wsl|ps1`; elsewhere `$SHELL`) (`pty.rs`, `view.rs`, `mod.rs`)
+                    popups, backed by `portable-pty` + `vt100`; handles `OSC 7777;orbit-edit;<path>`
+                    (opens files in the visual editor from shell tabs) and `OSC 133` foreground
+                    command shimmer (`133;C`..`133;A|D`); shells = `pty::Shell` (Windows: PowerShell,
+                    cmd, Git Bash, WSL via the `+` menu or `/terminal cmd|bash|wsl|ps1`; elsewhere
+                    `$SHELL`) (`pty.rs`, `view.rs`, `mod.rs`)
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
                     local directory browsing, inline file/folder creation, `.orbit-trash` move,
@@ -176,8 +181,9 @@ src/ui/notices/     the in-app side of `orbit/notify.rs`: stacked cards in the c
                     (Settings > General > Notifications; paused while hovered, hidden or unfocused). Only
                     the bottom (newest) card takes the global keys (`Group::Notices`, also in a terminal):
                     Alt+Shift+G open, D dismiss, Y / N allow / deny
-src/orbit/session_store.rs  local transcripts and per-session queued prompts in the state directory using Orbit's versioned `sessions.json` envelope (`events: [{ts, update}]`, optional `queued: [text]`). A file lock serializes writers and a synced
-                    temporary file replaces the live file. Legacy title overrides and removals
+src/orbit/session_store.rs  local transcripts and per-session queued prompts in the state directory using Orbit's versioned `sessions.json` envelope (`events: [{ts, update}]`, optional `queued: [text]`). A file lock serializes writers, a synced
+                    temporary file replaces the live file, and read-only lookups cache the parsed
+                    store by `(mtime, len)`. Legacy title overrides and removals
                     move to `session-meta.json` with a `sessions.metadata-v0.json` backup.
 src/orbit/session_journal.rs  batches live transcript updates per tab, persists queued prompts on every queue change (with a `SavedTab.queued` fallback before a real session ID arrives), restores them as queued bubbles on reopen and auto-drains FIFO once the session is ready, and replays stored history
                     through the same app state handlers. `acp/transcript.rs` encodes and decodes
@@ -203,7 +209,9 @@ src/ui/typography.rs every text role (face/weight/size/tracking) + `Ink` colour 
 src/ui/models.rs    Android model grouping and effort selection, using the engine's full model IDs
 src/ui/menus/workspace.rs  Android's workspace picker layout with the desktop folder browser
 src/ui/mode.rs      keyboard modes and a shared guide. General > Keep mode tips visible
-                    displays mode-switch shortcuts even in Composer. Guides stack in portrait
+                    displays mode-switch shortcuts even in Composer. Guides stay within the body
+                    strip (stacking on narrow bodies or portrait) and cap height to keep room
+                    for the conversation below when the body is too narrow to wrap beside them
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/style.rs     Tokens from the theme and agent (ramps, sky mesh, glass, fills), fonts.
                     `style/work.rs` holds Android's editor and terminal palette.

@@ -1,7 +1,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,8 @@ use super::session_meta::SessionMeta;
 use super::state::AppState;
 
 static META_CACHE: Mutex<Option<(PathBuf, Option<SystemTime>, SessionMeta)>> = Mutex::new(None);
+type StoreCacheEntry = (PathBuf, Option<SystemTime>, u64, Arc<SessionFile>);
+static STORE_CACHE: Mutex<Option<StoreCacheEntry>> = Mutex::new(None);
 
 const SESSIONS: &str = "sessions.json";
 const METADATA: &str = "session-meta.json";
@@ -122,16 +124,47 @@ fn load_locked(dir: &Path) -> io::Result<(File, SessionFile, SessionMeta)> {
     Ok((lock, store, meta))
 }
 
+fn file_stamp(path: &Path) -> (Option<SystemTime>, u64) {
+    fs::metadata(path)
+        .map(|m| (m.modified().ok(), m.len()))
+        .unwrap_or((None, 0))
+}
+
+fn cache_store(path: &Path, store: &Arc<SessionFile>) {
+    let (mtime, len) = file_stamp(path);
+    if let Ok(mut guard) = STORE_CACHE.lock() {
+        *guard = Some((path.to_path_buf(), mtime, len, Arc::clone(store)));
+    }
+}
+
+fn load_cached(dir: &Path) -> io::Result<(Arc<SessionFile>, SessionMeta)> {
+    let path = dir.join(SESSIONS);
+    let (mtime, len) = file_stamp(&path);
+    if let Ok(guard) = STORE_CACHE.lock()
+        && let Some((cached_path, cached_mtime, cached_len, cached_store)) = guard.as_ref()
+        && *cached_path == path
+        && *cached_mtime == mtime
+        && *cached_len == len
+    {
+        return Ok((Arc::clone(cached_store), metadata_at(dir)));
+    }
+    let (_lock, store, meta) = load_locked(dir)?;
+    let store = Arc::new(store);
+    cache_store(&path, &store);
+    Ok((store, meta))
+}
+
 fn save(path: &Path, store: &mut SessionFile) -> io::Result<()> {
     store.saved_at = now();
     store
         .sessions
         .sort_by_key(|row| std::cmp::Reverse(row["updatedAt"].as_i64().unwrap_or_default()));
-    atomic_write(path, store)
+    atomic_write(path, store)?;
+    cache_store(path, &Arc::new(store.clone()));
+    Ok(())
 }
 
-pub(super) fn metadata() -> SessionMeta {
-    let Ok(dir) = directory() else { return SessionMeta::default() };
+fn metadata_at(dir: &Path) -> SessionMeta {
     let path = dir.join(METADATA);
     let mtime = fs::metadata(&path).and_then(|m| m.modified()).ok();
     if let Ok(guard) = META_CACHE.lock()
@@ -150,6 +183,11 @@ pub(super) fn metadata() -> SessionMeta {
         *guard = Some((path, mtime, meta.clone()));
     }
     meta
+}
+
+pub(super) fn metadata() -> SessionMeta {
+    let Ok(dir) = directory() else { return SessionMeta::default() };
+    metadata_at(&dir)
 }
 
 pub(super) fn edit_metadata<T>(
@@ -203,7 +241,7 @@ fn summary(row: &Value) -> Option<SessionSummary> {
 }
 
 pub(super) fn catalog() -> io::Result<Vec<SessionSummary>> {
-    let (_lock, store, meta) = load_locked(&directory()?)?;
+    let (store, meta) = load_cached(&directory()?)?;
     Ok(store
         .sessions
         .iter()
@@ -212,13 +250,42 @@ pub(super) fn catalog() -> io::Result<Vec<SessionSummary>> {
         .collect())
 }
 
+pub(super) fn load_session(
+    backend: BackendKind,
+    id: &str,
+) -> io::Result<(Vec<StoredEvent>, Vec<String>)> {
+    let (store, meta) = load_cached(&directory()?)?;
+    let key = format!("{}:{id}", backend.short_label());
+    if meta.removed.contains(&key) {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let Some(row) = store.sessions.iter().find(|row| matches_session(row, backend, id)) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let events = row["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|event| serde_json::from_value(event.clone()).ok())
+        .collect();
+    let queued = row["queued"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    Ok((events, queued))
+}
+
 pub(super) fn events(backend: BackendKind, id: &str) -> io::Result<Vec<StoredEvent>> {
-    let (_lock, store, meta) = load_locked(&directory()?)?;
+    let (store, meta) = load_cached(&directory()?)?;
     let key = format!("{}:{id}", backend.short_label());
     if meta.removed.contains(&key) {
         return Ok(Vec::new());
     }
-    let Some(row) = store.sessions.into_iter().find(|row| matches_session(row, backend, id)) else {
+    let Some(row) = store.sessions.iter().find(|row| matches_session(row, backend, id)) else {
         return Ok(Vec::new());
     };
     Ok(row["events"]
@@ -230,7 +297,7 @@ pub(super) fn events(backend: BackendKind, id: &str) -> io::Result<Vec<StoredEve
 }
 
 pub(super) fn local_context(id: &str) -> Option<(String, Vec<Value>)> {
-    let (_lock, store, meta) = load_locked(&directory().ok()?).ok()?;
+    let (store, meta) = load_cached(&directory().ok()?).ok()?;
     if meta.removed.contains(&format!("local:{id}")) {
         return None;
     }
@@ -269,7 +336,7 @@ pub(super) fn queued(backend: BackendKind, id: &str) -> io::Result<Vec<String>> 
 }
 
 fn queued_at(dir: &Path, backend: BackendKind, id: &str) -> io::Result<Vec<String>> {
-    let (_lock, store, meta) = load_locked(dir)?;
+    let (store, meta) = load_cached(dir)?;
     let key = format!("{}:{id}", backend.short_label());
     if meta.removed.contains(&key) {
         return Ok(Vec::new());

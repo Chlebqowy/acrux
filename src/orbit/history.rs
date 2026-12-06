@@ -31,7 +31,18 @@ pub(super) fn load(backend: BackendKind, id: &str) -> Vec<AcpEvent> {
         BackendKind::Codex => {
             codex_rollout(&home.join(".codex/sessions"), &format!("-{id}.jsonl"), 3)
         }
-        BackendKind::Agy | BackendKind::Local => None,
+        BackendKind::Agy => {
+            let p = home
+                .join(".gemini")
+                .join("antigravity-cli")
+                .join("brain")
+                .join(id)
+                .join(".system_generated")
+                .join("logs")
+                .join("transcript.jsonl");
+            p.is_file().then_some(p)
+        }
+        BackendKind::Local => None,
     };
     let Some(path) = path else {
         return Vec::new();
@@ -79,6 +90,7 @@ pub(super) fn load_from_reader_with_subagents<R: BufRead>(
 ) -> Vec<AcpEvent> {
     let mut events = Vec::new();
     let mut loaded_agents = std::collections::BTreeSet::new();
+    let mut agy_pending_tools = std::collections::VecDeque::new();
     for line in reader.lines().map_while(Result::ok) {
         let Ok(row) = serde_json::from_str::<Value>(&line) else { continue };
         match backend {
@@ -86,7 +98,8 @@ pub(super) fn load_from_reader_with_subagents<R: BufRead>(
                 parse_claude_row(&row, None, subagents_dir, &mut loaded_agents, &mut events)
             }
             BackendKind::Codex => parse_codex_row(&row, &mut events),
-            BackendKind::Agy | BackendKind::Local => {}
+            BackendKind::Agy => parse_agy_row(&row, &mut agy_pending_tools, &mut events),
+            BackendKind::Local => {}
         }
     }
     events
@@ -636,6 +649,96 @@ pub(super) fn is_injected(text: &str) -> bool {
     .any(|prefix| text.starts_with(prefix))
 }
 
+fn parse_agy_row(
+    row: &Value,
+    pending_tools: &mut std::collections::VecDeque<String>,
+    out: &mut Vec<AcpEvent>,
+) {
+    let Some(kind) = row.get("type").and_then(Value::as_str) else { return };
+    match kind {
+        "USER_INPUT" => {
+            let Some(raw) = row.get("content").and_then(Value::as_str) else { return };
+            let text = strip_user_request_tags(raw);
+            if !text.is_empty() && !is_injected(text) {
+                out.push(AcpEvent::UserMessageChunk(text.to_string()));
+            }
+        }
+        "PLANNER_RESPONSE" => {
+            if let Some(thinking) = row.get("thinking").and_then(Value::as_str)
+                && !thinking.trim().is_empty()
+            {
+                out.push(AcpEvent::AgentThoughtChunk(thinking.to_string()));
+            }
+            if let Some(calls) = row.get("tool_calls").and_then(Value::as_array) {
+                for call in calls {
+                    let name = call
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Tool");
+                    let tool_call_id = format!("agy-tool-{}", out.len() + 1);
+                    let args_val = call.get("args").cloned().unwrap_or(Value::Null);
+                    let locations = extract_json_locations(&args_val);
+                    let raw_input = (!args_val.is_null())
+                        .then(|| serde_json::to_string(&args_val).ok())
+                        .flatten();
+                    pending_tools.push_back(tool_call_id.clone());
+                    out.push(AcpEvent::ToolCall(ToolUpdatePayload {
+                        tool_call_id,
+                        title: Some(name.to_string()),
+                        kind: Some(classify_claude_tool(name)),
+                        status: Some(ToolCallStatus::InProgress),
+                        raw_input,
+                        raw_output: None,
+                        diff_preview: None,
+                        locations,
+                        parent_id: None,
+                    }));
+                }
+            }
+            if let Some(content) = row.get("content").and_then(Value::as_str)
+                && !content.trim().is_empty()
+            {
+                out.push(AcpEvent::AgentMessageChunk(content.to_string()));
+            }
+        }
+        "GENERIC" => {
+            if let Some(tool_call_id) = pending_tools.pop_front() {
+                let raw_output = row
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string);
+                out.push(AcpEvent::ToolCallUpdate(ToolUpdatePayload {
+                    tool_call_id,
+                    title: None,
+                    kind: None,
+                    status: Some(ToolCallStatus::Completed),
+                    raw_input: None,
+                    raw_output,
+                    diff_preview: None,
+                    locations: Vec::new(),
+                    parent_id: None,
+                }));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn strip_user_request_tags(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(start) = trimmed.find("<USER_REQUEST>") {
+        let after = &trimmed[start + "<USER_REQUEST>".len()..];
+        let inner = match after.find("</USER_REQUEST>") {
+            Some(end) => &after[..end],
+            None => after,
+        };
+        return inner.trim();
+    }
+    trimmed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +853,29 @@ mod tests {
         assert_eq!(state.tools[1].status, ToolCallStatus::Completed);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn agy_jsonl_loads_user_thought_tools_and_reply() {
+        let jsonl = [
+            r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nCheck the build\n</USER_REQUEST>"}"#,
+            r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","thinking":"Running cargo check.","tool_calls":[{"name":"run_command","args":{"CommandLine":"cargo check"}}]}"#,
+            r#"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Command exited with code 0."}"#,
+            r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Build succeeded."}"#,
+        ]
+        .join("\n");
+
+        let events = load_from_reader(BackendKind::Agy, jsonl.as_bytes());
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.backend = BackendKind::Agy;
+        apply(&mut state, events);
+
+        assert_eq!(state.tools.len(), 1);
+        assert_eq!(state.tools[0].title, "run_command");
+        assert_eq!(state.tools[0].raw_output, "Command exited with code 0.");
+        assert_eq!(state.tools[0].status, ToolCallStatus::Completed);
+        assert!(state.items.iter().any(|i| matches!(i, StreamItem::User { text, .. } if text == "Check the build")));
+        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { thought, .. } if thought == "Running cargo check.")));
+        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, streaming: false, .. } if markdown == "Build succeeded.")));
     }
 }

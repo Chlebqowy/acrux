@@ -34,23 +34,40 @@ pub enum TerminalStatus {
 
 #[derive(Default)]
 pub(crate) struct TerminalEvents {
+    pub(crate) running: bool,
     pub(crate) reply_colors: Option<(Color32, Color32)>,
     pub(crate) replies: String,
+    /// File the shell's `orbit-edit` (OSC 7777) asked to open in the visual editor.
+    pub(crate) open_file: Option<String>,
 }
 
 impl vt100::Callbacks for TerminalEvents {
     fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
-        if let [number @ (b"10" | b"11"), b"?"] = params
-            && let Some((bg, fg)) = self.reply_colors
-        {
-            let (number, color) = if *number == b"10" { (10, fg) } else { (11, bg) };
-            let _ = write!(
-                self.replies,
-                "\x1b]{number};rgb:{:04x}/{:04x}/{:04x}\x07",
-                u16::from(color.r()) * 257,
-                u16::from(color.g()) * 257,
-                u16::from(color.b()) * 257
-            );
+        match params {
+            [b"133", b"C", ..] => self.running = true,
+            [b"133", b"A" | b"D", ..] => self.running = false,
+            // The parser splits at `;`, which file names may contain.
+            [b"7777", b"orbit-edit", path @ ..] => {
+                if let Ok(path) = String::from_utf8(path.join(&b';'))
+                    && !path.is_empty()
+                    && !path.chars().any(char::is_control)
+                {
+                    self.open_file = Some(path);
+                }
+            }
+            [number @ (b"10" | b"11"), b"?"] => {
+                if let Some((bg, fg)) = self.reply_colors {
+                    let (number, color) = if *number == b"10" { (10, fg) } else { (11, bg) };
+                    let _ = write!(
+                        self.replies,
+                        "\x1b]{number};rgb:{:04x}/{:04x}/{:04x}\x07",
+                        u16::from(color.r()) * 257,
+                        u16::from(color.g()) * 257,
+                        u16::from(color.b()) * 257
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
@@ -228,11 +245,25 @@ impl TerminalState {
                 }
                 PtyMsg::Exited(code) => {
                     self.status = TerminalStatus::Exited(code);
+                    self.parser.callbacks_mut().running = false;
                     let msg = format!("\r\n[Process exited with code {}]\r\n", code.unwrap_or(0));
                     self.parser.process(msg.as_bytes());
                 }
             }
         }
+    }
+
+    /// Whether an OSC 133 foreground command (`133;C` without `133;A`/`133;D`) is currently running.
+    pub fn command_running(&self) -> bool {
+        matches!(self.status, TerminalStatus::Running) && self.parser.callbacks().running
+    }
+
+    /// Consumes the latest `orbit-edit` (`OSC 7777;orbit-edit;<path>`) request from an interactive
+    /// shell. Non-shell PTYs (editors, agent TUIs) are ignored and cleared so they cannot hijack
+    /// the visual editor.
+    pub fn take_open_file(&mut self) -> Option<String> {
+        let path = self.parser.callbacks_mut().open_file.take();
+        self.editor.is_none().then_some(path).flatten()
     }
 
     pub fn send(&mut self, data: &str) {
@@ -309,6 +340,41 @@ impl TerminalState {
     }
 }
 
+/// Resolves a path emitted by `OSC 7777;orbit-edit;<path>` against `cwd`, translating WSL
+/// (`/mnt/<drive>/...`) and Git Bash (`/c/...`) paths on Windows.
+pub fn resolve_orbit_edit_path(cwd: &str, shell: Shell, raw: &str) -> std::path::PathBuf {
+    let trimmed = raw.trim();
+    #[cfg(windows)]
+    {
+        if shell == Shell::Wsl
+            && let Some(rest) = trimmed.strip_prefix("/mnt/")
+            && let Some((drive, tail)) = rest.split_once('/')
+            && drive.len() == 1
+            && drive.bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            return std::path::PathBuf::from(format!(
+                "{}:\\{}",
+                drive.to_ascii_uppercase(),
+                tail.replace('/', "\\")
+            ));
+        }
+        if shell == Shell::GitBash
+            && let Some(rest) = trimmed.strip_prefix('/')
+            && let Some((drive, tail)) = rest.split_once('/')
+            && drive.len() == 1
+            && drive.bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            return std::path::PathBuf::from(format!(
+                "{}:\\{}",
+                drive.to_ascii_uppercase(),
+                tail.replace('/', "\\")
+            ));
+        }
+    }
+    let _ = shell;
+    crate::ui::files::resolve(cwd, trimmed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +415,56 @@ mod tests {
         assert_eq!(screen.contents(), "sixth\nseventh\nprompt");
         screen.set_scrollback(5);
         assert_eq!(screen.contents(), "first\nsecond\nthird");
+    }
+
+    #[test]
+    fn osc_133_tracks_split_foreground_command_markers() {
+        let mut s = TerminalState::demo();
+        assert!(!s.command_running());
+        for (chunk, running) in [
+            (b"\x1b]133;".as_slice(), false),
+            (b"C\x07", true),
+            (b"building...\r\n", true),
+            (b"\x1b]133;D;0\x07", false),
+            (b"\x1b]133;C\x1b\\", true),
+            (b"\x1b]133;A\x07", false),
+        ] {
+            s.parser.process(chunk);
+            assert_eq!(s.command_running(), running);
+        }
+    }
+
+    #[test]
+    fn osc_7777_orbit_edit_captures_paths_with_semicolons_and_rejects_control_chars() {
+        let mut s = TerminalState::demo();
+        s.parser.process(b"\x1b]7777;orbit-edit;/tmp/a;b.rs\x07");
+        assert_eq!(s.take_open_file().as_deref(), Some("/tmp/a;b.rs"));
+        assert_eq!(s.take_open_file(), None);
+
+        s.parser.process(b"\x1b]7777;orbit-edit;\x07");
+        assert_eq!(s.take_open_file(), None);
+
+        // Non-shell PTYs (editors) must not forward orbit-edit requests.
+        s.editor = Some(apphost::Launch { program: "micro".into(), args: Vec::new(), cwd: None });
+        s.parser.process(b"\x1b]7777;orbit-edit;/tmp/other.rs\x07");
+        assert_eq!(s.take_open_file(), None);
+    }
+
+    #[test]
+    fn resolve_orbit_edit_path_handles_wsl_msys_and_relative_paths() {
+        let resolved = resolve_orbit_edit_path("/work", Shell::Default, "src/main.rs");
+        assert!(resolved.ends_with(std::path::Path::new("src/main.rs")));
+
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                resolve_orbit_edit_path(r"C:\work", Shell::Wsl, "/mnt/c/Users/test/a.rs"),
+                std::path::PathBuf::from(r"C:\Users\test\a.rs")
+            );
+            assert_eq!(
+                resolve_orbit_edit_path(r"C:\work", Shell::GitBash, "/d/proj/b.rs"),
+                std::path::PathBuf::from(r"D:\proj\b.rs")
+            );
+        }
     }
 }

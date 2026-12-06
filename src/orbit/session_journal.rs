@@ -182,6 +182,115 @@ pub(super) async fn flush_async(state: &mut AppState) {
     }
 }
 
+/// Non-blocking transcript + queue restore for Tokio tasks: reads `sessions.json` once and
+/// falls back to the native CLI transcript (Claude, Codex, or Antigravity) on the blocking pool,
+/// then backfills `sessions.json` in the background without delaying the UI.
+pub(super) async fn restore_async(state: &mut AppState, id: &str) {
+    if state.remote_peer || is_placeholder_id(id) {
+        return;
+    }
+    let Some(journal) = &state.session_journal else {
+        let backend = state.backend;
+        let native_id = id.to_owned();
+        if let Ok(native) =
+            tokio::task::spawn_blocking(move || super::history::load(backend, &native_id)).await
+        {
+            super::history::apply(state, native);
+        }
+        return;
+    };
+    if !state.items.is_empty()
+        && journal
+            .restored
+            .as_ref()
+            .is_some_and(|(backend, saved)| *backend == state.backend && saved == id)
+    {
+        return;
+    }
+    let backend = state.backend;
+    let id_owned = id.to_owned();
+    let loaded = tokio::task::spawn_blocking(move || {
+        let (saved_events, saved_queued) = match session_store::load_session(backend, &id_owned) {
+            Ok(pair) => (Ok(pair.0), pair.1),
+            Err(error) => (Err(error.to_string()), Vec::new()),
+        };
+        let native = match &saved_events {
+            Ok(events) if events.is_empty() => super::history::load(backend, &id_owned),
+            Err(_) => super::history::load(backend, &id_owned),
+            _ => Vec::new(),
+        };
+        (saved_events, saved_queued, native)
+    })
+    .await;
+
+    let Ok((saved_events, saved_queued, native)) = loaded else {
+        return;
+    };
+    let saved = match saved_events {
+        Ok(events) => events,
+        Err(error) => {
+            state.set_toast(format!("Couldn't read session history: {error}"));
+            Vec::new()
+        }
+    };
+    if let Some(journal) = state.session_journal.as_mut() {
+        journal.queue_restored = Some((state.backend, id.to_owned()));
+    }
+    for text in saved_queued {
+        if !state.queued_prompts.iter().any(|q| q.text == text) {
+            state.queued_prompts.push(QueuedPrompt {
+                id: super::engine::next_queue_id(),
+                text,
+                steered: false,
+            });
+        }
+    }
+    let mut decoded = saved
+        .into_iter()
+        .filter_map(|event| Some((transcript::decode(&event.update)?, event.ts)))
+        .peekable();
+    if decoded.peek().is_none() && native.is_empty() {
+        return;
+    }
+
+    state.items.clear();
+    state.tools.clear();
+    state.plan.clear();
+    state.subagents.clear();
+    state.turn_started_at = None;
+    state.fixed_turn_elapsed_secs = None;
+    if decoded.peek().is_some() {
+        for (event, ts) in decoded {
+            let is_user = matches!(event, AcpEvent::UserMessageChunk(_));
+            state.handle_acp_event(event);
+            if is_user
+                && ts > 0
+                && let Some(time) = chrono::DateTime::from_timestamp_millis(ts)
+                && let Some(StreamItem::User { timestamp, .. }) = state.items.last_mut()
+            {
+                *timestamp = time.with_timezone(&chrono::Local).format("%H:%M").to_string();
+            }
+        }
+        super::history::apply(state, Vec::new());
+    } else {
+        let events: Vec<_> = native
+            .iter()
+            .filter_map(|event| Some(StoredEvent { ts: 0, update: transcript::encode(event)? }))
+            .collect();
+        if !events.is_empty() {
+            let snap = session_store::SessionMetaSnapshot::from_state(state, id);
+            let id_owned = id.to_owned();
+            tokio::task::spawn_blocking(move || {
+                let _ = session_store::append_snapshot(&snap, &id_owned, &events, true);
+            });
+        }
+        super::history::apply(state, native);
+    }
+    if let Some(journal) = state.session_journal.as_mut() {
+        journal.restored = Some((state.backend, id.to_owned()));
+    }
+}
+
 /// Display one transcript while the native backend restores its own model context.
 pub(super) fn restore(state: &mut AppState, id: &str, native: Vec<AcpEvent>) {
     if state.remote_peer {

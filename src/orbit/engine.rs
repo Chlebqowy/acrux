@@ -3,7 +3,7 @@
 //! The terminal UI, key handling and CLI parsing were removed; `core.rs` drives these.
 #![allow(dead_code, clippy::too_many_arguments)]
 
-use crate::orbit::acp::{AcpClient, AcpEvent, SessionSummary};
+use crate::orbit::acp::{AcpClient, AcpEvent, AcpPool, SessionSummary};
 use crate::orbit::backend::{
     discover_agy_sessions, discover_claude_sessions, discover_codex_sessions,
     discover_local_sessions, run_agy_subcommand, run_coder_cli, AgentClient, BackendKind,
@@ -35,6 +35,7 @@ pub struct BinPaths {
     pub remote_port: u16,
     pub remote_token: String,
     pub local_rt: std::sync::Arc<LocalRuntimeManager>,
+    pub acp_pool: std::sync::Arc<AcpPool>,
     pub(crate) sessions: watch::Sender<Vec<SessionSummary>>,
     pub(crate) agents: watch::Sender<AgentRegistry>,
 }
@@ -50,6 +51,7 @@ impl BinPaths {
             remote_port: 8787,
             remote_token: String::new(),
             local_rt: std::sync::Arc::new(LocalRuntimeManager::new(ollama_url.to_string())),
+            acp_pool: std::sync::Arc::new(AcpPool::new("agy".to_string())),
             sessions: watch::Sender::new(Vec::new()),
             agents: watch::Sender::new(agents),
         }
@@ -62,6 +64,17 @@ pub(crate) async fn start_backend_session(
     resume: &ResumeMode,
     acp_tx: mpsc::UnboundedSender<AcpEvent>,
     state: &mut AppState,
+) -> Option<AgentClient> {
+    start_backend_session_inner(bins, cwd, resume, acp_tx, state, false).await
+}
+
+async fn start_backend_session_inner(
+    bins: &BinPaths,
+    cwd: &str,
+    resume: &ResumeMode,
+    acp_tx: mpsc::UnboundedSender<AcpEvent>,
+    state: &mut AppState,
+    keep_local_slot: bool,
 ) -> Option<AgentClient> {
     state.connection = ConnectionState::Connecting;
     state.error_banner = None;
@@ -82,41 +95,46 @@ pub(crate) async fn start_backend_session(
         state.sessions.clone_from(&bins.sessions.borrow());
     }
     state.order_sessions();
-    let backend = state.backend;
-    if let ResumeMode::ResumeId(id) = resume {
-        super::session_journal::restore(state, id, Vec::new());
-        if matches!(backend, BackendKind::Claude | BackendKind::Codex) && state.items.is_empty() {
-            let native_id = id.clone();
-            if let Ok(history) = tokio::task::spawn_blocking(move || super::history::load(backend, &native_id)).await {
-                super::session_journal::restore(state, id, history);
-            }
-        }
-    }
 
-    match state.backend {
-        BackendKind::Agy => match AcpClient::spawn(&bins.agy, cwd, acp_tx) {
-            Ok(c) => {
-                if let Err(e) = c.initialize().await {
-                    state.connection = ConnectionState::Error;
-                    state.error_banner = Some(format!("ACP initialize failed: {e}"));
-                    return None;
+    // Start / acquire the backend client FIRST so process boot and handshake overlap with
+    // loading any saved transcript from disk.
+    let client = match state.backend {
+        BackendKind::Agy => {
+            if let Some((c, init_info)) = bins.acp_pool.take(acp_tx.clone()).await {
+                bins.acp_pool.prewarm();
+                if let Some((agent_name, agent_version)) = init_info {
+                    let _ = acp_tx.send(AcpEvent::Connected {
+                        agent_name,
+                        agent_version,
+                    });
                 }
                 Some(AgentClient::Agy(c))
+            } else {
+                match AcpClient::spawn(&bins.agy, cwd, acp_tx) {
+                    Ok(c) => {
+                        if let Err(e) = c.initialize().await {
+                            state.connection = ConnectionState::Error;
+                            state.error_banner = Some(format!("ACP initialize failed: {e}"));
+                            None
+                        } else {
+                            bins.acp_pool.prewarm();
+                            Some(AgentClient::Agy(c))
+                        }
+                    }
+                    Err(e) => {
+                        state.connection = ConnectionState::Error;
+                        state.error_banner = Some(format!(
+                            "{e}. Make sure `agy` is on PATH, or press Alt+1…4 to switch to Claude Code."
+                        ));
+                        None
+                    }
+                }
             }
-            Err(e) => {
-                state.connection = ConnectionState::Error;
-                state.error_banner = Some(format!(
-                    "{e}. Make sure `agy` is on PATH, or press Alt+1…4 to switch to Claude Code."
-                ));
-                None
-            }
-        },
+        }
         BackendKind::Claude => {
             let initial_model = initial_model.or_else(|| state.config.default_model_for(BackendKind::Claude));
             match ClaudeClient::spawn(&bins.claude, cwd, initial_model.as_deref(), Some(initial_mode), resume, acp_tx) {
-                Ok(c) => {
-                    Some(AgentClient::Claude(c))
-                }
+                Ok(c) => Some(AgentClient::Claude(c)),
                 Err(e) => {
                     state.connection = ConnectionState::Error;
                     state.error_banner = Some(format!(
@@ -139,9 +157,12 @@ pub(crate) async fn start_backend_session(
             Some(AgentClient::Codex(codex))
         }
         BackendKind::Local => {
-            state.local_status = Some("Launching local LLM…".to_string());
-            let ready = bins.local_rt.acquire().await;
-            state.local_status = None;
+            if !keep_local_slot {
+                let ready = bins.local_rt.acquire_fast(acp_tx.clone()).await;
+                if !ready {
+                    state.set_toast("Local LLM: starting Ollama / coder on demand");
+                }
+            }
             let local = LocalClient::start(
                 state.config.ollama_url.clone(),
                 cwd.to_string(),
@@ -149,12 +170,15 @@ pub(crate) async fn start_backend_session(
                 resume,
                 acp_tx,
             );
-            if !ready {
-                state.set_toast("Local LLM: starting Ollama / coder on demand");
-            }
             Some(AgentClient::Local(local))
         }
+    };
+
+    if let ResumeMode::ResumeId(id) = resume {
+        super::session_journal::restore_async(state, id).await;
     }
+
+    client
 }
 
 pub(crate) async fn switch_backend(
@@ -166,20 +190,29 @@ pub(crate) async fn switch_backend(
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
     let was_local = matches!(client.as_ref(), Some(AgentClient::Local(_)));
+    let can_recycle_agy = !state.turn_active && state.pending_permission.is_none();
     if let Some(old) = client.take() {
         match old {
-            AgentClient::Claude(c) => c.shutdown_quietly().await,
-            other => other.shutdown().await,
+            AgentClient::Agy(acp) if can_recycle_agy => {
+                // Recycle synchronously before starting the target so Agy->Agy switches
+                // immediately reuse the warm language-server-connected process.
+                bins.acp_pool.recycle(acp).await;
+            }
+            other => {
+                tokio::spawn(async move {
+                    other.shutdown_quietly().await;
+                });
+            }
         }
     }
-    if was_local && target != BackendKind::Local {
-        if bins.local_rt.release().await {
-            state.set_toast("Local LLM stopped · GPU VRAM freed");
-        }
-    } else if was_local && target == BackendKind::Local {
-        // Re-acquiring below; release the old slot first without shutting down if another pane holds it
-        let _ = bins.local_rt.release().await;
+    let keep_local_slot = was_local && target == BackendKind::Local;
+    if was_local && !keep_local_slot {
+        let local_rt = bins.local_rt.clone();
+        tokio::spawn(async move {
+            let _ = local_rt.release().await;
+        });
     }
+    super::session_journal::flush_async(state).await;
     super::session_journal::reset(state);
     state.backend = target;
     state.config.backend = target;
@@ -201,7 +234,15 @@ pub(crate) async fn switch_backend(
     };
 
     let cwd_clone = state.cwd.clone();
-    *client = start_backend_session(bins, &cwd_clone, resume, acp_tx.clone(), state).await;
+    *client = start_backend_session_inner(
+        bins,
+        &cwd_clone,
+        resume,
+        acp_tx.clone(),
+        state,
+        keep_local_slot,
+    )
+    .await;
     state.set_toast(format!("Switched engine to {}", target.label()));
 }
 
@@ -525,7 +566,8 @@ pub(crate) fn enqueue_prompt(
     let id = next_queue_id();
     let mut steered = false;
     let all_steered = state.queued_prompts.iter().all(|q| q.steered);
-    if state.backend == BackendKind::Claude
+    if state.turn_active
+        && state.backend == BackendKind::Claude
         && all_steered
         && let Some(AgentClient::Claude(c)) = client.as_ref()
         && c.replays_user_messages()
@@ -609,7 +651,11 @@ pub(crate) async fn send_prompt_to_active_backend(
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) {
-    if state.turn_active {
+    if state.turn_active
+        || (state.connection == ConnectionState::Connecting
+            && state.session_id.is_none()
+            && client.is_some())
+    {
         enqueue_prompt(text, state, client, remote_srv);
         return;
     }
@@ -2607,5 +2653,30 @@ mod queue_tests {
         ));
         let remaining: Vec<&str> = state.queued_prompts.iter().map(|q| q.text.as_str()).collect();
         assert_eq!(remaining, ["restored second", "new third"]);
+    }
+
+    #[tokio::test]
+    async fn sending_while_connecting_queues_prompt_instead_of_marking_offline() {
+        let mut state = AppState::new(".".to_string(), AppConfig::default());
+        state.backend = BackendKind::Codex;
+        state.connection = ConnectionState::Connecting;
+        state.session_id = None;
+        state.turn_active = false;
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let client = Some(AgentClient::Codex(CodexClient::start(
+            "codex".to_string(),
+            ".".to_string(),
+            None,
+            None,
+            &ResumeMode::Fresh,
+            tx,
+        )));
+        let remote: Option<RemoteServer> = None;
+
+        send_prompt_to_active_backend("early prompt".to_string(), &mut state, &client, &remote).await;
+        assert!(state.items.is_empty(), "should queue rather than mark undelivered");
+        assert_eq!(state.queued_prompts.len(), 1);
+        assert_eq!(state.queued_prompts[0].text, "early prompt");
+        assert!(!state.queued_prompts[0].steered);
     }
 }

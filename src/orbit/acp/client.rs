@@ -4,7 +4,7 @@ use chrono::Local;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
@@ -91,12 +91,29 @@ enum PendingKind {
     SetModel(String),
 }
 
+struct SinkState {
+    tx: Option<mpsc::UnboundedSender<AcpEvent>>,
+    initialized: Option<(String, String)>,
+}
+
+type EventSink = Arc<std::sync::Mutex<SinkState>>;
+
+fn emit(sink: &EventSink, ev: AcpEvent) {
+    if let Ok(guard) = sink.lock()
+        && let Some(tx) = guard.tx.as_ref()
+    {
+        let _ = tx.send(ev);
+    }
+}
+
 pub struct AcpClient {
     tx: mpsc::UnboundedSender<String>,
     next_id: AtomicU64,
     pending: Arc<Mutex<HashMap<u64, PendingKind>>>,
-    events_tx: mpsc::UnboundedSender<AcpEvent>,
+    sink: EventSink,
     child: Arc<Mutex<Option<Child>>>,
+    alive: Arc<AtomicBool>,
+    suppress_disconnect: Arc<AtomicBool>,
 }
 
 impl AcpClient {
@@ -104,6 +121,19 @@ impl AcpClient {
         agy_bin: &str,
         cwd: &str,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
+    ) -> Result<Self> {
+        Self::spawn_inner(agy_bin, cwd, Some(events_tx))
+    }
+
+    /// Spawns a standby `agy acp --stdio` process with no attached event sink yet.
+    pub fn spawn_standby(agy_bin: &str, cwd: &str) -> Result<Self> {
+        Self::spawn_inner(agy_bin, cwd, None)
+    }
+
+    fn spawn_inner(
+        agy_bin: &str,
+        cwd: &str,
+        events_tx: Option<mpsc::UnboundedSender<AcpEvent>>,
     ) -> Result<Self> {
         let mut cmd = Command::new(agy_bin);
         cmd.args(["acp", "--stdio"])
@@ -123,17 +153,26 @@ impl AcpClient {
 
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         let pending: Arc<Mutex<HashMap<u64, PendingKind>>> = Arc::new(Mutex::new(HashMap::new()));
+        let sink: EventSink = Arc::new(std::sync::Mutex::new(SinkState {
+            tx: events_tx,
+            initialized: None,
+        }));
+        let alive = Arc::new(AtomicBool::new(true));
+        let suppress_disconnect = Arc::new(AtomicBool::new(false));
 
         // Writer task
-        let log_tx = events_tx.clone();
+        let log_sink = Arc::clone(&sink);
         tokio::spawn(async move {
             let mut writer = stdin;
             while let Some(line) = rx.recv().await {
-                let _ = log_tx.send(AcpEvent::RawLog(RawLogEntry {
-                    timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
-                    direction: RawDirection::Tx,
-                    payload: line.clone(),
-                }));
+                emit(
+                    &log_sink,
+                    AcpEvent::RawLog(RawLogEntry {
+                        timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                        direction: RawDirection::Tx,
+                        payload: line.clone(),
+                    }),
+                );
                 if writer.write_all(line.as_bytes()).await.is_err() {
                     break;
                 }
@@ -147,23 +186,28 @@ impl AcpClient {
         });
 
         // Stderr reader task
-        let err_tx = events_tx.clone();
+        let err_sink = Arc::clone(&sink);
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = reader.next_line().await {
                 if !line.trim().is_empty() {
-                    let _ = err_tx.send(AcpEvent::RawLog(RawLogEntry {
-                        timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
-                        direction: RawDirection::Stderr,
-                        payload: line,
-                    }));
+                    emit(
+                        &err_sink,
+                        AcpEvent::RawLog(RawLogEntry {
+                            timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                            direction: RawDirection::Stderr,
+                            payload: line,
+                        }),
+                    );
                 }
             }
         });
 
         // Stdout JSON-RPC reader task
-        let out_tx = events_tx.clone();
+        let out_sink = Arc::clone(&sink);
         let pending_clone = Arc::clone(&pending);
+        let alive_clone = Arc::clone(&alive);
+        let suppress_clone = Arc::clone(&suppress_disconnect);
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = reader.next_line().await {
@@ -171,36 +215,79 @@ impl AcpClient {
                 if trimmed.is_empty() {
                     continue;
                 }
-                let _ = out_tx.send(AcpEvent::RawLog(RawLogEntry {
-                    timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
-                    direction: RawDirection::Rx,
-                    payload: trimmed.to_string(),
-                }));
+                emit(
+                    &out_sink,
+                    AcpEvent::RawLog(RawLogEntry {
+                        timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
+                        direction: RawDirection::Rx,
+                        payload: trimmed.to_string(),
+                    }),
+                );
 
                 match serde_json::from_str::<Value>(trimmed) {
                     Ok(msg) => {
-                        dispatch_incoming(msg, &pending_clone, &out_tx).await;
+                        dispatch_incoming(msg, &pending_clone, &out_sink).await;
                     }
                     Err(e) => {
-                        let _ = out_tx.send(AcpEvent::RpcError {
-                            context: "JSON-RPC parse".to_string(),
-                            message: e.to_string(),
-                        });
+                        emit(
+                            &out_sink,
+                            AcpEvent::RpcError {
+                                context: "JSON-RPC parse".to_string(),
+                                message: e.to_string(),
+                            },
+                        );
                     }
                 }
             }
-            let _ = out_tx.send(AcpEvent::Disconnected(
-                "agy acp --stdio process exited".to_string(),
-            ));
+            alive_clone.store(false, Ordering::Release);
+            if !suppress_clone.load(Ordering::Relaxed) {
+                emit(
+                    &out_sink,
+                    AcpEvent::Disconnected("agy acp --stdio process exited".to_string()),
+                );
+            }
         });
 
         Ok(Self {
             tx,
             next_id: AtomicU64::new(1),
             pending,
-            events_tx,
+            sink,
             child: Arc::new(Mutex::new(Some(child))),
+            alive,
+            suppress_disconnect,
         })
+    }
+
+    /// Attaches a tab's event channel to this client. Returns `Some((agent_name, agent_version))`
+    /// if `initialize` has already completed, or `None` if it is still in flight (in which case
+    /// `AcpEvent::Connected` will be delivered to `events_tx` once `initialize` finishes).
+    pub fn attach(&self, events_tx: mpsc::UnboundedSender<AcpEvent>) -> Option<(String, String)> {
+        let mut s = self.sink.lock().unwrap_or_else(|p| p.into_inner());
+        s.tx = Some(events_tx);
+        s.initialized.clone()
+    }
+
+    /// Detaches the current event channel so idle pooled clients never emit into a former tab.
+    pub fn detach(&self) {
+        let mut s = self.sink.lock().unwrap_or_else(|p| p.into_inner());
+        s.tx = None;
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        self.sink
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .initialized
+            .is_some()
+    }
+
+    pub async fn has_pending(&self) -> bool {
+        !self.pending.lock().await.is_empty()
     }
 
     async fn send_request(&self, method: &str, params: Value, kind: PendingKind) -> Result<u64> {
@@ -356,20 +443,31 @@ impl AcpClient {
         self.send_response(rpc_id, json!({ "outcome": outcome }))
     }
 
-    pub async fn shutdown(&self) {
+    /// Stops the child without emitting `Disconnected` (used when switching backends or
+    /// discarding a pooled process).
+    pub async fn shutdown_quietly(&self) {
+        self.suppress_disconnect.store(true, Ordering::Relaxed);
+        self.detach();
+        self.alive.store(false, Ordering::Release);
         if let Some(mut child) = self.child.lock().await.take() {
             let _ = child.kill().await;
         }
-        let _ = self
-            .events_tx
-            .send(AcpEvent::Disconnected("Closed by user".to_string()));
+    }
+
+    pub async fn shutdown(&self) {
+        self.suppress_disconnect.store(true, Ordering::Relaxed);
+        self.alive.store(false, Ordering::Release);
+        if let Some(mut child) = self.child.lock().await.take() {
+            let _ = child.kill().await;
+        }
+        emit(&self.sink, AcpEvent::Disconnected("Closed by user".to_string()));
     }
 }
 
 async fn dispatch_incoming(
     msg: Value,
     pending: &Arc<Mutex<HashMap<u64, PendingKind>>>,
-    events_tx: &mpsc::UnboundedSender<AcpEvent>,
+    sink: &EventSink,
 ) {
     let has_method = msg.get("method").and_then(Value::as_str);
     let has_id = msg.get("id").filter(|v| !v.is_null());
@@ -378,7 +476,7 @@ async fn dispatch_incoming(
     if let (Some(method), Some(id)) = (has_method, has_id) {
         if method == "session/request_permission"
             && let Some(req) = parse_permission_request(id.clone(), msg.get("params")) {
-                let _ = events_tx.send(AcpEvent::PermissionRequested(req));
+                emit(sink, AcpEvent::PermissionRequested(req));
             }
         return;
     }
@@ -398,7 +496,9 @@ async fn dispatch_incoming(
                     history.push(event);
                     return;
                 }
-                handle_session_update(params, events_tx);
+                if let Some(tx) = sink.lock().unwrap_or_else(|p| p.into_inner()).tx.clone() {
+                    handle_session_update(params, &tx);
+                }
             }
         return;
     }
@@ -425,10 +525,13 @@ async fn dispatch_incoming(
                 Some(PendingKind::SetModel(_)) => "session/set_model",
                 None => "rpc",
             };
-            let _ = events_tx.send(AcpEvent::RpcError {
-                context: ctx.to_string(),
-                message: err_msg,
-            });
+            emit(
+                sink,
+                AcpEvent::RpcError {
+                    context: ctx.to_string(),
+                    message: err_msg,
+                },
+            );
             return;
         }
 
@@ -436,23 +539,35 @@ async fn dispatch_incoming(
             return;
         };
 
-        match kind {
-            Some(PendingKind::Initialize) => {
-                let agent_name = result
-                    .pointer("/agentInfo/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Antigravity ACP")
-                    .to_string();
-                let agent_version = result
-                    .pointer("/agentInfo/version")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let _ = events_tx.send(AcpEvent::Connected {
+        if let Some(PendingKind::Initialize) = kind {
+            let agent_name = result
+                .pointer("/agentInfo/name")
+                .and_then(Value::as_str)
+                .unwrap_or("Antigravity ACP")
+                .to_string();
+            let agent_version = result
+                .pointer("/agentInfo/version")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let mut guard = sink.lock().unwrap_or_else(|p| p.into_inner());
+            guard.initialized = Some((agent_name.clone(), agent_version.clone()));
+            if let Some(tx) = guard.tx.as_ref() {
+                let _ = tx.send(AcpEvent::Connected {
                     agent_name,
                     agent_version,
                 });
             }
+            return;
+        }
+
+        let Some(events_tx) = sink.lock().unwrap_or_else(|p| p.into_inner()).tx.clone() else {
+            return;
+        };
+        let events_tx = &events_tx;
+
+        match kind {
+            Some(PendingKind::Initialize) => unreachable!(),
             Some(PendingKind::SessionNew) => {
                 emit_session_ready(None, result, events_tx);
             }

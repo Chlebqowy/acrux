@@ -35,9 +35,16 @@ const MAX_ROWS: usize = 8;
 const FIELD_PAD: f32 = 22.0;
 /// Mobile's `.tui-main` gap, between the conversation and the composer.
 const GAP: f32 = 12.0;
-/// Space under the composer.
-const PAD_B: f32 = 4.0;
+/// Space under the composer (above the AI accuracy disclaimer).
+const PAD_B: f32 = 3.0;
+const DISCLAIMER_PAD_B: f32 = 2.0;
 const FIELD_INSET: f32 = 1.0 + S3;
+
+fn disclaimer_galley(ui: &Ui, width: f32, colour: Color32) -> std::sync::Arc<egui::Galley> {
+    let font = crate::ui::fonts::sans(crate::ui::fonts::Weight::W400, 10.5);
+    let job = LayoutJob::simple(crate::ui::tos::AI_CHAT_DISCLAIMER.to_owned(), font, colour, width);
+    ui.fonts_mut(|f| f.layout_job(job))
+}
 
 pub fn field_id(tab: &Tab) -> Id {
     Id::unique(("acrux-composer", tab.id))
@@ -64,6 +71,7 @@ fn field_height(ui: &Ui, draft: &str, text_w: f32) -> f32 {
 
 pub struct Layout {
     pub rect: Rect,
+    disclaimer_top: f32,
     queueing: bool,
 }
 
@@ -81,11 +89,13 @@ pub fn layout(ui: &Ui, area: Rect, draft: &str, state: &AppState) -> Layout {
     let buttons_width = if queueing { 2.0 } else { 1.0 } * (CONTROL_H + S2);
     let text_width = width - 2.0 * (S2 + FIELD_INSET) - buttons_width;
     let height = field_height(ui, visible_draft, text_width) + 2.0 * S2;
+    let disc_h = disclaimer_galley(ui, width, Color32::WHITE).size().y + DISCLAIMER_PAD_B;
+    let disclaimer_top = area.bottom() - disc_h;
     let rect = Rect::from_min_size(
-        pos2(area.center().x - width / 2.0, area.bottom() - PAD_B - height),
+        pos2(area.center().x - width / 2.0, disclaimer_top - PAD_B - height),
         vec2(width, height),
     );
-    Layout { rect, queueing }
+    Layout { rect, disclaimer_top, queueing }
 }
 
 /// Takes `key` from the input if it is pressed with modifiers `want` accepts.
@@ -267,6 +277,14 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
         tab.stash.clear();
         take_focus(ui, id);
     }
+
+    // Subtle AI accuracy reminder under the composer (1:1 from Orbit mobile `composer.rs`).
+    let disc = disclaimer_galley(ui, rect.width(), t.muted);
+    ui.painter().galley(
+        pos2(rect.center().x - disc.size().x / 2.0, layout.disclaimer_top),
+        disc,
+        t.muted,
+    );
     cmds
 }
 

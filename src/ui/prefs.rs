@@ -60,6 +60,9 @@ pub struct Prefs {
     /// Linux: Acrux's window on X11 (XWayland), so app tabs can hold other apps' windows.
     /// Read at startup.
     pub run_on_x11: bool,
+    /// Terms of Service & safety consent keys the user has accepted (`cli:claude`, `api:anthropic`, `mode:auto`, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepted_tos: Vec<String>,
     pub tabs: Vec<SavedTab>,
     pub active: usize,
 }
@@ -94,6 +97,7 @@ impl Default for Prefs {
             recent_files: Vec::new(),
             recent_apps: Vec::new(),
             run_on_x11: false,
+            accepted_tos: Vec::new(),
             tabs: Vec::new(),
             active: 0,
         }
@@ -132,6 +136,16 @@ pub struct SavedTab {
 }
 
 impl Prefs {
+    pub fn has_accepted_tos(&self, key: &str) -> bool {
+        self.accepted_tos.iter().any(|k| k == key)
+    }
+
+    pub fn accept_tos(&mut self, key: &str) {
+        if !self.has_accepted_tos(key) {
+            self.accepted_tos.push(key.to_owned());
+        }
+    }
+
     pub fn effects(&self) -> super::fx::Effects {
         self.effects.unwrap_or(if self.fast_effects { super::fx::Effects::Fast } else { super::fx::Effects::Full })
     }

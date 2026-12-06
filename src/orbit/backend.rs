@@ -207,6 +207,18 @@ impl AgentClient {
             Self::RemotePhone(c) => c.shutdown(),
         }
     }
+
+    /// Stops the underlying client without emitting a stale `Disconnected` event into a
+    /// shared tab channel (used when switching backends or discarding a replaced client).
+    pub async fn shutdown_quietly(&self) {
+        match self {
+            Self::Agy(c) => c.shutdown_quietly().await,
+            Self::Claude(c) => c.shutdown_quietly().await,
+            Self::Codex(c) => c.cancel(),
+            Self::Local(c) => c.cancel(),
+            Self::RemotePhone(c) => c.shutdown(),
+        }
+    }
 }
 
 /// Async child-process client speaking Claude Code's bidirectional `stream-json` NDJSON protocol.
@@ -2000,12 +2012,32 @@ impl LocalRuntimeManager {
         self.ensure_ollama_running().await
     }
 
+    /// Registers a local session and checks Ollama non-blockingly. If Ollama isn't running yet,
+    /// spawns `ollama serve` in the background and clears `local_status` via `acp_tx` once ready
+    /// so switching to Local never stalls for up to 4 s.
+    pub async fn acquire_fast(
+        self: &Arc<Self>,
+        acp_tx: mpsc::UnboundedSender<AcpEvent>,
+    ) -> bool {
+        self.active_sessions.fetch_add(1, Ordering::SeqCst);
+        if is_tcp_reachable_async(&self.ollama_addr).await {
+            return true;
+        }
+        let _ = acp_tx.send(AcpEvent::LocalStatus("Launching local LLM…".to_string()));
+        let rt = Arc::clone(self);
+        tokio::spawn(async move {
+            let _ = rt.ensure_ollama_running().await;
+            let _ = acp_tx.send(AcpEvent::LocalStatus(String::new()));
+        });
+        false
+    }
+
     pub async fn set_active_model(&self, model: &str) {
         *self.last_model.lock().await = model.to_string();
     }
 
     pub async fn ensure_ollama_running(&self) -> bool {
-        if is_tcp_reachable(&self.ollama_addr) {
+        if is_tcp_reachable_async(&self.ollama_addr).await {
             return true;
         }
         let mut guard = self.ollama_child.lock().await;
@@ -2022,11 +2054,11 @@ impl LocalRuntimeManager {
         }
         drop(guard);
 
-        for _ in 0..25 {
-            if is_tcp_reachable(&self.ollama_addr) {
+        for _ in 0..80 {
+            if is_tcp_reachable_async(&self.ollama_addr).await {
                 return true;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         false
     }
@@ -2062,7 +2094,7 @@ impl LocalRuntimeManager {
             .await;
 
         // 2. Ask Ollama to unload models from VRAM immediately (keep_alive: 0)
-        if is_tcp_reachable(&self.ollama_addr) {
+        if is_tcp_reachable_async(&self.ollama_addr).await {
             let active_model = self.last_model.lock().await.clone();
             for m in [active_model.as_str(), "gemma4:12b", "coder"] {
                 let _ = unload_ollama_model(&self.ollama_addr, m).await;
@@ -2076,7 +2108,7 @@ impl LocalRuntimeManager {
     }
 }
 
-fn is_tcp_reachable(addr: &str) -> bool {
+async fn is_tcp_reachable_async(addr: &str) -> bool {
     let host_port = addr
         .trim_start_matches("http://")
         .trim_start_matches("https://")
@@ -2084,7 +2116,12 @@ fn is_tcp_reachable(addr: &str) -> bool {
     let Ok(sock_addr) = host_port.parse::<std::net::SocketAddr>() else {
         return false;
     };
-    std::net::TcpStream::connect_timeout(&sock_addr, std::time::Duration::from_millis(80)).is_ok()
+    tokio::time::timeout(
+        std::time::Duration::from_millis(80),
+        tokio::net::TcpStream::connect(&sock_addr),
+    )
+    .await
+    .is_ok_and(|res| res.is_ok())
 }
 
 async fn unload_ollama_model(addr: &str, model: &str) -> Result<()> {

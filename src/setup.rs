@@ -328,6 +328,21 @@ impl Component for Body {
                             }
                         }
                         for cmd in cmds {
+                            if let Cmd::Submit(line) = &cmd
+                                && let Some(arg) = line.trim().strip_prefix("/mode").map(str::trim)
+                                && arg.eq_ignore_ascii_case("auto")
+                            {
+                                let choice = crate::orbit::state::PickerOption {
+                                    id: "auto".to_owned(),
+                                    label: "Auto".to_owned(),
+                                    description: String::new(),
+                                    active: false,
+                                    restricted: false,
+                                };
+                                if !menus::tos_modal::request_auto_mode(acrux, choice) {
+                                    continue;
+                                }
+                            }
                             let app = match &cmd {
                                 Cmd::Submit(line) => commands::intercept(line),
                                 _ => None,
@@ -389,11 +404,19 @@ impl Component for Body {
                         let tab_id = tab.id;
                         let keyboard_active = cx.focused && acrux.overlay == Overlay::None;
                         let mut toast = None;
+                        let mut orbit_edit = None;
                         if let Some(term) = acrux.tabs.get_mut(index).and_then(|t| t.terminal_mut()) {
                             toast = terminal::show(ui, term, &t, frost, tab_id, copy_on_select, keyboard_active);
+                            if let Some(raw) = term.take_open_file() {
+                                orbit_edit = Some((term.cwd().to_owned(), term.shell, raw));
+                            }
                         }
                         if let Some(msg) = toast {
                             acrux.set_toast(msg);
+                        }
+                        if let Some((cwd, shell, raw)) = orbit_edit {
+                            acrux.open_from_orbit_edit(&cwd, shell, &raw);
+                            ctx.request_repaint();
                         }
                         menus::show_without_agent(ui, acrux);
                     }

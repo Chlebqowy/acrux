@@ -36,6 +36,7 @@ pub mod system;
 pub mod tabs;
 pub mod terminal;
 pub mod tool;
+pub mod tos;
 pub mod typography;
 pub mod usage;
 pub mod widgets;
@@ -575,6 +576,18 @@ impl Acrux {
     }
 
     /// Open a new editor tab (or focus an existing one already showing `path`).
+    /// Opens a file requested by a shell's `OSC 7777;orbit-edit;<path>` in the visual editor.
+    pub(crate) fn open_from_orbit_edit(&mut self, cwd: &str, shell: terminal::Shell, raw: &str) {
+        let (_, line) = files::split_location(raw);
+        let path_part = files::split_location(raw).0;
+        let resolved = terminal::resolve_orbit_edit_path(cwd, shell, path_part);
+        if self.demo.is_none() && !resolved.is_file() {
+            self.set_toast(format!("orbit-edit: {} doesn't exist", resolved.display()));
+            return;
+        }
+        self.open_editor(Some(resolved), line.map(|n| n as usize));
+    }
+
     pub fn open_editor(&mut self, path: Option<std::path::PathBuf>, line: Option<usize>) {
         if let Some(target) = &path {
             let target_str = target.to_string_lossy();
@@ -867,19 +880,52 @@ impl Acrux {
         self.save_tabs();
     }
 
+    /// Whether the focused tab holds an idle, connected Agy ACP process that would otherwise be
+    /// shut down on switch — so we can reuse it via `session/new` or `session/load` instead of
+    /// spawning a fresh `agy acp --stdio` process.
+    fn can_reuse_idle_agy(tab: &Tab, demo: bool) -> bool {
+        if demo || !tab.draft.is_empty() || !tab.stash.is_empty() {
+            return false;
+        }
+        tab.state().is_some_and(|s| {
+            !s.remote_peer
+                && s.backend == BackendKind::Agy
+                && s.connection == crate::orbit::state::ConnectionState::Connected
+                && !s.is_working()
+                && s.pending_permission.is_none()
+                && s.queued_prompts.is_empty()
+                && s.remote_url.is_none()
+        })
+    }
+
     /// Like the mobile drawer, New changes the conversation shown in the current view.
     pub fn new_session(&mut self) {
         if self.active_state().is_some_and(|s| s.remote_peer) {
             self.send(Cmd::NewPeerSession);
         } else if let Some(state) = self.active_state() {
+            let mode = self.config.startup_mode_for(state.backend)
+                .unwrap_or_else(|| state.current_mode.clone());
+            let index = self.focused_index();
+            if self.tabs.get(index).is_some_and(|tab| Self::can_reuse_idle_agy(tab, self.demo.is_some())) {
+                let tab = &mut self.tabs[index];
+                tab.title = None;
+                tab.seen_items = 0;
+                tab.unread = false;
+                tab.send(Cmd::NewSession {
+                    cwd: state.cwd.clone(),
+                    model: state.current_model.clone(),
+                    mode,
+                });
+                self.overlay = Overlay::None;
+                self.focus_composer = true;
+                return;
+            }
             let spec = TabSpec {
                 backend: state.backend,
                 cwd: state.cwd.clone(),
                 resume: ResumeMode::Fresh,
                 demo: self.demo.as_ref().map(|_| "empty".to_owned()),
             };
-            let mode = self.config.startup_mode_for(state.backend)
-                .unwrap_or_else(|| state.current_mode.clone());
             let settings = (state.current_model.clone(), mode);
             self.open_agent_tab(spec, None, Some(settings), Vec::new());
             let tab = self.tabs.pop().expect("new session tab");
@@ -919,6 +965,19 @@ impl Acrux {
         } else {
             focused.map(|s| s.cwd.clone()).unwrap_or_default()
         };
+        let index = self.focused_index();
+        if session.backend == BackendKind::Agy
+            && self.tabs.get(index).is_some_and(|tab| Self::can_reuse_idle_agy(tab, self.demo.is_some()))
+        {
+            let tab = &mut self.tabs[index];
+            tab.title = None;
+            tab.seen_items = 0;
+            tab.unread = false;
+            tab.send(Cmd::LoadSession { session: session.clone(), cwd });
+            self.overlay = Overlay::None;
+            self.focus_composer = true;
+            return;
+        }
         self.open_agent(session.backend, cwd, ResumeMode::ResumeId(session.id.clone()), self.demo.clone(), None);
         let tab = self.tabs.pop().expect("resumed session tab");
         self.show_session(tab);
@@ -1301,6 +1360,23 @@ impl Acrux {
             }
         }
 
+        // Drain all terminal tabs (including background ones) so scrollback stays bounded and
+        // `OSC 7777;orbit-edit;<path>` from any shell opens the file in the visual editor.
+        let (term_bg, term_fg) = (self.tokens.work.background, self.tokens.work.terminal_text);
+        let mut orbit_edit_req: Option<(String, terminal::Shell, String)> = None;
+        for tab in &mut self.tabs {
+            if let Some(term) = tab.terminal_mut() {
+                term.poll(term_bg, term_fg);
+                if let Some(raw) = term.take_open_file() {
+                    orbit_edit_req = Some((term.cwd().to_owned(), term.shell, raw));
+                }
+            }
+        }
+        if let Some((cwd, shell, raw)) = orbit_edit_req {
+            self.open_from_orbit_edit(&cwd, shell, &raw);
+            ctx.request_repaint();
+        }
+
         let state = self.active_state();
         if let (Some(tab), Some(state)) = (self.focused(), &state)
             && let Some(message) = self.usage_notice.popup(tab.id, state.usage_view().notice)
@@ -1310,7 +1386,11 @@ impl Acrux {
         let busy_target = state
             .as_ref()
             .map(|s| s.turn_active || s.local_status.is_some())
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || self
+                .focused()
+                .and_then(Tab::terminal)
+                .is_some_and(terminal::TerminalState::command_running);
         // Ease in ~0.6 s, out ~1.2 s, so the sky settles gently into its still frame.
         let rate = if busy_target { 1.7 } else { 0.85 };
         // Not `(target - busy).signum()`: `0.0.signum()` is 1, so an idle app bounced just above 0,
@@ -1430,7 +1510,11 @@ impl Acrux {
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
         let rt = self.globals.bins.local_rt.clone();
-        self.rt.block_on(async move { rt.shutdown_all_local().await });
+        let pool = self.globals.bins.acp_pool.clone();
+        self.rt.block_on(async move {
+            pool.shutdown_all().await;
+            rt.shutdown_all_local().await;
+        });
     }
 }
 

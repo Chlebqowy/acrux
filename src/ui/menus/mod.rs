@@ -19,6 +19,7 @@ mod question;
 pub(crate) mod settings;
 mod skills;
 mod toast;
+pub(crate) mod tos_modal;
 mod workspace;
 
 use egui::text::{CCursor, CCursorRange, CharIndex};
@@ -70,6 +71,10 @@ pub struct MenuState {
     /// The question card's picks.
     pub picks: Picks,
     last_toast: String,
+    /// Terms of Service consent modal (CLI install / Direct API enable / Terms review).
+    pub(crate) tos_modal: Option<tos_modal::PendingTos>,
+    /// One-time safety warning modal before switching into `auto` (bypass approvals) mode.
+    pub(crate) auto_mode_prompt: Option<tos_modal::PendingAutoMode>,
 }
 
 /// Opens (or closes, if already open) the menu a keymap action names.
@@ -277,6 +282,20 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
     if !ui.is_enabled() {
         return;
     }
+    if acrux.menus.auto_mode_prompt.is_some() {
+        acrux.focus_composer = false;
+        if take(ui, Key::Escape) {
+            acrux.menus.auto_mode_prompt = None;
+        }
+        return;
+    }
+    if acrux.menus.tos_modal.is_some() {
+        acrux.focus_composer = false;
+        if take(ui, Key::Escape) {
+            acrux.menus.tos_modal = None;
+        }
+        return;
+    }
     let Some(state) = acrux.active_state() else { return };
     match acrux.overlay.clone() {
         Overlay::Workspace => {
@@ -430,6 +449,10 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     }
 
     settings::show(&ctx, acrux, Some(&state), &env);
+    if let Some(action) = tos_modal::show_tos_modal(&ctx, acrux, &env) {
+        settings::execute_tos_action(&ctx, acrux, action);
+    }
+    tos_modal::show_auto_mode_modal(&ctx, acrux, &env);
     workspace::show(ui, acrux, &state.workspaces, &env);
     toast::show(&ctx, acrux, &env, (area.center().x, composer_top));
     cmds
@@ -438,13 +461,19 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
 /// Settings (and its toasts) over a body without an agent (the usage view), where there is no
 /// composer to hang menus from.
 pub fn show_without_agent(ui: &Ui, acrux: &mut Acrux) {
-    if ui.is_enabled() && acrux.overlay == Overlay::Settings && take(ui, Key::Escape) {
+    if ui.is_enabled() && acrux.menus.tos_modal.is_some() && take(ui, Key::Escape) {
+        acrux.menus.tos_modal = None;
+    } else if ui.is_enabled() && acrux.overlay == Overlay::Settings && take(ui, Key::Escape) {
         close(acrux);
     }
     let ctx = ui.ctx().clone();
     let t = acrux.tokens.clone();
     let env = Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::of(&ctx) };
     settings::show(&ctx, acrux, None, &env);
+    if let Some(action) = tos_modal::show_tos_modal(&ctx, acrux, &env) {
+        settings::execute_tos_action(&ctx, acrux, action);
+    }
+    tos_modal::show_auto_mode_modal(&ctx, acrux, &env);
     toast::show(&ctx, acrux, &env, (ui.max_rect().center().x, ui.max_rect().bottom()));
 }
 

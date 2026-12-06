@@ -765,6 +765,12 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
 
 pub(super) fn select(acrux: &mut super::Acrux, kind: PickerKind, choice: PickerOption) {
     let Some(state) = acrux.active_state() else { return };
+    if kind == PickerKind::Mode
+        && choice.id.eq_ignore_ascii_case("auto")
+        && !super::menus::tos_modal::request_auto_mode(acrux, choice.clone())
+    {
+        return;
+    }
     if kind == PickerKind::Effort {
         let (kind, choice) = super::models::effort_selection(&state, &choice);
         acrux.send(Cmd::Pick(kind, choice));

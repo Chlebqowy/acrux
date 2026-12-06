@@ -144,6 +144,9 @@ pub fn accounts(ui: &mut Ui, state: Option<&AppState>, t: &Tokens) -> Option<Ask
                     {
                         asked = Some(Ask::SignIn(kind));
                     }
+                    if button(ui, Btn::Ghost, None, "Terms", true, t) {
+                        asked = Some(Ask::ReviewTos(crate::ui::tos::TosSubject::Cli(kind)));
+                    }
                 });
             });
         }

@@ -17,7 +17,7 @@ use super::prompt::{
 use super::wrap;
 use super::{FONT_SIZE, LINE_HEIGHT, TerminalState, TerminalStatus};
 use crate::ui::fonts::{self, Weight};
-use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line};
+use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line_busy};
 use crate::ui::fx::{self, BoxShadow, Ease, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, fade, gradient_rect, lerp, mix};
@@ -569,6 +569,7 @@ fn show_window(
     let (cur_r, cur_c) = screen.cursor_position();
     let sel = term.selection.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
     let shell_prompt = !screen.alternate_screen();
+    let cmd_running = term.command_running();
     let active_rows = (term.has_output && shell_prompt).then(|| active_prompt_line(screen, true)).flatten();
     let mut prompt_bands: Vec<(u16, u16)> = Vec::new();
     if term.has_output && shell_prompt {
@@ -587,7 +588,7 @@ fn show_window(
         if term.has_output && shell_prompt {
             for (rect, is_active, cursor_x) in wrapped.prompt_segments(surface, cell_w, cell_h) {
                 if is_active {
-                    paint_selected_line(&clip, rect, t.fx.agent, fx_now, cursor_x);
+                    paint_selected_line_busy(&clip, rect, t.fx.agent, fx_now, cursor_x, cmd_running);
                     fx_now.animate(ui.ctx());
                 } else {
                     paint_inactive_line(&clip, rect, t.fx.agent);
@@ -636,7 +637,7 @@ fn show_window(
             if let Some(rows) = active_rows {
                 let prompt_rect = prompt_band_rect(host, surface, rows, cell_h);
                 let cursor_x = host.left() + PROMPT_PAD_X + (f32::from(cur_c) + 0.5) * cell_w;
-                paint_selected_line(&clip, prompt_rect, t.fx.agent, fx_now, Some(cursor_x));
+                paint_selected_line_busy(&clip, prompt_rect, t.fx.agent, fx_now, Some(cursor_x), cmd_running);
                 fx_now.animate(ui.ctx());
             }
         }
