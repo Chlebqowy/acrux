@@ -81,7 +81,7 @@ fn remove_tree(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Names that look like secrets are never uploaded from the dotfiles folder.
-fn secret(name: &str) -> bool {
+pub(super) fn secret(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n == ".git" || n.starts_with(".env") || n.starts_with("id_") || n.contains("history")
         || ["key", "token", "secret", "credential", "password", ".pem", ".netrc", ".ssh"].iter().any(|s| n.contains(s))

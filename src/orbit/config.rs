@@ -134,16 +134,28 @@ pub struct AppConfig {
     /// Automatically sync Orbit Cloud conversations with the configured Git repo.
     #[serde(default = "default_true")]
     pub auto_sync_cloud: bool,
-    /// Automatically sync `~/.claude` (`main`) and forked `~/.gemini` (`gemini` branch).
+    /// Automatically sync the enabled agent setup repositories.
     #[serde(default = "default_true")]
     pub auto_sync_agent_setup: bool,
-    /// Optional explicit Git URL for Claude/Gemini setup repo (auto-detected from `~/.claude` origin if empty).
+    /// Optional Git URL for the setup repo (auto-detected from the base agent's origin if empty).
     #[serde(default)]
     pub setup_repo_url: String,
     #[serde(default = "default_cloud_branch")]
     pub claude_branch: String,
     #[serde(default = "default_gemini_branch")]
     pub gemini_branch: String,
+    #[serde(default = "default_codex_branch")]
+    pub codex_branch: String,
+    #[serde(default)]
+    pub setup_base_agent: super::sync::SetupAgent,
+    #[serde(default = "default_true")]
+    pub sync_claude: bool,
+    #[serde(default = "default_true")]
+    pub sync_gemini: bool,
+    #[serde(default)]
+    pub sync_codex: bool,
+    #[serde(default)]
+    pub setup_merge_branch: String,
     /// Automatically maintain stripped portable branches (`main-lite`, `gemini-lite`) for phone/laptop use.
     #[serde(default = "default_true")]
     pub auto_publish_lite_branches: bool,
@@ -155,6 +167,10 @@ fn default_cloud_branch() -> String {
 
 fn default_gemini_branch() -> String {
     "gemini".to_string()
+}
+
+fn default_codex_branch() -> String {
+    "codex".to_owned()
 }
 
 fn default_true() -> bool {
@@ -204,6 +220,12 @@ impl Default for AppConfig {
             setup_repo_url: String::new(),
             claude_branch: default_cloud_branch(),
             gemini_branch: default_gemini_branch(),
+            codex_branch: default_codex_branch(),
+            setup_base_agent: Default::default(),
+            sync_claude: true,
+            sync_gemini: true,
+            sync_codex: false,
+            setup_merge_branch: String::new(),
             auto_publish_lite_branches: true,
         }
     }

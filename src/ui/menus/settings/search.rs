@@ -29,6 +29,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::Bridges, "Bridges", "phone link remote peer machine token url"),
     (SettingsTab::Editor, "Editor", "micro open files external"),
     (SettingsTab::Sync, "Sync", "cloud git repository location"),
+    (SettingsTab::Sync, "Config sync", "agent base claude gemini codex pull apply push commit merge branch"),
     (SettingsTab::Keys, "Keyboard shortcuts", "keys bindings commands guide"),
     (SettingsTab::About, "About", "version crash log folder data"),
 ];

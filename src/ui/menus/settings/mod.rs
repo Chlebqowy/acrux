@@ -5,7 +5,7 @@
 //!
 //! General and Look apply at once. Everything else is a draft ([`form::Form`]) written by "Save
 //! settings"; buttons that act ([`Ask`]) run on what is shown, saving it first where they need
-//! it. What Acrux can't do (yet) carries a "wip" tag ([`kit::wip`]).
+//! it.
 
 mod about;
 mod actions;

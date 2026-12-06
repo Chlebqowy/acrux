@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
+mod setup;
+pub use setup::{BranchDirection, SetupAgent, SetupJob, config_sync};
+
 #[derive(Debug, Clone)]
 pub struct SyncReport {
     pub ok: bool,
@@ -121,7 +124,7 @@ pub fn sync_all(cfg: &AppConfig) -> SyncReport {
     }
 
     // 2. Claude (~/.claude on main) + Gemini (~/.gemini on gemini branch forked from main)
-    if cfg.auto_sync_agent_setup {
+    if cfg.auto_sync_agent_setup && setup::uses_legacy_targets(cfg) {
         let (c_ok, c_msg, detected_remote) = sync_claude_setup(cfg);
         if let Some(msg) = c_msg {
             if c_ok {
@@ -167,6 +170,11 @@ pub fn sync_all(cfg: &AppConfig) -> SyncReport {
             }
             details.push(format!("[portable] {l_msg}"));
         }
+    } else if cfg.auto_sync_agent_setup {
+        let report = setup::run(cfg, SetupJob::Both);
+        all_ok &= report.ok;
+        parts.push(format!("agent config {}", if report.ok { "✓" } else { "×" }));
+        details.push(report.details);
     }
 
     if parts.is_empty() {
@@ -405,9 +413,7 @@ impl PortableProfile {
     }
 }
 
-/// Maintain 4 live-updated portable branches in an isolated work clone (`.setup-portable-work` under the cloud checkout):
-/// - `main-laptop` & `gemini-laptop` (from `main` & `gemini`, stripped of local GPU AIs, keeping LMMS/music)
-/// - `main-phone` & `gemini-phone` (from `main` & `gemini`, stripped of local GPU AIs + LMMS/music + desktop-only tools)
+/// Maintain laptop and phone branches for enabled agents in an isolated work clone.
 fn sync_portable_branches(cfg: &AppConfig, repo_url: &str) -> (bool, String) {
     let Some(cloud_root) = cloud::cloud_root() else {
         return (false, "Could not locate home directory".to_string());
@@ -419,7 +425,7 @@ fn sync_portable_branches(cfg: &AppConfig, repo_url: &str) -> (bool, String) {
         let _ = fs::remove_dir_all(&work_dir);
         let (ok, out) = run_git(
             &cloud_root,
-            &["clone", repo_url, &work_dir.to_string_lossy()],
+            &["clone", "--", repo_url, &work_dir.to_string_lossy()],
         );
         if !ok {
             return (false, format!("clone failed: {}", first_line(&out)));
@@ -432,43 +438,28 @@ fn sync_portable_branches(cfg: &AppConfig, repo_url: &str) -> (bool, String) {
         }
     }
 
-    let claude_src = if cfg.claude_branch.trim().is_empty() {
-        "main"
-    } else {
-        cfg.claude_branch.trim()
-    };
-    let gemini_src = if cfg.gemini_branch.trim().is_empty() {
-        "gemini"
-    } else {
-        cfg.gemini_branch.trim()
-    };
-
-    let targets = [
-        (claude_src, false, PortableProfile::Laptop),
-        (gemini_src, true, PortableProfile::Laptop),
-        (claude_src, false, PortableProfile::Phone),
-        (gemini_src, true, PortableProfile::Phone),
-    ];
-
     let mut ok_all = true;
     let mut updated = Vec::new();
-    for (src_branch, is_gemini, profile) in targets {
-        let dst_branch = format!("{src_branch}-{}", profile.suffix());
-        match update_one_portable_branch(&work_dir, src_branch, &dst_branch, is_gemini, profile) {
-            Ok(pushed) => {
-                if pushed {
-                    updated.push(dst_branch);
+    for agent in SetupAgent::ALL.into_iter().filter(|agent| agent.enabled(cfg)) {
+        let src_branch = agent.branch(cfg);
+        if is_derived_branch(src_branch) {
+            continue;
+        }
+        for profile in [PortableProfile::Laptop, PortableProfile::Phone] {
+            let dst_branch = format!("{src_branch}-{}", profile.suffix());
+            match update_one_portable_branch(&work_dir, src_branch, &dst_branch, agent == SetupAgent::Gemini, profile) {
+                Ok(true) => updated.push(dst_branch),
+                Ok(false) => {}
+                Err(e) => {
+                    ok_all = false;
+                    updated.push(format!("{dst_branch}(err: {e})"));
                 }
-            }
-            Err(e) => {
-                ok_all = false;
-                updated.push(format!("{dst_branch}(err: {e})"));
             }
         }
     }
 
     if updated.is_empty() {
-        (ok_all, "all 4 branches up to date".to_string())
+        (ok_all, "Portable branches up to date".to_string())
     } else {
         (ok_all, updated.join(", "))
     }

@@ -6,6 +6,7 @@ use crate::orbit::backend::BackendKind;
 use crate::orbit::cloud::CloudLocation;
 use crate::orbit::config::AppConfig;
 use crate::orbit::engine::parse_token_cap;
+use crate::orbit::sync::SetupAgent;
 use crate::ui::prefs::{Peer, Prefs};
 use crate::ui::sidebar::AGENTS;
 
@@ -60,6 +61,10 @@ pub struct Form {
     pub sync_repo: String,
     pub claude_branch: String,
     pub gemini_branch: String,
+    pub codex_branch: String,
+    pub sync_base: SetupAgent,
+    pub sync_enabled: [bool; 3],
+    pub sync_merge_branch: String,
     pub lite_branches: bool,
 }
 
@@ -104,6 +109,10 @@ impl Form {
             sync_repo: c.setup_repo_url.clone(),
             claude_branch: c.claude_branch.clone(),
             gemini_branch: c.gemini_branch.clone(),
+            codex_branch: c.codex_branch.clone(),
+            sync_base: c.setup_base_agent,
+            sync_enabled: [c.sync_claude, c.sync_gemini, c.sync_codex],
+            sync_merge_branch: c.setup_merge_branch.clone(),
             lite_branches: c.auto_publish_lite_branches,
         }
     }
@@ -161,6 +170,10 @@ impl Form {
         c.setup_repo_url = self.sync_repo.trim().to_owned();
         keep(&self.claude_branch, &mut c.claude_branch);
         keep(&self.gemini_branch, &mut c.gemini_branch);
+        keep(&self.codex_branch, &mut c.codex_branch);
+        c.setup_base_agent = self.sync_base;
+        [c.sync_claude, c.sync_gemini, c.sync_codex] = self.sync_enabled;
+        c.setup_merge_branch = self.sync_merge_branch.trim().to_owned();
         c.auto_publish_lite_branches = self.lite_branches;
         prefs.editor.clone_from(&self.editor);
         prefs.peers.clone_from(&self.peers);

@@ -140,7 +140,9 @@ src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings):
                     agent colours, system font and effects apply at once. None uses solid fills
                     and drops decorative rendering. Save writes the
                     draft. Per-agent startup modes override the last-used mode for new sessions
-                    and are saved separately from remembered modes. Shown over the usage view
+                    and are saved separately from remembered modes. Config sync supports Claude,
+                    Gemini and Codex with a selected base branch. Directional operations share
+                    the background sync lock and branch conflicts stop the operation. Shown over the usage view
                     too (`menus::show_without_agent`)
 src/ui/system.rs    platform helpers for Settings: install/sign-in commands in a terminal window
                     and reading the OS UI font

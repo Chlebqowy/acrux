@@ -30,8 +30,7 @@ pub(crate) enum Ask {
     OpenEventLog,
     CopyFolder,
     Cloud(shared::Job),
-    ConfigSync,
-    ConfigStatus,
+    ConfigSync(sync::SetupJob),
     /// Upload (`false`) or download (`true`) Acrux's own config.
     HostConfig(bool),
 }
@@ -123,18 +122,22 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             let report = acrux.menus.form.report.clone();
             shared::job(acrux, job, form.active_location(), Some(report));
         }
-        Ask::ConfigSync | Ask::ConfigStatus | Ask::HostConfig(_) if demo => {
+        Ask::ConfigSync(_) | Ask::HostConfig(_) if demo => {
             acrux.set_toast("Not in the demo");
         }
-        Ask::ConfigSync => {
+        Ask::ConfigSync(job) => {
             let mut config = acrux.config.clone();
             let mut prefs = acrux.prefs.clone();
             form.apply(&mut config, &mut prefs);
-            // This run is the configs only, whatever auto-sync says.
-            config.auto_sync_cloud = false;
-            config.auto_sync_agent_setup = true;
-            background(ctx, acrux, "Syncing configs…", move || {
-                let report = sync::sync_all(&config);
+            let doing = match job {
+                sync::SetupJob::Status => "Reading the config repositories…",
+                sync::SetupJob::Pull => "Pulling configs…",
+                sync::SetupJob::Push => "Pushing configs…",
+                sync::SetupJob::Both => "Syncing configs…",
+                sync::SetupJob::Merge(_) => "Merging config branches…",
+            };
+            background(ctx, acrux, doing, move || {
+                let report = sync::config_sync(&config, job);
                 (report.ok, format!("{}\n{}", report.summary, report.details))
             });
         }
@@ -151,7 +154,6 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
                 }
             });
         }
-        Ask::ConfigStatus => background(ctx, acrux, "Reading the config repositories…", || (true, config_status())),
     }
     false
 }
@@ -184,26 +186,4 @@ fn background(ctx: &Context, acrux: &mut Acrux, doing: &str, job: impl FnOnce() 
         let _ = toast.send(if ok { "Done" } else { "Failed: see Settings > Sync" }.to_owned());
         ctx.request_repaint();
     });
-}
-
-/// `git status` of the two agent config folders.
-fn config_status() -> String {
-    let Some(home) = dirs::home_dir() else { return "No home folder".to_owned() };
-    [".claude", ".gemini"]
-        .map(|name| {
-            let dir = home.join(name);
-            if !dir.join(".git").exists() {
-                return format!("~/{name}: not a Git repository");
-            }
-            let out = std::process::Command::new("git").arg("-C").arg(&dir).args(["status", "-sb"]).output();
-            match out {
-                Ok(out) => {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    let head = text.lines().next().unwrap_or("?");
-                    format!("~/{name}: {head}, {} changed", text.lines().count().saturating_sub(1))
-                }
-                Err(e) => format!("~/{name}: {e}"),
-            }
-        })
-        .join("\n")
 }

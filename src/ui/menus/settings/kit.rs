@@ -360,36 +360,3 @@ pub fn pair(ui: &mut Ui, key: &str, value: &str, t: &Tokens) {
     ui.painter().galley(pos2(r.left(), r.center().y - k.size().y / 2.0), k, t.text2);
     ui.painter().galley(pos2(r.left() + key_w + S2, r.center().y - v.size().y / 2.0), v, t.text);
 }
-
-/// The "wip" tag: this isn't possible in Acrux yet (or on a desktop at all). `why` on hover.
-pub fn wip(ui: &mut Ui, why: &str, t: &Tokens) {
-    let g = CONTROL.galley(ui, "wip", t.warning);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 16.0, 20.0), Sense::hover());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("wip: {why}")));
-    ui.painter().rect(rect, 10.0, fade(t.warning, 0.14), Stroke::new(1.0, fade(t.warning, 0.5)), StrokeKind::Inside);
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, t.warning);
-    resp.on_hover_text(why);
-}
-
-/// Something not available yet: what it would be, why not, and the tag.
-pub fn wip_row(ui: &mut Ui, what: &str, why: &str, t: &Tokens) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = S2;
-        wip(ui, why, t);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            label(ui, what, t);
-            hint(ui, why, t);
-        });
-    });
-}
-
-/// Buttons that can't work yet, and the tag.
-pub fn wip_buttons(ui: &mut Ui, labels: &[&str], why: &str, t: &Tokens) {
-    row(ui, |ui| {
-        for text in labels {
-            button(ui, Btn::Secondary, None, text, false, t);
-        }
-        wip(ui, why, t);
-    });
-}

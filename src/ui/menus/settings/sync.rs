@@ -5,7 +5,8 @@ use egui::Ui;
 
 use super::Ask;
 use super::form::Form;
-use super::kit::{Input, button, checkbox, field, input, pill, pre, row, section, wip_buttons, wip_row};
+use super::kit::{Input, boxed, button, checkbox, field, hint, input, pill, pre, row, section, segmented};
+use crate::orbit::sync::{BranchDirection, SetupAgent, SetupJob};
 use crate::ui::cloud::Job;
 use crate::ui::icons::Icon;
 use crate::ui::style::Tokens;
@@ -18,30 +19,64 @@ pub fn show(ui: &mut Ui, form: &mut Form, report: &str, t: &Tokens) -> Option<As
     section(ui, Category::Exec, Icon::Globe, "Cloud conversations", sub, t, |ui| {
         asked = locations(ui, form, t);
     });
-    let sub = "Keep ~/.claude and ~/.gemini in a Git repository";
+    let sub = "Choose a base agent config and sync enabled agents as branches";
     section(ui, Category::Search, Icon::Branch, "Config sync", sub, t, |ui| {
         field(ui, "Git repository URL", t, |ui| {
-            input(ui, "Setup repository", &mut form.sync_repo, "Detected from ~/.claude when blank", Input::Code, t);
+            input(ui, "Setup repository", &mut form.sync_repo, "Detected from the base agent when blank", Input::Code, t);
         });
-        field(ui, "Claude branch (~/.claude)", t, |ui| {
-            input(ui, "Claude branch", &mut form.claude_branch, "main", Input::Code, t);
+        field(ui, "Base config agent", t, |ui| {
+            let labels = SetupAgent::ALL.map(SetupAgent::label);
+            let mut selected = SetupAgent::ALL.iter().position(|agent| *agent == form.sync_base).unwrap_or(0);
+            if segmented(ui, &labels, &mut selected, t) {
+                form.sync_base = SetupAgent::ALL[selected];
+                form.sync_enabled[selected] = true;
+            }
         });
-        field(ui, "Gemini branch (~/.gemini)", t, |ui| {
-            input(ui, "Gemini branch", &mut form.gemini_branch, "gemini", Input::Code, t);
-        });
+        let branches = [&mut form.claude_branch, &mut form.gemini_branch, &mut form.codex_branch];
+        for (i, ((agent, branch), fallback)) in SetupAgent::ALL.into_iter().zip(branches).zip(["main", "gemini", "codex"]).enumerate() {
+            let is_base = agent == form.sync_base;
+            boxed(ui, t, |ui| {
+                let title = format!("{} · ~/{}", agent.label(), agent.folder());
+                if is_base {
+                    hint(ui, &format!("{title} · Base"), t);
+                } else {
+                    checkbox(ui, &mut form.sync_enabled[i], &title, t);
+                }
+                if is_base || form.sync_enabled[i] {
+                    field(ui, "Branch", t, |ui| input(ui, &format!("{} branch", agent.label()), branch, fallback, Input::Code, t));
+                }
+            });
+        }
         checkbox(ui, &mut form.config_sync, "Auto-sync agent setup folders", t);
         row(ui, |ui| {
-            if button(ui, Btn::Secondary, None, "Sync configs now", true, t) {
-                asked = Some(Ask::ConfigSync);
-            }
-            if button(ui, Btn::Ghost, None, "Config status", true, t) {
-                asked = Some(Ask::ConfigStatus);
+            for (label, job, kind) in [
+                ("Pull & apply", SetupJob::Pull, Btn::Secondary),
+                ("Commit & push", SetupJob::Push, Btn::Secondary),
+                ("Sync configs now", SetupJob::Both, Btn::Secondary),
+                ("Config status", SetupJob::Status, Btn::Ghost),
+            ] {
+                if button(ui, kind, None, label, true, t) {
+                    asked = Some(Ask::ConfigSync(job));
+                }
             }
         });
-        let why = "The engine always syncs both ways, from the Claude config.";
-        wip_buttons(ui, &["Pull & apply", "Commit & push"], why, t);
-        wip_row(ui, "Codex configs and another base agent", "The engine syncs Claude and Gemini only.", t);
-        wip_row(ui, "Merging with another branch", "Not in the engine yet: use git.", t);
+        boxed(ui, t, |ui| {
+            field(ui, "Sync the base branch with another branch", t, |ui| {
+                input(ui, "Other branch", &mut form.sync_merge_branch, "e.g. main-laptop", Input::Code, t);
+            });
+            let ready = !form.sync_merge_branch.trim().is_empty();
+            row(ui, |ui| {
+                for (label, direction, kind) in [
+                    ("Merge into base", BranchDirection::IntoBase, Btn::Secondary),
+                    ("Sync to branch", BranchDirection::ToOther, Btn::Secondary),
+                    ("Two-way sync", BranchDirection::Both, Btn::Ghost),
+                ] {
+                    if button(ui, kind, None, label, ready, t) {
+                        asked = Some(Ask::ConfigSync(SetupJob::Merge(direction)));
+                    }
+                }
+            });
+        });
         checkbox(ui, &mut form.lite_branches, "Publish lite branches for laptops and phones", t);
     });
     if !report.is_empty() {
