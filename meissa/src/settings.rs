@@ -99,14 +99,14 @@ pub fn key(key: KeyEvent, state: &mut AppState) {
                 state.settings_edit_buf = state
                     .config
                     .default_model_for(BackendKind::Agy)
-                    .unwrap_or_else(|| "gemini-2.5-pro".to_string());
+                    .unwrap_or_else(|| crate::backend::AGY_DEFAULT_MODEL.to_string());
                 state.settings_editing = true;
             }
             3 => {
                 state.settings_edit_buf = state
                     .config
                     .default_model_for(BackendKind::Claude)
-                    .unwrap_or_else(|| "sonnet".to_string());
+                    .unwrap_or_else(|| crate::backend::CLAUDE_DEFAULT_MODEL.to_string());
                 state.settings_editing = true;
             }
             4 => {
@@ -189,16 +189,16 @@ fn adjust_setting_step(state: &mut AppState, forward: bool) {
             let cur = state
                 .config
                 .default_model_for(BackendKind::Agy)
-                .unwrap_or_else(|| "gemini-2.5-pro".to_string());
-            let next = cycle_list(&cur, &["gemini-2.5-pro", "gemini-2.5-flash"]);
+                .unwrap_or_else(|| crate::backend::AGY_DEFAULT_MODEL.to_string());
+            let next = cycle_list(&cur, crate::backend::AGY_MODEL_IDS);
             state.config.set_default_model(BackendKind::Agy, next);
         }
         3 => {
             let cur = state
                 .config
                 .default_model_for(BackendKind::Claude)
-                .unwrap_or_else(|| "sonnet".to_string());
-            let next = cycle_list(&cur, &["sonnet", "opus", "haiku"]);
+                .unwrap_or_else(|| crate::backend::CLAUDE_DEFAULT_MODEL.to_string());
+            let next = cycle_list(&cur, crate::backend::CLAUDE_MODEL_IDS);
             state.config.set_default_model(BackendKind::Claude, next);
         }
         4 => {

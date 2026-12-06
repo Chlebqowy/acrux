@@ -368,7 +368,7 @@ impl ClaudeClient {
         let initial_orbit_mode = orbit_mode.to_string();
         let initial_model = model
             .filter(|s| !s.is_empty())
-            .unwrap_or("sonnet")
+            .unwrap_or(CLAUDE_DEFAULT_MODEL)
             .to_string();
         tokio::spawn(async move {
             // Immediately announce connected so user can send first prompt (Claude emits `system/init` on first turn)
@@ -558,10 +558,51 @@ impl ClaudeClient {
     }
 }
 
+/// Default Antigravity model id (`"gemini-4-neon"`), matching Orbit mobile
+/// `android-egui/src/composer.rs` `fallback_models_for(Backend::Agy)`.
+pub const AGY_DEFAULT_MODEL: &str = "gemini-4-neon";
+
+/// Supported Antigravity models, matching Orbit mobile `android-egui/src/composer.rs`
+/// `fallback_models_for(Backend::Agy)`.
+pub const AGY_MODELS: &[(&str, &str)] = &[
+    ("gemini-4-neon", "Gemini 4 Neon"),
+    ("gemini-3-pro", "Gemini 3 Pro"),
+    ("gemini-3-flash", "Gemini 3 Flash"),
+    ("claude-opus", "Claude Opus"),
+    ("claude-sonnet", "Claude Sonnet"),
+];
+
+/// Model ids matching [`AGY_MODELS`], for settings pickers and cycling.
+pub const AGY_MODEL_IDS: &[&str] = &[
+    "gemini-4-neon",
+    "gemini-3-pro",
+    "gemini-3-flash",
+    "claude-opus",
+    "claude-sonnet",
+];
+
+pub fn agy_default_models() -> Vec<ModelOption> {
+    AGY_MODELS
+        .iter()
+        .map(|&(id, name)| ModelOption {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            ..ModelOption::default()
+        })
+        .collect()
+}
+
+/// Default Claude Code model id (`"sonnet"`).
+pub const CLAUDE_DEFAULT_MODEL: &str = "sonnet";
+
+/// Claude Code model aliases for settings pickers and cycling.
+pub const CLAUDE_MODEL_IDS: &[&str] = &["sonnet", "opus", "haiku"];
+
 pub fn claude_default_models() -> Vec<ModelOption> {
     vec![
         ModelOption {
-            id: "sonnet".to_string(),
+            id: CLAUDE_DEFAULT_MODEL.to_string(),
             name: "Claude Sonnet".to_string(),
             description: "Balanced daily coding".to_string(),
             ..ModelOption::default()
@@ -1516,26 +1557,26 @@ async fn dispatch_codex_event(
     }
 }
 
-/// Default Codex model id (`"default"` omits `-m`, letting Codex CLI pick its own default),
-/// copied from Orbit mobile `android-egui/src/composer.rs` `fallback_models_for(Backend::Codex)`.
-pub const CODEX_DEFAULT_MODEL: &str = "default";
+/// Default Codex model id (`"gpt-6.2-sol"`), matching Orbit mobile
+/// `android-egui/src/composer.rs` `fallback_models_for(Backend::Codex)`.
+pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.2-sol";
 
-/// Supported modern Codex models, copied from Orbit mobile `android-egui/src/composer.rs`
+/// Supported modern Codex models, matching Orbit mobile `android-egui/src/composer.rs`
 /// `fallback_models_for(Backend::Codex)` / `bridge/server.mjs` `CODEX_DEFAULT_MODELS`,
 /// with unsupported legacy models (`o4-mini`, `o3`, `gpt-5-codex`) removed.
 pub const CODEX_MODELS: &[(&str, &str)] = &[
-    ("default", "Codex default"),
     ("gpt-6.2-sol", "GPT-6.2 Sol"),
     ("gpt-6.2-astra", "GPT-6.2 Astra"),
     ("gpt-6.1-terra", "GPT-6.1 Terra"),
+    ("default", "Codex default"),
 ];
 
 /// Model ids matching [`CODEX_MODELS`], for settings pickers and cycling.
 pub const CODEX_MODEL_IDS: &[&str] = &[
-    "default",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "gpt-6.1-terra",
+    "default",
 ];
 
 pub fn is_unsupported_codex_model(model: &str) -> bool {

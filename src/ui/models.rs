@@ -87,13 +87,7 @@ fn option(id: &str, label: &str, description: &str, active: bool) -> PickerOptio
 
 fn fallback(backend: BackendKind) -> &'static [(&'static str, &'static str)] {
     match backend {
-        BackendKind::Agy => &[
-            ("gemini-4-neon", "Gemini 4 Neon"),
-            ("gemini-3-pro", "Gemini 3 Pro"),
-            ("gemini-3-flash", "Gemini 3 Flash"),
-            ("claude-opus", "Claude Opus"),
-            ("claude-sonnet", "Claude Sonnet"),
-        ],
+        BackendKind::Agy => crate::orbit::backend::AGY_MODELS,
         BackendKind::Claude => &[
             ("claude-sonnet-5-5", "Sonnet (latest)"),
             ("claude-opus-5-5", "Opus (latest)"),
@@ -275,7 +269,10 @@ pub(super) fn mode_options(state: &AppState) -> Vec<PickerOption> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orbit::backend::{CODEX_DEFAULT_MODEL, CODEX_MODELS, codex_default_models};
+    use crate::orbit::backend::{
+        AGY_DEFAULT_MODEL, AGY_MODELS, CLAUDE_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, CODEX_MODELS,
+        agy_default_models, claude_default_models, codex_default_models,
+    };
 
     fn codex_state(current_model: &str, live: Vec<ModelOption>) -> AppState {
         let mut state = AppState::new(".".into(), AppConfig::default());
@@ -288,12 +285,35 @@ mod tests {
     }
 
     #[test]
+    fn default_models_are_up_to_date() {
+        assert_eq!(AGY_DEFAULT_MODEL, "gemini-4-neon");
+        assert_eq!(AGY_MODELS[0], ("gemini-4-neon", "Gemini 4 Neon"));
+        assert_eq!(CODEX_DEFAULT_MODEL, "gpt-6.2-sol");
+        assert_eq!(CODEX_MODELS[0], ("gpt-6.2-sol", "GPT-6.2 Sol"));
+        assert_eq!(CLAUDE_DEFAULT_MODEL, "sonnet");
+        assert_eq!(claude_default_models()[0].id, "sonnet");
+
+        let state = AppState::new(".".into(), AppConfig::default());
+        assert_eq!(state.current_model, "gemini-4-neon");
+        let agy_pairs: Vec<(&str, &str)> = state.models.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+        let expected_models = agy_default_models();
+        let expected_agy: Vec<(&str, &str)> =
+            expected_models.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+        assert_eq!(agy_pairs, expected_agy);
+
+        let cfg = AppConfig::default();
+        assert_eq!(agent_caption(&cfg, None, BackendKind::Agy), "Gemini 4 Neon");
+        assert_eq!(agent_caption(&cfg, None, BackendKind::Codex), "GPT-6.2 Sol");
+        assert_eq!(agent_caption(&cfg, None, BackendKind::Claude), "Sonnet");
+    }
+
+    #[test]
     fn codex_models_match_mobile_modern_list_without_unsupported_legacy() {
         let expected: Vec<(&str, &str)> = vec![
-            ("default", "Codex default"),
             ("gpt-6.2-sol", "GPT-6.2 Sol"),
             ("gpt-6.2-astra", "GPT-6.2 Astra"),
             ("gpt-6.1-terra", "GPT-6.1 Terra"),
+            ("default", "Codex default"),
         ];
         assert_eq!(CODEX_MODELS, expected.as_slice());
 
@@ -312,17 +332,17 @@ mod tests {
         let state = codex_state(CODEX_DEFAULT_MODEL, codex_default_models());
         let opts = model_options(&state);
         assert_eq!(opts.len(), 4);
-        assert!(opts[0].active && opts[0].id == "default" && opts[0].label == "Codex default");
-        assert_eq!(agent_caption(&AppConfig::default(), Some(&state), BackendKind::Codex), "Codex default");
+        assert!(opts[0].active && opts[0].id == "gpt-6.2-sol" && opts[0].label == "GPT-6.2 Sol");
+        assert_eq!(agent_caption(&AppConfig::default(), Some(&state), BackendKind::Codex), "GPT-6.2 Sol");
 
-        let selected = codex_state("gpt-6.2-sol", codex_default_models());
+        let selected = codex_state("default", codex_default_models());
         let opts = model_options(&selected);
-        assert!(opts.iter().any(|o| o.id == "gpt-6.2-sol" && o.active));
-        assert_eq!(agent_caption(&AppConfig::default(), Some(&selected), BackendKind::Codex), "GPT-6.2 Sol");
+        assert!(opts.iter().any(|o| o.id == "default" && o.active));
+        assert_eq!(agent_caption(&AppConfig::default(), Some(&selected), BackendKind::Codex), "Codex default");
 
         let mut legacy_cfg = AppConfig::default();
         legacy_cfg.default_models.insert("codex".into(), "o4-mini".into());
-        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Codex), "Codex default");
+        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Codex), "GPT-6.2 Sol");
     }
 
     #[test]

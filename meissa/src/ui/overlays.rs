@@ -543,13 +543,13 @@ pub fn render_settings_modal(frame: &mut Frame, area: Rect, state: &AppState) {
         (
             "Default model (Antigravity)".to_string(),
             cfg.default_model_for(BackendKind::Agy)
-                .unwrap_or_else(|| "gemini-2.5-pro".to_string()),
+                .unwrap_or_else(|| crate::backend::AGY_DEFAULT_MODEL.to_string()),
             "←/→ · Enter edit",
         ),
         (
             "Default model (Claude Code)".to_string(),
             cfg.default_model_for(BackendKind::Claude)
-                .unwrap_or_else(|| "sonnet".to_string()),
+                .unwrap_or_else(|| crate::backend::CLAUDE_DEFAULT_MODEL.to_string()),
             "←/→ · Enter edit",
         ),
         (

@@ -15,8 +15,8 @@ pub const EFFORTS: [&str; 5] = ["Low", "Medium", "High", "XHigh", "Max"];
 pub const INHERIT: &str = "Inherit";
 /// Deck's quick picks per agent, in `AGENTS` order.
 pub const MODEL_PICKS: [&[&str]; 4] = [
-    &["gemini-2.5-pro", "gemini-2.5-flash"],
-    &["sonnet", "opus", "haiku"],
+    crate::orbit::backend::AGY_MODEL_IDS,
+    crate::orbit::backend::CLAUDE_MODEL_IDS,
     crate::orbit::backend::CODEX_MODEL_IDS,
     &["gemma4:12b", "coder"],
 ];

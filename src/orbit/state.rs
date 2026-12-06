@@ -230,8 +230,8 @@ pub struct SecondaryPane {
 impl SecondaryPane {
     pub fn new(backend: BackendKind, cwd: String) -> Self {
         let (default_model, default_mode) = match backend {
-            BackendKind::Agy => ("gemini-2.5-pro", "code"),
-            BackendKind::Claude => ("sonnet", "default"),
+            BackendKind::Agy => (crate::orbit::backend::AGY_DEFAULT_MODEL, "code"),
+            BackendKind::Claude => (crate::orbit::backend::CLAUDE_DEFAULT_MODEL, "default"),
             BackendKind::Codex => (crate::orbit::backend::CODEX_DEFAULT_MODEL, "workspace-write"),
             BackendKind::Local => ("gemma4:12b", "chat"),
         };
@@ -623,21 +623,8 @@ impl AppState {
             opening_session_id: None,
             modes,
             current_mode: initial_mode,
-            models: vec![
-                ModelOption {
-                    id: "gemini-2.5-pro".to_string(),
-                    name: "Gemini 2.5 Pro".to_string(),
-                    description: "Deep reasoning & coding".to_string(),
-                    ..ModelOption::default()
-                },
-                ModelOption {
-                    id: "gemini-2.5-flash".to_string(),
-                    name: "Gemini 2.5 Flash".to_string(),
-                    description: "Fast turnaround".to_string(),
-                    ..ModelOption::default()
-                },
-            ],
-            current_model: "gemini-2.5-pro".to_string(),
+            models: crate::orbit::backend::agy_default_models(),
+            current_model: crate::orbit::backend::AGY_DEFAULT_MODEL.to_string(),
             effort_levels,
             effort_idx,
             slash_commands,

@@ -111,18 +111,21 @@ pub(crate) async fn start_backend_session(
                 None
             }
         },
-        BackendKind::Claude => match ClaudeClient::spawn(&bins.claude, cwd, initial_model.as_deref(), Some(initial_mode), resume, acp_tx) {
-            Ok(c) => {
-                Some(AgentClient::Claude(c))
+        BackendKind::Claude => {
+            let initial_model = initial_model.or_else(|| state.config.default_model_for(BackendKind::Claude));
+            match ClaudeClient::spawn(&bins.claude, cwd, initial_model.as_deref(), Some(initial_mode), resume, acp_tx) {
+                Ok(c) => {
+                    Some(AgentClient::Claude(c))
+                }
+                Err(e) => {
+                    state.connection = ConnectionState::Error;
+                    state.error_banner = Some(format!(
+                        "{e}. Make sure `claude` is on PATH, or press Alt+1…4 to switch engines."
+                    ));
+                    None
+                }
             }
-            Err(e) => {
-                state.connection = ConnectionState::Error;
-                state.error_banner = Some(format!(
-                    "{e}. Make sure `claude` is on PATH, or press Alt+1…4 to switch engines."
-                ));
-                None
-            }
-        },
+        }
         BackendKind::Codex => {
             let initial_model = initial_model.or_else(|| state.config.default_model_for(BackendKind::Codex));
             let codex = CodexClient::start(
@@ -236,14 +239,17 @@ pub(crate) async fn open_secondary_tile(
                 None
             }
         },
-        BackendKind::Claude => match ClaudeClient::spawn(&bins.claude, &cwd, None, None, resume, sec_acp_tx) {
-            Ok(c) => Some(AgentClient::Claude(c)),
-            Err(e) => {
-                pane.connection = ConnectionState::Error;
-                pane.error_banner = Some(e.to_string());
-                None
+        BackendKind::Claude => {
+            let initial_model = state.config.default_model_for(BackendKind::Claude);
+            match ClaudeClient::spawn(&bins.claude, &cwd, initial_model.as_deref(), None, resume, sec_acp_tx) {
+                Ok(c) => Some(AgentClient::Claude(c)),
+                Err(e) => {
+                    pane.connection = ConnectionState::Error;
+                    pane.error_banner = Some(e.to_string());
+                    None
+                }
             }
-        },
+        }
         BackendKind::Codex => {
             let initial_model = state.config.default_model_for(BackendKind::Codex);
             Some(AgentClient::Codex(CodexClient::start(
