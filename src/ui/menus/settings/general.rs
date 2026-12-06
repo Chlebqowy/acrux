@@ -23,6 +23,26 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
         changed |= checkbox(ui, &mut acrux.prefs.show_sidebar, "Show the sidebar (Ctrl+Shift+B)", t);
         changed |= checkbox(ui, &mut acrux.prefs.show_inspector, "Show the inspector (Ctrl+Shift+I)", t);
         hint(ui, "The inspector also hides in windows narrower than 1100 points.", t);
+        field(ui, "Around mode guide", t, |ui| {
+            let mut cur = match acrux.prefs.guide_fit {
+                crate::ui::fx::GuideFit::Morph => 0,
+                crate::ui::fx::GuideFit::Shrink => 1,
+            };
+            if segmented(ui, &["Morph", "Shrink"], &mut cur, t) {
+                acrux.prefs.guide_fit = if cur == 0 {
+                    crate::ui::fx::GuideFit::Morph
+                } else {
+                    crate::ui::fx::GuideFit::Shrink
+                };
+                acrux.guide_fit_override = None;
+                changed = true;
+            }
+        });
+        hint(
+            ui,
+            "Morph routes borders and text around the floating mode guide; Shrink resizes the pane into a clean rectangle beside or below it. Alt+Shift+M toggles it live.",
+            t,
+        );
     });
     section(ui, Category::Exec, Icon::Refresh, "Startup", "What Acrux opens with", t, |ui| {
         changed |= checkbox(ui, &mut acrux.prefs.restore_tabs, "Reopen last time's tabs and sessions", t);

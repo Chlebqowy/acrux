@@ -6,6 +6,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use egui::layers::{LayerId, ShapeIdx};
 use egui::{Color32, Context, Mesh, Painter, Pos2, Rect, Shape, pos2, vec2};
+use serde::{Deserialize, Serialize};
 
 use super::{Frost, Fx, feather, strip, work_surface};
 use crate::ui::style::alpha;
@@ -18,6 +19,36 @@ const ARC_SEG: usize = 10;
 const MIN_STRIP: f32 = 24.0;
 /// Snap nearby cutout edges within this many points to avoid micro-steps.
 const STEP_SNAP: f32 = 6.0;
+/// Preferred minimum dimensions when picking a shrunk rectangle over thin slivers.
+const MIN_SHRUNK_W: f32 = 180.0;
+const MIN_SHRUNK_H: f32 = 64.0;
+
+/// How panes adjust around floating mode-guide cards.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GuideFit {
+    /// Morph the pane's border and wrap content around the floating guide cards.
+    #[default]
+    Morph,
+    /// Shrink the pane into the largest clean rectangle clear of the floating guide cards.
+    Shrink,
+}
+
+impl GuideFit {
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Morph => Self::Shrink,
+            Self::Shrink => Self::Morph,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Morph => "Morph",
+            Self::Shrink => "Shrink",
+        }
+    }
+}
 
 /// Result of laying out a notched work surface.
 #[derive(Debug, Clone)]
@@ -31,10 +62,164 @@ pub struct NotchedSurface {
     pub inner: Rect,
 }
 
+struct CutoutGrid {
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    inside: Vec<Vec<bool>>,
+}
+
+fn build_cutout_grid(surface: Rect, cutouts: &[Rect], margin: f32) -> Option<CutoutGrid> {
+    if !surface.is_positive() || cutouts.is_empty() {
+        return None;
+    }
+
+    // 1. Expand cutouts by `margin`, clip to `surface`, snap edges near `surface` bounds.
+    let mut rects: Vec<Rect> = cutouts
+        .iter()
+        .filter_map(|c| {
+            let mut r = c.expand(margin).intersect(surface);
+            if r.width() <= 0.5 || r.height() <= 0.5 {
+                return None;
+            }
+            if r.min.x - surface.left() < MIN_STRIP {
+                r.min.x = surface.left();
+            }
+            if surface.right() - r.max.x < MIN_STRIP {
+                r.max.x = surface.right();
+            }
+            if r.min.y - surface.top() < MIN_STRIP {
+                r.min.y = surface.top();
+            }
+            if surface.bottom() - r.max.y < MIN_STRIP {
+                r.max.y = surface.bottom();
+            }
+            Some(r)
+        })
+        .collect();
+    if rects.is_empty() {
+        return None;
+    }
+
+    // Snap close edges between cutouts so adjacent cards of near-equal size don't make a tiny step.
+    for i in 0..rects.len() {
+        for j in (i + 1)..rects.len() {
+            if (rects[i].max.y - rects[j].max.y).abs() < STEP_SNAP {
+                let y = rects[i].max.y.max(rects[j].max.y);
+                rects[i].max.y = y;
+                rects[j].max.y = y;
+            }
+            if (rects[i].min.y - rects[j].min.y).abs() < STEP_SNAP {
+                let y = rects[i].min.y.min(rects[j].min.y);
+                rects[i].min.y = y;
+                rects[j].min.y = y;
+            }
+            if (rects[i].min.x - rects[j].min.x).abs() < STEP_SNAP {
+                let x = rects[i].min.x.min(rects[j].min.x);
+                rects[i].min.x = x;
+                rects[j].min.x = x;
+            }
+            if (rects[i].max.x - rects[j].max.x).abs() < STEP_SNAP {
+                let x = rects[i].max.x.max(rects[j].max.x);
+                rects[i].max.x = x;
+                rects[j].max.x = x;
+            }
+        }
+    }
+
+    // 2. Coordinate-compressed grid over critical X/Y coordinates.
+    let mut xs = vec![surface.left(), surface.right()];
+    let mut ys = vec![surface.top(), surface.bottom()];
+    for r in &rects {
+        xs.push(r.min.x);
+        xs.push(r.max.x);
+        ys.push(r.min.y);
+        ys.push(r.max.y);
+    }
+    dedup_coords(&mut xs);
+    dedup_coords(&mut ys);
+    let nx = xs.len().saturating_sub(1);
+    let ny = ys.len().saturating_sub(1);
+    if nx == 0 || ny == 0 {
+        return None;
+    }
+
+    let mut inside = vec![vec![false; ny]; nx];
+    for (ix, col) in inside.iter_mut().enumerate() {
+        let cx = 0.5 * (xs[ix] + xs[ix + 1]);
+        for (iy, cell) in col.iter_mut().enumerate() {
+            let cy = 0.5 * (ys[iy] + ys[iy + 1]);
+            let p = pos2(cx, cy);
+            *cell = !rects.iter().any(|r| r.contains(p));
+        }
+    }
+
+    let any_in = inside.iter().flatten().any(|&v| v);
+    let all_in = inside.iter().flatten().all(|&v| v);
+    if !any_in || all_in {
+        return None;
+    }
+    Some(CutoutGrid { xs, ys, inside })
+}
+
+/// Largest axis-aligned rectangle inside `surface` clear of `cutouts` (each expanded by `margin`).
+/// Prefers rectangles that meet [`MIN_SHRUNK_W`] × [`MIN_SHRUNK_H`] over thin slivers, falling
+/// back to `surface` when nothing overlaps (or everything is covered).
+pub fn largest_clear_rect(surface: Rect, cutouts: &[Rect], margin: f32) -> Rect {
+    let Some(grid) = build_cutout_grid(surface, cutouts, margin) else {
+        return surface;
+    };
+    let nx = grid.xs.len() - 1;
+    let ny = grid.ys.len() - 1;
+    let mut best: Option<(u8, f32, Rect)> = None;
+    for x0 in 0..nx {
+        for x1 in x0..nx {
+            let w = grid.xs[x1 + 1] - grid.xs[x0];
+            if w < 1.0 {
+                continue;
+            }
+            let mut y0 = 0;
+            while y0 < ny {
+                if (x0..=x1).all(|ix| grid.inside[ix][y0]) {
+                    let mut y1 = y0;
+                    while y1 + 1 < ny && (x0..=x1).all(|ix| grid.inside[ix][y1 + 1]) {
+                        y1 += 1;
+                    }
+                    let h = grid.ys[y1 + 1] - grid.ys[y0];
+                    // Prefer wide, comfortable rectangles over narrow columns and thin slivers.
+                    let tier = if w >= 360.0 && h >= 140.0 {
+                        2
+                    } else if w >= MIN_SHRUNK_W && h >= MIN_SHRUNK_H {
+                        1
+                    } else {
+                        0
+                    };
+                    let area = w * h;
+                    let rect = Rect::from_min_max(pos2(grid.xs[x0], grid.ys[y0]), pos2(grid.xs[x1 + 1], grid.ys[y1 + 1]));
+                    if best.is_none_or(|(bt, ba, _)| tier > bt || (tier == bt && area > ba)) {
+                        best = Some((tier, area, rect));
+                    }
+                    y0 = y1 + 1;
+                } else {
+                    y0 += 1;
+                }
+            }
+        }
+    }
+    best.map_or(surface, |(_, _, r)| r)
+}
+
 impl NotchedSurface {
-    /// Computes `surface \ ⋃ padded(cutouts)` with `margin` around each cutout.
-    /// Falls back to the plain `surface` rectangle when nothing notches it (or everything is covered).
-    pub fn compute(surface: Rect, cutouts: &[Rect], margin: f32) -> Self {
+    /// Computes the surface according to `fit` (`Morph` notches around cutouts; `Shrink` finds
+    /// the largest clean rectangle clear of them).
+    pub fn compute_fit(surface: Rect, cutouts: &[Rect], margin: f32, fit: GuideFit) -> Self {
+        match fit {
+            GuideFit::Morph => Self::compute(surface, cutouts, margin),
+            GuideFit::Shrink => Self::compute_shrunk(surface, cutouts, margin),
+        }
+    }
+
+    /// Shrinks `surface` to the largest clean rectangle clear of `cutouts` (padded by `margin`).
+    pub fn compute_shrunk(surface: Rect, cutouts: &[Rect], margin: f32) -> Self {
         let plain = || {
             let inner = surface.shrink(1.0);
             Self { verts: Vec::new(), bands: vec![inner], inner }
@@ -42,92 +227,30 @@ impl NotchedSurface {
         if !surface.is_positive() || cutouts.is_empty() {
             return plain();
         }
-
-        // 1. Expand cutouts by `margin`, clip to `surface`, snap edges near `surface` bounds.
-        let mut rects: Vec<Rect> = cutouts
-            .iter()
-            .filter_map(|c| {
-                let mut r = c.expand(margin).intersect(surface);
-                if r.width() <= 0.5 || r.height() <= 0.5 {
-                    return None;
-                }
-                if r.min.x - surface.left() < MIN_STRIP {
-                    r.min.x = surface.left();
-                }
-                if surface.right() - r.max.x < MIN_STRIP {
-                    r.max.x = surface.right();
-                }
-                if r.min.y - surface.top() < MIN_STRIP {
-                    r.min.y = surface.top();
-                }
-                if surface.bottom() - r.max.y < MIN_STRIP {
-                    r.max.y = surface.bottom();
-                }
-                Some(r)
-            })
-            .collect();
-        if rects.is_empty() {
+        let rect = largest_clear_rect(surface, cutouts, margin);
+        if (rect.min - surface.min).length_sq() < 0.25 && (rect.max - surface.max).length_sq() < 0.25 {
             return plain();
         }
-
-        // Snap close edges between cutouts so adjacent cards of near-equal size don't make a tiny step.
-        for i in 0..rects.len() {
-            for j in (i + 1)..rects.len() {
-                if (rects[i].max.y - rects[j].max.y).abs() < STEP_SNAP {
-                    let y = rects[i].max.y.max(rects[j].max.y);
-                    rects[i].max.y = y;
-                    rects[j].max.y = y;
-                }
-                if (rects[i].min.y - rects[j].min.y).abs() < STEP_SNAP {
-                    let y = rects[i].min.y.min(rects[j].min.y);
-                    rects[i].min.y = y;
-                    rects[j].min.y = y;
-                }
-                if (rects[i].min.x - rects[j].min.x).abs() < STEP_SNAP {
-                    let x = rects[i].min.x.min(rects[j].min.x);
-                    rects[i].min.x = x;
-                    rects[j].min.x = x;
-                }
-                if (rects[i].max.x - rects[j].max.x).abs() < STEP_SNAP {
-                    let x = rects[i].max.x.max(rects[j].max.x);
-                    rects[i].max.x = x;
-                    rects[j].max.x = x;
-                }
-            }
-        }
-
-        // 2. Coordinate-compressed grid over critical X/Y coordinates.
-        let mut xs = vec![surface.left(), surface.right()];
-        let mut ys = vec![surface.top(), surface.bottom()];
-        for r in &rects {
-            xs.push(r.min.x);
-            xs.push(r.max.x);
-            ys.push(r.min.y);
-            ys.push(r.max.y);
-        }
-        dedup_coords(&mut xs);
-        dedup_coords(&mut ys);
-        let nx = xs.len().saturating_sub(1);
-        let ny = ys.len().saturating_sub(1);
-        if nx == 0 || ny == 0 {
+        let inner = rect.shrink(1.0);
+        if !inner.is_positive() {
             return plain();
         }
+        let verts = vec![rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+        Self { verts, bands: vec![inner], inner }
+    }
 
-        let mut inside = vec![vec![false; ny]; nx];
-        for (ix, col) in inside.iter_mut().enumerate() {
-            let cx = 0.5 * (xs[ix] + xs[ix + 1]);
-            for (iy, cell) in col.iter_mut().enumerate() {
-                let cy = 0.5 * (ys[iy] + ys[iy + 1]);
-                let p = pos2(cx, cy);
-                *cell = !rects.iter().any(|r| r.contains(p));
-            }
-        }
-
-        let any_in = inside.iter().flatten().any(|&v| v);
-        let all_in = inside.iter().flatten().all(|&v| v);
-        if !any_in || all_in {
+    /// Computes `surface \ ⋃ padded(cutouts)` with `margin` around each cutout.
+    /// Falls back to the plain `surface` rectangle when nothing notches it (or everything is covered).
+    pub fn compute(surface: Rect, cutouts: &[Rect], margin: f32) -> Self {
+        let plain = || {
+            let inner = surface.shrink(1.0);
+            Self { verts: Vec::new(), bands: vec![inner], inner }
+        };
+        let Some(CutoutGrid { xs, ys, mut inside }) = build_cutout_grid(surface, cutouts, margin) else {
             return plain();
-        }
+        };
+        let nx = xs.len() - 1;
+        let ny = ys.len() - 1;
 
         // Keep only the largest 4-connected component (by area) so we get one simple polygon.
         keep_largest_component(&mut inside, &xs, &ys);
@@ -185,6 +308,12 @@ impl NotchedSurface {
     /// True when the surface actually has a custom notched shape (more than a plain rectangle).
     pub fn is_notched(&self) -> bool {
         self.verts.len() > 4
+    }
+
+    /// Outer bounding rectangle of the painted surface (equal to the shrunk rectangle in
+    /// [`GuideFit::Shrink`] mode, or `fallback` when unnotched).
+    pub fn outer(&self, fallback: Rect) -> Rect {
+        if self.verts.is_empty() { fallback } else { Rect::from_points(&self.verts) }
     }
 
     /// Paints the frosted work surface and 1 px custom border following the notched polygon
@@ -265,6 +394,25 @@ pub fn toolbar_width(area: Rect, top: f32, height: f32, min_w: f32, guide_cards:
     if clear >= min_w { clear } else { area.width() }
 }
 
+/// Paints a work surface adjusted around `cutouts` (each padded by `margin`) according to `fit`,
+/// returning the computed [`NotchedSurface`] so the caller can lay out and clip its content.
+#[allow(clippy::too_many_arguments)]
+pub fn work_surface_fit(
+    painter: &Painter,
+    surface: Rect,
+    colour: Color32,
+    border: Color32,
+    frost: Option<Frost>,
+    fx: Fx,
+    cutouts: &[Rect],
+    margin: f32,
+    fit: GuideFit,
+) -> NotchedSurface {
+    let notched = NotchedSurface::compute_fit(surface, cutouts, margin, fit);
+    notched.paint(painter, surface, colour, border, frost, fx);
+    notched
+}
+
 /// Paints a work surface notched around `cutouts` (each padded by `margin`), returning the
 /// computed [`NotchedSurface`] so the caller can lay out and clip its content inside the border.
 #[allow(clippy::too_many_arguments)]
@@ -278,9 +426,7 @@ pub fn work_surface_notched(
     cutouts: &[Rect],
     margin: f32,
 ) -> NotchedSurface {
-    let notched = NotchedSurface::compute(surface, cutouts, margin);
-    notched.paint(painter, surface, colour, border, frost, fx);
-    notched
+    work_surface_fit(painter, surface, colour, border, frost, fx, cutouts, margin, GuideFit::Morph)
 }
 
 /// Clips all shapes painted in `layer_id` from `start_idx` onwards to the disjoint union of
@@ -649,5 +795,29 @@ mod tests {
         let poly = dedup_poly(&rounded_outline(&n.verts, RADIUS, 0.0));
         let tris = ear_clip(&poly);
         assert!(!tris.is_empty());
+    }
+
+    #[test]
+    fn shrink_fit_returns_largest_clean_rectangle_without_notching() {
+        let surface = Rect::from_min_max(pos2(312.0, 90.0), pos2(1128.0, 838.0));
+        let switch = Rect::from_min_max(pos2(798.0, 52.0), pos2(1128.0, 308.0));
+        let s = NotchedSurface::compute_fit(surface, &[switch], 8.0, GuideFit::Shrink);
+        assert!(!s.is_notched());
+        assert_eq!(s.bands.len(), 1);
+        let outer = s.outer(surface);
+        assert!(!outer.intersects(switch));
+        // Below (816x522 = 425,952) beats left (478x748 = 357,544).
+        assert!((outer.top() - 316.0).abs() < 0.5);
+        assert!((outer.width() - surface.width()).abs() < 0.5);
+    }
+
+    #[test]
+    fn shrink_fit_avoids_thin_slivers_in_favour_of_usable_region() {
+        let surface = Rect::from_min_max(pos2(312.0, 90.0), pos2(708.0, 790.0));
+        let stacked = Rect::from_min_max(pos2(378.0, 52.0), pos2(708.0, 690.0));
+        let rect = largest_clear_rect(surface, &[stacked], 8.0);
+        // Bottom (396x92) is usable; left sliver (58x700) is too narrow despite slightly larger raw area.
+        assert!((rect.top() - 698.0).abs() < 0.5);
+        assert!((rect.width() - surface.width()).abs() < 0.5);
     }
 }

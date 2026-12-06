@@ -982,18 +982,22 @@ pub fn conversation(
 ) -> StreamOutput {
     let mut out = StreamOutput::default();
     let area = ui.max_rect();
+    let fit = super::mode::guide_fit(ui.ctx());
     let overlapping: Vec<Rect> = super::mode::guide_cards(ui.ctx())
         .into_iter()
         .filter(|g| g.expand(S2).intersects(area))
         .collect();
     let min_guide_left = overlapping.iter().map(|g| g.left()).reduce(f32::min);
     let guide_bottom = overlapping.iter().map(|g| g.bottom()).fold(area.top(), f32::max);
-    let below_guide = min_guide_left.is_some_and(|left| !fits_beside_guide(area.left(), left));
+    let shrink_mode = fit == fx::GuideFit::Shrink && !overlapping.is_empty();
+    let below_guide = !shrink_mode && min_guide_left.is_some_and(|left| !fits_beside_guide(area.left(), left));
     let mut view = area;
-    if below_guide {
+    if shrink_mode {
+        view = fx::largest_clear_rect(area, &overlapping, S2);
+    } else if below_guide {
         view.min.y = (guide_bottom + S2).min(area.bottom());
     }
-    let active_guide: &[Rect] = if below_guide { &[] } else { &overlapping };
+    let active_guide: &[Rect] = if shrink_mode || below_guide { &[] } else { &overlapping };
     let layer_id = ui.painter().layer_id();
     let start_idx = ui.ctx().graphics(|g| g.get(layer_id).map_or(0, |l| l.next_idx().0));
     let mut queue_top = None;
@@ -1007,7 +1011,7 @@ pub fn conversation(
             egui::Frame::new().inner_margin(egui::Margin::symmetric(S3 as i8, 0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 super::commands::scroll_conversation(ui);
-                ui.add_space(if below_guide { S2 } else { S4 });
+                ui.add_space(if below_guide || shrink_mode { S2 } else { S4 });
                 problems(ui, s, t, active_guide);
                 if s.items.is_empty() {
                     if let Some(left) = min_guide_left.filter(|_| !active_guide.is_empty()) {

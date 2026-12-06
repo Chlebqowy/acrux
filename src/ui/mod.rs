@@ -312,6 +312,8 @@ pub struct Acrux {
     pub last_mode: mode::Mode,
     /// The mode was entered by keyboard: its guide card may show.
     pub mode_card: bool,
+    /// Live session override for `prefs.guide_fit` toggled by keyboard shortcut.
+    pub guide_fit_override: Option<fx::GuideFit>,
     pub sidebar: sidebar::SidebarState,
     pub cloud: cloud::CloudState,
     pub inspector: inspector::InspectorState,
@@ -395,6 +397,7 @@ impl Acrux {
             mode: mode::Mode::Composer,
             last_mode: mode::Mode::Composer,
             mode_card: false,
+            guide_fit_override: None,
             cloud: Default::default(),
             sidebar: sidebar::SidebarState::default(),
             inspector: inspector::InspectorState::default(),
@@ -1189,6 +1192,20 @@ impl Acrux {
         self.toast = Some((text.into(), self.now));
     }
 
+    /// Active mode-guide adjustment policy: live session override if set, else the saved default.
+    pub fn guide_fit(&self) -> fx::GuideFit {
+        self.guide_fit_override.unwrap_or(self.prefs.guide_fit)
+    }
+
+    /// Flips between [`fx::GuideFit::Morph`] and [`fx::GuideFit::Shrink`] for this session without
+    /// changing the saved Settings default.
+    pub fn toggle_guide_fit(&mut self) -> fx::GuideFit {
+        let next = self.guide_fit().toggled();
+        self.guide_fit_override = Some(next);
+        mode::set_guide_fit(&self.ctx, next);
+        next
+    }
+
     /// Triggers an immediate forced usage/limits refresh (bypassing the 5-minute external throttle).
     pub fn refresh_usage(&mut self) {
         let _ = self.globals.usage_cmd.send(crate::orbit::usage::UsageCommand::Refresh { force: true });
@@ -1234,6 +1251,7 @@ impl Acrux {
         }
         let effects = self.prefs.effects();
         fx::Fx::install(ctx, effects, None);
+        mode::set_guide_fit(ctx, self.guide_fit());
         let now = ctx.input(|i| i.time);
         let dt = self.last_time.map(|t| (now - t).clamp(0.0, 0.1)).unwrap_or(0.0);
         self.last_time = Some(now);

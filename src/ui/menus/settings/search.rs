@@ -12,6 +12,7 @@ use crate::ui::style::Tokens;
 const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::General, "Show the sidebar", "window panel"),
     (SettingsTab::General, "Show the inspector", "window panel"),
+    (SettingsTab::General, "Around mode guide", "window morph shrink notch wrap terminal editor guide"),
     (SettingsTab::General, "Keep mode tips visible", "mode switch keyboard shortcuts guide always"),
     (SettingsTab::General, "Reopen last time's tabs and sessions", "startup restore"),
     (SettingsTab::General, "Copy on select", "selection clipboard"),

@@ -89,6 +89,8 @@ pub enum Run {
     CloudNext,
     /// Zoom the active panel's text (0.0 resets), matching the toolbar's A+/A− buttons.
     PanelZoom(f32),
+    /// Toggle between morphing around the mode guide and shrinking the pane rectangle clear of it.
+    ToggleGuideFit,
     /// Back from the sidebar or inspector to the tab.
     Leave,
     /// The bottom notification card (`ui::notices`).
@@ -219,6 +221,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Zoom panel in", "/zoom-in", "alt+shift+equals", Run::PanelZoom(1.0)),
     cmd(GLOBAL, "Zoom panel out", "/zoom-out", "alt+shift+minus", Run::PanelZoom(-1.0)),
     cmd(GLOBAL, "Reset panel zoom", "/zoom-reset", "alt+shift+0", Run::PanelZoom(0.0)),
+    cmd(GLOBAL, "Morph or shrink around mode guide", "/guide-fit", "alt+shift+m", Run::ToggleGuideFit),
     info(GLOBAL, "Next / previous panel", "F6 / Shift+F6"),
     info(GLOBAL, "Layout debug overlay", "F12"),
     info(GLOBAL, "Quit Acrux", "Ctrl+Q"),
@@ -335,6 +338,7 @@ pub const COMMANDS: &[Command] = &[
     info(TERM, "Copy selection (or Ctrl+C) / paste", "Ctrl+Shift+C / V"),
     info(TERM, "Scroll back / forward", "Shift+PageUp / Down"),
     info(TERM, "Zoom text in / out / reset", "Alt+Shift+= - 0"),
+    info(TERM, "Morph / shrink window around guide", "Alt+Shift+M"),
     info(TERM, "Interrupt / exit shell (EOF)", "Ctrl+C / Ctrl+D"),
     info(TERM, "Clear screen", "Ctrl+L"),
     info(TERM, "Previous / next history", "↑ ↓, Ctrl+P / N"),
@@ -373,7 +377,7 @@ const ALIASES: &[(&str, &str, Group)] = &[
 /// Whether a key of `group` that does `run` works in `mode`.
 fn active_in(group: Group, run: Run, mode: Mode) -> bool {
     if mode == Mode::Terminal {
-        return matches!(group, Group::Switch | Group::Notices) || matches!(run, Run::PanelZoom(_));
+        return matches!(group, Group::Switch | Group::Notices) || matches!(run, Run::PanelZoom(_) | Run::ToggleGuideFit);
     }
     match group {
         Group::Switch | Group::Global | Group::Notices => true,
@@ -916,6 +920,14 @@ fn run(acrux: &mut Acrux, run: Run) {
             cloud::job(acrux, job, location, None);
         }
         Run::CloudNext => cloud::next_location(acrux),
+        Run::ToggleGuideFit => {
+            let next = acrux.toggle_guide_fit();
+            let desc = match next {
+                super::fx::GuideFit::Morph => "Morph around mode guide",
+                super::fx::GuideFit::Shrink => "Shrink clear of mode guide",
+            };
+            acrux.set_toast(desc);
+        }
         Run::PanelZoom(delta) => {
             if let Some(tab) = acrux.focused_mut() {
                 if let Some(term) = tab.terminal_mut() {

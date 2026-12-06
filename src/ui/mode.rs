@@ -158,9 +158,10 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
 
 const GUIDE_RECT: &str = "acrux-mode-guide-rect";
 const GUIDE_CARDS: &str = "acrux-mode-guide-cards";
+const GUIDE_FIT: &str = "acrux-mode-guide-fit";
 const STREAM_BOUNDS: &str = "acrux-mode-guide-stream-bounds";
-/// Minimum height kept clear below the guide for the conversation when the body is too narrow
-/// to wrap beside the guide cards.
+/// Minimum height kept clear below the guide for the conversation (or shrunk/narrow pane)
+/// when the body cannot wrap beside the guide cards.
 const MIN_STREAM_BELOW: f32 = 130.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -178,6 +179,15 @@ pub fn guide_rect(ctx: &egui::Context) -> Option<egui::Rect> {
 /// Individual screen rectangles of each floating mode-guide card painted this frame.
 pub fn guide_cards(ctx: &egui::Context) -> Vec<egui::Rect> {
     ctx.data(|d| d.get_temp::<Vec<egui::Rect>>(Id::unique(GUIDE_CARDS))).unwrap_or_default()
+}
+
+/// Active mode-guide adjustment policy (`Morph` or `Shrink`) for this frame.
+pub fn guide_fit(ctx: &egui::Context) -> super::fx::GuideFit {
+    ctx.data(|d| d.get_temp::<super::fx::GuideFit>(Id::unique(GUIDE_FIT))).unwrap_or_default()
+}
+
+pub(super) fn set_guide_fit(ctx: &egui::Context, fit: super::fx::GuideFit) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique(GUIDE_FIT), fit));
 }
 
 pub(super) fn set_stream_bounds(ctx: &egui::Context, stream: Id, bottom: f32, queue_top: Option<f32>) {
@@ -208,6 +218,8 @@ fn clear_guide(ctx: &egui::Context) {
 /// spilling over the sidebar, and short windows scroll the cards while leaving room for the
 /// conversation below when it cannot wrap beside them.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
+    let fit = acrux.guide_fit();
+    set_guide_fit(ui.ctx(), fit);
     // The Settings sheet has its own keyboard hints in the footer. Its controls need the
     // foreground, especially at the minimum window size.
     if matches!(acrux.mode, Mode::App | Mode::Usage | Mode::Settings) {
@@ -256,8 +268,12 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let width = if beside { combined } else { detail_width.max(switch_width) };
     let right = strip.right().clamp(viewport.left() + width.min(viewport.width()), viewport.right());
     let guide_left = right - width;
-    let stream_below = agent_stream.is_some() && !super::stream::fits_beside_guide(strip.left(), guide_left);
-    let bottom = if stream_below {
+    let reserve_below = if agent_stream.is_some() {
+        fit == super::fx::GuideFit::Shrink || !super::stream::fits_beside_guide(strip.left(), guide_left)
+    } else {
+        fit == super::fx::GuideFit::Shrink || guide_left - gap - strip.left() < 180.0
+    };
+    let bottom = if reserve_below {
         let avail = (stream_bottom - top).max(0.0);
         let reserve = (avail * 0.45).min(MIN_STREAM_BELOW);
         top + (avail - reserve - gap).max(0.0)

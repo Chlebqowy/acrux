@@ -79,7 +79,10 @@
 pub mod notched;
 pub mod selected_line;
 
-pub use notched::{NotchedSurface, clip_shapes_to_bands, toolbar_width, work_surface_notched};
+pub use notched::{
+    GuideFit, NotchedSurface, clip_shapes_to_bands, largest_clear_rect, toolbar_width, work_surface_fit,
+    work_surface_notched,
+};
 
 use super::style::alpha;
 use crate::orbit::config::ThemeMode;

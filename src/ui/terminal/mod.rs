@@ -6,6 +6,7 @@ pub(crate) mod editor;
 pub(crate) mod prompt;
 pub mod pty;
 pub mod view;
+mod wrap;
 
 pub use pty::Shell;
 pub use view::show;

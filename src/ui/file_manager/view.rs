@@ -353,17 +353,33 @@ pub fn show(
 
     ui.add_space(GAP);
 
-    // Main work surface (mobile `fx::work_surface`)
+    // Main work surface (mobile `fx::work_surface`), morphed or shrunk around floating mode guides.
     let surface = ui.available_rect_before_wrap();
     let fx_now = Fx::of(ui.ctx());
-    fx::work_surface(ui.painter(), surface, t.work.background, t.fx.border, frost, fx_now);
+    let guide_cards = crate::ui::mode::guide_cards(ui.ctx());
+    let fit = crate::ui::mode::guide_fit(ui.ctx());
+    let notched = fx::work_surface_fit(
+        ui.painter(),
+        surface,
+        t.work.background,
+        t.fx.border,
+        frost,
+        fx_now,
+        &guide_cards,
+        GAP,
+        fit,
+    );
 
     let agent = [t.ramp[0], t.ramp[1], t.ramp[2]];
     let reveal = std::mem::take(&mut fm.reveal);
 
     let mut field_escaped = false;
 
-    egui::Frame::new().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+    let layer_id = ui.painter().layer_id();
+    let start_idx = ui.ctx().graphics(|g| g.get(layer_id).map_or(0, |l| l.next_idx().0));
+    let mut inner_ui = ui.new_child(egui::UiBuilder::new().max_rect(notched.inner));
+    inner_ui.set_clip_rect(notched.inner.intersect(ui.clip_rect()));
+    egui::Frame::new().inner_margin(egui::Margin::same(10)).show(&mut inner_ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
 
         // Path bar + Go
@@ -573,6 +589,9 @@ pub fn show(
             );
         }
     });
+    if notched.is_notched() || notched.bands.len() > 1 {
+        fx::clip_shapes_to_bands(ui.ctx(), layer_id, start_idx, &notched.bands);
+    }
 
     if keyboard_active && !field_escaped && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         fm.confirm_trash = None;

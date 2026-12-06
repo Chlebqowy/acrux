@@ -22,6 +22,8 @@ pub struct Prefs {
     pub show_inspector: bool,
     /// Keep the mode-switch shortcuts on screen, even while typing.
     pub show_mode_tips: bool,
+    /// How panes adjust around floating mode-guide cards (`morph` or `shrink`).
+    pub guide_fit: super::fx::GuideFit,
     /// Share of the sidebar's list area that sessions get (commands get the rest).
     pub sidebar_split: f32,
     /// Share of what is below the sessions that cloud gets (commands get the rest).
@@ -74,6 +76,7 @@ impl Default for Prefs {
             show_sidebar: true,
             show_inspector: true,
             show_mode_tips: true,
+            guide_fit: super::fx::GuideFit::Morph,
             sidebar_split: 0.45,
             cloud_split: 0.5,
             system_font: false,

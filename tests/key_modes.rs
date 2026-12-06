@@ -422,3 +422,37 @@ fn tool_tabs_keep_their_mode_active_unless_in_another_mode() {
         }
     }
 }
+
+#[test]
+fn alt_shift_m_toggles_guide_fit_live_without_changing_saved_default() {
+    use acrux::ui::fx::GuideFit;
+    let mut w = Window::new();
+    let alt_shift = Modifiers { alt: true, shift: true, ..Modifiers::NONE };
+
+    // Starts with the saved default (Morph) and no override.
+    assert_eq!(w.acrux(|a| (a.prefs.guide_fit, a.guide_fit())), (GuideFit::Morph, GuideFit::Morph));
+    assert_eq!(acrux::ui::mode::guide_fit(&w.ctx), GuideFit::Morph);
+
+    // Works inside Terminal mode too (where most keys go to the shell).
+    w.press(Key::J, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Terminal);
+    w.press(Key::M, alt_shift);
+    assert_eq!(w.mode(), Mode::Terminal);
+    assert_eq!(w.acrux(|a| (a.prefs.guide_fit, a.guide_fit())), (GuideFit::Morph, GuideFit::Shrink));
+    assert_eq!(acrux::ui::mode::guide_fit(&w.ctx), GuideFit::Shrink);
+
+    // Pressing again toggles back to Morph.
+    w.press(Key::M, alt_shift);
+    assert_eq!(w.acrux(|a| (a.prefs.guide_fit, a.guide_fit())), (GuideFit::Morph, GuideFit::Morph));
+    assert_eq!(acrux::ui::mode::guide_fit(&w.ctx), GuideFit::Morph);
+
+    // Changing the saved default applies when no override is set.
+    w.acrux(|a| {
+        a.prefs.guide_fit = GuideFit::Shrink;
+        a.guide_fit_override = None;
+    });
+    w.run(Vec::new());
+    assert_eq!(acrux::ui::mode::guide_fit(&w.ctx), GuideFit::Shrink);
+    w.press(Key::M, alt_shift);
+    assert_eq!(w.acrux(|a| (a.prefs.guide_fit, a.guide_fit())), (GuideFit::Shrink, GuideFit::Morph));
+}

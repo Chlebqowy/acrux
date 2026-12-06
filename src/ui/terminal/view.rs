@@ -14,6 +14,7 @@ use super::prompt::{
     PROMPT_BODY, PROMPT_CHEVRON, PROMPT_CONTEXT, PROMPT_PAD_X, active_prompt_line, is_prompt_separator,
     paint_prompt_separator, past_prompt_lines, prompt_band_rect,
 };
+use super::wrap;
 use super::{FONT_SIZE, LINE_HEIGHT, TerminalState, TerminalStatus};
 use crate::ui::fonts::{self, Weight};
 use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line};
@@ -311,7 +312,20 @@ fn show_window(
         return None;
     }
     let fx_now = Fx::of(ui.ctx());
-    let resp = ui.interact(win, window_id, Sense::click_and_drag());
+    let fit = crate::ui::mode::guide_fit(ui.ctx());
+    let notched = fx::work_surface_fit(
+        ui.painter(),
+        win,
+        t.work.background,
+        t.fx.border,
+        frost,
+        fx_now,
+        guide_cards,
+        GAP,
+        fit,
+    );
+    let surface = notched.outer(win);
+    let resp = ui.interact(surface, window_id, Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Terminal"));
 
     if !keyboard_active {
@@ -324,16 +338,6 @@ fn show_window(
     }
     let focused = keyboard_active && resp.has_focus();
 
-    let notched = fx::work_surface_notched(
-        ui.painter(),
-        win,
-        t.work.background,
-        t.fx.border,
-        frost,
-        fx_now,
-        guide_cards,
-        GAP,
-    );
     let host = notched.inner.shrink(8.0);
 
     let font = fonts::mono(Weight::W400, term.font_size);
@@ -343,8 +347,22 @@ fn show_window(
         let h = (f.row_height(&font).ceil() * LINE_HEIGHT).floor().max(11.0);
         (w, h)
     });
-    let cols = ((host.width() - PROMPT_PAD_X) / cell_w).floor().max(1.0) as u16;
-    let rows = (host.height() / cell_h).floor().max(1.0) as u16;
+    let tui_active = wrap::is_tui(term.parser.screen());
+    let wrap_slots = if notched.is_notched() && !tui_active {
+        wrap::build_slots(&notched, cell_w, cell_h, 8.0)
+    } else {
+        Vec::new()
+    };
+    let use_wrapped = !wrap_slots.is_empty();
+    let (cols, rows) = if use_wrapped {
+        let max_cols = wrap_slots.iter().map(|s| s.cols).max().unwrap_or(1) as u16;
+        (max_cols, wrap_slots.len().max(2) as u16)
+    } else {
+        (
+            ((host.width() - PROMPT_PAD_X) / cell_w).floor().max(1.0) as u16,
+            (host.height() / cell_h).floor().max(1.0) as u16,
+        )
+    };
     term.update_size(cols, rows);
 
     // Zoom with Ctrl+scroll / pinch while hovering.
@@ -368,6 +386,19 @@ fn show_window(
 
     // Mouse drag selection on desktop.
     let cell_at = |pos: Pos2, screen: &vt100::Screen| -> (u16, u16) {
+        if use_wrapped {
+            let active = active_prompt_line(screen, true);
+            let mut prompts: Vec<(u16, u16)> = past_prompt_lines(screen).collect();
+            if let Some(a) = active
+                && !prompts.contains(&a)
+            {
+                prompts.push(a);
+            }
+            let wrapped = wrap::layout_wrapped(screen, &wrap_slots, &prompts, active);
+            if let Some(cell) = wrapped.cell_at(pos, cell_w, cell_h) {
+                return cell;
+            }
+        }
         let r = ((pos.y - host.top()) / cell_h).floor().clamp(0.0, f32::from(term.rows.saturating_sub(1))) as u16;
         let pad = if !screen.alternate_screen()
             && active_prompt_line(screen, true).is_some_and(|(s, e)| r >= s && r <= e)
@@ -538,62 +569,115 @@ fn show_window(
     let (cur_r, cur_c) = screen.cursor_position();
     let sel = term.selection.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
     let shell_prompt = !screen.alternate_screen();
+    let active_rows = (term.has_output && shell_prompt).then(|| active_prompt_line(screen, true)).flatten();
     let mut prompt_bands: Vec<(u16, u16)> = Vec::new();
     if term.has_output && shell_prompt {
-        let active_rows = active_prompt_line(screen, true);
         for rows in past_prompt_lines(screen) {
             if Some(rows) != active_rows {
-                let rect = prompt_band_rect(host, win, rows, cell_h);
-                paint_inactive_line(&clip, rect, t.fx.agent);
                 prompt_bands.push(rows);
             }
         }
         if let Some(rows) = active_rows {
-            let prompt_rect = prompt_band_rect(host, win, rows, cell_h);
-            let cursor_x = host.left() + PROMPT_PAD_X + (f32::from(cur_c) + 0.5) * cell_w;
-            paint_selected_line(&clip, prompt_rect, t.fx.agent, fx_now, Some(cursor_x));
-            fx_now.animate(ui.ctx());
             prompt_bands.push(rows);
         }
     }
-    let row_pad_x = |r: u16| -> f32 {
-        if shell_prompt && prompt_bands.iter().any(|&(s, e)| r >= s && r <= e) {
-            PROMPT_PAD_X
-        } else {
-            0.0
-        }
-    };
 
-    for r in 0..s_rows {
-        let y = host.top() + f32::from(r) * cell_h;
-        if y + cell_h > notched.inner.bottom() {
-            break;
+    if use_wrapped && !wrap::is_tui(screen) {
+        let wrapped = wrap::layout_wrapped(screen, &wrap_slots, &prompt_bands, active_rows);
+        if term.has_output && shell_prompt {
+            for (rect, is_active, cursor_x) in wrapped.prompt_segments(surface, cell_w, cell_h) {
+                if is_active {
+                    paint_selected_line(&clip, rect, t.fx.agent, fx_now, cursor_x);
+                    fx_now.animate(ui.ctx());
+                } else {
+                    paint_inactive_line(&clip, rect, t.fx.agent);
+                }
+            }
         }
-        paint_row(
-            ui,
-            &clip,
-            screen,
-            r,
-            s_cols,
-            pos2(host.left() + row_pad_x(r), y),
-            (cell_w, cell_h),
-            (&font, &bold),
-            t,
-            sel,
-            shell_prompt,
-        );
-    }
+        for vr in &wrapped.rows {
+            let pad_x = if shell_prompt && vr.is_prompt { PROMPT_PAD_X } else { 0.0 };
+            paint_cells(
+                ui,
+                &clip,
+                screen,
+                vr.cells.iter().copied(),
+                pos2(vr.slot.left + pad_x, vr.slot.y),
+                (cell_w, cell_h),
+                (&font, &bold),
+                t,
+                sel,
+                shell_prompt,
+            );
+        }
+        if focused
+            && !screen.hide_cursor()
+            && screen.scrollback() == 0
+            && let Some((vrow, vcol)) = wrapped.cursor
+            && let Some(vr) = wrapped.rows.get(vrow)
+        {
+            let blink_on = !fx_now.full() || (fx_now.time % 1.2) < 0.6;
+            if fx_now.full() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            let pad_x = if shell_prompt && vr.is_prompt { PROMPT_PAD_X } else { 0.0 };
+            let x = vr.slot.left + pad_x + f32::from(vcol) * cell_w;
+            if blink_on {
+                clip.rect_filled(Rect::from_min_size(pos2(x, vr.slot.y), vec2(1.5, cell_h)), 0.0, t.work.terminal_ansi[0]);
+            }
+        }
+    } else {
+        if term.has_output && shell_prompt {
+            for &rows in &prompt_bands {
+                if Some(rows) != active_rows {
+                    let rect = prompt_band_rect(host, surface, rows, cell_h);
+                    paint_inactive_line(&clip, rect, t.fx.agent);
+                }
+            }
+            if let Some(rows) = active_rows {
+                let prompt_rect = prompt_band_rect(host, surface, rows, cell_h);
+                let cursor_x = host.left() + PROMPT_PAD_X + (f32::from(cur_c) + 0.5) * cell_w;
+                paint_selected_line(&clip, prompt_rect, t.fx.agent, fx_now, Some(cursor_x));
+                fx_now.animate(ui.ctx());
+            }
+        }
+        let row_pad_x = |r: u16| -> f32 {
+            if shell_prompt && prompt_bands.iter().any(|&(s, e)| r >= s && r <= e) {
+                PROMPT_PAD_X
+            } else {
+                0.0
+            }
+        };
 
-    // Blinking 1 px bar cursor when focused and at scrollback 0 (same as Orbit mobile).
-    if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
-        let blink_on = !fx_now.full() || (fx_now.time % 1.2) < 0.6;
-        if fx_now.full() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        for r in 0..s_rows {
+            let y = host.top() + f32::from(r) * cell_h;
+            if y + cell_h > notched.inner.bottom() {
+                break;
+            }
+            paint_cells(
+                ui,
+                &clip,
+                screen,
+                (0..s_cols).map(|c| (c, r, c)),
+                pos2(host.left() + row_pad_x(r), y),
+                (cell_w, cell_h),
+                (&font, &bold),
+                t,
+                sel,
+                shell_prompt,
+            );
         }
-        let x = host.left() + row_pad_x(cur_r) + f32::from(cur_c) * cell_w;
-        let y = host.top() + f32::from(cur_r) * cell_h;
-        if blink_on {
-            clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.5, cell_h)), 0.0, t.work.terminal_ansi[0]);
+
+        // Blinking 1 px bar cursor when focused and at scrollback 0 (same as Orbit mobile).
+        if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
+            let blink_on = !fx_now.full() || (fx_now.time % 1.2) < 0.6;
+            if fx_now.full() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            let x = host.left() + row_pad_x(cur_r) + f32::from(cur_c) * cell_w;
+            let y = host.top() + f32::from(cur_r) * cell_h;
+            if blink_on {
+                clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.5, cell_h)), 0.0, t.work.terminal_ansi[0]);
+            }
         }
     }
 
@@ -686,12 +770,11 @@ struct CellStyle {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_row(
+fn paint_cells(
     ui: &Ui,
     painter: &egui::Painter,
     screen: &vt100::Screen,
-    row: u16,
-    cols: u16,
+    cells: impl IntoIterator<Item = (u16, u16, u16)>,
     origin: Pos2,
     cell: (f32, f32),
     fonts: (&FontId, &FontId),
@@ -706,6 +789,7 @@ fn paint_row(
 
     let mut run = String::new();
     let mut run_start = 0u16;
+    let mut run_next = 0u16;
     let mut run_style: Option<CellStyle> = None;
 
     let flush = |run: &mut String, start: u16, style: Option<CellStyle>| {
@@ -733,7 +817,7 @@ fn paint_row(
         painter.galley(pos2(x, origin.y + (cell_h - g.size().y) / 2.0), g, st.fg);
     };
 
-    for c in 0..cols {
+    for (vcol, row, c) in cells {
         let Some(cell_ref) = screen.cell(row, c) else { continue };
         if cell_ref.is_wide_continuation() {
             continue;
@@ -779,18 +863,19 @@ fn paint_row(
         if is_prompt_separator(shell_prompt, fg_c, contents) {
             flush(&mut run, run_start, run_style);
             run_style = None;
-            let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(c) * cell_w, origin.y), vec2(cell_w, cell_h));
+            let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(vcol) * cell_w, origin.y), vec2(cell_w, cell_h));
             if style.bg != Color32::TRANSPARENT {
                 painter.rect_filled(cell_rect, 0.0, style.bg);
             }
             paint_prompt_separator(painter, cell_rect, style.fg, lerp(t.fx.agent[0], default_fg, 0.15));
-            run_start = c + 1;
+            run_start = vcol + 1;
+            run_next = run_start;
             continue;
         }
         let ascii = contents.is_empty() || contents.is_ascii();
-        if run_style != Some(style) || !ascii {
+        if run_style != Some(style) || !ascii || vcol != run_next {
             flush(&mut run, run_start, run_style);
-            run_start = c;
+            run_start = vcol;
             run_style = Some(style);
         }
         if contents.is_empty() {
@@ -798,9 +883,10 @@ fn paint_row(
         } else {
             run.push_str(contents);
         }
+        run_next = vcol + if cell_ref.is_wide() { 2 } else { 1 };
         if !ascii {
             flush(&mut run, run_start, run_style);
-            run_start = c + if cell_ref.is_wide() { 2 } else { 1 };
+            run_start = run_next;
         }
     }
     flush(&mut run, run_start, run_style);
