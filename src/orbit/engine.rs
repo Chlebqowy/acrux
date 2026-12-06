@@ -36,11 +36,13 @@ pub struct BinPaths {
     pub remote_token: String,
     pub local_rt: std::sync::Arc<LocalRuntimeManager>,
     pub(crate) sessions: watch::Sender<Vec<SessionSummary>>,
+    pub(crate) agents: watch::Sender<AgentRegistry>,
 }
 
 impl BinPaths {
     /// Orbit Deck's CLI defaults (`--agy-bin agy`, `--claude-bin claude`, ...).
     pub fn defaults(ollama_url: &str) -> Self {
+        let agents = AgentRegistry::detect_fast("agy", "claude", "codex", ollama_url);
         Self {
             agy: "agy".to_string(),
             claude: "claude".to_string(),
@@ -49,6 +51,7 @@ impl BinPaths {
             remote_token: String::new(),
             local_rt: std::sync::Arc::new(LocalRuntimeManager::new(ollama_url.to_string())),
             sessions: watch::Sender::new(Vec::new()),
+            agents: watch::Sender::new(agents),
         }
     }
 }

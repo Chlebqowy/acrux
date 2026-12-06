@@ -42,6 +42,36 @@ pub(super) fn flush(state: &mut AppState) {
     }
 }
 
+/// Non-blocking journal flush for Tokio tasks: moves the file lock, JSON serialization and
+/// `sync_all` off the async executor onto `spawn_blocking`.
+pub(super) async fn flush_async(state: &mut AppState) {
+    let Some(id) = state.session_id.clone() else { return };
+    if state.remote_peer || matches!(id.as_str(), "claude-live" | "codex-live" | "--last" | "live" | "") {
+        return;
+    }
+    let pending = match &mut state.session_journal {
+        Some(journal) if !journal.pending.is_empty() => std::mem::take(&mut journal.pending),
+        _ => return,
+    };
+    let snap = session_store::SessionMetaSnapshot::from_state(state, &id);
+    let res = tokio::task::spawn_blocking(move || {
+        let r = session_store::append_snapshot(&snap, &id, &pending, false);
+        (r, pending)
+    })
+    .await;
+    match res {
+        Ok((Ok(()), _)) => {}
+        Ok((Err(error), mut returned)) => {
+            if let Some(journal) = &mut state.session_journal {
+                returned.append(&mut journal.pending);
+                journal.pending = returned;
+            }
+            state.set_toast(format!("Couldn't save session history: {error}"));
+        }
+        Err(error) => state.set_toast(format!("Couldn't save session history: {error}")),
+    }
+}
+
 /// Display one transcript while the native backend restores its own model context.
 pub(super) fn restore(state: &mut AppState, id: &str, native: Vec<AcpEvent>) {
     if state.remote_peer {

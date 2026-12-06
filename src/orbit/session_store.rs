@@ -1,14 +1,18 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::acp::SessionSummary;
+use super::acp::{ModeOption, ModelOption, SessionSummary};
 use super::backend::BackendKind;
 use super::session_meta::SessionMeta;
 use super::state::AppState;
+
+static META_CACHE: Mutex<Option<(PathBuf, Option<SystemTime>, SessionMeta)>> = Mutex::new(None);
 
 const SESSIONS: &str = "sessions.json";
 const METADATA: &str = "session-meta.json";
@@ -128,11 +132,24 @@ fn save(path: &Path, store: &mut SessionFile) -> io::Result<()> {
 
 pub(super) fn metadata() -> SessionMeta {
     let Ok(dir) = directory() else { return SessionMeta::default() };
+    let path = dir.join(METADATA);
+    let mtime = fs::metadata(&path).and_then(|m| m.modified()).ok();
+    if let Ok(guard) = META_CACHE.lock()
+        && let Some((cached_path, cached_mtime, cached_meta)) = guard.as_ref()
+        && *cached_path == path
+        && *cached_mtime == mtime
+    {
+        return cached_meta.clone();
+    }
     // Atomic replacements make this read safe without locking or reading all transcripts.
-    match read(&dir.join(METADATA)) {
+    let meta = match read(&path) {
         Ok(Some(value)) => serde_json::from_value(value).unwrap_or_default(),
         _ => SessionMeta::load_from(&dir.join(SESSIONS)),
+    };
+    if let Ok(mut guard) = META_CACHE.lock() {
+        *guard = Some((path, mtime, meta.clone()));
     }
+    meta
 }
 
 pub(super) fn edit_metadata<T>(
@@ -141,7 +158,12 @@ pub(super) fn edit_metadata<T>(
     let dir = directory().map_err(|error| error.to_string())?;
     let (_lock, mut store, mut meta) = load_locked(&dir).map_err(|error| error.to_string())?;
     let result = edit(&mut meta)?;
-    atomic_write(&dir.join(METADATA), &meta).map_err(|error| error.to_string())?;
+    let meta_path = dir.join(METADATA);
+    atomic_write(&meta_path, &meta).map_err(|error| error.to_string())?;
+    let mtime = fs::metadata(&meta_path).and_then(|m| m.modified()).ok();
+    if let Ok(mut guard) = META_CACHE.lock() {
+        *guard = Some((meta_path, mtime, meta.clone()));
+    }
     for row in &mut store.sessions {
         if let Some(summary) = summary(row)
             && let Some(title) = meta.titles.get(&summary.key())
@@ -242,18 +264,72 @@ fn matches_session(row: &Value, backend: BackendKind, id: &str) -> bool {
     summary(row).is_some_and(|row| row.matches(backend, Some(id)))
 }
 
+/// Lightweight owned snapshot of session metadata for background `spawn_blocking` flushes.
+pub(super) struct SessionMetaSnapshot {
+    pub backend: BackendKind,
+    pub cwd: String,
+    pub title: Option<String>,
+    pub current_model: String,
+    pub current_mode: String,
+    pub effort: String,
+    pub modes: Vec<ModeOption>,
+    pub models: Vec<ModelOption>,
+}
+
+impl SessionMetaSnapshot {
+    pub(super) fn from_state(state: &AppState, id: &str) -> Self {
+        let title = state
+            .sessions
+            .iter()
+            .find(|row| row.matches(state.backend, Some(id)))
+            .map(|row| row.title.clone());
+        Self {
+            backend: state.backend,
+            cwd: state.cwd.clone(),
+            title,
+            current_model: state.current_model.clone(),
+            current_mode: state.current_mode.clone(),
+            effort: state.current_effort().to_owned(),
+            modes: state.modes.clone(),
+            models: state.models.clone(),
+        }
+    }
+}
+
 pub(super) fn append(
     state: &AppState,
     id: &str,
     events: &[StoredEvent],
     backfill: bool,
 ) -> io::Result<()> {
-    append_at(&directory()?, state, id, events, backfill)
+    let snap = SessionMetaSnapshot::from_state(state, id);
+    append_snapshot(&snap, id, events, backfill)
 }
 
+pub(super) fn append_snapshot(
+    snap: &SessionMetaSnapshot,
+    id: &str,
+    events: &[StoredEvent],
+    backfill: bool,
+) -> io::Result<()> {
+    append_snapshot_at(&directory()?, snap, id, events, backfill)
+}
+
+#[cfg(test)]
 fn append_at(
     dir: &Path,
     state: &AppState,
+    id: &str,
+    events: &[StoredEvent],
+    backfill: bool,
+) -> io::Result<()> {
+    let snap = SessionMetaSnapshot::from_state(state, id);
+    append_snapshot_at(dir, &snap, id, events, backfill)
+}
+
+fn append_snapshot_at(
+    dir: &Path,
+    state: &SessionMetaSnapshot,
     id: &str,
     events: &[StoredEvent],
     backfill: bool,
@@ -267,13 +343,7 @@ fn append_at(
     let custom_title = meta.titles.get(&key);
     let title = custom_title
         .map(String::as_str)
-        .or_else(|| {
-            state
-                .sessions
-                .iter()
-                .find(|row| row.matches(state.backend, Some(id)))
-                .map(|row| row.title.as_str())
-        })
+        .or(state.title.as_deref())
         .unwrap_or("Session");
     let index = store.sessions.iter().position(|row| matches_session(row, state.backend, id));
     if backfill
@@ -305,7 +375,7 @@ fn append_at(
     row["cwd"] = json!(state.cwd);
     row["model"] = json!(state.current_model);
     row["mode"] = json!(state.current_mode);
-    row["effort"] = json!(state.current_effort());
+    row["effort"] = json!(state.effort);
     row["availableModes"] = json!(
         state
             .modes

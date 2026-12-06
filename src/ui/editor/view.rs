@@ -700,6 +700,9 @@ fn show_pane(
         let keys = (keyboard && is_active).then(|| std::mem::take(&mut pane.focus_editor));
         return pane.hex.show(&mut inner_ui, t, inner.height(), font_size, pane.id, keys);
     }
+    if pane.poll_git_baseline() {
+        inner_ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+    }
     let diff_marks = if settings.diffgutter { pane.diff_marks() } else { Vec::new() };
     let ft = pane.filetype();
     let show_tabs = settings.show_tabs_for(&ft);

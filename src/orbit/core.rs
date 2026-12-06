@@ -120,12 +120,7 @@ pub(crate) fn spawn_tab_with_settings(
     if let ResumeMode::ResumeId(id) = &spec.resume {
         state.opening_session_id = Some(id.clone());
     }
-    state.agent_registry = AgentRegistry::detect(
-        &globals.bins.agy,
-        &globals.bins.claude,
-        &globals.bins.codex,
-        &state.config.ollama_url,
-    );
+    state.agent_registry = globals.bins.agents.borrow().clone();
     if let Some(name) = &spec.demo
         && let Some(scenario) = crate::orbit::demo::DemoScenario::parse(name) {
             crate::orbit::demo::apply_demo(&mut state, scenario);
@@ -213,10 +208,12 @@ impl Core {
         let mut pending_agy_resume = initial_resume.clone();
         let mut limits = self.globals.limits.clone();
         let mut sessions = bins.sessions.subscribe();
+        let mut agents_rx = bins.agents.subscribe();
         let mut last_auto_sync: Option<Instant> = None;
 
         if !self.demo {
             self.state.update_saved_sessions(&sessions.borrow_and_update());
+            self.state.agent_registry = agents_rx.borrow_and_update().clone();
             // Optional agents: if the backend isn't installed, pick the first available one.
             if matches!(initial_resume, ResumeMode::Fresh) && !self.state.agent_registry.is_installed(self.state.backend) {
                 if let Some(avail) = self.state.agent_registry.first_available() {
@@ -250,7 +247,7 @@ impl Core {
         save_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _ = save_tick.tick(), if !self.demo => super::session_journal::flush(&mut self.state),
+                _ = save_tick.tick(), if !self.demo => super::session_journal::flush_async(&mut self.state).await,
                 _ = ticker.tick() => {
                     self.state.tick = self.state.tick.wrapping_add(1);
                     // Linked-mode hue target (as in Orbit Deck / the phone app): only while a phone is
@@ -295,6 +292,10 @@ impl Core {
                         self.changed();
                     }
                 }
+                Ok(()) = agents_rx.changed(), if !self.demo => {
+                    self.state.agent_registry = agents_rx.borrow_and_update().clone();
+                    self.changed();
+                }
                 Some(ev) = acp_rx.recv() => {
                     self.on_acp_event(ev, &mut client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &mut last_auto_sync).await;
                     self.notify();
@@ -310,7 +311,7 @@ impl Core {
                     if matches!(cmd, Cmd::Shutdown) {
                         break;
                     }
-                    super::session_journal::flush(&mut self.state);
+                    super::session_journal::flush_async(&mut self.state).await;
                     self.preview_switch(&cmd);
                     self.on_cmd(cmd, &mut client, &mut sec_client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &sec_acp_tx, &remote_tx).await;
                     self.publish();
@@ -683,12 +684,18 @@ impl Core {
                 .await;
             }
             Cmd::DetectAgents => {
-                state.agent_registry = AgentRegistry::detect(
-                    &bins.agy,
-                    &bins.claude,
-                    &bins.codex,
-                    &state.config.ollama_url,
-                );
+                let agy = bins.agy.clone();
+                let claude = bins.claude.clone();
+                let codex = bins.codex.clone();
+                let ollama = state.config.ollama_url.clone();
+                if let Ok(registry) = tokio::task::spawn_blocking(move || {
+                    AgentRegistry::detect(&agy, &claude, &codex, &ollama)
+                })
+                .await
+                {
+                    let _ = bins.agents.send(registry.clone());
+                    state.agent_registry = registry;
+                }
             }
             Cmd::CloudOpen(conversation) => show_cloud_conversation(state, &conversation),
             Cmd::DismissOverlays => {
@@ -738,8 +745,25 @@ pub fn start_globals(
             }
         }
     });
-    let agy_available = AgentRegistry::detect(&bins.agy, &bins.claude, &bins.codex, &config.ollama_url)
-        .is_installed(BackendKind::Agy);
+    // Refresh full agent detection (including the Ollama TCP check) off the UI thread so startup
+    // never blocks on a 100 ms loopback connect timeout.
+    {
+        let agy = bins.agy.clone();
+        let claude = bins.claude.clone();
+        let codex = bins.codex.clone();
+        let ollama = config.ollama_url.clone();
+        let agents_tx = bins.agents.clone();
+        rt.spawn(async move {
+            if let Ok(registry) = tokio::task::spawn_blocking(move || {
+                AgentRegistry::detect(&agy, &claude, &codex, &ollama)
+            })
+            .await
+            {
+                let _ = agents_tx.send(registry);
+            }
+        });
+    }
+    let agy_available = bins.agents.borrow().is_installed(BackendKind::Agy);
     let (limits_tx, limits_rx) = watch::channel(LimitsSnapshot::default());
     let (usage_cmd_tx, mut usage_cmd_rx) = mpsc::unbounded_channel::<UsageCommand>();
     let (caps_tx, mut caps_rx) = watch::channel(caps_of(config));

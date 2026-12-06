@@ -136,17 +136,74 @@ impl Prefs {
 
     pub fn save(&self) {
         let Some(path) = Self::path() else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+        let Ok(text) = toml::to_string_pretty(self) else { return };
+        if let Some(tx) = prefs_writer() {
+            let _ = tx.send(SaveMsg::Write { path, text });
+        } else {
+            write_prefs(&path, &text);
         }
-        if let Ok(text) = toml::to_string_pretty(self) {
-            let _ = std::fs::write(&path, text);
-            // It holds bridge tokens: readable by this user only.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+
+    /// Waits for any queued background `prefs.toml` writes to finish (called on shutdown).
+    pub fn flush() {
+        if let Some(tx) = prefs_writer() {
+            let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+            if tx.send(SaveMsg::Flush(done_tx)).is_ok() {
+                let _ = done_rx.recv_timeout(std::time::Duration::from_secs(2));
             }
         }
     }
+}
+
+enum SaveMsg {
+    Write { path: std::path::PathBuf, text: String },
+    Flush(std::sync::mpsc::SyncSender<()>),
+}
+
+fn write_prefs(path: &std::path::Path, text: &str) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, text);
+    // It holds bridge tokens: readable by this user only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+fn prefs_writer() -> Option<&'static std::sync::mpsc::Sender<SaveMsg>> {
+    static TX: std::sync::OnceLock<Option<std::sync::mpsc::Sender<SaveMsg>>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<SaveMsg>();
+        std::thread::Builder::new()
+            .name("acrux-prefs-writer".into())
+            .spawn(move || {
+                while let Ok(msg) = rx.recv() {
+                    let mut latest: Option<(std::path::PathBuf, String)> = None;
+                    let mut flushers = Vec::new();
+                    match msg {
+                        SaveMsg::Write { path, text } => latest = Some((path, text)),
+                        SaveMsg::Flush(done) => flushers.push(done),
+                    }
+                    // Coalesce bursty writes (e.g. dragging sidebar split or opening tabs).
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            SaveMsg::Write { path, text } => latest = Some((path, text)),
+                            SaveMsg::Flush(done) => flushers.push(done),
+                        }
+                    }
+                    if let Some((path, text)) = latest {
+                        write_prefs(&path, &text);
+                    }
+                    for done in flushers {
+                        let _ = done.send(());
+                    }
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    })
+    .as_ref()
 }

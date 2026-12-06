@@ -8,6 +8,7 @@ pub mod highlight;
 mod view;
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use egui::{Key, Modifiers};
 
@@ -45,6 +46,8 @@ pub struct CommandBar {
     pub focus_requested: bool,
 }
 
+type PendingGitBaseline = Arc<Mutex<Option<(String, Option<String>)>>>;
+
 /// One editable file buffer (an editor tab holds one or more split panes).
 #[derive(Debug, Clone)]
 pub struct EditorPane {
@@ -53,6 +56,9 @@ pub struct EditorPane {
     pub mode: EditorMode,
     pub saved_content: String,
     pub git_baseline: Option<String>,
+    /// Populated by a background thread running `git show HEAD:<file>` so opening a file never
+    /// blocks the UI thread on subprocess startup.
+    pending_git_baseline: Option<PendingGitBaseline>,
     pub draft: String,
     pub hex: HexEditorState,
     pub file_error: Option<String>,
@@ -83,6 +89,7 @@ impl EditorPane {
             mode: EditorMode::Visual,
             saved_content: String::new(),
             git_baseline: None,
+            pending_git_baseline: None,
             draft: String::new(),
             hex: HexEditorState::default(),
             file_error: None,
@@ -402,7 +409,8 @@ impl EditorPane {
                         let normalized = text.replace("\r\n", "\n");
                         self.saved_content = normalized.clone();
                         self.draft = normalized;
-                        self.git_baseline = load_git_head_content(path);
+                        self.git_baseline = None;
+                        self.spawn_git_baseline(path);
                         self.reset_history(&self.saved_content.clone());
                     }
                     _ => {
@@ -465,6 +473,36 @@ impl EditorPane {
                 self.file_error = Some(err.clone());
                 Err(err)
             }
+        }
+    }
+
+    /// Starts loading `git show HEAD:<path>` in the background so opening files never blocks UI.
+    fn spawn_git_baseline(&mut self, path: &Path) {
+        let slot: PendingGitBaseline = Arc::new(Mutex::new(None));
+        self.pending_git_baseline = Some(slot.clone());
+        let owned_path = path.to_path_buf();
+        let key = owned_path.to_string_lossy().into_owned();
+        let _ = std::thread::Builder::new().name("acrux-git-head".into()).spawn(move || {
+            let content = load_git_head_content(&owned_path);
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some((key, content));
+            }
+        });
+    }
+
+    /// Applies the background `git show HEAD` result once ready; returns true if still pending.
+    pub fn poll_git_baseline(&mut self) -> bool {
+        let Some(slot) = &self.pending_git_baseline else { return false };
+        let Ok(mut guard) = slot.try_lock() else { return true };
+        if let Some((path, content)) = guard.take() {
+            drop(guard);
+            self.pending_git_baseline = None;
+            if self.open_path.as_deref() == Some(path.as_str()) {
+                self.git_baseline = content;
+            }
+            false
+        } else {
+            true
         }
     }
 

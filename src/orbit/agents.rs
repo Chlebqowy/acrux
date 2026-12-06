@@ -49,7 +49,19 @@ impl AgentRegistry {
             detect_agy(agy_bin),
             detect_claude(claude_bin),
             detect_codex(codex_bin),
-            detect_local(ollama_addr),
+            detect_local(ollama_addr, true),
+        ];
+        Self { statuses }
+    }
+
+    /// Non-network agent detection (skips the blocking Ollama TCP connect timeout) so the UI
+    /// thread never stalls on startup, new tabs, or session switches.
+    pub fn detect_fast(agy_bin: &str, claude_bin: &str, codex_bin: &str, ollama_addr: &str) -> Self {
+        let statuses = vec![
+            detect_agy(agy_bin),
+            detect_claude(claude_bin),
+            detect_codex(codex_bin),
+            detect_local(ollama_addr, false),
         ];
         Self { statuses }
     }
@@ -202,18 +214,22 @@ fn detect_codex(bin: &str) -> AgentStatus {
     }
 }
 
-fn detect_local(ollama_addr: &str) -> AgentStatus {
+fn detect_local(ollama_addr: &str, probe_tcp: bool) -> AgentStatus {
     let ollama = find_on_path("ollama");
     let coder = find_on_path("coder");
-    let reachable = std::net::TcpStream::connect_timeout(
-        &ollama_addr
-            .trim_start_matches("http://")
-            .trim_end_matches('/')
-            .parse()
-            .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], 11434))),
-        std::time::Duration::from_millis(80),
-    )
-    .is_ok();
+    let reachable = if probe_tcp {
+        std::net::TcpStream::connect_timeout(
+            &ollama_addr
+                .trim_start_matches("http://")
+                .trim_end_matches('/')
+                .parse()
+                .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], 11434))),
+            std::time::Duration::from_millis(80),
+        )
+        .is_ok()
+    } else {
+        false
+    };
 
     let (availability, detail) = if reachable {
         (

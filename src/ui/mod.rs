@@ -245,6 +245,9 @@ pub enum Overlay {
     Setup { index: usize },
 }
 
+type TokensCacheKey = (ThemeMode, Option<BackendKind>, u32, u32, [egui::Color32; 3]);
+type TokensCache = (TokensCacheKey, Tokens, Vec<Tokens>);
+
 pub struct Acrux {
     /// For actions that run outside a component (`commands`).
     pub ctx: egui::Context,
@@ -268,6 +271,8 @@ pub struct Acrux {
     agent_tokens: Vec<Tokens>,
     /// Fades `tokens` and `agent_tokens` on agent and theme switches.
     fade: fade::ColorFade,
+    /// Cached target tokens + per-agent tokens so idle/animating frames don't rebuild 5 token sets.
+    tokens_cache: Option<TokensCache>,
     visuals_for: Option<Tokens>,
     /// Linked-mode hue animation (phone connected): current value and 4 s transition.
     pub hue: f32,
@@ -360,6 +365,7 @@ impl Acrux {
             tokens,
             agent_tokens: Vec::new(),
             fade: fade::ColorFade::default(),
+            tokens_cache: None,
             visuals_for: None,
             hue: 0.0,
             hue_from: 0.0,
@@ -1250,8 +1256,18 @@ impl Acrux {
         let tool = self.focused().is_some_and(|t| t.editor().is_some() || t.terminal().is_some() || t.files().is_some());
         let agent = state.as_ref().map(|s| s.backend).or_else(|| tool.then(|| self.last_agent.unwrap_or(self.config.backend)));
         let world = if self.prefs.per_agent_colors { agent } else { None };
-        let target = Tokens::build(&self.theme, world, self.hue, self.sat);
-        let agents = sidebar::AGENTS.iter().map(|k| Tokens::build(&self.theme, Some(*k), self.hue, self.sat)).collect();
+        let custom_key = [self.theme.surface.egui(), self.theme.bg.egui(), self.theme.accent.egui()];
+        let cache_key = (self.theme.mode, world, self.hue.to_bits(), self.sat.to_bits(), custom_key);
+        let (target, agents) = match &self.tokens_cache {
+            Some((k, t, a)) if *k == cache_key => (t.clone(), a.clone()),
+            _ => {
+                let target = Tokens::build(&self.theme, world, self.hue, self.sat);
+                let agents: Vec<Tokens> =
+                    sidebar::AGENTS.iter().map(|k| Tokens::build(&self.theme, Some(*k), self.hue, self.sat)).collect();
+                self.tokens_cache = Some((cache_key, target.clone(), agents.clone()));
+                (target, agents)
+            }
+        };
         self.agent_tokens.resize(sidebar::AGENTS.len(), target.clone());
         let key = (self.theme.mode, target.world);
         let fading = self.fade.step(now, key, (&mut self.tokens, &mut self.agent_tokens), (target, agents));
@@ -1311,6 +1327,7 @@ impl Acrux {
 
     pub fn shutdown(&mut self) {
         self.save_tabs();
+        Prefs::flush();
         for tab in self.session_tabs() {
             tab.send(Cmd::Shutdown);
         }
