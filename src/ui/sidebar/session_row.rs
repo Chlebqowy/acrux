@@ -41,7 +41,10 @@ pub fn armed(armed: &Option<(String, Instant)>, id: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: bool, kb: bool, v: &View<'_>, acts: &mut Vec<Act>) -> Response {
     let t = v.t;
-    let (wrap, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let (wrap, wrap_resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    if !ui.is_rect_visible(wrap) && !kb && !selected && !armed {
+        return wrap_resp;
+    }
     let hovered = ui.rect_contains_pointer(wrap);
     let inner = wrap.shrink(1.0);
     let cy = inner.center().y;
@@ -65,22 +68,22 @@ pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: boo
         if kb {
             focus_ring(ui, wrap, super::lists::ROW_R, t);
         }
-    }
-    if let Some(rect) = rename
-        && row_icon_button(ui, rect, &format!("Rename {title}"), Icon::Pencil, btn_o, false, t).clicked()
-    {
-        acts.push(Act::RenameStart(id.to_owned(), title.to_owned()));
-    }
-    if armed {
-        let r = interact(ui, delete, ("delete", id), &format!("Confirm deleting {title}"), true, None);
-        let p = ui.painter();
-        p.rect(delete, R_CTRL, t.danger_tint, Stroke::new(1.0, if r.hovered() { t.border } else { Color32::TRANSPARENT }), StrokeKind::Inside);
-        text_left(p, TEXT_BOLD.galley(ui, "Delete", t.danger), delete.left() + 9.0, cy, t.danger);
-        if r.on_hover_text("Click again to delete").clicked() {
-            acts.push(Act::Delete(id.to_owned()));
+        if let Some(rect) = rename
+            && row_icon_button(ui, rect, &format!("Rename {title}"), Icon::Pencil, btn_o, false, t).clicked()
+        {
+            acts.push(Act::RenameStart(id.to_owned(), title.to_owned()));
         }
-    } else if row_icon_button(ui, delete, &format!("Delete {title}"), Icon::Trash, btn_o, true, t).on_hover_text("Delete session").clicked() {
-        acts.push(Act::ArmDelete(id.to_owned()));
+        if armed {
+            let r = interact(ui, delete, ("delete", id), &format!("Confirm deleting {title}"), true, None);
+            let p = ui.painter();
+            p.rect(delete, R_CTRL, t.danger_tint, Stroke::new(1.0, if r.hovered() { t.border } else { Color32::TRANSPARENT }), StrokeKind::Inside);
+            text_left(p, TEXT_BOLD.galley(ui, "Delete", t.danger), delete.left() + 9.0, cy, t.danger);
+            if r.on_hover_text("Click again to delete").clicked() {
+                acts.push(Act::Delete(id.to_owned()));
+            }
+        } else if row_icon_button(ui, delete, &format!("Delete {title}"), Icon::Trash, btn_o, true, t).on_hover_text("Delete session").clicked() {
+            acts.push(Act::ArmDelete(id.to_owned()));
+        }
     }
     r
 }

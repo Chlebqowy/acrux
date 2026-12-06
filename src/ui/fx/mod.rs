@@ -506,8 +506,8 @@ struct Topo {
 impl Topo {
     fn of(rect: Rect, corners: Corners, edge_step: f32) -> Self {
         let r = corners.nw.max(corners.ne).max(corners.se).max(corners.sw);
-        let seg = ((r.sqrt() * 2.2).ceil() as usize).clamp(4, 14);
-        let d = |len: f32| ((len / edge_step).ceil() as usize).clamp(1, 32);
+        let seg = ((r.sqrt() * 1.9).ceil() as usize).clamp(4, 10);
+        let d = |len: f32| ((len / edge_step).ceil() as usize).clamp(1, 16);
         Self { seg, div: [d(rect.width()), d(rect.height())] }
     }
 }
@@ -673,6 +673,9 @@ pub enum Fill<'a> {
 
 /// Fills a rounded rect with `fill`, anti-aliased (1 physical pixel feather like egui's own).
 pub fn fill_rrect(painter: &Painter, rect: Rect, corners: impl Into<Corners>, fill: Fill<'_>) {
+    if !rect.expand(2.0).intersects(painter.clip_rect()) {
+        return;
+    }
     let corners = corners.into();
     let fill = match fill {
         Fill::Linear(angle, stops) if flat(painter.ctx()) => Fill::Solid(Linear { area: rect, angle, stops }.at(0.5)),
@@ -732,15 +735,42 @@ fn strip(mesh: &mut Mesh, inner: &[Pos2], outer: &[Pos2], colour: impl Fn(Pos2, 
 /// A border ring of `width` inside `rect`'s edge, coloured by `colour(p)`, anti-aliased on both
 /// sides. Used for gradient borders and the composer's flowing ring.
 pub fn ring(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, colour: impl Fn(Pos2) -> Color32) {
-    let corners = corners.into();
     let f = feather(painter);
-    let topo = Topo::of(rect, corners, 6.0);
+    if !rect.expand(f + 1.0).intersects(painter.clip_rect()) {
+        return;
+    }
+    let corners = corners.into();
+    let topo = Topo::of(rect, corners, 24.0);
     let path = |d: f32| outline(rect.expand(d), corners.grow(d), topo);
     let (o2, o1, i1, i2) = (path(f / 2.0), path(-f / 2.0), path(-width + f / 2.0), path(-width - f / 2.0));
+    let n = o2.len().min(o1.len()).min(i1.len()).min(i2.len());
+    if n < 2 {
+        return;
+    }
     let mut mesh = Mesh::default();
-    strip(&mut mesh, &o1, &o2, |p, out| if out { Color32::TRANSPARENT } else { colour(p) });
-    strip(&mut mesh, &i1, &o1, |p, _| colour(p));
-    strip(&mut mesh, &i2, &i1, |p, inner| if inner { colour(p) } else { Color32::TRANSPARENT });
+    mesh.vertices.reserve(4 * n);
+    mesh.indices.reserve(18 * n);
+    let base = mesh.vertices.len() as u32;
+    for i in 0..n {
+        let c_o1 = colour(o1[i]);
+        let c_i1 = colour(i1[i]);
+        mesh.colored_vertex(o2[i], Color32::TRANSPARENT);
+        mesh.colored_vertex(o1[i], c_o1);
+        mesh.colored_vertex(i1[i], c_i1);
+        mesh.colored_vertex(i2[i], Color32::TRANSPARENT);
+    }
+    let nu = n as u32;
+    for i in 0..nu {
+        let j = (i + 1) % nu;
+        for band in 0..3u32 {
+            let a = base + 4 * i + band;
+            let b = a + 1;
+            let c = base + 4 * j + band;
+            let d = c + 1;
+            mesh.add_triangle(a, b, d);
+            mesh.add_triangle(a, d, c);
+        }
+    }
     painter.add(Shape::mesh(mesh));
 }
 
@@ -903,13 +933,18 @@ fn blurred(p: Pos2, rect: Rect, corners: Corners, sigma: f32) -> f32 {
 /// Paints outer box-shadows of a rounded rect (CSS order: the first one is on top). Like CSS,
 /// nothing is drawn inside the box, so translucent glass never shows its shadow.
 pub fn box_shadows(painter: &Painter, rect: Rect, corners: impl Into<Corners>, shadows: &[BoxShadow]) {
-    if flat(painter.ctx()) {
+    if flat(painter.ctx()) || shadows.is_empty() {
         return;
     }
+    let clip = painter.clip_rect();
+    let f = feather(painter);
     let corners = corners.into();
     let mut mesh = Mesh::default();
     for s in shadows.iter().rev() {
-        shadow_mesh(&mut mesh, rect, corners, s, feather(painter));
+        let reach = s.offset.length() + s.spread.max(0.0) + 1.5 * s.blur + f;
+        if reach > 0.0 && rect.expand(reach).intersects(clip) {
+            shadow_mesh(&mut mesh, rect, corners, s, f);
+        }
     }
     if !mesh.is_empty() {
         painter.add(Shape::mesh(mesh));
@@ -927,20 +962,20 @@ fn shadow_mesh(mesh: &mut Mesh, rect: Rect, corners: Corners, s: &BoxShadow, f: 
     if reach <= 0.0 {
         return;
     }
-    let topo = Topo::of(rect, corners, if s.blur > 0.5 { 12.0 } else { 32.0 });
-    let mut dists = vec![0.0f32];
+    let topo = Topo::of(rect, corners, if s.blur > 0.5 { 40.0 } else { 48.0 });
+    let mut dists = Vec::with_capacity(10);
+    dists.push(0.0f32);
     if sigma < 0.05 && s.offset == Vec2::ZERO {
         // crisp spread ring (`0 0 0 6px soft`): edge at `spread`, 1 px feather
         dists.extend([(s.spread - f / 2.0).max(0.0), s.spread + f / 2.0]);
     } else {
-        let mut d = 0.5f32.min(reach);
+        let mut d = 0.75f32.min(reach);
         while d < reach {
             dists.push(d);
-            d = (d * 1.6).max(d + 1.0);
+            d = (d * 1.85).max(d + 1.5);
         }
         dists.push(reach);
     }
-    let rings: Vec<Vec<Pos2>> = dists.iter().map(|&d| outline(rect.expand(d), corners.grow(d), topo)).collect();
     let col = |p: Pos2| {
         let a = if sigma < 0.05 {
             let sd = sd_rrect(p, srect, scorners);
@@ -950,22 +985,41 @@ fn shadow_mesh(mesh: &mut Mesh, rect: Rect, corners: Corners, s: &BoxShadow, f: 
         };
         s.colour.gamma_multiply(a)
     };
-    for w in rings.windows(2) {
-        strip(mesh, &w[0], &w[1], |p, _| col(p));
+    // Emit each ring's vertices ONCE and connect adjacent rings with index triangles (2x fewer
+    // vertices and Gaussian CDF evaluations than emitting separate quad strips per ring pair).
+    let rings: Vec<Vec<Pos2>> = dists.iter().map(|&d| outline(rect.expand(d), corners.grow(d), topo)).collect();
+    let Some(n) = rings.iter().map(Vec::len).min() else { return };
+    if n < 2 || rings.len() < 2 {
+        return;
+    }
+    let base = mesh.vertices.len() as u32;
+    mesh.vertices.reserve(rings.len() * n);
+    mesh.indices.reserve((rings.len() - 1) * n * 6);
+    for ring_pts in &rings {
+        for &p in &ring_pts[..n] {
+            mesh.colored_vertex(p, col(p));
+        }
+    }
+    let nu = n as u32;
+    for r in 0..(rings.len() as u32 - 1) {
+        let r0 = base + r * nu;
+        let r1 = r0 + nu;
+        for i in 0..nu {
+            let j = (i + 1) % nu;
+            mesh.add_triangle(r0 + i, r1 + i, r1 + j);
+            mesh.add_triangle(r0 + i, r1 + j, r0 + j);
+        }
     }
 }
 
 /// `box-shadow: inset 0 <y>px 0 colour` (the glass top highlight): a band `y` tall following
 /// the top contour of the (padding) box.
 pub fn inset_highlight(painter: &Painter, rect: Rect, corners: impl Into<Corners>, y: f32, colour: Color32) {
-    if flat(painter.ctx()) {
-        return;
-    }
-    if colour.a() == 0 {
+    if flat(painter.ctx()) || colour.a() == 0 || !rect.intersects(painter.clip_rect()) {
         return;
     }
     let corners: Corners = corners.into();
-    let topo = Topo::of(rect, corners, 24.0);
+    let topo = Topo::of(rect, corners, 48.0);
     let path = outline(rect, corners, topo);
     // top half: the first two corner arcs and the top edge
     let n = 2 * (topo.seg + 1) + topo.div[0] - 1;
@@ -990,9 +1044,16 @@ pub fn glow_circle(painter: &Painter, centre: Pos2, radius: f32, blur: f32, colo
     if flat(painter.ctx()) {
         return;
     }
+    let f = feather(painter);
+    let reach = radius + 1.5 * blur + f;
+    if !Rect::from_center_size(centre, Vec2::splat(reach * 2.0)).intersects(painter.clip_rect()) {
+        return;
+    }
     let mut mesh = Mesh::default();
-    glow_circle_mesh(&mut mesh, centre, radius, blur, colour, feather(painter));
-    painter.add(Shape::mesh(mesh));
+    glow_circle_mesh(&mut mesh, centre, radius, blur, colour, f);
+    if !mesh.is_empty() {
+        painter.add(Shape::mesh(mesh));
+    }
 }
 
 /// [`glow_circle`] into a mesh (for callers that batch and depth-sort, like the planet).

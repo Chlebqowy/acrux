@@ -198,6 +198,9 @@ fn split_mesh(mesh: &mut Mesh, f: &dyn Fn(Pos2) -> f32) {
 /// tessellator (so edges are anti-aliased like every other shape), splits the mesh at every
 /// stop and recolours each vertex: exact for any angle and stop count.
 pub fn fill_gradient(painter: &Painter, shape: Shape, gradient_box: Rect, g: &Gradient) {
+    if !gradient_box.expand(2.0).intersects(painter.clip_rect()) {
+        return;
+    }
     painter.add(gradient_shape(painter, shape, gradient_box, g));
 }
 

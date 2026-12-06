@@ -249,8 +249,11 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                 };
                 let is_armed = super::session_row::armed(armed, &key);
                 let r = super::session_row::session_row(ui, &key, entry, selected, is_armed, kb == Some(i), v, acts);
-                let r = r.on_hover_text(format!("{}
-{}", x.title, x.cwd));
+                let r = if r.hovered() {
+                    r.on_hover_text(format!("{}\n{}", x.title, x.cwd))
+                } else {
+                    r
+                };
                 if selected && reveal_selected {
                     r.scroll_to_me(Some(Align::TOP));
                 } else if kb == Some(i) && v.nav.reveal {

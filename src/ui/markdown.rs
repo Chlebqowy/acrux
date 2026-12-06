@@ -245,26 +245,45 @@ fn code_job(language: &str, raw: &str, highlight: bool, t: &Tokens) -> LayoutJob
 }
 
 /// The blocks of one message, parsed again only when its text, highlighting or colours change
-/// (highlighting is too slow for every frame).
-fn cached(ui: &Ui, source: &str, highlight: bool, t: &Tokens) -> Arc<Vec<Block>> {
+/// (highlighting is too slow for every frame). Returns `(doc_hash, blocks)`.
+fn cached(ui: &Ui, source: &str, highlight: bool, t: &Tokens) -> (u64, Arc<Vec<Block>>) {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (source, highlight, t.dark, t.text, t.text2, t.accent_strong, t.ramp_ink, t.fx.tone_search).hash(&mut hasher);
     let (id, hash) = (ui.scope_id().with("markdown"), hasher.finish());
     if let Some((old, blocks)) = ui.data(|d| d.get_temp::<(u64, Arc<Vec<Block>>)>(id))
         && old == hash
     {
-        return blocks;
+        return (hash, blocks);
     }
     let blocks = Arc::new(parse(source, highlight, t));
     ui.data_mut(|d| d.insert_temp(id, (hash, blocks.clone())));
-    blocks
+    (hash, blocks)
 }
 
 /// A selectable, wrapped text job; clicking one of its `links` opens it.
-fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens) {
-    let label = egui::Label::new(job.clone()).wrap().selectable(true);
-    let (pos, galley, response) = label.layout_in_ui(ui);
+/// Caches the shaped `Arc<Galley>` per `(doc_hash, block_idx, wrap_width)` so static messages
+/// don't clone `LayoutJob` and re-shape text every frame.
+fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens, doc_hash: u64) {
+    let wrap_w = ui.available_width().max(1.0);
+    let cache_id = ui.scope_id().with("md-galley");
+    let cache_key = (doc_hash, (wrap_w * 2.0).round() as i32);
+    let galley = if let Some((key, cached_galley)) = ui.data(|d| d.get_temp::<((u64, i32), Arc<egui::Galley>)>(cache_id))
+        && key == cache_key
+    {
+        cached_galley
+    } else {
+        let mut sized = job.clone();
+        sized.wrap.max_width = wrap_w;
+        let g = ui.fonts_mut(|f| f.layout_job(sized));
+        ui.data_mut(|d| d.insert_temp(cache_id, (cache_key, g.clone())));
+        g
+    };
+    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click_and_drag());
+    let pos = rect.min;
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &job.text));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     let link = response.hover_pos().and_then(|pointer| {
         let index = galley.cursor_from_pos(pointer - pos).index.0;
         links.iter().find(|link| link.chars.contains(&index))
@@ -281,7 +300,7 @@ fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens) {
 
 /// Draw one message. `highlight` colours fenced code (off while it still streams).
 pub fn show(ui: &mut Ui, source: &str, highlight: bool, t: &Tokens) {
-    let blocks = cached(ui, source, highlight, t);
+    let (doc_hash, blocks) = cached(ui, source, highlight, t);
     ui.spacing_mut().item_spacing.y = S2;
     for (index, block) in blocks.iter().enumerate() {
         ui.push_id(index, |ui| match block {
@@ -293,16 +312,16 @@ pub fn show(ui: &mut Ui, source: &str, highlight: bool, t: &Tokens) {
                     let slot = ui.painter().add(Shape::Noop);
                     let inner = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 2 }).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        text(ui, job, links, t);
+                        text(ui, job, links, t, doc_hash);
                     });
                     let r = inner.response.rect;
                     let bar = egui::Rect::from_min_max(r.min, pos2(r.left() + 2.0, r.bottom()));
                     ui.painter().set(slot, Shape::rect_filled(bar, CornerRadius::same(1), t.border_strong));
                 } else {
-                    text(ui, job, links, t);
+                    text(ui, job, links, t, doc_hash);
                 }
             }
-            Block::Code { language, raw, job } => show_code_block(ui, language, raw, job, t),
+            Block::Code { language, raw, job } => show_code_block(ui, language, raw, job, t, doc_hash),
             Block::Rule => {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
                 ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, t.border));
@@ -313,7 +332,7 @@ pub fn show(ui: &mut Ui, source: &str, highlight: bool, t: &Tokens) {
 
 /// `.md-code-block`: `--code-bg`, 1px `--border`, radius 14, `--shadow-card`, header with 3 window
 /// dots + lowercase `--tone-edit` language + right-aligned Copy button, 12px mono body.
-fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &Tokens) {
+fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &Tokens, doc_hash: u64) {
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -366,7 +385,7 @@ fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &
         // .md-pre: padding 12px, mono
         egui::Frame::new().inner_margin(egui::Margin::same(S3 as i8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            text(ui, job, &[], t);
+            text(ui, job, &[], t, doc_hash);
         });
     });
 
