@@ -473,6 +473,28 @@ impl Core {
             _ => {}
         }
 
+        if prompt_done
+            && !self.demo
+            && !state.remote_peer
+            && let (Some(turn_start), Some(since)) = (state.turn_started_at, state.turn_started_wall)
+        {
+            let commands = super::runtime_env::extract_shell_commands(&state.tools, turn_start);
+            if !commands.is_empty() {
+                let cwd = state.cwd.clone();
+                let files = tokio::task::spawn_blocking(move || {
+                    super::runtime_env::changed_files_since(&cwd, since, &commands)
+                })
+                .await
+                .unwrap_or_default();
+                if !files.is_empty() {
+                    let changed_ev = AcpEvent::FilesChanged(files);
+                    super::session_journal::record(state, &changed_ev);
+                    mirror_event_to_remote(&changed_ev, state, remote_srv).await;
+                    state.handle_acp_event(changed_ev);
+                }
+            }
+        }
+
         super::session_journal::record(state, &ev);
         mirror_event_to_remote(&ev, state, remote_srv).await;
         state.handle_acp_event(ev);

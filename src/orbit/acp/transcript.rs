@@ -63,6 +63,10 @@ pub(crate) fn encode(event: &AcpEvent) -> Option<Value> {
                 },
             })).collect::<Vec<_>>(),
         }),
+        AcpEvent::FilesChanged(files) => json!({
+            "sessionUpdate": "files_changed",
+            "files": files,
+        }),
         _ => return None,
     };
     Some(update)
@@ -109,6 +113,21 @@ pub(crate) fn decode(update: &Value) -> Option<AcpEvent> {
                 })
                 .collect(),
         ),
+        "files_changed" => {
+            let files: Vec<String> = update
+                .get("files")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+            if files.is_empty() {
+                return None;
+            }
+            AcpEvent::FilesChanged(files)
+        }
         _ => return None,
     })
 }

@@ -641,7 +641,19 @@ async fn dispatch_prompt_now(
         }));
     }
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
-        if let Err(e) = c.session_prompt(sid, &text).await {
+        // Inject the lightweight in-memory `[Acrux runtime]` note once on the first turn of a
+        // fresh local session without mutating the user's visible/persisted message.
+        let use_inline_note = !state.remote_peer
+            && !state.runtime_context_sent
+            && !c.uses_claude_system_prompt_note()
+            && state.items.len() <= 1;
+        state.runtime_context_sent = true;
+        let wire_text = if use_inline_note {
+            format!("{}\n\n{text}", crate::orbit::runtime_env::runtime_note())
+        } else {
+            text.clone()
+        };
+        if let Err(e) = c.session_prompt(sid, &wire_text).await {
             state.mark_last_user_undelivered();
             state.error_banner = Some(format!("Failed to send prompt: {e}"));
             state.turn_active = false;
@@ -2187,6 +2199,11 @@ pub(crate) async fn mirror_event_to_remote(
                     }
                 })).collect::<Vec<_>>()
             });
+            srv.push_history(upd.clone()).await;
+            srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
+        }
+        AcpEvent::FilesChanged(files) => {
+            let upd = json!({ "sessionUpdate": "files_changed", "files": files });
             srv.push_history(upd.clone()).await;
             srv.broadcast_json(json!({ "type": "acp:update", "sessionId": sid, "update": upd }));
         }

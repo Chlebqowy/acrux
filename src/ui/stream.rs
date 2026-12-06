@@ -739,6 +739,14 @@ fn turn_content_hash(
         tc.agent_text.as_deref().map(str::len).hash(&mut h);
         tc.expanded.hash(&mut h);
     }
+    let turn_key = turn
+        .iter()
+        .find(|(_, p)| p.kind == Kind::Prompt)
+        .map(|(_, p)| p.item)
+        .unwrap_or(usize::MAX);
+    if let Some(changed) = s.turn_changed_files.get(&turn_key) {
+        changed.hash(&mut h);
+    }
     h.finish()
 }
 
@@ -828,6 +836,11 @@ fn stream_parts(
             }
         }
 
+        let turn_key = turn
+            .iter()
+            .find(|(_, p)| p.kind == Kind::Prompt)
+            .map(|(_, p)| p.item)
+            .unwrap_or(usize::MAX);
         let turn_start_y = ui.cursor().top();
         let mut thoughts = Vec::new();
         let mut replies_and_notes = Vec::new();
@@ -876,7 +889,13 @@ fn stream_parts(
                 }
             }
             let split = ToolPartition::partition(&records);
-            let touched = chat_files::extract_from_records(&records, &turn_markdown);
+            let shell_changed = s
+                .turn_changed_files
+                .get(&turn_key)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let touched =
+                chat_files::extract_from_records_with_changed(&records, &turn_markdown, shell_changed);
             let val = Arc::new(TurnDerived { split, touched });
             ui.data_mut(|d| d.insert_temp(derived_id, (content_hash, val.clone())));
             val

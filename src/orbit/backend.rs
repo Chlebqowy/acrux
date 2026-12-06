@@ -194,6 +194,10 @@ impl AgentClient {
         }
     }
 
+    pub fn uses_claude_system_prompt_note(&self) -> bool {
+        matches!(self, Self::Claude(c) if c.runtime_note_in_system)
+    }
+
     pub async fn shutdown(&self) {
         match self {
             Self::Agy(c) => c.shutdown().await,
@@ -216,6 +220,7 @@ pub struct ClaudeClient {
     claude_session_id: Arc<std::sync::Mutex<Option<String>>>,
     restart_after_turn: Arc<AtomicBool>,
     suppress_disconnect: Arc<AtomicBool>,
+    runtime_note_in_system: bool,
 }
 
 /// Claude's `permission_suggestions` of the unanswered requests, by request id: "Always allow"
@@ -301,6 +306,11 @@ impl ClaudeClient {
         }
         if perm_mode != "default" {
             cmd.args(["--permission-mode", perm_mode]);
+        }
+        let runtime_note_in_system = matches!(resume, ResumeMode::Fresh)
+            && crate::orbit::runtime_env::claude_supports_append_system_prompt(claude_bin);
+        if runtime_note_in_system {
+            cmd.args(["--append-system-prompt", &crate::orbit::runtime_env::runtime_note()]);
         }
         cmd.current_dir(cwd)
             .stdin(Stdio::piped())
@@ -481,6 +491,7 @@ impl ClaudeClient {
             claude_session_id,
             restart_after_turn: Arc::new(AtomicBool::new(false)),
             suppress_disconnect,
+            runtime_note_in_system,
         })
     }
 

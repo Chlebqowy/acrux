@@ -485,7 +485,13 @@ pub struct AppState {
     // Turn & usage metrics
     pub turn_active: bool,
     pub turn_started_at: Option<Instant>,
+    pub turn_started_wall: Option<std::time::SystemTime>,
     pub fixed_turn_elapsed_secs: Option<u64>,
+    /// Whether the lightweight `[Acrux runtime]` capability note was already sent for this session.
+    pub runtime_context_sent: bool,
+    /// Shell-modified files detected via `changed_files_since`, keyed by the turn's `User` item index
+    /// (or `usize::MAX` if no preceding `User` item exists).
+    pub turn_changed_files: std::collections::BTreeMap<usize, Vec<String>>,
     pub used_tokens: u64,
     pub max_tokens: u64,
     pub input_tokens: u64,
@@ -641,7 +647,10 @@ impl AppState {
             toast: None,
             turn_active: false,
             turn_started_at: None,
+            turn_started_wall: None,
             fixed_turn_elapsed_secs: None,
+            runtime_context_sent: false,
+            turn_changed_files: std::collections::BTreeMap::new(),
             used_tokens: 0,
             max_tokens: 200_000,
             input_tokens: 0,
@@ -1625,6 +1634,7 @@ impl AppState {
         self.turn_active = true;
         self.randomize_thinking_anim();
         self.turn_started_at = Some(Instant::now());
+        self.turn_started_wall = Some(std::time::SystemTime::now());
         self.fixed_turn_elapsed_secs = None;
         self.stream_auto_follow = true;
         self.error_banner = None;
@@ -1906,9 +1916,23 @@ impl AppState {
                     Some(msg)
                 };
             }
+            AcpEvent::FilesChanged(files) => {
+                let turn_key = self
+                    .items
+                    .iter()
+                    .rposition(|i| matches!(i, StreamItem::User { .. }))
+                    .unwrap_or(usize::MAX);
+                let entry = self.turn_changed_files.entry(turn_key).or_default();
+                for file in files {
+                    if !entry.iter().any(|existing| existing.eq_ignore_ascii_case(&file)) {
+                        entry.push(file);
+                    }
+                }
+            }
             AcpEvent::PromptFinished { stop_reason } => {
                 self.local_status = None;
                 self.turn_active = false;
+                self.turn_started_wall = None;
                 let elapsed = self.turn_started_at.map(|t| t.elapsed().as_secs_f32());
                 if let Some(StreamItem::Assistant {
                     streaming,
@@ -1989,6 +2013,8 @@ impl AppState {
                 self.order_sessions();
                 self.connection = ConnectionState::Connected;
                 self.items.clear();
+                self.turn_changed_files.clear();
+                self.runtime_context_sent = false;
                 self.tools.clear();
                 self.plan.clear();
                 self.subagents.clear();
@@ -2001,10 +2027,12 @@ impl AppState {
             AcpEvent::PeerHistory { id, events, streaming } => {
                 if self.session_id.as_deref() == Some(&id) {
                     self.items.clear();
+                    self.turn_changed_files.clear();
                     self.tools.clear();
                     for event in events {
                         self.handle_acp_event(event);
                     }
+                    self.runtime_context_sent = !self.items.is_empty();
                     self.turn_active = streaming;
                     if !streaming {
                         for item in &mut self.items {

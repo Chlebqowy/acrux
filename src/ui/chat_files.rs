@@ -128,6 +128,16 @@ impl FileTouch {
 
 /// Extracts touched files from Acrux's `ToolCallRecord`s and turn markdown text.
 pub fn extract_from_records(tools: &[&ToolCallRecord], text: &str) -> Vec<FileTouch> {
+    extract_from_records_with_changed(tools, text, &[])
+}
+
+/// Extracts touched files from Acrux's `ToolCallRecord`s, turn markdown text, and shell-modified
+/// file paths detected via `changed_files_since`.
+pub fn extract_from_records_with_changed(
+    tools: &[&ToolCallRecord],
+    text: &str,
+    changed: &[String],
+) -> Vec<FileTouch> {
     let calls: Vec<ToolCall<'_>> = tools
         .iter()
         .map(|tc| ToolCall {
@@ -139,7 +149,7 @@ pub fn extract_from_records(tools: &[&ToolCallRecord], text: &str) -> Vec<FileTo
             diff_preview: tc.diff_preview.as_deref(),
         })
         .collect();
-    extract(&calls, text, &[])
+    extract(&calls, text, changed)
 }
 
 /// `changed`: absolute paths that shell commands modified.

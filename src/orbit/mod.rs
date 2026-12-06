@@ -19,6 +19,7 @@ pub mod modes;
 pub mod notify;
 pub mod question;
 pub mod remote;
+pub mod runtime_env;
 pub mod session_meta;
 pub(crate) mod session_journal;
 mod session_store;

@@ -55,6 +55,8 @@ pub enum AcpEvent {
         text: String,
     },
     PlanUpdate(Vec<PlanEntry>),
+    /// Absolute paths of files modified on disk by shell commands during the finishing turn.
+    FilesChanged(Vec<String>),
     ModeChanged(String),
     ModelChanged(String),
     ModelsUpdated(Vec<ModelOption>),
