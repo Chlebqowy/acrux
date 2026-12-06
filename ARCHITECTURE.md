@@ -232,7 +232,9 @@ src/ui/composer.rs  the composer: mobile's terminal input (frosted composer glas
                     frost = `sky::frost`, the sky's soft layers as a texture. Deck's keys (Enter, Shift+Enter,
                     ↑/↓ history, Alt+Enter resend, Esc/Alt+X stop). No slash menu yet. Never
                     re-request focus on a focused field: egui then lets arrows move focus
-src/sky.rs          the animated background (Acrux's own, no planets; never Orbit's backdrop)
+src/sky/            the animated background (Acrux's own, no planets; never Orbit's backdrop):
+                    WGSL GPU fragment shader (`sky.wgsl`, `gpu.rs`) for the mesh gradient, glows,
+                    ribbons, vignette, grain and 96x64 frost texture, with a CPU fallback in `mod.rs`
 src/telemetry/      usage view (stub here; the lift lives on the `usage` branch/worktree)
 src/components/     Component trait + TextPanel
 src/palette.rs      user's chezmoi palette -> egui Visuals + Theme role keys (fallbacks)
@@ -242,6 +244,7 @@ src/*.rs, layout/, render/, error/   framework (see AGENTS.md "Mental model")
 docs/design/        renderers.md (CSS-pseudocode spec of the inspector + tool cards),
                     typography.md (all text: faces, roles, where, colours)
 examples/screenshot.rs  headless PNG + .txt report for visual checks (dev-deps only)
+examples/profile.rs     headless CPU/wgpu frame & startup profiler (dev-deps only)
 examples/icon.rs    renders the app icon: sky::paint + the Acrux mark, rounded, to assets/icon/
 assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.exe, via build.rs)
 build.rs            Windows only: embeds the .ico and "Acrux AI" product name (winresource)

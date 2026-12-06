@@ -152,9 +152,16 @@ impl RenderPass for SkyPass {
             }
             _ => acrux_clock,
         };
-        sky::paint(ui.painter(), rect, stage, &pal, clock, busy);
-        let frost = (effects == fx::Effects::Full)
-            .then(|| fx::Frost { texture: sky::frost(&ctx, rect, stage, &pal, clock, busy), screen: rect, tint: None });
+        let want_frost = effects == fx::Effects::Full;
+        let frost_tex = if let Some(tex) =
+            sky::gpu::paint(ui.painter(), rect, stage, &pal, clock, busy, want_frost)
+        {
+            want_frost.then_some(tex)
+        } else {
+            sky::paint(ui.painter(), rect, stage, &pal, clock, busy);
+            want_frost.then(|| sky::frost(&ctx, rect, stage, &pal, clock, busy))
+        };
+        let frost = frost_tex.map(|texture| fx::Frost { texture, screen: rect, tint: None });
         self.shell.with(&ctx, |acrux| acrux.frost = frost);
     }
 }

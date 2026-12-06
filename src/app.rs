@@ -221,6 +221,9 @@ impl App {
     /// Hook the app up to eframe: waker, theme, zoom, restored state (`app.persist`).
     pub fn start(mut self, cc: &eframe::CreationContext<'_>) -> Self {
         self.attach(&cc.egui_ctx);
+        if let Some(render_state) = cc.wgpu_render_state.as_ref() {
+            crate::sky::gpu::init(render_state, &cc.egui_ctx);
+        }
         cc.egui_ctx.set_zoom_factor(self.window.zoom);
         if let (true, Some(storage)) = (self.settings.persist, cc.storage) {
             self.restore(storage);
