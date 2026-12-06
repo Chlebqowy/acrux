@@ -1,14 +1,14 @@
-//! Hover messages: egui's tooltip behaviour (delay, placement, one per layer) on Orbit mobile's
-//! toast surface (`menus::toast::pill`: glass, the agent gradient edge and two drifting blobs).
+//! Hover messages: egui's tooltip behaviour on the same glass and blob surface as popovers.
 //!
 //! Use [`Tip::tip`] instead of egui's `on_hover_text`, whose plain box doesn't match the other
 //! floating surfaces (`clippy.toml` disallows it).
 
 use egui::{Frame, Response, Tooltip};
 
-use super::fx::{self, Motion};
+use super::fx::{self, Floating, Motion};
 use super::menus::toast;
 use super::style::Current;
+use super::typography::TEXT;
 
 /// Hover messages on any control.
 pub trait Tip: Sized {
@@ -27,7 +27,13 @@ impl Tip for Response {
     }
 
     fn disabled_tip(self, text: impl Into<String>) -> Self {
-        show(Tooltip::for_disabled(&self), &text.into());
+        // Acrux's disabled custom buttons keep a hover-only response on an enabled UI.
+        let tooltip = if self.enabled() {
+            Tooltip::for_enabled(&self)
+        } else {
+            Tooltip::for_disabled(&self)
+        };
+        show(tooltip, &text.into());
         self
     }
 }
@@ -38,11 +44,13 @@ fn show(mut tooltip: Tooltip<'_>, text: &str) {
     }
     let ctx = tooltip.popup.ctx().clone();
     let Some(look) = Current::of(&ctx) else { return };
-    tooltip.popup = tooltip.popup.frame(Frame::NONE);
+    let available = (ctx.content_rect().width() - 64.0).max(1.0);
+    let max = ctx.global_style().spacing.tooltip_width.min(available);
+    tooltip.popup = tooltip.popup.frame(Frame::NONE).width(max);
     tooltip.show(|ui| {
         let p = fx::entry(&ctx, ui.layer_id().id, Motion::FloatToast);
-        let max = ui.spacing().tooltip_width.min(ctx.content_rect().width() - 64.0);
-        let pill = toast::pill(ui, text, look.t.text, max, &p, &look.env(&ctx));
+        let galley = TEXT.galley_wrapped(ui, text, look.t.text, max);
+        let pill = toast::pill(ui, galley, &p, Floating::WorkspacePopover, &look.env(&ctx));
         pill.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     });
 }

@@ -1,8 +1,10 @@
 //! Orbit mobile's toast (`android-egui/src/lib.rs` `paint_toast`): a floating pill just above
 //! the composer. Acrux's `set_toast` messages show here.
 
+use std::sync::Arc;
+
 use egui::emath::TSTransform;
-use egui::{Color32, Context, Id, Response, Sense, Ui, pos2, vec2};
+use egui::{Context, Galley, Id, Response, Sense, Ui, pos2, vec2};
 
 use super::super::Acrux;
 use super::super::fx::{self, Env, Floating, Motion, Presence};
@@ -28,23 +30,22 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, env: &Env<'_>, (center_x, bottom):
         .fixed_pos(pos2(center_x, bottom - 4.0))
         .show(ctx, |ui| {
             let max = (ctx.content_rect().width() - 64.0).max(120.0);
-            pill(ui, text, t.text, max, &p, env);
+            let galley = CONTROL.galley_wrapped(ui, text, t.text, max);
+            pill(ui, galley, &p, Floating::Toast, env);
         });
     if !p.animating {
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Tooltip, area_id), TSTransform::IDENTITY);
     }
 }
 
-/// Paints a message on the toast surface at the top left of `ui`, which needs a layer of its own
-/// (the entry motion `p` transforms it). Hover messages (`ui::tip`) are this pill too.
-pub fn pill(ui: &mut Ui, text: &str, ink: Color32, max_w: f32, p: &Presence, env: &Env<'_>) -> Response {
-    let g = CONTROL.galley_wrapped(ui, text, ink, max_w);
+/// Paints a floating message on its own layer, which the entry motion transforms.
+pub fn pill(ui: &mut Ui, g: Arc<Galley>, p: &Presence, surface: Floating, env: &Env<'_>) -> Response {
     let size = vec2(g.size().x + 28.0, (g.size().y + 18.0).max(34.0));
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     ui.ctx().set_transform_layer(ui.layer_id(), p.transform(rect));
     ui.set_opacity(p.opacity);
     ui.set_clip_rect(rect.expand(40.0));
-    fx::floating(ui.painter(), rect, Floating::Toast, env);
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
+    fx::floating(ui.painter(), rect, surface, env);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, ui.visuals().text_color());
     response
 }
