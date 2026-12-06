@@ -300,6 +300,12 @@ fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens, doc_hash: u64)
 
 /// Draw one message. `highlight` colours fenced code (off while it still streams).
 pub fn show(ui: &mut Ui, source: &str, highlight: bool, t: &Tokens) {
+    show_avoiding(ui, source, highlight, t, &[]);
+}
+
+/// Draw one message, narrowing individual blocks that overlap `guide_cards` vertically so text
+/// wraps beside floating mode guides while blocks below them expand back to full width.
+pub fn show_avoiding(ui: &mut Ui, source: &str, highlight: bool, t: &Tokens, guide_cards: &[egui::Rect]) {
     let (doc_hash, blocks) = cached(ui, source, highlight, t);
     ui.spacing_mut().item_spacing.y = S2;
     for (index, block) in blocks.iter().enumerate() {
@@ -308,23 +314,29 @@ pub fn show(ui: &mut Ui, source: &str, highlight: bool, t: &Tokens) {
                 if *top_gap > 0.0 && index > 0 {
                     ui.add_space(*top_gap);
                 }
-                if *quote {
-                    let slot = ui.painter().add(Shape::Noop);
-                    let inner = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 2 }).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                super::stream::avoid_guide(ui, guide_cards, |ui| {
+                    if *quote {
+                        let slot = ui.painter().add(Shape::Noop);
+                        let inner = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 2 }).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            text(ui, job, links, t, doc_hash);
+                        });
+                        let r = inner.response.rect;
+                        let bar = egui::Rect::from_min_max(r.min, pos2(r.left() + 2.0, r.bottom()));
+                        ui.painter().set(slot, Shape::rect_filled(bar, CornerRadius::same(1), t.border_strong));
+                    } else {
                         text(ui, job, links, t, doc_hash);
-                    });
-                    let r = inner.response.rect;
-                    let bar = egui::Rect::from_min_max(r.min, pos2(r.left() + 2.0, r.bottom()));
-                    ui.painter().set(slot, Shape::rect_filled(bar, CornerRadius::same(1), t.border_strong));
-                } else {
-                    text(ui, job, links, t, doc_hash);
-                }
+                    }
+                });
             }
-            Block::Code { language, raw, job } => show_code_block(ui, language, raw, job, t, doc_hash),
+            Block::Code { language, raw, job } => {
+                super::stream::avoid_guide(ui, guide_cards, |ui| show_code_block(ui, language, raw, job, t, doc_hash));
+            }
             Block::Rule => {
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-                ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, t.border));
+                super::stream::avoid_guide(ui, guide_cards, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+                    ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, t.border));
+                });
             }
         });
     }

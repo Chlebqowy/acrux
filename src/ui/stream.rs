@@ -79,13 +79,30 @@ fn line(ui: &mut Ui, text: impl Into<String>, color: Color32) {
     ui.add_space(S3);
 }
 
-/// Narrow `ui` for a block that overlaps the floating mode-guide card vertically, so text
+/// Left margin of `.msg-body` inside [`agent_message`].
+const AGENT_INDENT: f32 = 25.0;
+/// Minimum readable column width inside an agent message body to wrap beside the mode guide;
+/// narrower bodies place the conversation cleanly below the guide instead.
+const MIN_BESIDE_GUIDE: f32 = 180.0;
+
+/// True when the conversation body (including [`agent_message`]'s left indent) has enough room
+/// to wrap beside a floating mode-guide card whose left edge is `guide_left`.
+pub(super) fn fits_beside_guide(stream_left: f32, guide_left: f32) -> bool {
+    guide_left - S2 - (stream_left + S3 + AGENT_INDENT) >= MIN_BESIDE_GUIDE
+}
+
+/// Narrow `ui` for a block that overlaps any floating mode-guide card vertically, so text
 /// wraps cleanly to its left instead of running underneath it.
-fn avoid_guide<R>(ui: &mut Ui, guide: Option<Rect>, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
-    let max_w = guide
-        .filter(|g| ui.cursor().top() < g.bottom() + S2)
+/// Callers only pass non-empty `guide_cards` when [`fits_beside_guide`] is true.
+pub(super) fn avoid_guide<R>(ui: &mut Ui, guide_cards: &[Rect], add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let top = ui.cursor().top();
+    let max_w = guide_cards
+        .iter()
+        .filter(|g| top < g.bottom() + S2)
         .map(|g| g.left() - S2 - ui.cursor().left())
-        .filter(|&w| w >= 180.0 && w < ui.available_width());
+        .reduce(f32::min)
+        .filter(|&w| w < ui.available_width())
+        .map(|w| w.max(60.0));
     if let Some(w) = max_w {
         ui.allocate_ui(vec2(w, 0.0), |ui| {
             ui.set_width(w);
@@ -98,12 +115,12 @@ fn avoid_guide<R>(ui: &mut Ui, guide: Option<Rect>, add: impl FnOnce(&mut Ui) ->
 
 /// What is wrong with the session as a whole (paused, errors).
 /// Usage warnings and limit-reached errors are shown in the mobile `.usage-notice` banner above the composer.
-fn problems(ui: &mut Ui, s: &AppState, t: &Tokens, guide: Option<Rect>) {
+fn problems(ui: &mut Ui, s: &AppState, t: &Tokens, guide_cards: &[Rect]) {
     if s.paused {
-        avoid_guide(ui, guide, |ui| line(ui, "Paused and saved. Alt+Z resumes.", t.warning));
+        avoid_guide(ui, guide_cards, |ui| line(ui, "Paused and saved. Alt+Z resumes.", t.warning));
     }
     if let Some(err) = &s.error_banner {
-        avoid_guide(ui, guide, |ui| line(ui, err.clone(), t.danger));
+        avoid_guide(ui, guide_cards, |ui| line(ui, err.clone(), t.danger));
     }
 }
 
@@ -168,7 +185,7 @@ fn fold_line(ui: &mut Ui, label: &str, open: bool, ink: Color32) -> bool {
 /// highlight, white text.
 fn show_user_message(ui: &mut Ui, text: &str, t: &Tokens) {
     let avail_w = ui.available_width();
-    let max_bubble_w = (avail_w * 0.88).max(120.0);
+    let max_bubble_w = (avail_w * 0.88).max(120.0).min(avail_w);
     let galley = BODY.galley_wrapped(ui, text, Color32::WHITE, (max_bubble_w - 32.0).max(40.0));
     let bubble_w = (galley.size().x + 32.0).min(max_bubble_w);
     let bubble_h = galley.size().y + 24.0;
@@ -287,6 +304,7 @@ fn part_ui(
     folded: bool,
     t: &Tokens,
     fx: Fx,
+    guide_cards: &[Rect],
     tools: Option<TurnTools<'_>>,
     cmds: &mut Vec<Cmd>,
 ) -> bool {
@@ -315,7 +333,7 @@ fn part_ui(
             let first = format!("{} …", reply.lines().next().unwrap_or_default());
             return fold_line(ui, &first, false, t.ink(Ink::Primary));
         }
-        markdown::show(ui, reply, !*streaming, t);
+        markdown::show_avoiding(ui, reply, !*streaming, t, guide_cards);
         return false;
     }
     let paragraph_of = match (part.kind, &s.items[part.item]) {
@@ -372,21 +390,26 @@ fn draw_part(
     clicked: bool,
     reading: &mut Reading,
     reading_mode: bool,
-    guide: Option<Rect>,
+    guide_cards: &[Rect],
     tools: Option<TurnTools<'_>>,
     cmds: &mut Vec<Cmd>,
 ) {
     let lit = cursor == Some(i);
     let folded = reading.folded.contains(&part.item);
+    let per_block_markdown = part.kind == Kind::Reply && !folded && !(lit && reading.select.is_some());
     let drawn = ui.push_id(("part", i), |ui| {
-        avoid_guide(ui, guide, |ui| match reading.select.as_mut() {
-            Some(grab) if lit => {
-                selectable(ui, conversation::text(s, part), grab, t);
-                false
-            }
-            _ => part_ui(ui, s, part, folded, t, fx, tools, cmds),
-        })
-        .inner
+        if per_block_markdown {
+            part_ui(ui, s, part, folded, t, fx, guide_cards, tools, cmds)
+        } else {
+            avoid_guide(ui, guide_cards, |ui| match reading.select.as_mut() {
+                Some(grab) if lit => {
+                    selectable(ui, conversation::text(s, part), grab, t);
+                    false
+                }
+                _ => part_ui(ui, s, part, folded, t, fx, &[], tools, cmds),
+            })
+            .inner
+        }
     });
     if drawn.inner {
         reading.folded.remove(&part.item);
@@ -427,6 +450,7 @@ fn tools_block(
     clicked: bool,
     reading: &mut Reading,
     reading_mode: bool,
+    guide_cards: &[Rect],
     default_open: bool,
     cmds: &mut Vec<Cmd>,
 ) {
@@ -442,20 +466,23 @@ fn tools_block(
     }
     let parts: Vec<usize> = split.regular_all.iter().map(|&i| tool_parts[i].0).collect();
     reveal_into(ui, "tools-open", &parts, cursor, reading, reading_mode, default_open);
-    let open = FoldPill {
-        id_salt: "tools-open",
-        default_open,
-        icon: Icon::Wrench,
-        tone: tool::tone(Category::Other, t).0,
-        label: &summary.label,
-        badges: &badges,
-        pulse: (summary.running > 0).then_some((t.info, fx)),
-    }
-    .show(ui);
+    let open = avoid_guide(ui, guide_cards, |ui| {
+        FoldPill {
+            id_salt: "tools-open",
+            default_open,
+            icon: Icon::Wrench,
+            tone: tool::tone(Category::Other, t).0,
+            label: &summary.label,
+            badges: &badges,
+            pulse: (summary.running > 0).then_some((t.info, fx)),
+        }
+        .show(ui)
+    })
+    .inner;
 
     if open {
         ui.add_space(8.0);
-        tool_cards(ui, s, t, fx, tool_parts, tools, &split.regular_roots, cursor, clicked, reading, reading_mode, cmds);
+        tool_cards(ui, s, t, fx, tool_parts, tools, &split.regular_roots, cursor, clicked, reading, reading_mode, guide_cards, cmds);
     }
 }
 
@@ -474,17 +501,21 @@ fn subagents_block(
     clicked: bool,
     reading: &mut Reading,
     reading_mode: bool,
+    guide_cards: &[Rect],
     default_finished_open: bool,
     cmds: &mut Vec<Cmd>,
 ) {
     let summary = split.subagents_summary(tools.calls);
     let parts: Vec<usize> = split.finished_subagents.iter().map(|&i| tool_parts[i].0).collect();
     reveal_into(ui, "subagents-open", &parts, cursor, reading, reading_mode, default_finished_open);
-    let finished_open = chat_subagents::show_subagents_fold_header(ui, t, &summary, default_finished_open, fx);
+    let finished_open = avoid_guide(ui, guide_cards, |ui| {
+        chat_subagents::show_subagents_fold_header(ui, t, &summary, default_finished_open, fx)
+    })
+    .inner;
     let visible = split.visible_subagents(finished_open);
     if !visible.is_empty() {
         ui.add_space(8.0);
-        tool_cards(ui, s, t, fx, tool_parts, tools, &visible, cursor, clicked, reading, reading_mode, cmds);
+        tool_cards(ui, s, t, fx, tool_parts, tools, &visible, cursor, clicked, reading, reading_mode, guide_cards, cmds);
     }
 }
 
@@ -502,6 +533,7 @@ fn tool_cards(
     clicked: bool,
     reading: &mut Reading,
     reading_mode: bool,
+    guide_cards: &[Rect],
     cmds: &mut Vec<Cmd>,
 ) {
     ui.vertical(|ui| {
@@ -509,7 +541,7 @@ fn tool_cards(
         ui.spacing_mut().item_spacing.y = 8.0;
         for &root in roots {
             let (part_idx, part, _) = tool_parts[root];
-            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, None, Some(tools), cmds);
+            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, Some(tools), cmds);
         }
     });
 }
@@ -520,10 +552,11 @@ fn files_block(
     ui: &mut Ui,
     t: &Tokens,
     touched: &[FileTouch],
+    guide_cards: &[Rect],
     default_mode: FilesFoldMode,
 ) -> Option<FileOpenRequest> {
     let summary = chat_fold::summarize_files(touched);
-    let mode = chat_fold::show_files_fold_header(ui, t, &summary, default_mode);
+    let mode = avoid_guide(ui, guide_cards, |ui| chat_fold::show_files_fold_header(ui, t, &summary, default_mode)).inner;
 
     let mut open_file = None;
     if mode.shows_any(&summary) {
@@ -532,7 +565,7 @@ fn files_block(
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
             for f in touched.iter().filter(|f| mode.shows_file(f)) {
-                if let Some(req) = file_row(ui, t, f) {
+                if let Some(req) = avoid_guide(ui, guide_cards, |ui| file_row(ui, t, f)).inner {
                     open_file = Some(req);
                 }
             }
@@ -717,7 +750,7 @@ fn stream_parts(
     t: &Tokens,
     reading: &mut Reading,
     reading_mode: bool,
-    guide: Option<Rect>,
+    guide_cards: &[Rect],
     fold: FoldDefaults,
     out: &mut StreamOutput,
 ) {
@@ -739,7 +772,7 @@ fn stream_parts(
     if turns.is_empty()
         && let Some(label) = hint
     {
-        avoid_guide(ui, guide, |ui| agent_message(ui, t, Author::Agent(s.backend), |ui| streaming_hint(ui, t, fx, label)));
+        avoid_guide(ui, guide_cards, |ui| agent_message(ui, t, Author::Agent(s.backend), |ui| streaming_hint(ui, t, fx, label)));
         ui.add_space(MSG_GAP);
     }
     let last_turn = turns.len().saturating_sub(1);
@@ -747,6 +780,14 @@ fn stream_parts(
     let avail_w = ui.available_width();
     let avail_w_q = (avail_w * 2.0).round() as i32;
     let fold_key = (fold.tools_expanded, fold.subagents_expanded, fold.files_mode as u8);
+    let guide_sig = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for g in guide_cards {
+            ((g.left() * 2.0).round() as i32).hash(&mut h);
+            ((g.bottom() * 2.0).round() as i32).hash(&mut h);
+        }
+        h.finish()
+    };
 
     for (turn_idx, turn) in turns.into_iter().enumerate() {
         let mut tool_parts: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
@@ -769,20 +810,15 @@ fn stream_parts(
         let content_hash = turn_content_hash(s, &turn, &tool_parts);
         let height_id = ui.scope_id().with(("turn-height", turn_idx));
         let top = ui.cursor().top();
-        let guide_overlaps = guide.is_some_and(|g| top < g.bottom() + S2 && top + 1200.0 > g.top());
-        let height_key = (content_hash, avail_w_q, fold_key, t.dark, folded_bits, guide_overlaps);
+        let height_key = (content_hash, avail_w_q, fold_key, t.dark, folded_bits, guide_sig);
         let is_live = (turn_idx == last_turn && s.turn_active) || (reading_mode && cursor_in_turn) || (cursor_in_turn && reading.select.is_some());
 
         // Viewport culling for completed off-screen turns: preserve exact scroll height without
         // rebuilding bubbles, shadows, markdown, tool cards, or file lists outside the viewport.
         if !is_live
             && let Some((cached_key, cached_h)) =
-                ui.data(|d| d.get_temp::<((u64, i32, (bool, bool, u8), bool, u64, bool), f32)>(height_id))
-            && cached_key.0 == height_key.0
-            && cached_key.1 == height_key.1
-            && cached_key.2 == height_key.2
-            && cached_key.3 == height_key.3
-            && cached_key.4 == height_key.4
+                ui.data(|d| d.get_temp::<((u64, i32, (bool, bool, u8), bool, u64, u64), f32)>(height_id))
+            && cached_key == height_key
             && cached_h > 0.0
         {
             let bottom = top + cached_h;
@@ -799,7 +835,7 @@ fn stream_parts(
         for (part_idx, part) in turn {
             match part.kind {
                 Kind::Prompt => {
-                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
+                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
                     ui.add_space(MSG_GAP);
                 }
                 Kind::Thought => thoughts.push((part_idx, part)),
@@ -853,68 +889,64 @@ fn stream_parts(
         let message = ui.push_id(("turn-message", turn_idx), |ui| {
             agent_message(ui, t, author, |ui| {
                 for (part_idx, part) in thoughts {
-                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
+                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
                 }
 
                 if split.has_regular_tools() {
                     ui.push_id(("turn-tools", turn_idx), |ui| {
-                        avoid_guide(ui, guide, |ui| {
-                            tools_block(
-                                ui,
-                                s,
-                                t,
-                                fx,
-                                &tool_parts,
-                                tools,
-                                split,
-                                cursor,
-                                clicked,
-                                reading,
-                                reading_mode,
-                                fold.tools_expanded,
-                                &mut out.cmds,
-                            );
-                        });
+                        tools_block(
+                            ui,
+                            s,
+                            t,
+                            fx,
+                            &tool_parts,
+                            tools,
+                            split,
+                            cursor,
+                            clicked,
+                            reading,
+                            reading_mode,
+                            guide_cards,
+                            fold.tools_expanded,
+                            &mut out.cmds,
+                        );
                     });
                 }
 
                 for (part_idx, part) in replies_and_notes {
-                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide, None, &mut out.cmds);
+                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
                 }
 
                 if split.has_subagents() {
                     ui.push_id(("turn-subagents", turn_idx), |ui| {
-                        avoid_guide(ui, guide, |ui| {
-                            subagents_block(
-                                ui,
-                                s,
-                                t,
-                                fx,
-                                &tool_parts,
-                                tools,
-                                split,
-                                cursor,
-                                clicked,
-                                reading,
-                                reading_mode,
-                                fold.subagents_expanded,
-                                &mut out.cmds,
-                            );
-                        });
+                        subagents_block(
+                            ui,
+                            s,
+                            t,
+                            fx,
+                            &tool_parts,
+                            tools,
+                            split,
+                            cursor,
+                            clicked,
+                            reading,
+                            reading_mode,
+                            guide_cards,
+                            fold.subagents_expanded,
+                            &mut out.cmds,
+                        );
                     });
                 }
 
                 let mut open_file = None;
                 if !touched.is_empty() {
                     open_file = ui
-                        .push_id(("turn-files", turn_idx), |ui| {
-                            avoid_guide(ui, guide, |ui| files_block(ui, t, touched, fold.files_mode)).inner
-                        })
+                        .push_id(("turn-files", turn_idx), |ui| files_block(ui, t, touched, guide_cards, fold.files_mode))
                         .inner;
                 }
 
                 if let Some(label) = hint {
-                    avoid_guide(ui, guide, |ui| streaming_hint(ui, t, fx, label));
+                    avoid_guide(ui, guide_cards, |ui| streaming_hint(ui, t, fx, label));
                 }
                 open_file
             })
@@ -949,32 +981,72 @@ pub fn conversation(
     fold: FoldDefaults,
 ) -> StreamOutput {
     let mut out = StreamOutput::default();
-    let guide = super::mode::guide_rect(ui.ctx());
+    let area = ui.max_rect();
+    let overlapping: Vec<Rect> = super::mode::guide_cards(ui.ctx())
+        .into_iter()
+        .filter(|g| g.expand(S2).intersects(area))
+        .collect();
+    let min_guide_left = overlapping.iter().map(|g| g.left()).reduce(f32::min);
+    let guide_bottom = overlapping.iter().map(|g| g.bottom()).fold(area.top(), f32::max);
+    let below_guide = min_guide_left.is_some_and(|left| !fits_beside_guide(area.left(), left));
+    let mut view = area;
+    if below_guide {
+        view.min.y = (guide_bottom + S2).min(area.bottom());
+    }
+    let active_guide: &[Rect] = if below_guide { &[] } else { &overlapping };
+    let layer_id = ui.painter().layer_id();
+    let start_idx = ui.ctx().graphics(|g| g.get(layer_id).map_or(0, |l| l.next_idx().0));
     let mut queue_top = None;
+    let mut view_ui = ui.new_child(egui::UiBuilder::new().max_rect(view));
+    view_ui.set_clip_rect(view.intersect(ui.clip_rect()));
     egui::ScrollArea::vertical()
         .id_salt(follow_id)
         .auto_shrink([false, false])
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
+        .stick_to_bottom(!s.items.is_empty())
+        .show(&mut view_ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(S3 as i8, 0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 super::commands::scroll_conversation(ui);
-                ui.add_space(S4);
-                problems(ui, s, t, guide);
+                ui.add_space(if below_guide { S2 } else { S4 });
+                problems(ui, s, t, active_guide);
                 if s.items.is_empty() {
-                    out.cmds.extend(home::show(ui, s, t));
+                    if let Some(left) = min_guide_left.filter(|_| !active_guide.is_empty()) {
+                        let left_w = left - S2 - ui.cursor().left();
+                        if left_w >= 420.0 {
+                            let cmds = ui
+                                .allocate_ui(vec2(left_w, 0.0), |ui| {
+                                    ui.set_width(left_w);
+                                    home::show(ui, s, t)
+                                })
+                                .inner;
+                            out.cmds.extend(cmds);
+                        } else {
+                            let pad = (guide_bottom + S2 - ui.cursor().top()).max(0.0);
+                            ui.add_space(pad);
+                            out.cmds.extend(home::show(ui, s, t));
+                        }
+                    } else {
+                        out.cmds.extend(home::show(ui, s, t));
+                    }
                 }
-                stream_parts(ui, s, t, reading, reading_mode, guide, fold, &mut out);
+                stream_parts(ui, s, t, reading, reading_mode, active_guide, fold, &mut out);
                 for prompt in &s.queued_prompts {
-                    let row = ui.push_id(("queued", &prompt.id), |ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            show_user_message(ui, &prompt.text, t);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                ui.label(egui::RichText::new("Queued").size(11.0).color(t.muted));
-                            });
-                        }).response.rect
-                    }).inner.intersect(ui.clip_rect());
+                    let row = ui
+                        .push_id(("queued", &prompt.id), |ui| {
+                            avoid_guide(ui, active_guide, |ui| {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    show_user_message(ui, &prompt.text, t);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                        ui.label(egui::RichText::new("Queued").size(11.0).color(t.muted));
+                                    });
+                                });
+                            })
+                            .response
+                            .rect
+                        })
+                        .inner
+                        .intersect(ui.clip_rect());
                     if row.is_positive() && queue_top.is_none() {
                         queue_top = Some(row.top().floor());
                     }
@@ -983,6 +1055,12 @@ pub fn conversation(
                 ui.add_space(S2);
             });
         });
-    super::mode::set_queue_top(ui.ctx(), follow_id, queue_top);
+    if !active_guide.is_empty() {
+        let notched = fx::NotchedSurface::compute(area, active_guide, 0.0);
+        if notched.is_notched() || notched.bands.len() > 1 {
+            fx::clip_shapes_to_bands(ui.ctx(), layer_id, start_idx, &notched.bands);
+        }
+    }
+    super::mode::set_stream_bounds(ui.ctx(), follow_id, area.bottom(), queue_top);
     out
 }

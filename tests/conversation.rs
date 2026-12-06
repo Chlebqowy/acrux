@@ -276,6 +276,117 @@ fn conversation_mode_enter_expands_and_toggles_parts() {
     assert_eq!(mode(), acrux::ui::mode::Mode::Composer);
 }
 
+fn collect_text_rects(shape: &Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+    match shape {
+        Shape::Text(t) => {
+            let visible = t.visual_bounding_rect().intersect(clip);
+            if visible.is_positive() {
+                out.push((t.galley.text().to_owned(), visible));
+            }
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_text_rects(s, clip, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn conversation_stays_clear_of_mode_guide_on_narrow_and_wide_windows() {
+    let sizes = [
+        vec2(720.0, 480.0),
+        vec2(720.0, 600.0),
+        vec2(800.0, 600.0),
+        vec2(850.0, 650.0),
+        vec2(1000.0, 700.0),
+        vec2(1150.0, 750.0),
+        vec2(1440.0, 900.0),
+    ];
+    let stream_snippets = [
+        "Replaced the 4-sided",
+        "Sidebar & Inspector",
+        "Center stream",
+        "Contrast checks",
+        "let divider",
+        "1 sub-agent",
+        "2 files",
+    ];
+    let ctrl_shift = egui::Modifiers { ctrl: true, command: true, shift: true, ..egui::Modifiers::NONE };
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let shell = Shell::with_demo(Some("populated".to_owned()));
+    let mut app = acrux::setup::build_with(config, shell.clone());
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+
+    for size in sizes {
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        for conv_mode in [false, true] {
+            let mut last_shapes = Vec::new();
+            let mut step = |events: Vec<egui::Event>| {
+                time += 0.25;
+                let input = RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                output.textures_delta.clear();
+                last_shapes = output.shapes;
+                assert!(app.shown_errors().is_empty());
+            };
+            let want = if conv_mode {
+                acrux::ui::mode::Mode::Conversation
+            } else {
+                acrux::ui::mode::Mode::Composer
+            };
+            if shell.with(&ctx, |a| a.mode) != want {
+                let key = if conv_mode { egui::Key::M } else { egui::Key::Space };
+                step(vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: ctrl_shift,
+                }]);
+            }
+            for _ in 0..4 {
+                step(Vec::new());
+            }
+            assert_eq!(shell.with(&ctx, |a| a.mode), want);
+
+            let tabs = app.layout().component(Name::new("tabs")).unwrap().inner;
+            let cards = acrux::ui::mode::guide_cards(&ctx);
+            assert!(!cards.is_empty(), "expected mode guide at {size:?} conv_mode={conv_mode}");
+            if conv_mode {
+                assert_eq!(cards.len(), 2, "expected both guide cards in Conversation mode at {size:?}");
+            }
+            for card in &cards {
+                assert!(
+                    card.left() >= tabs.left() - 1.0 && card.right() <= tabs.right() + 1.0,
+                    "guide card {card:?} escaped tab strip {tabs:?} at {size:?} conv_mode={conv_mode}"
+                );
+            }
+
+            let mut painted = Vec::new();
+            for clipped in &last_shapes {
+                collect_text_rects(&clipped.shape, clipped.clip_rect, &mut painted);
+            }
+            let stream_texts: Vec<_> = painted
+                .into_iter()
+                .filter(|(text, _)| stream_snippets.iter().any(|needle| text.contains(needle)))
+                .collect();
+            assert!(
+                !stream_texts.is_empty(),
+                "expected visible conversation content at {size:?} conv_mode={conv_mode}"
+            );
+            for (text, rect) in &stream_texts {
+                for card in &cards {
+                    let overlap = rect.intersect(*card);
+                    assert!(
+                        !overlap.is_positive() || overlap.width() <= 1.0 || overlap.height() <= 1.0,
+                        "conversation text {text:?} at {rect:?} overlaps guide card {card:?} (overlap {overlap:?}) at {size:?} conv_mode={conv_mode}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Needs a signed-in `claude` and spends a little of its quota:
 /// `cargo test --test conversation -- --ignored`
 #[test]

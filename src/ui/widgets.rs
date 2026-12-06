@@ -301,7 +301,14 @@ impl KeyCard {
     }
 
     pub fn show(self, ui: &mut Ui, t: &Tokens) -> Rect {
-        let (rect, _) = ui.allocate_exact_size(self.size, Sense::hover());
+        self.show_in(ui, f32::INFINITY, "", t)
+    }
+
+    /// Shows the card within `max_h` vertical points: keeps the rounded card shell and title
+    /// header intact while scrolling the shortcut rows inside when the card is taller than `max_h`.
+    pub fn show_in(self, ui: &mut Ui, max_h: f32, salt: &'static str, t: &Tokens) -> Rect {
+        let card_h = self.size.y.min(max_h.max(1.0));
+        let (rect, _) = ui.allocate_exact_size(vec2(self.size.x, card_h), Sense::hover());
         // The real clock: the blobs drift (and ask for frames) while the card is shown.
         let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
         let p = ui.painter();
@@ -309,12 +316,40 @@ impl KeyCard {
         let left = rect.left() + CARD_PAD;
         let title_h = self.title.size().y;
         p.galley(pos2(left, rect.top() + CARD_PAD), self.title, t.accent);
-        let mut y = rect.top() + CARD_PAD + title_h + 2.0 * CARD_ROW_GAP;
-        for (key, what) in self.rows {
-            let h = key.size().y.max(what.size().y);
-            p.galley(pos2(left, y), key, t.accent_strong);
-            p.galley(pos2(left + self.key_w + CARD_COL_GAP, y), what, t.text2);
-            y += h + CARD_ROW_GAP;
+        let rows_top = rect.top() + CARD_PAD + title_h + 2.0 * CARD_ROW_GAP;
+        if self.size.y <= card_h + 0.5 {
+            let mut y = rows_top;
+            for (key, what) in self.rows {
+                let h = key.size().y.max(what.size().y);
+                p.galley(pos2(left, y), key, t.accent_strong);
+                p.galley(pos2(left + self.key_w + CARD_COL_GAP, y), what, t.text2);
+                y += h + CARD_ROW_GAP;
+            }
+        } else {
+            let inner = Rect::from_min_max(
+                pos2(left, rows_top),
+                pos2(rect.right() - CARD_PAD, (rect.bottom() - CARD_PAD).max(rows_top)),
+            );
+            if inner.is_positive() {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                child.set_clip_rect(inner.intersect(ui.clip_rect()));
+                egui::ScrollArea::vertical()
+                    .id_salt(salt)
+                    .min_scrolled_height(0.0)
+                    .max_height(inner.height())
+                    .show(&mut child, |ui| {
+                        let rows_h: f32 = self.rows.iter().map(|(k, w)| k.size().y.max(w.size().y) + CARD_ROW_GAP).sum();
+                        let (r, _) = ui.allocate_exact_size(vec2(inner.width(), rows_h), Sense::hover());
+                        let p = ui.painter();
+                        let mut y = r.top();
+                        for (key, what) in self.rows {
+                            let h = key.size().y.max(what.size().y);
+                            p.galley(pos2(r.left(), y), key, t.accent_strong);
+                            p.galley(pos2(r.left() + self.key_w + CARD_COL_GAP, y), what, t.text2);
+                            y += h + CARD_ROW_GAP;
+                        }
+                    });
+            }
         }
         rect
     }

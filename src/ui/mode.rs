@@ -158,7 +158,17 @@ fn vim_keys(ctx: &egui::Context, acrux: &Acrux, mode: Mode) {
 
 const GUIDE_RECT: &str = "acrux-mode-guide-rect";
 const GUIDE_CARDS: &str = "acrux-mode-guide-cards";
-const QUEUE_TOP: &str = "acrux-mode-guide-queue-top";
+const STREAM_BOUNDS: &str = "acrux-mode-guide-stream-bounds";
+/// Minimum height kept clear below the guide for the conversation when the body is too narrow
+/// to wrap beside the guide cards.
+const MIN_STREAM_BELOW: f32 = 130.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StreamBounds {
+    stream: Id,
+    bottom: f32,
+    queue_top: Option<f32>,
+}
 
 /// Screen rectangle of the floating mode-guide card(s) painted this frame.
 pub fn guide_rect(ctx: &egui::Context) -> Option<egui::Rect> {
@@ -170,18 +180,14 @@ pub fn guide_cards(ctx: &egui::Context) -> Vec<egui::Rect> {
     ctx.data(|d| d.get_temp::<Vec<egui::Rect>>(Id::unique(GUIDE_CARDS))).unwrap_or_default()
 }
 
-pub(super) fn set_queue_top(ctx: &egui::Context, stream: Id, top: Option<f32>) {
-    let id = Id::unique(QUEUE_TOP);
-    let next = top.map(|top| (stream, top));
+pub(super) fn set_stream_bounds(ctx: &egui::Context, stream: Id, bottom: f32, queue_top: Option<f32>) {
+    let id = Id::unique(STREAM_BOUNDS);
+    let next = StreamBounds { stream, bottom: bottom.floor(), queue_top };
     let changed = ctx.data_mut(|data| {
-        if data.get_temp::<(Id, f32)>(id) == next {
+        if data.get_temp::<StreamBounds>(id) == Some(next) {
             return false;
         }
-        if let Some(next) = next {
-            data.insert_temp(id, next);
-        } else {
-            data.remove::<(Id, f32)>(id);
-        }
+        data.insert_temp(id, next);
         true
     });
     if changed {
@@ -196,10 +202,11 @@ fn clear_guide(ctx: &egui::Context) {
     });
 }
 
-/// The switch card ("Change mode") stays visible while there is room above the queue.
+/// The switch card ("Change mode") stays visible while there is room above the queue/composer.
 /// Terminal, Files and Editor always show their mode card while active; other modes'
-/// cards follow keyboard entry. Portrait stacks the cards, and short windows scroll the details
-/// while leaving the switch shortcuts in view.
+/// cards follow keyboard entry. Narrow bodies stack the cards inside the body column instead of
+/// spilling over the sidebar, and short windows scroll the cards while leaving room for the
+/// conversation below when it cannot wrap beside them.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
     // The Settings sheet has its own keyboard hints in the footer. Its controls need the
     // foreground, especially at the minimum window size.
@@ -218,22 +225,21 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let top = strip.bottom() + 8.0;
     let portrait = viewport.height() > viewport.width();
     let gap = 8.0;
-    let queue_top = acrux.focused().and_then(|tab| {
-        let (stream_id, queue_top) = ui.data(|data| data.get_temp::<(Id, f32)>(Id::unique(QUEUE_TOP)))?;
-        (stream_id == super::stream::id(tab.id)).then_some(queue_top)
+    let agent_stream = acrux.focused().filter(|tab| tab.agent().is_some()).map(|tab| super::stream::id(tab.id));
+    let bounds = agent_stream.and_then(|stream_id| {
+        ui.data(|data| data.get_temp::<StreamBounds>(Id::unique(STREAM_BOUNDS)))
+            .filter(|b| b.stream == stream_id)
     });
-    let bottom = queue_top.map_or(viewport.bottom(), |queue_top| viewport.bottom().min(queue_top - gap));
-    let height = bottom - top;
-    if height < ui.spacing().interact_size.y {
+    let stream_bottom = bounds.map_or(viewport.bottom(), |b| viewport.bottom().min(b.bottom));
+    if stream_bottom - top < ui.spacing().interact_size.y {
         clear_guide(ui.ctx());
         return;
     }
     let t = &acrux.tokens;
-    let available = if portrait || !details {
-        (strip.width() - gap).max(140.0).min(viewport.width())
-    } else {
-        ((viewport.width() - gap) / 2.0).max(140.0)
-    };
+    let body_w = strip.width().min(viewport.width());
+    let pair_avail = ((body_w - gap) / 2.0).max(140.0);
+    let can_pair = !portrait && details && pair_avail >= 240.0;
+    let available = if can_pair { pair_avail } else { body_w.max(140.0) };
     let switches = commands::switch_guide();
     let rows: Vec<_> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
     let switch = KeyCard::lay(ui, "Change mode", &rows, available, t);
@@ -246,20 +252,25 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let detail_width = detail.as_ref().map_or(0.0, |card| card.size.x);
     let switch_width = switch.size.x;
     let combined = detail_width + gap + switch_width;
-    let beside = !portrait && detail.is_some() && combined <= viewport.width();
+    let beside = can_pair && detail.is_some() && combined <= body_w + 0.5;
     let width = if beside { combined } else { detail_width.max(switch_width) };
     let right = strip.right().clamp(viewport.left() + width.min(viewport.width()), viewport.right());
+    let guide_left = right - width;
+    let stream_below = agent_stream.is_some() && !super::stream::fits_beside_guide(strip.left(), guide_left);
+    let bottom = if stream_below {
+        let avail = (stream_bottom - top).max(0.0);
+        let reserve = (avail * 0.45).min(MIN_STREAM_BELOW);
+        top + (avail - reserve - gap).max(0.0)
+    } else {
+        bounds.and_then(|b| b.queue_top).map_or(stream_bottom, |qt| stream_bottom.min(qt - gap))
+    };
+    let height = bottom - top;
+    if height < ui.spacing().interact_size.y {
+        clear_guide(ui.ctx());
+        return;
+    }
     let scroll = |ui: &mut Ui, card: KeyCard, height: f32, salt: &'static str| -> egui::Rect {
-        if card.size.y <= height {
-            card.show(ui, t)
-        } else {
-            egui::ScrollArea::vertical()
-                .id_salt(salt)
-                .min_scrolled_height(0.0)
-                .max_height(height.max(1.0))
-                .show(ui, |ui| card.show(ui, t))
-                .inner_rect
-        }
+        card.show_in(ui, height, salt, t)
     };
     let mut cards = Vec::with_capacity(2);
     let area = egui::Area::new(Id::unique("acrux-mode-guide"))
@@ -275,12 +286,27 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
                     }
                     cards.push(scroll(ui, switch, height, "mode-switch"));
                 });
-            } else {
-                let left = height - switch.size.y - gap;
-                cards.push(scroll(ui, switch, height, "mode-switch"));
-                if let Some(card) = detail.filter(|_| left > 0.0) {
-                    cards.push(scroll(ui, card, left, "mode-detail"));
+            } else if let Some(card) = detail {
+                let total = switch.size.y + gap + card.size.y;
+                let (switch_h, detail_h) = if total <= height {
+                    (switch.size.y, card.size.y)
+                } else {
+                    let avail = (height - gap).max(0.0);
+                    let half = avail * 0.5;
+                    if switch.size.y <= half {
+                        (switch.size.y, (avail - switch.size.y).max(0.0))
+                    } else if card.size.y <= half {
+                        ((avail - card.size.y).max(0.0), card.size.y)
+                    } else {
+                        (half, avail - half)
+                    }
+                };
+                cards.push(scroll(ui, switch, switch_h, "mode-switch"));
+                if detail_h >= ui.spacing().interact_size.y {
+                    cards.push(scroll(ui, card, detail_h, "mode-detail"));
                 }
+            } else {
+                cards.push(scroll(ui, switch, height, "mode-switch"));
             }
         });
     ui.ctx().data_mut(|d| {
