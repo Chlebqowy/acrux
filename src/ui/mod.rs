@@ -1212,6 +1212,11 @@ impl Acrux {
         }
 
         let state = self.active_state();
+        if let (Some(tab), Some(state)) = (self.focused(), &state)
+            && let Some(message) = self.usage_notice.popup(tab.id, state.usage_view().notice)
+        {
+            self.set_toast(message);
+        }
         let busy_target = state
             .as_ref()
             .map(|s| s.turn_active || s.local_status.is_some())

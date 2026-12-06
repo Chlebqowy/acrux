@@ -1,6 +1,8 @@
 //! Usage colour ramp and the `.usage-notice` warning/limit banner above the composer,
 //! copied 1:1 from Orbit mobile (`agy-pocket/android-egui/src/usage.rs` and `composer.rs`).
 
+use std::collections::HashMap;
+
 use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::composer::Look;
@@ -47,9 +49,20 @@ pub struct UsageNoticeState {
     dismissed: String,
     last: Option<UsageNotice>,
     last_fraction: Option<f64>,
+    popup_levels: HashMap<u64, UsageLevel>,
 }
 
 impl UsageNoticeState {
+    /// Remember the last severity observed in each focused tab across tab switches.
+    pub(crate) fn popup(&mut self, tab: u64, notice: Option<UsageNotice>) -> Option<String> {
+        let Some(notice) = notice else {
+            self.popup_levels.remove(&tab);
+            return None;
+        };
+        let previous = self.popup_levels.insert(tab, notice.level);
+        (previous != Some(notice.level)).then(|| format!("{}\n{}", notice.title, notice.body))
+    }
+
     /// Notice currently visible (filtered by dismissed key; `Limit` cannot be dismissed).
     fn active(&self, s: &AppState) -> (Option<UsageNotice>, Option<f64>) {
         let view = s.usage_view();
@@ -172,6 +185,26 @@ fn measure_height(ui: &Ui, n: &UsageNotice, w: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popup_reports_severity_transitions_per_tab() {
+        let notice = |level, body: &str| Some(UsageNotice {
+            level,
+            key: body.into(),
+            title: "Usage".into(),
+            body: body.into(),
+        });
+        let mut state = UsageNoticeState::default();
+        let warn = || notice(UsageLevel::Warn, "Close to the limit.");
+        assert_eq!(state.popup(1, None), None);
+        assert_eq!(state.popup(1, warn()).as_deref(), Some("Usage\nClose to the limit."));
+        assert!(state.popup(2, warn()).is_some());
+        assert_eq!(state.popup(1, notice(UsageLevel::Warn, "The window resets soon.")), None);
+        assert!(state.popup(1, notice(UsageLevel::Limit, "The limit was reached.")).is_some());
+        assert_eq!(state.popup(1, notice(UsageLevel::Limit, "The reset time changed.")), None);
+        assert_eq!(state.popup(1, None), None);
+        assert!(state.popup(1, warn()).is_some());
+    }
 
     #[test]
     fn usage_colour_runs_from_green_to_red_smoothly() {
