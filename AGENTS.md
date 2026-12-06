@@ -23,7 +23,8 @@ its look has one source app to copy from:
   reinterpreting; don't share a crate. Note in the commit message what was copied from where.
 * **Commit with every feature.** Commit (and push) immediately after finishing each feature,
   before starting the next one — never batch multiple features into one commit or leave a
-  finished feature uncommitted. Include yourself as co-author.
+  finished feature uncommitted. Include yourself as co-author unless you don't support that,
+  then add '(AI)' in the commit message.
 * A request about one area ("do the sidebar") means: finish that area properly, and keep the
   rest compiling with minimal placeholders.
 
@@ -539,3 +540,10 @@ size. `cargo run -- --dump-config` prints the complete built-in configuration.
 Follow the mobile app's architecture, design, and effects 1:1 (`~/Projects/agy-pocket/android-egui` and its `aesthetic.md`). Do not make your own stylistic decisions.
 
 Close the app if it's needed to recompile unless your system prompt (with the overlay) includes any information that you're running inside the app
+
+Please don't generate a seperate branch or directory for features if you're working directly on the Chlebqowy/acrux project (it should be fine on forks)
+
+If a FOSS project with a permissive license that works with is already there for a wanted feature and it is at least a bit established (min. 50 stars on github, evaluate it yourself for the project for apps with the vcs on other platforms), copy it directly and modify for the purpose
+
+There is or is planned a premium version with a subscription but it being possible to be bypassed is intended. It is just a system of trust. Don't include a strong drm (you can add some checking but it still shouldn't be excessive), so for example no checking if the source code has been modified.
+Maybe make it so that the premium version is an extention that's a seperate, proprietary binary
