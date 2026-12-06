@@ -436,10 +436,21 @@ impl HexEditorState {
                     let (rect, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
                     let p = ui.painter();
 
-                    // Active-row highlight (orbital selected-line tint)
+                    let hex_x0 = rect.left() + hex_pad_l + offset_w;
+                    let div_x = hex_x0 + hex_block_w + div_gap * 0.5;
+                    let ascii_x0 = hex_x0 + hex_block_w + div_gap;
+
+                    // Active-row highlight (orbital selected-line tint with halo on the selected cell)
                     if row == selected_row {
+                        let sel_col = self.cursor % cols;
+                        let cursor_x = if self.focus_ascii {
+                            ascii_x0 + sel_col as f32 * ascii_cell_w + ascii_cell_w * 0.5
+                        } else {
+                            let extra_mid = if sel_col >= mid_col { mid_gap } else { 0.0 };
+                            hex_x0 + sel_col as f32 * byte_cell_w + extra_mid + (byte_cell_w - 1.0) * 0.5
+                        };
                         let fx_now = fx::Fx::of(ui.ctx());
-                        fx::selected_line::paint_selected_line(p, rect, t.fx.agent, fx_now, None);
+                        fx::selected_line::paint_selected_line(p, rect, t.fx.agent, fx_now, Some(cursor_x));
                         fx_now.animate(ui.ctx());
                     }
 
@@ -452,10 +463,6 @@ impl HexEditorState {
                     let off_col = if row == selected_row { t.accent } else { t.muted };
                     let off_g = TextStyle::new(Family::Mono, Weight::W400, hex_font).galley(ui, &off_str, off_col);
                     p.galley(pos2(rect.left() + hex_pad_l, rect.center().y - off_g.size().y / 2.0), off_g, off_col);
-
-                    let hex_x0 = rect.left() + hex_pad_l + offset_w;
-                    let div_x = hex_x0 + hex_block_w + div_gap * 0.5;
-                    let ascii_x0 = hex_x0 + hex_block_w + div_gap;
 
                     // Vertical separator between hex bytes and ASCII letters.
                     p.vline(div_x, rect.y_range(), Stroke::new(1.0, fade(t.border, 0.7)));

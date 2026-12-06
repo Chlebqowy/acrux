@@ -88,7 +88,8 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
 src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [path]`, F4, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`), with local
                     file I/O, `syntect` live syntax highlighting, `fx::selected_line` orbital line
-                    aura, `fx::composer` floating glass bottom status bar, diff gutter, splits
+                    aura, `fx::work_surface_notched` custom border routing around the floating mode
+                    guide popups, `fx::composer` floating glass bottom status bar, diff gutter, splits
                     (`vsplit`/`hsplit`), multi-cursors, command (`>`) and shell (`$`) bars, and
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
                     `view.rs`, `mod.rs`)

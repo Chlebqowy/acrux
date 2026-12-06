@@ -14,11 +14,12 @@ use super::highlight::{
     DiffMark, HighlightOpts, build_editor_layout_job, find_matches, matching_bracket_line,
     parse_goto_line,
 };
-use super::{BarKind, DEFAULT_FONT_SIZE, EditorMode, EditorPane, EditorState};
+use super::{BarKind, DEFAULT_FONT_SIZE, EditorMode, EditorPane, EditorState, is_previewable};
 use crate::ui::fonts::{self, TextStyle, Weight};
 use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line};
 use crate::ui::fx::{self, BoxShadow, Ease, Fx};
 use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::markdown;
 use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{CODE, CODE_LINE, COMMAND, CONTROL, META, PATH_VALUE, TEXT, TEXT_BOLD};
@@ -137,14 +138,17 @@ impl<'a> TuiKey<'a> {
     }
 }
 
-/// Mobile's `.segmented` pill switch (`Visual | Hex`).
-fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode> {
-    const MODES: [EditorMode; 2] = [EditorMode::Visual, EditorMode::Hex];
-    const LABELS: [&str; 2] = ["Visual", "Hex"];
-    let cur = MODES.iter().position(|m| *m == active).unwrap_or(0);
-    let galleys: Vec<_> = LABELS.iter().map(|l| CONTROL.galley(ui, l, Color32::WHITE)).collect();
+/// Mobile's `.segmented` pill switch (`Visual | [View |] Hex`).
+fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode, can_preview: bool) -> Option<EditorMode> {
+    let segments: &[(EditorMode, &str)] = if can_preview {
+        &[(EditorMode::Visual, "Visual"), (EditorMode::Preview, "View"), (EditorMode::Hex, "Hex")]
+    } else {
+        &[(EditorMode::Visual, "Visual"), (EditorMode::Hex, "Hex")]
+    };
+    let galleys = segments.iter().map(|(_, label)| CONTROL.galley(ui, label, Color32::WHITE));
+    let galleys: Vec<_> = galleys.collect();
     let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 14.0;
-    let n = LABELS.len() as f32;
+    let n = segments.len() as f32;
     let size = vec2(2.0 + 6.0 + n * btn_w + (n - 1.0) * 2.0, SEG_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter().clone();
@@ -153,17 +157,18 @@ fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode
     p.rect_stroke(rect, RADIUS_PILL, Stroke::new(1.0, t.border), StrokeKind::Inside);
 
     let mut picked = None;
-    for (i, g) in galleys.into_iter().enumerate() {
+    for (i, ((mode, label), g)) in segments.iter().copied().zip(galleys).enumerate() {
         let b = Rect::from_min_size(
             pos2(rect.left() + 4.0 + i as f32 * (btn_w + 2.0), rect.top() + 4.0),
             vec2(btn_w, SEG_H - 8.0),
         );
-        let resp = ui.interact(b, ui.scope_id().with(("ed-seg", LABELS[i])), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, i == cur, LABELS[i]));
+        let selected = active == mode;
+        let resp = ui.interact(b, ui.scope_id().with(("ed-seg", label)), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let fg = if i == cur {
+        let fg = if selected {
             fx::box_shadows(&p, b, RADIUS_PILL, &[BoxShadow::new(0.0, 2.0, 10.0, 0.0, fade(t.ramp[1], 0.35))]);
             gradient_rect(&p, b, RADIUS_PILL, &t.fill_grad());
             t.on_fill
@@ -172,8 +177,8 @@ fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode
             mix(t.text, h, t.muted)
         };
         p.galley(b.center() - g.size() / 2.0, g, fg);
-        if resp.clicked() && i != cur {
-            picked = Some(MODES[i]);
+        if resp.clicked() && !selected {
+            picked = Some(mode);
         }
     }
     picked
@@ -183,11 +188,12 @@ fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode
 fn toolbar<R>(
     ui: &mut Ui,
     id: Id,
+    width: f32,
     right_w: f32,
     left: impl FnOnce(&mut Ui),
     right: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let vw = ui.available_width();
+    let vw = width.min(ui.available_width()).max(right_w.min(ui.available_width()));
     let (outer, _) = ui.allocate_exact_size(vec2(vw, SEG_H), Sense::hover());
     let right_rect = Rect::from_min_size(pos2((outer.right() - right_w).max(outer.left()), outer.top()), vec2(right_w.min(vw), SEG_H));
     let left_rect = Rect::from_min_max(outer.min, pos2((right_rect.left() - 6.0).max(outer.left()), outer.bottom()));
@@ -232,13 +238,13 @@ pub fn show(
     // Handle micro keyboard shortcuts before widgets consume them.
     let mut triggered: Vec<MicroAction> = Vec::new();
     let zoom_delta = ui.input(|i| i.zoom_delta());
-    if (zoom_delta - 1.0).abs() > 0.01 {
+    if ed.active().mode != EditorMode::Preview && (zoom_delta - 1.0).abs() > 0.01 {
         ed.active_mut().zoom_scale(zoom_delta);
     }
 
     // Collect matching micro actions from key presses (unless typing in find/command bar,
     // where only Escape is intercepted).
-    let in_aux_bar = ed.cmd_bar.is_some() || ed.active().find_open && ui.ctx().memory(|m| {
+    let in_aux_bar = ed.cmd_bar.is_some() || ed.active().mode != EditorMode::Preview && ed.active().find_open && ui.ctx().memory(|m| {
         m.focused().is_some_and(|fid| fid == base_id.with("find-input"))
     });
     ui.input_mut(|input| {
@@ -292,6 +298,8 @@ pub fn show(
     let dirty = ed.active().is_dirty();
     let locked = ed.active().unreadable;
     let hex = ed.active().mode == EditorMode::Hex;
+    let preview = ed.active().mode == EditorMode::Preview;
+    let can_preview = ed.open_path().is_some_and(is_previewable);
     let can_undo = ed.active().can_undo();
     let can_redo = ed.active().can_redo();
     let find_open = ed.active().find_open;
@@ -302,9 +310,12 @@ pub fn show(
     let file_name = ed.active().display_name(ed.settings.basename);
     let full_path = ed.active().open_path.clone().unwrap_or_else(|| "Untitled".to_owned());
 
+    let guide_cards = crate::ui::mode::guide_cards(ui.ctx());
     let save_label = if dirty { "Save" } else { "Saved" };
     let save_key = TuiKey::new(save_label, KeyLook::Agent).enabled(!locked && dirty);
     let save_w = save_key.width(ui);
+    let bar_top = ui.cursor().top();
+    let bar_w = fx::toolbar_width(area, bar_top, SEG_H, save_w + 76.0, &guide_cards, GAP);
 
     let mut want_open = false;
     let mut want_close = false;
@@ -315,6 +326,7 @@ pub fn show(
     want_save |= toolbar(
         ui,
         base_id,
+        bar_w,
         save_w,
         |ui| {
             if TuiKey::new("Open", KeyLook::Tone(t.info)).icon(Icon::Folder, 13.0).show(ui, t).on_hover_text("Open file (Ctrl+O)").clicked() {
@@ -323,7 +335,7 @@ pub fn show(
             if TuiKey::new("Close", KeyLook::Tone(t.muted)).icon(Icon::Close, 12.0).show(ui, t).on_hover_text("Close pane / tab (Ctrl+Q)").clicked() {
                 want_close = true;
             }
-            want_mode = mode_switch(ui, t, ed.active().mode);
+            want_mode = mode_switch(ui, t, ed.active().mode, can_preview);
             let badge = if dirty { format!("{file_name} ●") } else { file_name.clone() };
             TuiKey::new(&badge, KeyLook::Tone(t.warning))
                 .static_label()
@@ -332,51 +344,51 @@ pub fn show(
                 .on_hover_text(&full_path);
 
             let toggle = |on: bool| if on { KeyLook::Agent } else { KeyLook::Tone(t.info) };
-            if TuiKey::new("Find", toggle(find_open)).show(ui, t).on_hover_text("Find or :line (Ctrl+F / Ctrl+L)").clicked() {
+            if !preview && TuiKey::new("Find", toggle(find_open)).show(ui, t).on_hover_text("Find or :line (Ctrl+F / Ctrl+L)").clicked() {
                 let p = ed.active_mut();
                 p.find_open = !p.find_open;
                 if p.find_open {
                     p.focus_find = true;
                 }
             }
-            if TuiKey::new("Undo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_undo).show(ui, t).on_hover_text("Undo (Ctrl+Z)").clicked() {
+            if !preview && TuiKey::new("Undo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_undo).show(ui, t).on_hover_text("Undo (Ctrl+Z)").clicked() {
                 ed.active_mut().undo();
             }
-            if TuiKey::new("Redo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_redo).show(ui, t).on_hover_text("Redo (Ctrl+Y)").clicked() {
+            if !preview && TuiKey::new("Redo", KeyLook::Tone(t.ramp[2])).enabled(!locked && can_redo).show(ui, t).on_hover_text("Redo (Ctrl+Y)").clicked() {
                 ed.active_mut().redo();
             }
-            if TuiKey::new("Indent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Indent line").clicked() {
+            if !preview && TuiKey::new("Indent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Indent line").clicked() {
                 let ts = ed.settings.tabsize_for(&ed.active().filetype());
                 ed.active_mut().indent_lines(false, ts);
             }
-            if TuiKey::new("Dedent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Dedent line (Shift+Tab)").clicked() {
+            if !preview && TuiKey::new("Dedent", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Dedent line (Shift+Tab)").clicked() {
                 let ts = ed.settings.tabsize_for(&ed.active().filetype());
                 ed.active_mut().indent_lines(true, ts);
             }
-            if TuiKey::new("Dup", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Duplicate active line").clicked() {
+            if !preview && TuiKey::new("Dup", KeyLook::Tone(t.muted)).enabled(!locked && !hex).show(ui, t).on_hover_text("Duplicate active line").clicked() {
                 ed.active_mut().duplicate_lines();
             }
             if TuiKey::new("Split", toggle(ed.panes.len() > 1)).show(ui, t).on_hover_text("Vertical split (Ctrl+A / Ctrl+D switch splits)").clicked() {
                 ed.split_pane(true, None);
             }
-            if TuiKey::new("Wrap", toggle(wrap)).show(ui, t).on_hover_text("Toggle line wrap (Alt+Z)").clicked() {
+            if !preview && TuiKey::new("Wrap", toggle(wrap)).show(ui, t).on_hover_text("Toggle line wrap (Alt+Z)").clicked() {
                 ed.active_mut().wrap = !wrap;
             }
-            if !hex
+            if !preview && !hex
                 && TuiKey::new("Highlight", toggle(highlight)).show(ui, t).on_hover_text("Toggle syntax highlighting").clicked()
             {
                 ed.active_mut().highlight = !highlight;
             }
-            if TuiKey::new("A−", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom out (Alt+Shift+-)").clicked() {
+            if !preview && TuiKey::new("A−", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom out (Alt+Shift+-)").clicked() {
                 ed.active_mut().zoom_by(-1.0);
             }
-            if (font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
+            if !preview && (font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
                 let pct = format!("{}%", ((font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
                 if TuiKey::new(&pct, KeyLook::Agent).show(ui, t).on_hover_text("Reset zoom (Alt+Shift+0)").clicked() {
                     ed.active_mut().reset_zoom();
                 }
             }
-            if TuiKey::new("A+", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom in (Alt+Shift+=)").clicked() {
+            if !preview && TuiKey::new("A+", KeyLook::Tone(t.info)).show(ui, t).on_hover_text("Zoom in (Alt+Shift+=)").clicked() {
                 ed.active_mut().zoom_by(1.0);
             }
             if TuiKey::new("Reload", KeyLook::Tone(t.warning)).enabled(has_path).show(ui, t).on_hover_text("Reload from disk (Ctrl+R)").clicked() {
@@ -396,30 +408,32 @@ pub fn show(
     } else if want_close {
         ed.close_active_pane();
     } else if let Some(mode) = want_mode {
-        if ed.active().is_dirty() {
-            toast = Some("Save changes before switching Visual / Hex mode".into());
-        } else if let Some(p) = ed.active().open_path.clone()
-            && !demo
-        {
-            ed.active_mut().load_file(Path::new(&p), mode);
-        } else {
-            let pane = ed.active_mut();
-            match (pane.mode, mode) {
-                (EditorMode::Visual, EditorMode::Hex) => {
-                    pane.hex.load(pane.draft.as_bytes().to_vec());
-                    pane.mode = EditorMode::Hex;
-                }
-                (EditorMode::Hex, EditorMode::Visual) => {
-                    if let Ok(text) = String::from_utf8(pane.hex.bytes.clone()) {
-                        pane.mode = EditorMode::Visual;
-                        pane.saved_content = text.clone();
-                        pane.draft = text;
-                        pane.reset_history(&pane.saved_content.clone());
-                    } else {
-                        toast = Some("Hex buffer is not valid UTF-8 text".into());
+        if !ed.active_mut().switch_text_mode(mode) {
+            if ed.active().is_dirty() {
+                toast = Some("Save changes before switching to or from Hex mode".into());
+            } else if let Some(p) = ed.active().open_path.clone()
+                && !demo
+            {
+                ed.active_mut().load_file(Path::new(&p), mode);
+            } else {
+                let pane = ed.active_mut();
+                match (pane.mode, mode) {
+                    (EditorMode::Visual | EditorMode::Preview, EditorMode::Hex) => {
+                        pane.hex.load(pane.draft.as_bytes().to_vec());
+                        pane.mode = EditorMode::Hex;
                     }
+                    (EditorMode::Hex, EditorMode::Visual | EditorMode::Preview) => {
+                        if let Ok(text) = String::from_utf8(pane.hex.bytes.clone()) {
+                            pane.mode = mode;
+                            pane.saved_content = text.clone();
+                            pane.draft = text;
+                            pane.reset_history(&pane.saved_content.clone());
+                        } else {
+                            toast = Some("Hex buffer is not valid UTF-8 text".into());
+                        }
+                    }
+                    _ => pane.mode = mode,
                 }
-                _ => pane.mode = mode,
             }
         }
     } else if want_reload {
@@ -435,7 +449,7 @@ pub fn show(
     ui.add_space(GAP);
 
     // 2. Find & Go-to-line bar (.ve-findbar)
-    if ed.active().find_open {
+    if ed.active().mode != EditorMode::Preview && ed.active().find_open {
         show_find_bar(ui, ed.active_mut(), t, base_id.with("find-input"));
         ui.add_space(GAP);
     }
@@ -491,7 +505,18 @@ pub fn show(
         let is_active = idx == active_pane;
         let mut child = ui.new_child(UiBuilder::new().max_rect(pane_rect).id_salt((base_id, "pane", pane.id)));
         child.set_clip_rect(pane_rect.intersect(ui.clip_rect()));
-        if show_pane(&mut child, pane, pane_rect, t, frost, &settings, is_active, keyboard, pane_count > 1) {
+        if show_pane(
+            &mut child,
+            pane,
+            pane_rect,
+            t,
+            frost,
+            &settings,
+            is_active,
+            keyboard,
+            pane_count > 1,
+            &guide_cards,
+        ) {
             clicked_pane = Some(idx);
         }
     }
@@ -675,16 +700,28 @@ fn show_pane(
     is_active: bool,
     keyboard: bool,
     multi_pane: bool,
+    guide_cards: &[Rect],
 ) -> bool {
     let border = if multi_pane && is_active { t.line } else { t.fx.border };
     let fx_now = Fx::of(ui.ctx());
-    fx::work_surface(ui.painter(), surface, t.work.background, border, frost, fx_now);
+    let notched = fx::work_surface_notched(
+        ui.painter(),
+        surface,
+        t.work.background,
+        border,
+        frost,
+        fx_now,
+        guide_cards,
+        GAP,
+    );
 
     let mut became_active = false;
     let total_lines = pane.total_lines();
     pane.active_line = pane.active_line.clamp(1, total_lines);
 
-    let inner = surface.shrink(1.0);
+    let layer_id = ui.painter().layer_id();
+    let start_idx = ui.ctx().graphics(|g| g.get(layer_id).map_or(0, |l| l.next_idx().0));
+    let inner = notched.inner;
     let mut inner_ui = ui.new_child(UiBuilder::new().max_rect(inner));
     inner_ui.set_clip_rect(inner.intersect(ui.clip_rect()));
 
@@ -692,161 +729,235 @@ fn show_pane(
         inner_ui.centered_and_justified(|ui| {
             ui.label(egui::RichText::new("File cannot be displayed as text").color(t.muted));
         });
-        return false;
-    }
-
-    let font_size = pane.font_size;
-    if pane.mode == EditorMode::Hex {
+    } else if pane.mode == EditorMode::Hex {
+        let font_size = pane.font_size;
         let keys = (keyboard && is_active).then(|| std::mem::take(&mut pane.focus_editor));
-        return pane.hex.show(&mut inner_ui, t, inner.height(), font_size, pane.id, keys);
-    }
-    if pane.poll_git_baseline() {
-        inner_ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
-    }
-    let diff_marks = if settings.diffgutter { pane.diff_marks() } else { Vec::new() };
-    let ft = pane.filetype();
-    let show_tabs = settings.show_tabs_for(&ft);
-    let match_brace_line = if settings.highlight_matching_brace() {
-        matching_bracket_line(&pane.draft, pane.active_line).map(|(_, ln)| ln)
+        became_active = pane.hex.show(&mut inner_ui, t, inner.height(), font_size, pane.id, keys);
+    } else if pane.mode == EditorMode::Preview {
+        let viewport = preview_viewport(inner, guide_cards);
+        became_active = inner_ui.rect_contains_pointer(viewport)
+            && inner_ui.input(|input| input.pointer.primary_pressed());
+        if viewport.is_positive() {
+            let mut preview_ui = inner_ui.new_child(UiBuilder::new().max_rect(viewport));
+            preview_ui.set_clip_rect(viewport.intersect(inner_ui.clip_rect()));
+            show_preview(&mut preview_ui, pane, t, viewport.height());
+        }
     } else {
-        None
-    };
-    let query = if pane.find_open && parse_goto_line(&pane.find_query, total_lines).is_none() {
-        pane.find_query.clone()
-    } else {
-        String::new()
-    };
-    let path_str = pane.open_path.clone().unwrap_or_else(|| "untitled.txt".to_owned());
-    let highlight = pane.highlight && pane.mode == EditorMode::Visual;
-    let wrap = pane.wrap;
-    let active_line = pane.active_line;
-    let extra_lines = pane.extra_lines.clone();
+        if pane.poll_git_baseline() {
+            inner_ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        }
+        let font_size = pane.font_size;
+        let diff_marks = if settings.diffgutter { pane.diff_marks() } else { Vec::new() };
+        let ft = pane.filetype();
+        let show_tabs = settings.show_tabs_for(&ft);
+        let match_brace_line = if settings.highlight_matching_brace() {
+            matching_bracket_line(&pane.draft, pane.active_line).map(|(_, ln)| ln)
+        } else {
+            None
+        };
+        let query = if pane.find_open && parse_goto_line(&pane.find_query, total_lines).is_none() {
+            pane.find_query.clone()
+        } else {
+            String::new()
+        };
+        let path_str = pane.open_path.clone().unwrap_or_else(|| "untitled.txt".to_owned());
+        let highlight = pane.highlight && pane.mode == EditorMode::Visual;
+        let wrap = pane.wrap;
+        let active_line = pane.active_line;
+        let extra_lines = pane.extra_lines.clone();
 
-    let scroll = if wrap {
-        egui::ScrollArea::vertical()
-    } else {
-        egui::ScrollArea::both()
-    };
+        let scroll = if wrap {
+            egui::ScrollArea::vertical()
+        } else {
+            egui::ScrollArea::both()
+        };
 
-    scroll
-        // Per file, so one file's scroll position never carries over to the next.
-        .id_salt(("acrux-ed-scroll", pane.id, &path_str))
-        .max_height(inner.height())
-        .auto_shrink([false, false])
-        .show(&mut inner_ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
+        scroll
+            // Per file, so one file's scroll position never carries over to the next.
+            .id_salt(("acrux-ed-scroll", pane.id, &path_str))
+            .max_height(inner.height())
+            .auto_shrink([false, false])
+            .show(&mut inner_ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
 
-                // Line number + diff gutter
-                if settings.ruler
-                    && let Some(ln) = paint_gutter(
-                        ui,
-                        t,
-                        total_lines,
-                        active_line,
-                        &extra_lines,
-                        &diff_marks,
-                        font_size,
-                        pane.id,
-                    )
-                {
-                    pane.goto_line(ln);
-                    became_active = true;
-                }
-
-                // Editable code body with orbital active-line effect
-                let body_margin = egui::Margin::symmetric(8, 8);
-                egui::Frame::new().inner_margin(body_margin).show(ui, |ui| {
-                    let avail_w = ui.available_width().max(240.0);
-                    let font = fonts::mono(Weight::W400, font_size);
-                    let row_h = ui.fonts_mut(|f| f.row_height(&font)).max(12.0);
-                    let origin_y = ui.cursor().top();
-
-                    // Paint active-line orbital aura + extra multi-cursor line highlights
-                    paint_line_aura(ui, t, origin_y, active_line, row_h, is_active);
-                    for &extra_ln in &extra_lines {
-                        if extra_ln != active_line {
-                            paint_line_aura(ui, t, origin_y, extra_ln, row_h, false);
-                        }
-                    }
-
-                    let edit_id = Id::unique(("acrux-ed-body", pane.id));
-                    let wrap_w = if wrap { avail_w } else { f32::INFINITY };
-                    let tokens_ref = t;
-                    let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _wrap_width: f32| {
-                        let job = build_editor_layout_job(
-                            buf.as_str(),
-                            &HighlightOpts {
-                                path: &path_str,
-                                font_size,
-                                wrap_width: wrap_w,
-                                highlight,
-                                query: &query,
-                                match_brace_line,
-                                show_tabs,
-                                tokens: tokens_ref,
-                            },
-                        );
-                        ui.fonts_mut(|f| f.layout_job(job))
-                    };
-
-                    let output = egui::TextEdit::multiline(&mut pane.draft)
-                        .id(edit_id)
-                        .frame(egui::Frame::NONE)
-                        .margin(egui::Margin::ZERO)
-                        .desired_width(avail_w)
-                        .desired_rows(((inner.height() - 20.0) / row_h).floor().max(8.0) as usize)
-                        .layouter(&mut layouter)
-                        .show(ui);
-
-                    if std::mem::take(&mut pane.focus_editor) && is_active {
-                        output.response.request_focus();
-                    }
-                    if output.response.clicked() || output.response.gained_focus() {
+                    // Line number + diff gutter
+                    if settings.ruler
+                        && let Some(ln) = paint_gutter(
+                            ui,
+                            t,
+                            total_lines,
+                            active_line,
+                            &extra_lines,
+                            &diff_marks,
+                            font_size,
+                            pane.id,
+                        )
+                    {
+                        pane.goto_line(ln);
                         became_active = true;
                     }
 
-                    // Apply programmatic line jump (from gutter click, :goto, match nav, bracket jump)
-                    if let Some(target_ln) = pane.pending_cursor_line.take() {
-                        let char_idx = line_start_char_index(&pane.draft, target_ln);
-                        let mut state = output.state.clone();
-                        let c = CCursor::new(char_idx);
-                        state.cursor.set_char_range(Some(CCursorRange::one(c)));
-                        egui::TextEdit::store_state(ui.ctx(), edit_id, state);
-                        let target_y = origin_y + (target_ln.saturating_sub(1) as f32) * row_h;
-                        ui.scroll_to_rect(
-                            // The visible width: a line jump must not scroll sideways.
-                            Rect::from_x_y_ranges(ui.clip_rect().x_range(), target_y..=target_y + row_h),
-                            Some(Align::Center),
-                        );
-                    } else if let Some(range) = output.cursor_range {
-                        let idx: CharIndex = range.primary.index;
-                        let (ln, col) = char_index_to_line_col(&pane.draft, idx.0);
-                        pane.active_line = ln;
-                        pane.active_col = col;
-                    }
+                    // Editable code body with orbital active-line effect
+                    let body_margin = egui::Margin::symmetric(8, 8);
+                    egui::Frame::new().inner_margin(body_margin).show(ui, |ui| {
+                        let avail_w = ui.available_width().max(240.0);
+                        let font = fonts::mono(Weight::W400, font_size);
+                        let row_h = ui.fonts_mut(|f| f.row_height(&font)).max(12.0);
+                        let origin_y = ui.cursor().top();
+                        let aura_area = ui.available_rect_before_wrap();
 
-                    if output.response.changed() {
-                        let snap = pane.draft.clone();
-                        pane.record_edit(&snap);
-                    }
+                        let edit_id = Id::unique(("acrux-ed-body", pane.id));
+                        let wrap_w = if wrap { avail_w } else { f32::INFINITY };
+                        let tokens_ref = t;
+                        let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _wrap_width: f32| {
+                            let job = build_editor_layout_job(
+                                buf.as_str(),
+                                &HighlightOpts {
+                                    path: &path_str,
+                                    font_size,
+                                    wrap_width: wrap_w,
+                                    highlight,
+                                    query: &query,
+                                    match_brace_line,
+                                    show_tabs,
+                                    tokens: tokens_ref,
+                                },
+                            );
+                            ui.fonts_mut(|f| f.layout_job(job))
+                        };
+
+                        let text_layer = ui.painter().layer_id();
+                        let text_start = ui.ctx().graphics(|g| g.get(text_layer).map_or(0, |l| l.next_idx().0));
+                        let output = egui::TextEdit::multiline(&mut pane.draft)
+                            .id(edit_id)
+                            .frame(egui::Frame::NONE)
+                            .margin(egui::Margin::ZERO)
+                            .desired_width(avail_w)
+                            .desired_rows(((inner.height() - 20.0) / row_h).floor().max(8.0) as usize)
+                            .layouter(&mut layouter)
+                            .show(ui);
+
+                        if std::mem::take(&mut pane.focus_editor) && is_active {
+                            output.response.request_focus();
+                        }
+                        if output.response.clicked() || output.response.gained_focus() {
+                            became_active = true;
+                        }
+
+                        // Apply programmatic line jump (from gutter click, :goto, match nav, bracket jump)
+                        let mut aura_cursor = output.cursor_range.map(|r| r.primary);
+                        if let Some(target_ln) = pane.pending_cursor_line.take() {
+                            let char_idx = line_start_char_index(&pane.draft, target_ln);
+                            let mut state = output.state.clone();
+                            let c = CCursor::new(char_idx);
+                            state.cursor.set_char_range(Some(CCursorRange::one(c)));
+                            egui::TextEdit::store_state(ui.ctx(), edit_id, state);
+                            aura_cursor = Some(c);
+                            let target_y = origin_y + (target_ln.saturating_sub(1) as f32) * row_h;
+                            ui.scroll_to_rect(
+                                // The visible width: a line jump must not scroll sideways.
+                                Rect::from_x_y_ranges(ui.clip_rect().x_range(), target_y..=target_y + row_h),
+                                Some(Align::Center),
+                            );
+                        } else if let Some(range) = output.cursor_range {
+                            let idx: CharIndex = range.primary.index;
+                            let (ln, col) = char_index_to_line_col(&pane.draft, idx.0);
+                            pane.active_line = ln;
+                            pane.active_col = col;
+                        }
+
+                        // Paint active-line orbital aura (halo tracks the text cursor) + extra
+                        // multi-cursor line highlights, then move those shapes behind the text.
+                        let aura_start = ui.ctx().graphics(|g| g.get(text_layer).map_or(0, |l| l.next_idx().0));
+                        let band_area = Rect::from_x_y_ranges(
+                            aura_area.left().min(output.response.rect.left())..=aura_area.right().max(output.response.rect.right()),
+                            aura_area.y_range(),
+                        );
+                        let cursor = aura_cursor.unwrap_or_else(|| {
+                            CCursor::new(line_col_to_char_index(&pane.draft, pane.active_line, pane.active_col))
+                        });
+                        let cursor_rect = output.galley.pos_from_cursor(cursor).translate(output.galley_pos.to_vec2());
+                        let active_y = (cursor_rect.top(), cursor_rect.bottom().max(cursor_rect.top() + row_h));
+                        paint_line_aura(ui, t, band_area, active_y, is_active, Some(cursor_rect.center().x));
+                        for &extra_ln in &extra_lines {
+                            if extra_ln != pane.active_line {
+                                let extra_c = CCursor::new(line_start_char_index(&pane.draft, extra_ln));
+                                let extra_r = output.galley.pos_from_cursor(extra_c).translate(output.galley_pos.to_vec2());
+                                let extra_y = (extra_r.top(), extra_r.bottom().max(extra_r.top() + row_h));
+                                paint_line_aura(ui, t, band_area, extra_y, false, None);
+                            }
+                        }
+                        let aura_end = ui.ctx().graphics(|g| g.get(text_layer).map_or(0, |l| l.next_idx().0));
+                        move_shapes_before(ui.ctx(), text_layer, text_start, aura_start, aura_end);
+
+                        if output.response.changed() {
+                            let snap = pane.draft.clone();
+                            pane.record_edit(&snap);
+                        }
+                    });
                 });
             });
-        });
+    }
+
+    if notched.is_notched() || notched.bands.len() > 1 {
+        fx::clip_shapes_to_bands(ui.ctx(), layer_id, start_idx, &notched.bands);
+    }
 
     became_active
 }
 
-/// Paints Orbit's orbital prompt aura (`fx::selected_line`) behind `line_1based`.
-fn paint_line_aura(ui: &Ui, t: &Tokens, origin_y: f32, line_1based: usize, row_h: f32, active: bool) {
-    let area = ui.available_rect_before_wrap();
+fn preview_viewport(inner: Rect, guide_cards: &[Rect]) -> Rect {
+    let mut viewport = inner;
+    for guide in guide_cards {
+        let cutout = guide.expand(GAP + 1.0);
+        if viewport.intersects(cutout) {
+            if cutout.left() - viewport.left() >= 148.0 {
+                viewport.max.x = cutout.left();
+            } else {
+                viewport.min.y = cutout.bottom().min(viewport.bottom());
+            }
+        }
+    }
+    viewport
+}
+
+fn show_preview(ui: &mut Ui, pane: &EditorPane, t: &Tokens, height: f32) {
+    egui::ScrollArea::vertical()
+        .id_salt(("editor-preview-scroll", pane.open_path.as_deref()))
+        .max_height(height)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let column_width = ui.available_width().min(780.0);
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 0.0),
+                Layout::top_down(Align::Center),
+                |ui| {
+                    ui.allocate_ui_with_layout(vec2(column_width, 0.0), Layout::top_down(Align::Min), |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin { left: 14, right: 14, top: 6, bottom: 8 })
+                            .show(ui, |ui| {
+                                ui.set_width((column_width - 28.0).max(0.0));
+                                if pane.draft.trim().is_empty() {
+                                    ui.label(TEXT.rich("Empty document").color(t.muted));
+                                } else {
+                                    markdown::show(ui, &pane.draft, true, t);
+                                }
+                            });
+                    });
+                },
+            );
+        });
+}
+
+/// Paints Orbit's orbital prompt aura (`fx::selected_line`) behind the visual row `y_range`.
+fn paint_line_aura(ui: &Ui, t: &Tokens, area: Rect, y_range: (f32, f32), active: bool, cursor_x: Option<f32>) {
     if area.width() <= 8.0 {
         return;
     }
-    let y0 = origin_y + (line_1based.saturating_sub(1) as f32) * row_h;
     let band = Rect::from_min_max(
-        pos2(area.left() - 4.0, y0 - 1.5),
-        pos2(area.right() + 4.0, y0 + row_h + 1.5),
+        pos2(area.left() - 4.0, y_range.0 - 1.5),
+        pos2(area.right() + 4.0, y_range.1 + 1.5),
     );
     let clip_rect = ui.clip_rect();
     let visible = band.intersect(clip_rect);
@@ -854,12 +965,35 @@ fn paint_line_aura(ui: &Ui, t: &Tokens, origin_y: f32, line_1based: usize, row_h
         let fx = Fx::of(ui.ctx());
         let painter = ui.painter().with_clip_rect(clip_rect);
         if active {
-            paint_selected_line(&painter, band, t.fx.agent, fx, None);
+            paint_selected_line(&painter, band, t.fx.agent, fx, cursor_x);
             fx.animate(ui.ctx());
         } else {
             paint_inactive_line(&painter, band, t.fx.agent);
         }
     }
+}
+
+/// Moves shapes in `from..end` ahead of `to..from` on `layer_id`, preserving each shape's own
+/// clip rect so post-layout backgrounds sit behind the text they surround.
+fn move_shapes_before(ctx: &egui::Context, layer_id: egui::layers::LayerId, to: usize, from: usize, end: usize) {
+    if to >= from || from >= end {
+        return;
+    }
+    ctx.graphics_mut(|g| {
+        let list = g.entry(layer_id);
+        let mut reordered = Vec::with_capacity(end - to);
+        for idx in (from..end).chain(to..from) {
+            list.mutate_shape(egui::layers::ShapeIdx(idx), |clipped| {
+                reordered.push((clipped.clip_rect, std::mem::replace(&mut clipped.shape, egui::Shape::Noop)));
+            });
+        }
+        for (offset, (clip_rect, shape)) in reordered.into_iter().enumerate() {
+            list.mutate_shape(egui::layers::ShapeIdx(to + offset), |clipped| {
+                clipped.clip_rect = clip_rect;
+                clipped.shape = shape;
+            });
+        }
+    });
 }
 
 /// Right-aligned line-number gutter with active-line bold ink and optional `diffgutter` markers.
@@ -1059,6 +1193,7 @@ fn show_status_bar(
     base_id: Id,
 ) {
     let pane = ed.active();
+    let preview = pane.mode == EditorMode::Preview;
     let dirty = pane.is_dirty();
     let total_lines = pane.total_lines();
     let active_line = pane.active_line;
@@ -1066,7 +1201,7 @@ fn show_status_bar(
     let filetype = pane.filetype();
     let filename = pane.display_name(ed.settings.basename);
     let full_path = pane.open_path.clone().unwrap_or_else(|| "Untitled".to_owned());
-    let bracket_info = matching_bracket_line(&pane.draft, active_line);
+    let bracket_info = (!preview).then(|| matching_bracket_line(&pane.draft, active_line)).flatten();
     let wrap = pane.wrap;
     let font_size = pane.font_size;
     let extra_cursors = pane.extra_lines.len();
@@ -1107,12 +1242,16 @@ fn show_status_bar(
                 status_pill(ui, left_fmt.trim(), t.soft[0], t.accent, Some(fade(t.ramp[1], 0.34)), true);
 
                 // Line counter or hex offset pill
-                let pos_text = if ed.active().mode == EditorMode::Hex {
-                    format!("0x{:04X} / {} B", ed.active().hex.cursor, ed.active().hex.bytes.len())
+                if preview {
+                    status_pill(ui, "Preview", fade(t.info, 0.16), t.info, Some(fade(t.info, 0.36)), false);
                 } else {
-                    format!("Ln {active_line}/{total_lines} · C{active_col}")
-                };
-                status_pill(ui, &pos_text, fade(t.raised, 0.72), t.text2, Some(t.border), true);
+                    let pos_text = if ed.active().mode == EditorMode::Hex {
+                        format!("0x{:04X} / {} B", ed.active().hex.cursor, ed.active().hex.bytes.len())
+                    } else {
+                        format!("Ln {active_line}/{total_lines} · C{active_col}")
+                    };
+                    status_pill(ui, &pos_text, fade(t.raised, 0.72), t.text2, Some(t.border), true);
+                }
 
                 // Matching bracket pill
                 if let Some((ch, match_ln)) = bracket_info {
@@ -1128,7 +1267,7 @@ fn show_status_bar(
                 }
 
                 // Multi-cursor pill
-                if extra_cursors > 0
+                if !preview && extra_cursors > 0
                     && status_pill_button(
                         ui,
                         &format!("{} cursors", extra_cursors + 1),
@@ -1165,12 +1304,12 @@ fn show_status_bar(
                 } else {
                     (fade(t.raised, 0.55), t.muted, Some(t.border))
                 };
-                if status_pill_button(ui, "Wrap", wrap_bg, wrap_fg, wrap_bd, true, "Toggle line wrap (Alt+Z)").clicked() {
+                if !preview && status_pill_button(ui, "Wrap", wrap_bg, wrap_fg, wrap_bd, true, "Toggle line wrap (Alt+Z)").clicked() {
                     toggle_wrap = true;
                 }
 
                 // Interactive Zoom pill when zoomed
-                if (font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
+                if !preview && (font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
                     let pct = format!("{}%", ((font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
                     if status_pill_button(
                         ui,
@@ -1273,6 +1412,12 @@ fn line_start_char_index(text: &str, line_1based: usize) -> usize {
         }
     }
     text.chars().count()
+}
+
+fn line_col_to_char_index(text: &str, line_1based: usize, col_1based: usize) -> usize {
+    let start = line_start_char_index(text, line_1based);
+    let rest_len = text.chars().skip(start).take_while(|&ch| ch != '\n').count();
+    start + col_1based.saturating_sub(1).min(rest_len)
 }
 
 fn char_index_to_line_col(text: &str, char_idx: usize) -> (usize, usize) {

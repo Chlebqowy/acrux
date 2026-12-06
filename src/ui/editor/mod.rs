@@ -1,4 +1,4 @@
-//! Native code & hex editor tab, ported from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`)
+//! Native code editor with Markdown preview and hex editing, ported from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`)
 //! and extended with desktop local file I/O, micro keyboard shortcuts, `~/.config/micro/settings.json`
 //! and `bindings.json` support, splits, multi-cursors, diff gutter, and command/shell bars.
 
@@ -30,7 +30,15 @@ const MAX_FONT_SIZE: f32 = 24.0;
 pub enum EditorMode {
     #[default]
     Visual,
+    Preview,
     Hex,
+}
+
+fn is_previewable(path: &str) -> bool {
+    let clean = path.split('#').next().unwrap_or(path);
+    clean.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx" | "mkd")
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +65,7 @@ pub struct EditorPane {
     pub saved_content: String,
     pub git_baseline: Option<String>,
     /// Populated by a background thread running `git show HEAD:<file>` so opening a file never
-    /// blocks the UI thread on subprocess startup.
+    /// stalls the UI thread on subprocess I/O.
     pending_git_baseline: Option<PendingGitBaseline>,
     pub draft: String,
     pub hex: HexEditorState,
@@ -117,6 +125,15 @@ impl EditorPane {
         } else {
             self.draft != self.saved_content
         }
+    }
+
+    fn switch_text_mode(&mut self, mode: EditorMode) -> bool {
+        if self.mode == EditorMode::Hex || mode == EditorMode::Hex {
+            return false;
+        }
+        self.mode = mode;
+        self.focus_editor = mode == EditorMode::Visual;
+        true
     }
 
     pub fn total_lines(&self) -> usize {
@@ -377,8 +394,12 @@ impl EditorPane {
     /// Loads `path` from local disk in `mode`.
     pub fn load_file(&mut self, path: &Path, mode: EditorMode) {
         let path_str = path.to_string_lossy().to_string();
+        self.mode = if mode == EditorMode::Preview && !is_previewable(&path_str) {
+            EditorMode::Visual
+        } else {
+            mode
+        };
         self.open_path = Some(path_str);
-        self.mode = mode;
         self.file_error = None;
         self.unreadable = false;
         self.extra_lines.clear();
@@ -387,7 +408,7 @@ impl EditorPane {
         self.active_col = 1;
         self.match_idx = 0;
         self.pending_cursor_line = Some(1);
-        match mode {
+        match self.mode {
             EditorMode::Hex => match std::fs::read(path) {
                 Ok(bytes) if bytes.len() > MAX_HEX_BYTES => {
                     self.unreadable = true;
@@ -403,7 +424,7 @@ impl EditorPane {
                     self.file_error = Some(format!("Could not read file: {e}"));
                 }
             },
-            EditorMode::Visual => match std::fs::read(path) {
+            EditorMode::Visual | EditorMode::Preview => match std::fs::read(path) {
                 Ok(bytes) => match String::from_utf8(bytes) {
                     Ok(text) if !text.contains('\0') => {
                         let normalized = text.replace("\r\n", "\n");
@@ -442,6 +463,9 @@ impl EditorPane {
 
     /// Saves the buffer to disk. Returns `Ok(path)` or `Err(message)`.
     pub fn save_file(&mut self, demo: bool) -> Result<String, String> {
+        if self.unreadable {
+            return Err(self.file_error.clone().unwrap_or_else(|| "File could not be read".into()));
+        }
         let Some(path) = self.open_path.clone() else {
             return Err("No file path set (use > save <path> or Open)".into());
         };
@@ -456,7 +480,7 @@ impl EditorPane {
         }
         let res = match self.mode {
             EditorMode::Hex => std::fs::write(&path, &self.hex.bytes),
-            EditorMode::Visual => std::fs::write(&path, &self.draft),
+            EditorMode::Visual | EditorMode::Preview => std::fs::write(&path, &self.draft),
         };
         match res {
             Ok(()) => {
@@ -683,6 +707,8 @@ impl EditorState {
             pane.saved_content = self.active().saved_content.clone();
             pane.git_baseline = self.active().git_baseline.clone();
             pane.draft = self.active().draft.clone();
+            pane.unreadable = self.active().unreadable;
+            pane.file_error = self.active().file_error.clone();
             pane.reset_history(&pane.draft.clone());
         }
         let at = (self.active_pane + 1).min(self.panes.len());
@@ -716,6 +742,23 @@ impl EditorState {
 
     /// Executes a micro action on the active pane; returns an optional toast message.
     pub fn apply_action(&mut self, action: MicroAction, ctx: &egui::Context, demo: bool) -> Option<String> {
+        if self.active().mode == EditorMode::Preview
+            && !matches!(
+                action,
+                MicroAction::Save
+                    | MicroAction::Reload
+                    | MicroAction::OpenFile
+                    | MicroAction::Quit
+                    | MicroAction::Escape
+                    | MicroAction::PreviousSplit
+                    | MicroAction::NextSplit
+                    | MicroAction::VSplit
+                    | MicroAction::HSplit
+                    | MicroAction::ToggleHelp
+            )
+        {
+            return None;
+        }
         if self.active().mode == EditorMode::Hex {
             let overlay_open = self.cmd_bar.is_some() || self.help_open;
             let hex = &mut self.active_mut().hex;
@@ -1116,6 +1159,31 @@ fn run_shell_command(cmd: &str, cwd: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_preview_preserves_the_dirty_draft_and_undo_history() {
+        for path in ["README.md", "GUIDE.MD#heading", "notes.markdown", "page.mdx", "docs.mkd"] {
+            assert!(is_previewable(path));
+        }
+        for path in ["", "README", "main.rs", "notes.md.txt"] {
+            assert!(!is_previewable(path));
+        }
+
+        let mut editor = EditorState::demo();
+        let pane = editor.active_mut();
+        pane.load_demo("README.md", EditorMode::Visual, "# Saved", None);
+        pane.draft = "# Draft".into();
+        pane.record_edit("# Draft");
+        assert!(pane.switch_text_mode(EditorMode::Preview));
+        assert!(pane.is_dirty());
+        editor.apply_action(MicroAction::Undo, &egui::Context::default(), true);
+        let pane = editor.active_mut();
+        assert_eq!(pane.draft, "# Draft");
+        assert!(pane.switch_text_mode(EditorMode::Visual));
+        pane.undo();
+        assert_eq!(pane.draft, "# Saved");
+        assert!(!pane.is_dirty());
+    }
 
     #[test]
     fn micro_editing_operations_work() {
