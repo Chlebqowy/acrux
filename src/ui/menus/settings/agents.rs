@@ -108,7 +108,7 @@ pub fn editor(ui: &mut Ui, form: &mut Form, t: &Tokens) {
 
 pub fn accounts(ui: &mut Ui, state: Option<&AppState>, t: &Tokens) -> Option<Ask> {
     let mut asked = None;
-    let sub = "Installing and signing in open a terminal window";
+    let sub = "Install, update, and sign in to your agents";
     section(ui, Category::Edit, Icon::Shield, "Agent accounts", sub, t, |ui| {
         for kind in AGENTS {
             let status = state.and_then(|s| s.agent_registry.get(kind));
@@ -130,10 +130,14 @@ pub fn accounts(ui: &mut Ui, state: Option<&AppState>, t: &Tokens) -> Option<Ask
                 }
                 let setup = if installed { "Update" } else { "Install" };
                 row(ui, |ui| {
-                    if system::install_command(kind).is_some()
-                        && button(ui, Btn::Secondary, None, setup, true, t)
+                    if system::install_command(kind, installed).is_some() {
+                        if button(ui, Btn::Secondary, None, setup, true, t) {
+                            asked = Some(Ask::Install(kind, installed));
+                        }
+                    } else if let Some(url) = system::install_page(kind)
+                        && button(ui, Btn::Secondary, None, "Open downloads", true, t)
                     {
-                        asked = Some(Ask::Install(kind));
+                        asked = Some(Ask::OpenUrl(url.to_owned()));
                     }
                     if system::sign_in_command(kind).is_some()
                         && button(ui, Btn::Primary, None, "Sign in", installed, t)
@@ -141,10 +145,6 @@ pub fn accounts(ui: &mut Ui, state: Option<&AppState>, t: &Tokens) -> Option<Ask
                         asked = Some(Ask::SignIn(kind));
                     }
                 });
-                if system::install_command(kind).is_none() {
-                    let why = status.map_or("Install it from its own release.", |s| s.install_hint);
-                    super::kit::wip_row(ui, &format!("{setup} from Acrux"), why, t);
-                }
             });
         }
         if button(ui, Btn::Ghost, Some(Icon::Refresh), "Check again", state.is_some(), t) {

@@ -19,7 +19,7 @@ use crate::ui::{Acrux, system};
 /// A button that acts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ask {
-    Install(BackendKind),
+    Install(BackendKind, bool),
     SignIn(BackendKind),
     CheckAgents,
     Connect { url: String, token: String },
@@ -78,7 +78,7 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
     // Demo runs (screenshots, tests) never touch the machine.
     let demo = acrux.demo.is_some();
     match ask {
-        Ask::Install(kind) => terminal(acrux, system::install_command(kind)),
+        Ask::Install(kind, update) => terminal(acrux, system::install_command(kind, update)),
         Ask::SignIn(kind) => terminal(acrux, system::sign_in_command(kind)),
         Ask::CheckAgents => {
             acrux.send(Cmd::DetectAgents);
