@@ -6,6 +6,7 @@ AppPublisher=Chlebqowy
 AppPublisherURL=https://github.com/Chlebqowy/acrux
 DefaultDirName={localappdata}\Programs\Acrux AI and Meissa
 PrivilegesRequired=lowest
+ChangesEnvironment=yes
 ArchitecturesAllowed={#AllowedArchitecture}
 ArchitecturesInstallIn64BitMode={#AllowedArchitecture}
 MinVersion=10.0
@@ -25,3 +26,6 @@ Source: "..\..\meissa\LICENSE"; DestDir: "{app}"; DestName: "Meissa-LICENSE.txt"
 [Icons]
 Name: "{userprograms}\Acrux AI"; Filename: "{app}\acrux-ai.exe"; WorkingDir: "{%USERPROFILE}"
 Name: "{userprograms}\Meissa"; Filename: "{app}\meissa.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\meissa.ico"
+
+[Code]
+#include "user-path.iss"

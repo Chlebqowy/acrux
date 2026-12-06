@@ -2,7 +2,7 @@ name: Desktop release
 
 on:
   push:
-    tags: ['v[0-9]*']
+    tags: ['v*.*.*']
   workflow_dispatch:
 
 permissions:
@@ -77,13 +77,27 @@ jobs:
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           & $compiler "/DAppVersion=$env:APP_VERSION" "/DArtifactArchitecture=$env:ARCH" `
             "/DAllowedArchitecture=$env:ALLOWED_ARCH" "/DBinaryDir=$bin" "/O$out" packaging/windows/setup.iss
-      - name: Verify install, shortcuts and uninstall
+      - name: Verify install, shortcuts, PATH and uninstall
         shell: pwsh
         run: |
           $setup = (Get-ChildItem dist -Filter '*-setup.exe').FullName
           $install = Join-Path $env:RUNNER_TEMP 'Desktop package test'
+          $originalPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           $result = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$install`"" -WindowStyle Hidden -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw "Setup exited with $($result.ExitCode)" }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($userPath -split ';') -notcontains $install) { throw 'Installer did not update user PATH' }
+          $processPath = $env:Path
+          try {
+            $env:Path = "$userPath;$processPath"
+            foreach ($app in 'acrux-ai', 'meissa') {
+              if ((Get-Command "$app.exe").Source -ne (Join-Path $install "$app.exe")) {
+                throw "PATH did not resolve $app to the installed executable"
+              }
+            }
+          } finally {
+            $env:Path = $processPath
+          }
           $programs = [Environment]::GetFolderPath('Programs')
           $shell = New-Object -ComObject WScript.Shell
           foreach ($entry in @{ 'Acrux AI' = 'acrux-ai.exe'; Meissa = 'meissa.exe' }.GetEnumerator()) {
@@ -100,6 +114,10 @@ jobs:
               (Test-Path "$install\meissa.exe") -or (Test-Path "$programs\Acrux AI.lnk") -or
               (Test-Path "$programs\Meissa.lnk")) {
             throw 'Uninstall did not remove the executables and shortcuts'
+          }
+          $restoredPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ("$restoredPath".TrimEnd(';') -ne "$originalPath".TrimEnd(';')) {
+            throw 'Uninstall did not restore user PATH'
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -132,6 +150,8 @@ jobs:
           codesign --verify --deep --strict "/Applications/Acrux AI.app"
           codesign --verify --deep --strict /Applications/Meissa.app
           test -x /Applications/Meissa.app/Contents/Resources/Meissa.command
+          /usr/local/bin/acrux-ai --help
+          /usr/local/bin/meissa --version
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
@@ -161,17 +181,34 @@ jobs:
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libfontconfig1-dev
           rustup toolchain install stable --profile minimal
           cargo +stable build --release --locked -p acrux-ai -p meissa --bins
-      - name: Build and verify Debian and RPM packages
+      - name: Build and verify Ubuntu and Debian packages and AppImages
         shell: bash
         run: |
           bash packaging/linux/build.sh deb "$APP_VERSION" target/release dist
           sudo apt-get install -y --no-install-recommends ./dist/*.deb
-          meissa --help
+          acrux-ai --help
+          meissa --version
+          bash packaging/linux/appimage.sh "$APP_VERSION" target/release dist
+      - name: Build and verify Fedora RPMs
+        shell: bash
+        run: |
           docker run --rm --volume "$PWD:/workspace" --workdir /workspace fedora:44 bash -ec '
             dnf -y install rpm-build desktop-file-utils findutils binutils tar gzip
-            bash packaging/linux/build.sh rpm "$1" target/release dist
-            dnf -y --setopt=install_weak_deps=False install ./dist/*.rpm
-            meissa --help
+            bash packaging/linux/build.sh rpm-fedora "$1" target/release dist
+            dnf -y --setopt=install_weak_deps=False install ./dist/*.fedora.*.rpm
+            acrux-ai --help
+            meissa --version
+          ' _ "$APP_VERSION"
+      - name: Build and verify openSUSE RPMs
+        shell: bash
+        run: |
+          docker run --rm --volume "$PWD:/workspace" --workdir /workspace opensuse/tumbleweed:latest bash -ec '
+            zypper --non-interactive --gpg-auto-import-keys install --no-recommends \
+              rpm-build desktop-file-utils findutils binutils tar gzip
+            bash packaging/linux/build.sh rpm-opensuse "$1" target/release dist
+            zypper --non-interactive install --no-recommends --allow-unsigned-rpm ./dist/*.opensuse.*.rpm
+            acrux-ai --help
+            meissa --version
           ' _ "$APP_VERSION"
       - uses: actions/upload-artifact@v4
         with:
@@ -179,6 +216,7 @@ jobs:
           path: |
             dist/*.deb
             dist/*.rpm
+            dist/*.AppImage
           if-no-files-found: error
 
   publish:
@@ -201,7 +239,7 @@ jobs:
         shell: bash
         run: |
           cp packaging/linux/acrux-ai.spec dist/
-          (cd dist && sha256sum -- *.exe *.pkg *.deb *.rpm *.spec > SHA256SUMS.txt)
+          (cd dist && sha256sum -- *.exe *.pkg *.deb *.rpm *.AppImage *.spec > SHA256SUMS.txt)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else

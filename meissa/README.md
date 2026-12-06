@@ -6,8 +6,9 @@ It is named after λ Orionis, the head of Orion: a star smaller and dimmer than 
 ring of dust.
 
 Install Meissa from [GitHub Releases](https://github.com/Chlebqowy/acrux/releases). The Windows
-setup and macOS installer include Acrux AI and Meissa. On Linux, download Meissa's own `.deb`
-or `.rpm`. Launch it from the app menu or run `meissa` from your Linux terminal.
+setup and macOS installer include Acrux AI and Meissa. On Linux, download Meissa's `.deb`,
+the `.rpm` for your distribution, or the portable `.AppImage`. Installed packages make
+`meissa` available from the app menu and the terminal.
 
 To run it from source, use the Acrux repo:
 

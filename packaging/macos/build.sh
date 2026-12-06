@@ -14,10 +14,12 @@ repo=$(cd "$here/../.." && pwd)
 arch=$(uname -m)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+payload="$work/payload"
+apps="$payload/Applications"
 
 make_app() {
     local name=$1 id=$2 executable=$3 icon=$4
-    local contents="$work/apps/$name.app/Contents" iconset="$work/$id.iconset" size
+    local contents="$apps/$name.app/Contents" iconset="$work/$id.iconset" size
     mkdir -p "$contents/MacOS" "$contents/Resources" "$iconset"
     install -m755 "$executable" "$contents/MacOS/$id"
     for size in 16 32 128 256 512; do
@@ -47,24 +49,28 @@ EOF
 make_app 'Acrux AI' acrux-ai "$bin_dir/acrux-ai" "$repo/assets/icon/acrux-ai.png"
 clang -fobjc-arc -framework Foundation "$here/meissa-launcher.m" -o "$work/meissa-launcher"
 make_app Meissa meissa "$work/meissa-launcher" "$repo/meissa/assets/meissa.png"
-meissa="$work/apps/Meissa.app/Contents"
+meissa="$apps/Meissa.app/Contents"
 install -m755 "$bin_dir/meissa" "$meissa/MacOS/meissa-cli"
 install -m755 "$here/Meissa.command" "$meissa/Resources/Meissa.command"
 install -m644 "$repo/meissa/LICENSE" "$meissa/Resources/LICENSE"
 codesign --force --sign - "$meissa/MacOS/meissa-cli"
 
-for app in "$work/apps/"*.app; do
+for app in "$apps/"*.app; do
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
 done
 
+mkdir -p "$payload/usr/local/bin"
+ln -s '/Applications/Acrux AI.app/Contents/MacOS/acrux-ai' "$payload/usr/local/bin/acrux-ai"
+ln -s /Applications/Meissa.app/Contents/MacOS/meissa-cli "$payload/usr/local/bin/meissa"
+
 components="$work/components.plist"
-pkgbuild --analyze --root "$work/apps" "$components"
+pkgbuild --analyze --root "$payload" "$components"
 # Upgrades should always replace the copies under /Applications.
 for index in 0 1; do
     /usr/libexec/PlistBuddy -c "Set :$index:BundleIsRelocatable false" "$components"
 done
 package="$out/acrux-ai-meissa-$version-macos-$arch.pkg"
-pkgbuild --root "$work/apps" --component-plist "$components" --install-location /Applications \
+pkgbuild --root "$payload" --component-plist "$components" --install-location / \
     --identifier io.github.chlebqowy.acrux-meissa --version "$version" "$package"
 pkgutil --payload-files "$package"

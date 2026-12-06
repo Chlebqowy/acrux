@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 4 || ! $2 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo 'Usage: build.sh deb|rpm VERSION BIN_DIR OUTPUT_DIR' >&2
+    echo 'Usage: build.sh deb|rpm-fedora|rpm-opensuse VERSION BIN_DIR OUTPUT_DIR' >&2
     exit 2
 fi
 format=$1
@@ -55,14 +55,17 @@ case "$format" in
             'libgl1-mesa-dri, mesa-vulkan-drivers, xdg-desktop-portal'
         build_deb meissa "$work/meissa" 'Terminal workspace for coding agents' '' 'x-terminal-emulator'
         ;;
-    rpm)
+    rpm|rpm-fedora|rpm-opensuse)
         stage acrux-ai "$work/payload" "$repo/assets/icon/acrux-ai.png"
         stage meissa "$work/payload" "$repo/meissa/assets/meissa.png"
         install -Dm644 "$repo/meissa/LICENSE" "$work/payload/usr/share/doc/meissa/LICENSE"
         mkdir -p "$work/rpm/SOURCES"
         tar -czf "$work/rpm/SOURCES/acrux-ai-$version-$(uname -m).tar.gz" -C "$work/payload" usr
+        suffix=${format#rpm}
+        rpm_args=()
+        if [[ -n $suffix ]]; then rpm_args=(--define "package_suffix ${suffix/-/.}"); fi
         rpmbuild -bb --define "_topdir $work/rpm" --define "_rpmdir $out" \
-            --define "app_version $version" "$here/acrux-ai.spec"
+            --define "app_version $version" "${rpm_args[@]}" "$here/acrux-ai.spec"
         for package in "$out/$(uname -m)"/*.rpm; do
             rpm -qpl "$package"
             mv "$package" "$out/"

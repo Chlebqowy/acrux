@@ -33,13 +33,16 @@ packages and publishes a single release with SHA-256 checksums. A manual run on 
 builds the same artifacts for inspection.
 
 * `packaging/windows/setup.iss` puts both executables in one per-user Inno Setup installer
-  with Start menu shortcuts. The workflow also uploads the standalone executables.
+  with Start menu shortcuts and a user PATH entry. The workflow also uploads the standalone executables.
 * `bash packaging/macos/build.sh VERSION target/release dist` creates a `.pkg` that installs
-  both apps in Applications. The Meissa launcher opens its bundled command in Terminal.
-* `bash packaging/linux/build.sh deb|rpm VERSION target/release dist` stages the desktop
-  entries, icons and binaries. Run the `deb` form with dpkg-dev and desktop-file-utils and
-  the `rpm` form with Fedora's rpm-build and desktop-file-utils. The RPM spec consumes a
-  tarball of both staged payloads and emits separate packages.
+  both apps in Applications and provides symlinks in `/usr/local/bin`. The Meissa launcher opens
+  its bundled command in Terminal.
+* `bash packaging/linux/build.sh deb|rpm-fedora|rpm-opensuse VERSION target/release dist`
+  stages the desktop entries, icons and binaries. GitHub Actions builds and checks the `.deb`
+  on Ubuntu, then tests the RPMs in Fedora and openSUSE Tumbleweed containers. Both RPMs use the
+  same spec and each distribution resolves the required shared-library providers.
+* `bash packaging/linux/appimage.sh VERSION target/release dist` produces one AppImage per
+  app with pinned versions of appimagetool and the Type 2 runtime.
 
 ## Android preview (`android/`)
 

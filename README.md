@@ -137,13 +137,16 @@ Download the package for your system from [GitHub Releases](https://github.com/C
 
 | System | Download and install |
 |---|---|
-| Windows 10/11 | Run the `-setup.exe` for x64 or ARM64. It installs Acrux AI and Meissa for your account and puts both in the Start menu. Standalone executables are also available. |
-| macOS | Open the `.pkg` for Apple Silicon (`arm64`) or Intel (`x86_64`). It installs both apps in Applications. Meissa opens in Terminal. |
-| Debian / Ubuntu | Run `sudo apt install ./acrux-ai_*.deb ./meissa_*.deb` with the downloaded packages for `amd64` or `arm64`. |
-| Fedora | Run `sudo dnf install ./acrux-ai-*.rpm ./meissa-*.rpm` with the downloaded packages for `x86_64` or `aarch64`. |
+| Windows 10/11 | Run the `-setup.exe` for x64 or ARM64. It installs both apps for your account, creates Start menu shortcuts, and makes `acrux-ai` and `meissa` available in new terminals. Standalone executables are also available. |
+| macOS | Open the `.pkg` for Apple Silicon (`arm64`) or Intel (`x86_64`). It installs both apps in Applications and both commands in `/usr/local/bin`. Meissa opens in Terminal. |
+| Ubuntu / Debian | Install the downloaded `amd64` or `arm64` packages with `sudo apt install ./acrux-ai_*.deb ./meissa_*.deb`. Ubuntu 22.04 is the build and test baseline. |
+| Fedora | Run `sudo dnf install ./*.fedora.*.rpm` with the downloaded packages for `x86_64` or `aarch64`. |
+| openSUSE Tumbleweed | Run `sudo zypper install --allow-unsigned-rpm ./*.opensuse.*.rpm` with the downloaded packages for `x86_64` or `aarch64`. |
+| Portable Linux | Download either app’s `.AppImage` for `x86_64` or `aarch64`, mark it executable, and run it. Use `--appimage-extract-and-run` if FUSE is unavailable. |
 
-Install either Linux package on its own by passing just that filename. Both add entries to the
-desktop application menu. Windows installers are unsigned, and macOS packages are unsigned and
+Install either Linux package on its own by passing just that filename. The `.deb` and `.rpm`
+packages install commands on PATH and add entries to the desktop application menu. Windows installers
+are unsigned, and macOS packages are unsigned and
 unnotarized. Windows SmartScreen or macOS Gatekeeper may prompt or block installation.
 
 ### Build and install from source
