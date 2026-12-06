@@ -163,19 +163,24 @@ pub fn show(
     let mut do_refresh = false;
     let mut open_editor: Option<String> = None;
     let mut open_external: Option<String> = None;
+    let mut open_terminal: Option<String> = None;
     let mut link_file: Option<String> = None;
     let mut trash_file: Option<String> = None;
     let mut create_req: Option<(CreateKind, String)> = None;
 
-    // Path bar focus shortcuts work anywhere in Files mode (even while already typing).
+    // Path bar focus and open-in-terminal shortcuts work anywhere in Files mode (even while typing).
     let typing = ui.memory(|m| m.focused().is_some_and(|id| id == path_id || id == new_item_id));
     if keyboard_active {
         let ctrl_l = ui.input_mut(|i| {
             i.consume_key(Modifiers::COMMAND, Key::L) || i.consume_key(Modifiers::CTRL, Key::L)
         });
         let alt_d = ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::D));
+        let alt_t = ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::T));
         if ctrl_l || alt_d {
             fm.focus_path = true;
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+        } else if alt_t {
+            open_terminal = Some(fm.cwd.to_string_lossy().into_owned());
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         }
     }
@@ -258,6 +263,16 @@ pub fn show(
             fm.new_name.clear();
             fm.focus_new_name = true;
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+        } else if consume(Key::T, Modifiers::SHIFT) {
+            let target = match fm.selected_entry() {
+                Some((entry, true)) => entry.path.clone(),
+                _ => fm.cwd.to_string_lossy().into_owned(),
+            };
+            open_terminal = Some(target);
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+        } else if consume(Key::T, Modifiers::NONE) {
+            open_terminal = Some(fm.cwd.to_string_lossy().into_owned());
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         } else if consume(Key::R, Modifiers::NONE) {
             do_refresh = true;
         } else if consume(Key::P, Modifiers::NONE) || consume_slash() {
@@ -300,6 +315,14 @@ pub fn show(
                 fm.new_name.clear();
                 fm.focus_new_name = fm.creating.is_some();
             }
+        }
+        if TuiKey::new("Terminal", KeyLook::Tone(t.success))
+            .icon(Icon::Terminal, 13.0)
+            .show(ui, t)
+            .on_hover_text("Open current folder in terminal (T / Alt+T / F5)")
+            .clicked()
+        {
+            open_terminal = Some(fm.cwd.to_string_lossy().into_owned());
         }
         if TuiKey::new("Refresh", KeyLook::Tone(t.muted))
             .icon(Icon::Refresh, 12.0)
@@ -437,19 +460,33 @@ pub fn show(
                 // Directories
                 for (i, d) in fm.dirs.iter().enumerate() {
                     let selected = i == fm.selected_idx;
-                    let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H));
-                    if selected {
-                        paint_selected_line(ui.painter(), row, agent, fx_now, None);
-                        fx_now.animate(ui.ctx());
-                    }
-                    let resp = entry_row(ui, t, &d.path, &d.name, true, selected);
-                    if selected && reveal {
-                        ui.scroll_to_rect(resp.rect, None);
-                    }
-                    if resp.clicked() {
-                        fm.selected_idx = i;
-                        go_dir = Some(d.path.clone());
-                    }
+                    ui.push_id(&d.path, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H));
+                            if selected {
+                                paint_selected_line(ui.painter(), row, agent, fx_now, None);
+                                fx_now.animate(ui.ctx());
+                                if reveal {
+                                    ui.scroll_to_rect(row, None);
+                                }
+                            }
+                            let entry_width =
+                                (ui.available_width() - (ACTION_W + ui.spacing().item_spacing.x)).max(60.0);
+                            ui.allocate_ui(vec2(entry_width, ROW_H), |ui| {
+                                ui.set_width(entry_width);
+                                if entry_row(ui, t, &d.path, &d.name, true, selected).clicked() {
+                                    fm.selected_idx = i;
+                                    go_dir = Some(d.path.clone());
+                                }
+                            });
+                            let tip = format!("Open {} in terminal (Shift+T)", d.name);
+                            if action_button(ui, t, Icon::Terminal, &tip, t.text2, true) {
+                                fm.selected_idx = i;
+                                open_terminal = Some(d.path.clone());
+                            }
+                        });
+                    });
                 }
 
                 // Files
@@ -520,7 +557,7 @@ pub fn show(
         // Subtle keyboard hint footer
         let (hint_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), hint_h), Sense::hover());
         let count_text = format!("{} folders · {} files", fm.dirs.len(), fm.files.len());
-        let keys_text = "↑↓ move · →/Enter open · ←/Bksp up · P path · E edit · O app · C link · Del trash · N new";
+        let keys_text = "↑↓ move · →/Enter open · ←/Bksp up · P path · T/Shift+T term · E edit · O app · C link · Del trash · N new";
         let left_g = META.galley_ellipsized(ui, keys_text, t.muted, (hint_rect.width() - 140.0).max(40.0));
         ui.painter().galley(
             pos2(hint_rect.left() + 4.0, hint_rect.center().y - left_g.size().y / 2.0),
@@ -551,6 +588,9 @@ pub fn show(
                 actions.push(FileAction::Toast(err));
             }
         }
+    } else if let Some(dir) = open_terminal {
+        fm.confirm_trash = None;
+        actions.push(FileAction::OpenTerminal(PathBuf::from(dir)));
     } else if let Some(path) = open_external {
         fm.confirm_trash = None;
         actions.push(FileAction::OpenExternal(PathBuf::from(path)));
@@ -704,17 +744,19 @@ mod tests {
     use crate::orbit::theme::Theme;
     use egui::{Event, Pos2, RawInput};
 
-    fn run_frame(ctx: &egui::Context, fm: &mut FileManagerState, t: &Tokens, events: Vec<Event>) {
+    fn run_frame(ctx: &egui::Context, fm: &mut FileManagerState, t: &Tokens, events: Vec<Event>) -> Vec<FileAction> {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 600.0))),
             events,
             ..Default::default()
         };
+        let mut actions = Vec::new();
         ctx.run_ui(input, |ui| {
-            show(ui, fm, &[], t, None, 1, true);
+            actions = show(ui, fm, &[], t, None, 1, true);
         })
         .textures_delta
         .clear();
+        actions
     }
 
     fn key_event(key: Key, modifiers: Modifiers) -> Event {
@@ -771,5 +813,38 @@ mod tests {
 
         run_frame(&ctx, &mut fm, &t, vec![key_event(Key::D, Modifiers::ALT)]);
         assert_eq!(ctx.memory(|m| m.focused()), Some(path_id));
+    }
+
+    #[test]
+    fn terminal_shortcuts_open_current_and_selected_directories() {
+        let ctx = egui::Context::default();
+        let theme = Theme::load(ThemeMode::Dark);
+        let t = Tokens::build(&theme, None, 0.0, 1.0);
+        let mut fm = FileManagerState::demo();
+
+        assert!(fm.handles_key(Key::T, Modifiers::NONE));
+        assert!(fm.handles_key(Key::T, Modifiers::SHIFT));
+        assert!(fm.handles_key(Key::T, Modifiers::ALT));
+
+        run_frame(&ctx, &mut fm, &t, Vec::new());
+
+        // `T` opens the current directory (`fm.cwd`), even when a subfolder is highlighted.
+        let actions = run_frame(&ctx, &mut fm, &t, vec![key_event(Key::T, Modifiers::NONE), Event::Text("t".to_owned())]);
+        assert_eq!(actions, vec![FileAction::OpenTerminal(PathBuf::from("~/projects/acrux"))]);
+
+        // `Shift+T` opens the highlighted subfolder (`src`).
+        fm.selected_idx = fm.dirs.iter().position(|d| d.name == "src").unwrap();
+        let actions = run_frame(&ctx, &mut fm, &t, vec![key_event(Key::T, Modifiers::SHIFT), Event::Text("T".to_owned())]);
+        assert_eq!(actions, vec![FileAction::OpenTerminal(PathBuf::from("~/projects/acrux/src"))]);
+
+        // When a file is highlighted, `Shift+T` falls back to `fm.cwd`.
+        fm.selected_idx = fm.dirs.len();
+        let actions = run_frame(&ctx, &mut fm, &t, vec![key_event(Key::T, Modifiers::SHIFT)]);
+        assert_eq!(actions, vec![FileAction::OpenTerminal(PathBuf::from("~/projects/acrux"))]);
+
+        // `Alt+T` opens `fm.cwd` even while the path bar has keyboard focus.
+        run_frame(&ctx, &mut fm, &t, vec![key_event(Key::P, Modifiers::NONE)]);
+        let actions = run_frame(&ctx, &mut fm, &t, vec![key_event(Key::T, Modifiers::ALT)]);
+        assert_eq!(actions, vec![FileAction::OpenTerminal(PathBuf::from("~/projects/acrux"))]);
     }
 }

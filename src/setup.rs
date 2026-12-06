@@ -394,6 +394,15 @@ impl Component for Body {
                                         acrux.set_toast(err);
                                     }
                                 }
+                                file_manager::FileAction::OpenTerminal(dir) => {
+                                    acrux.open_terminal(
+                                        Some(dir.to_string_lossy().into_owned()),
+                                        terminal::Shell::Default,
+                                    );
+                                    if let Some(term) = acrux.focused_mut().and_then(|t| t.terminal_mut()) {
+                                        term.focus_requested = true;
+                                    }
+                                }
                                 file_manager::FileAction::LinkToChat(path) => {
                                     acrux.link_file_to_chat(&path);
                                 }

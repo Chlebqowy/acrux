@@ -633,17 +633,21 @@ impl Acrux {
 
     /// Open a new local terminal tab next to the active tab, in `cwd` (or the active tab's folder).
     pub fn open_terminal(&mut self, cwd: Option<String>, shell: terminal::Shell) {
+        let demo = self.demo.is_some();
         let dir = cwd
-            .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
+            .filter(|d| !d.is_empty() && (demo || std::path::Path::new(d).is_dir()))
             .or_else(|| self.active_state().map(|s| s.cwd.clone()))
             .or_else(|| self.focused().and_then(Tab::terminal).map(|t| t.cwd().to_owned()))
+            .or_else(|| self.focused().and_then(Tab::files).map(|f| f.cwd.to_string_lossy().into_owned()))
             .unwrap_or_else(|| {
                 std::env::current_dir()
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_else(|_| ".".to_owned())
             });
-        let term = if self.demo.is_some() {
-            terminal::TerminalState::demo()
+        let term = if demo {
+            let mut t = terminal::TerminalState::demo();
+            t.cwd = dir;
+            t
         } else {
             let wake_ctx = self.ctx.clone();
             let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());

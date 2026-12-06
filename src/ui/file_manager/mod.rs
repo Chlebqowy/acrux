@@ -30,6 +30,7 @@ pub struct DirEntry {
 pub enum FileAction {
     OpenEditor(PathBuf),
     OpenExternal(PathBuf),
+    OpenTerminal(PathBuf),
     LinkToChat(String),
     Toast(String),
 }
@@ -407,7 +408,7 @@ impl FileManagerState {
         if (mods.ctrl || mods.command) && !mods.alt && !mods.shift && key == Key::L {
             return true;
         }
-        if mods.alt && !mods.ctrl && !mods.command && !mods.shift && key == Key::D {
+        if mods.alt && !mods.ctrl && !mods.command && !mods.shift && matches!(key, Key::D | Key::T) {
             return true;
         }
         if mods.ctrl || mods.command || mods.alt {
@@ -430,6 +431,7 @@ impl FileManagerState {
                 | Key::Escape
                 | Key::Slash
                 | Key::P
+                | Key::T
         )
     }
 }

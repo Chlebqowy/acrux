@@ -98,6 +98,9 @@ src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [
                     widgets). Starts on first show; hidden in background tabs (`hide_background`),
                     while an overlay is open and clear of the mode guide; started apps close with the
                     tab, taken-over windows are given back. The picker's app page is `tabs/apps.rs`
+                    Windows confines the pointer only while the hosted window has focus.
+                    The native hook reserves Ctrl+Alt+F12 to release capture and refocus Acrux.
+                    The release hint sits in the toolbar so capture does not resize the host.
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
@@ -106,7 +109,8 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
                     local directory browsing, inline file/folder creation, `.orbit-trash` move,
-                    recent-file pills, link-to-chat, open in Editor/default app, and full arrow-key
+                    recent-file pills, link-to-chat, open in Editor/default app/Terminal (toolbar
+                    & folder-row buttons + `T`/`Shift+T`/`Alt+T`/`F5`), and full arrow-key
                     navigation (`↑`/`↓`/`←`/`→`/Enter/Bksp/Home/End/PgUp/PgDn + E/O/C/Del/N/R)
                     (`mod.rs`, `view.rs`)
 src/ui/cloud.rs     cloud conversations (mobile's Cloud section): the list, save / sync / init / open as

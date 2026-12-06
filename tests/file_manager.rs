@@ -89,3 +89,53 @@ fn open_files_tab_and_navigate_with_arrow_keys() {
     });
     assert_eq!(after_up, "examples");
 }
+
+#[test]
+fn open_file_manager_folder_in_terminal_with_shortcuts_and_buttons() {
+    let ctx = egui::Context::default();
+    let shell = Shell::with_demo(Some("populated".to_owned()));
+    let mut app = setup::build_with(setup::config(), shell.clone());
+
+    frame(&ctx, &mut app, Vec::new());
+    frame(&ctx, &mut app, vec![press(Key::F, Modifiers::ALT)]);
+    frame(&ctx, &mut app, Vec::new());
+
+    // Select `src` (index 5) and enter it.
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![press(Key::ArrowDown, Modifiers::NONE)]);
+    }
+    frame(&ctx, &mut app, vec![press(Key::ArrowRight, Modifiers::NONE)]);
+
+    // `T` opens a new terminal tab in the current directory (`~/projects/acrux/src`).
+    frame(&ctx, &mut app, vec![press(Key::T, Modifiers::NONE)]);
+    frame(&ctx, &mut app, Vec::new());
+    let mut term_cwd = String::new();
+    shell.with_loaded(|acrux| {
+        if let Some(term) = acrux.focused().and_then(|t| t.terminal()) {
+            term_cwd = term.cwd().to_owned();
+        }
+    });
+    assert_eq!(term_cwd, "~/projects/acrux/src");
+
+    // Return to Files with Ctrl+Shift+F, go up so `src` is selected, and press Shift+T.
+    let ctrl_shift = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
+    frame(&ctx, &mut app, vec![press(Key::F, ctrl_shift)]);
+    frame(&ctx, &mut app, Vec::new());
+    frame(&ctx, &mut app, vec![press(Key::ArrowLeft, Modifiers::NONE)]);
+    frame(&ctx, &mut app, vec![press(Key::T, Modifiers::SHIFT)]);
+    frame(&ctx, &mut app, Vec::new());
+    shell.with_loaded(|acrux| {
+        term_cwd = acrux.focused().and_then(|t| t.terminal()).map(|t| t.cwd().to_owned()).unwrap_or_default();
+    });
+    assert_eq!(term_cwd, "~/projects/acrux/src");
+
+    // Return to Files and press F5 (global New terminal tab): also uses the Files tab's cwd.
+    frame(&ctx, &mut app, vec![press(Key::F, ctrl_shift)]);
+    frame(&ctx, &mut app, Vec::new());
+    frame(&ctx, &mut app, vec![press(Key::F5, Modifiers::NONE)]);
+    frame(&ctx, &mut app, Vec::new());
+    shell.with_loaded(|acrux| {
+        term_cwd = acrux.focused().and_then(|t| t.terminal()).map(|t| t.cwd().to_owned()).unwrap_or_default();
+    });
+    assert_eq!(term_cwd, "~/projects/acrux");
+}

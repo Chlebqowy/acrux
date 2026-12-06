@@ -329,6 +329,7 @@ pub const COMMANDS: &[Command] = &[
     info(FILES, "Choose a file", "↑ ↓, K J, Tab / Shift+Tab"),
     info(FILES, "Folder up / open", "← → or H L, Enter"),
     info(FILES, "Edit / default app / link to chat", "E / O / C"),
+    info(FILES, "Terminal: current / selected folder", "T, Alt+T, F5 / Shift+T"),
     info(FILES, "New file / folder", "N / M"),
     info(FILES, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
     info(FILES, "Trash / refresh", "Del / R"),
