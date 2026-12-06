@@ -276,7 +276,9 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
     }
     let Some(state) = acrux.active_state() else { return };
     match acrux.overlay.clone() {
-        Overlay::Workspace => {}
+        Overlay::Workspace => {
+            acrux.focus_composer = false;
+        }
         Overlay::Settings => {
             if take(ui, Key::Escape) {
                 close(acrux);

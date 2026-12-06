@@ -47,7 +47,7 @@ fn close(acrux: &mut Acrux) {
     super::close(acrux);
 }
 
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 enum Intent {
     #[default]
     None,
@@ -185,7 +185,10 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
         let empty = browser.path_input.trim().is_empty();
         if kit::button(ui, Btn::Secondary, None, "Go", !empty, t) {
             result = Intent::Browse(browser.path_input.clone());
-        } else if !empty && path.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        } else if path.lost_focus()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+            && !empty
+        {
             result = Intent::Use;
         }
     });
@@ -227,9 +230,9 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
                 name.request_focus();
             }
             let enabled = !browser.new_name.trim().is_empty();
-            if kit::button(ui, Btn::Primary, None, "Create", enabled, t)
-                || enabled && name.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-            {
+            let submitted =
+                name.lost_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            if (kit::button(ui, Btn::Primary, None, "Create", enabled, t) || submitted) && enabled {
                 result = Intent::Create(browser.new_name.clone());
             }
             if kit::button(ui, Btn::Ghost, None, "Cancel", true, t) {
@@ -243,9 +246,9 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
     }
 
     let usable = (ui.available_height() - 42.0).max(0.0);
-    let typing = ui.memory(|m| {
-        m.focused().is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some())
-    });
+    let typing = ui
+        .memory(|m| m.focused())
+        .is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
     if !typing {
         let take = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
         if take(Key::ArrowDown) || take(Key::J) {
@@ -263,6 +266,11 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
             && let Some(dir) = browser.dirs.get(browser.selected_idx)
         {
             result = Intent::Browse(dir.path.clone());
+        } else if matches!(result, Intent::None)
+            && take(Key::Enter)
+            && !browser.path_input.trim().is_empty()
+        {
+            result = Intent::Use;
         }
     }
     if usable > 0.0 {
@@ -329,4 +337,64 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
         }
     });
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbit::config::ThemeMode;
+    use crate::orbit::theme::Theme;
+    use egui::{Event, Pos2, RawInput};
+
+    fn run_draw(
+        ctx: &egui::Context,
+        browser: &mut FileManagerState,
+        t: &Tokens,
+        events: Vec<Event>,
+    ) -> Intent {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut intent = Intent::None;
+        ctx.run_ui(input, |ui| {
+            intent = draw(ui, browser, &[], t);
+        })
+        .textures_delta
+        .clear();
+        intent
+    }
+
+    fn key(key: Key) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+    }
+
+    #[test]
+    fn enter_selects_current_folder_and_respects_new_folder_input() {
+        let ctx = egui::Context::default();
+        let theme = Theme::load(ThemeMode::Dark);
+        let t = Tokens::build(&theme, None, 0.0, 1.0);
+        let mut browser = FileManagerState::demo();
+
+        assert_eq!(run_draw(&ctx, &mut browser, &t, Vec::new()), Intent::None);
+        // Pressing Enter while browsing confirms the workspace (`Intent::Use`).
+        assert_eq!(run_draw(&ctx, &mut browser, &t, vec![key(Key::Enter)]), Intent::Use);
+
+        // Pressing Enter in the inline "New folder" field creates the folder instead of closing.
+        browser.creating = Some(CreateKind::Dir);
+        browser.focus_new_name = true;
+        browser.new_name = "scratch".to_owned();
+        assert_eq!(run_draw(&ctx, &mut browser, &t, Vec::new()), Intent::None);
+        assert_eq!(
+            run_draw(&ctx, &mut browser, &t, vec![key(Key::Enter)]),
+            Intent::Create("scratch".to_owned())
+        );
+
+        // Pressing Enter on an empty "New folder" field does not fall through to `Intent::Use`.
+        browser.focus_new_name = true;
+        browser.new_name.clear();
+        assert_eq!(run_draw(&ctx, &mut browser, &t, Vec::new()), Intent::None);
+        assert_eq!(run_draw(&ctx, &mut browser, &t, vec![key(Key::Enter)]), Intent::None);
+    }
 }
