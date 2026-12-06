@@ -14,8 +14,11 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
+pub(crate) mod diagnostics;
 mod files;
 mod transport;
+pub use diagnostics::{RemoteBins, limits_to_bridge_json};
+use diagnostics::VersionCache;
 use transport::{BridgeStream, Endpoint};
 
 /// Cap on concurrent client connections, so a hostile peer can't exhaust tasks/sockets.
@@ -46,6 +49,27 @@ pub enum RemoteCommand {
     },
     SetModel {
         model_id: String,
+    },
+    SetEffort {
+        effort: String,
+    },
+    RenameSession {
+        session_id: String,
+        title: String,
+        result: oneshot::Sender<Result<Value, String>>,
+    },
+    DeleteSessions {
+        session_ids: Vec<String>,
+        result: oneshot::Sender<Result<Vec<String>, String>>,
+    },
+    SetCwd {
+        session_id: Option<String>,
+        cwd: String,
+        create_new: bool,
+        result: oneshot::Sender<Result<(Value, String), String>>,
+    },
+    RefreshUsage {
+        result: oneshot::Sender<crate::orbit::usage::LimitsSnapshot>,
     },
     PermissionRespond {
         rpc_id: Value,
@@ -89,8 +113,10 @@ pub struct RemoteSnapshot {
     pub session_id: String,
     pub session_title: String,
     pub backend_name: String,
+    pub backend_id: String,
     pub model_id: String,
     pub mode_id: String,
+    pub effort: String,
     pub acp_running: bool,
     pub available_modes: Vec<Value>,
     pub available_models: Vec<Value>,
@@ -98,6 +124,7 @@ pub struct RemoteSnapshot {
     pub history_events: Vec<Value>,
     pub queued_prompts: Vec<String>,
     pub queue_edit_ids: Vec<Option<String>>,
+    pub limits: crate::orbit::usage::LimitsSnapshot,
 }
 
 impl RemoteSnapshot {
@@ -128,16 +155,18 @@ impl RemoteServer {
         port: u16,
         token: String,
         initial_snapshot: RemoteSnapshot,
+        bins: RemoteBins,
         events: mpsc::UnboundedSender<RemoteEvent>,
     ) -> Result<Self> {
         let identity = crate::orbit::tls::server_identity().map_err(anyhow::Error::msg)?;
-        Self::start_on(([0, 0, 0, 0], port).into(), token, initial_snapshot, events, identity).await
+        Self::start_on(([0, 0, 0, 0], port).into(), token, initial_snapshot, bins, events, identity).await
     }
 
     async fn start_on(
         address: SocketAddr,
         token: String,
         initial_snapshot: RemoteSnapshot,
+        bins: RemoteBins,
         events: mpsc::UnboundedSender<RemoteEvent>,
         (config, fingerprint): (Arc<rustls::ServerConfig>, String),
     ) -> Result<Self> {
@@ -161,6 +190,7 @@ impl RemoteServer {
         let (broadcast_tx, _) = broadcast::channel::<String>(256);
         let snapshot = Arc::new(Mutex::new(initial_snapshot));
         let client_count = Arc::new(AtomicUsize::new(0));
+        let version_cache = VersionCache::default();
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
 
         let b_tx = broadcast_tx.clone();
@@ -168,6 +198,8 @@ impl RemoteServer {
         let cnt_arc = Arc::clone(&client_count);
         let tok_clone = token.clone();
         let conn_limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        let bins_arc = Arc::new(bins);
+        let ver_cache = version_cache.clone();
 
         let listener_task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
@@ -191,10 +223,12 @@ impl RemoteServer {
                         let cmd_tx = cmd_tx.clone();
                         let tok = tok_clone.clone();
                         let acceptor = acceptor.clone();
+                        let bins = Arc::clone(&bins_arc);
+                        let ver_cache = ver_cache.clone();
                         connections.spawn(async move {
                             let _permit = permit; // released when this connection ends
                             if let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
-                                let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx).await;
+                                let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx, bins, ver_cache).await;
                             }
                         });
                     }
@@ -259,6 +293,7 @@ impl RemoteServer {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_connection(
     mut stream: impl BridgeStream,
     token: String,
@@ -266,6 +301,8 @@ async fn handle_connection(
     broadcast_tx: broadcast::Sender<String>,
     client_count: Arc<AtomicUsize>,
     cmd_tx: RemoteSender,
+    bins: Arc<RemoteBins>,
+    version_cache: VersionCache,
 ) -> Result<()> {
     // Bound the handshake phase so a slow/stalled client can't hold the connection (and its
     // semaphore permit) open indefinitely.
@@ -354,7 +391,7 @@ async fn handle_connection(
             );
             stream.write_all(resp.as_bytes()).await?;
             stream.flush().await?;
-            run_ws_session(stream, snapshot, broadcast_tx, client_count, cmd_tx).await?;
+            run_ws_session(stream, snapshot, broadcast_tx, client_count, cmd_tx, bins, version_cache).await?;
             return Ok(());
         }
 
@@ -403,12 +440,14 @@ async fn run_ws_session(
     broadcast_tx: broadcast::Sender<String>,
     client_count: Arc<AtomicUsize>,
     cmd_tx: RemoteSender,
+    bins: Arc<RemoteBins>,
+    version_cache: VersionCache,
 ) -> Result<()> {
     let count = client_count.fetch_add(1, Ordering::Relaxed) + 1;
     cmd_tx.send(RemoteCommand::ClientCountChanged(count));
 
     // Send bridge:hello (matches agy-pocket bridge/server.mjs)
-    {
+    let initial_limits = {
         let s = snapshot.lock().await.clone();
         let hello = json!({
             "type": "bridge:hello",
@@ -422,11 +461,26 @@ async fn run_ws_session(
             "pendingPermissions": s.pending_permissions
         });
         let _ = write_ws_text(&mut stream, &hello.to_string()).await;
-    }
+        s.limits
+    };
 
     let mut rx = broadcast_tx.subscribe();
     let (mut reader, mut writer) = tokio::io::split(stream);
     let (direct_tx, mut direct_rx) = mpsc::unbounded_channel::<String>();
+
+    // Push initial usage limits and cached/probed version info on connect (matches server.mjs).
+    let _ = direct_tx.send(
+        json!({ "type": "usage:limits", "limits": diagnostics::limits_to_bridge_json(&initial_limits) }).to_string(),
+    );
+    {
+        let tx = direct_tx.clone();
+        let bins = Arc::clone(&bins);
+        let cache = version_cache.clone();
+        tokio::spawn(async move {
+            let version_info = diagnostics::collect_version_info(&bins, false, &cache).await;
+            let _ = tx.send(json!({ "type": "bridge:versions", "versionInfo": version_info }).to_string());
+        });
+    }
 
     let write = async move {
         loop {
@@ -514,6 +568,92 @@ async fn run_ws_session(
                                     reply(json!({ "type": "session:model_updated", "modelId": model_id }));
                                 }
                             }
+                            "session:set_effort" => {
+                                let effort = msg.get("effort").and_then(Value::as_str).unwrap_or_default();
+                                cmd_tx.send(RemoteCommand::SetEffort { effort: effort.to_owned() });
+                                reply(json!({ "type": "session:effort_updated", "effort": effort }));
+                            }
+                            "session:rename" => {
+                                let session_id = msg.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();
+                                let title = msg.get("title").and_then(Value::as_str).unwrap_or_default().to_owned();
+                                let (result, rx) = oneshot::channel();
+                                cmd_tx.send(RemoteCommand::RenameSession { session_id, title, result });
+                                match tokio::time::timeout(Duration::from_secs(5), rx).await {
+                                    Ok(Ok(Ok(session))) => reply(json!({ "type": "session:renamed", "session": session })),
+                                    Ok(Ok(Err(message))) => reply(json!({ "type": "bridge:error", "message": message })),
+                                    _ => reply(json!({ "type": "bridge:error", "message": "Session rename timed out" })),
+                                }
+                            }
+                            "session:delete" => {
+                                let ids: Vec<String> = if let Some(arr) = msg.get("sessionIds").and_then(Value::as_array) {
+                                    arr.iter()
+                                        .filter_map(|v| v.as_str().map(str::to_owned).or_else(|| Some(v.to_string())))
+                                        .filter(|s| !s.is_empty())
+                                        .collect()
+                                } else {
+                                    msg.get("sessionId")
+                                        .and_then(Value::as_str)
+                                        .filter(|s| !s.is_empty())
+                                        .map(|s| vec![s.to_owned()])
+                                        .unwrap_or_default()
+                                };
+                                let (result, rx) = oneshot::channel();
+                                cmd_tx.send(RemoteCommand::DeleteSessions { session_ids: ids.clone(), result });
+                                match tokio::time::timeout(Duration::from_secs(5), rx).await {
+                                    Ok(Ok(Ok(deleted))) => reply(json!({ "type": "session:deleted", "sessionIds": deleted })),
+                                    Ok(Ok(Err(message))) => reply(json!({ "type": "bridge:error", "message": message })),
+                                    _ => reply(json!({ "type": "bridge:error", "message": "Session delete timed out" })),
+                                }
+                            }
+                            "session:set_cwd" => {
+                                let raw_cwd = msg.get("cwd").and_then(Value::as_str).unwrap_or_default();
+                                let base = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let resolved = files::resolve_dir(raw_cwd, &base);
+                                if !resolved.is_dir() {
+                                    reply(json!({ "type": "bridge:error", "message": format!("Directory not found: {raw_cwd}") }));
+                                } else {
+                                    let session_id = msg.get("sessionId").and_then(Value::as_str).map(ToString::to_string);
+                                    let create_new = msg.get("createNew").and_then(Value::as_bool).unwrap_or(false);
+                                    let (result, rx) = oneshot::channel();
+                                    cmd_tx.send(RemoteCommand::SetCwd {
+                                        session_id,
+                                        cwd: resolved.to_string_lossy().into_owned(),
+                                        create_new,
+                                        result,
+                                    });
+                                    match tokio::time::timeout(Duration::from_secs(10), rx).await {
+                                        Ok(Ok(Ok((session, cwd)))) => reply(json!({ "type": "session:cwd_updated", "session": session, "cwd": cwd })),
+                                        Ok(Ok(Err(message))) => reply(json!({ "type": "bridge:error", "message": message })),
+                                        _ => reply(json!({ "type": "bridge:error", "message": "Changing directory timed out" })),
+                                    }
+                                }
+                            }
+                            "logs:read" => {
+                                let cached = version_cache.cached().await;
+                                reply(diagnostics::read_logs(cached.as_ref()));
+                            }
+                            "logs:set_terminal" => {
+                                let enabled = msg.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+                                reply(diagnostics::set_terminal_log(enabled));
+                            }
+                            "usage:refresh" => {
+                                let (result, rx) = oneshot::channel();
+                                cmd_tx.send(RemoteCommand::RefreshUsage { result });
+                                let limits_snap = match tokio::time::timeout(Duration::from_secs(12), rx).await {
+                                    Ok(Ok(snap)) => snap,
+                                    _ => snapshot.lock().await.limits.clone(),
+                                };
+                                let limits = diagnostics::limits_to_bridge_json(&limits_snap);
+                                let event = json!({ "type": "usage:limits", "limits": limits });
+                                let _ = broadcast_tx.send(event.to_string());
+                                reply(event);
+                            }
+                            "versions:refresh" => {
+                                let version_info = diagnostics::collect_version_info(&bins, true, &version_cache).await;
+                                let event = json!({ "type": "bridge:versions", "versionInfo": version_info });
+                                let _ = broadcast_tx.send(event.to_string());
+                                reply(event);
+                            }
                             "permission:respond" => {
                                 let rpc_id = msg.get("rpcId").cloned().unwrap_or(Value::Null);
                                 let option_id = msg
@@ -573,15 +713,18 @@ async fn run_ws_session(
     Ok(())
 }
 
-fn session_json(s: &RemoteSnapshot) -> Value {
+pub(crate) fn session_json(s: &RemoteSnapshot) -> Value {
+    let backend = if s.backend_id.is_empty() { "agy" } else { s.backend_id.as_str() };
     json!({
         "id": s.session_id,
         "title": s.session_title,
         "cwd": s.cwd,
+        "backend": backend,
         "mode": s.mode_id,
         "availableModes": s.available_modes,
         "model": s.model_id,
         "availableModels": s.available_models,
+        "effort": s.effort,
         "updatedAt": chrono::Utc::now().timestamp_millis(),
         "eventCount": s.history_events.len()
     })
@@ -1281,6 +1424,7 @@ mod tests {
             ([127, 0, 0, 1], 0).into(),
             token.to_owned(),
             RemoteSnapshot::default(),
+            RemoteBins::default(),
             events,
             identity,
         ).await.unwrap();
@@ -1331,5 +1475,148 @@ mod tests {
             compute_ws_accept("dGhlIHNhbXBsZSBub25jZQ=="),
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
         );
+    }
+
+    async fn connect_raw_ws(
+        url: &str,
+        token: &str,
+        fingerprint: &str,
+    ) -> (BufReader<tokio::io::ReadHalf<Box<dyn BridgeStream>>>, tokio::io::WriteHalf<Box<dyn BridgeStream>>) {
+        let endpoint = Endpoint::parse(url).unwrap();
+        let stream = endpoint.connect(Some(fingerprint)).await.unwrap();
+        let (reader, mut writer) = tokio::io::split(stream);
+        let mut reader = BufReader::new(reader);
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let req = format!(
+            "GET /ws HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\n\r\n",
+            endpoint.authority
+        );
+        writer.write_all(req.as_bytes()).await.unwrap();
+        writer.flush().await.unwrap();
+        verify_upgrade(&mut reader, key).await.unwrap();
+        (reader, writer)
+    }
+
+    async fn recv_by_req_id<R: tokio::io::AsyncRead + Unpin>(reader: &mut R, req_id: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Ok(Some(frame)) = read_ws_frame(reader).await {
+                if let WsFrame::Text(txt) = frame
+                    && let Ok(v) = serde_json::from_str::<Value>(&txt)
+                    && v.get("reqId").and_then(Value::as_str) == Some(req_id)
+                {
+                    return v;
+                }
+            }
+            panic!("WS closed before reply for reqId={req_id}");
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn ws_handles_session_logs_usage_and_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let target_dir = dir.path().join("workspace");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let identity = crate::orbit::tls::server_identity_at(dir.path()).unwrap();
+        let (events, mut remote_rx) = mpsc::unbounded_channel();
+        let token = "slice2-test-token";
+        let initial = RemoteSnapshot {
+            cwd: dir.path().to_string_lossy().into_owned(),
+            session_id: "s-1".to_owned(),
+            session_title: "Initial".to_owned(),
+            backend_id: "claude".to_owned(),
+            ..RemoteSnapshot::default()
+        };
+        let server = RemoteServer::start_on(
+            ([127, 0, 0, 1], 0).into(),
+            token.to_owned(),
+            initial,
+            RemoteBins {
+                agy: "nonexistent-agy-bin".to_owned(),
+                claude: "nonexistent-claude-bin".to_owned(),
+                codex: "nonexistent-codex-bin".to_owned(),
+            },
+            events,
+            identity,
+        )
+        .await
+        .unwrap();
+
+        let (mut reader, mut writer) = connect_raw_ws(&server.lan_url, token, &server.fingerprint).await;
+
+        // Spawn a lightweight mock command handler on the host side.
+        let host = tokio::spawn(async move {
+            while let Some(ev) = remote_rx.recv().await {
+                match ev.command {
+                    RemoteCommand::RenameSession { session_id, title, result } => {
+                        let _ = result.send(Ok(json!({ "id": session_id, "title": title })));
+                    }
+                    RemoteCommand::DeleteSessions { session_ids, result } => {
+                        let _ = result.send(Ok(session_ids));
+                    }
+                    RemoteCommand::SetCwd { cwd, result, .. } => {
+                        let _ = result.send(Ok((json!({ "id": "s-1", "cwd": cwd }), cwd)));
+                    }
+                    RemoteCommand::SetEffort { .. } => {}
+                    RemoteCommand::RefreshUsage { result } => {
+                        let mut snap = crate::orbit::usage::LimitsSnapshot::default();
+                        snap.agy.pct_5h = Some(0.25);
+                        let _ = result.send(snap);
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        // session:rename
+        write_ws_client_text(&mut writer, &json!({ "type": "session:rename", "reqId": "r1", "sessionId": "s-1", "title": "Renamed" }).to_string()).await.unwrap();
+        let r1 = recv_by_req_id(&mut reader, "r1").await;
+        assert_eq!(r1["type"], "session:renamed");
+        assert_eq!(r1["session"]["title"], "Renamed");
+
+        // session:delete
+        write_ws_client_text(&mut writer, &json!({ "type": "session:delete", "reqId": "r2", "sessionIds": ["s-1", "s-2"] }).to_string()).await.unwrap();
+        let r2 = recv_by_req_id(&mut reader, "r2").await;
+        assert_eq!(r2["type"], "session:deleted");
+        assert_eq!(r2["sessionIds"], json!(["s-1", "s-2"]));
+
+        // session:set_cwd (valid and invalid)
+        write_ws_client_text(&mut writer, &json!({ "type": "session:set_cwd", "reqId": "r3", "cwd": "workspace" }).to_string()).await.unwrap();
+        let r3 = recv_by_req_id(&mut reader, "r3").await;
+        assert_eq!(r3["type"], "session:cwd_updated");
+        assert_eq!(std::path::PathBuf::from(r3["cwd"].as_str().unwrap()), target_dir);
+
+        write_ws_client_text(&mut writer, &json!({ "type": "session:set_cwd", "reqId": "r4", "cwd": "does-not-exist" }).to_string()).await.unwrap();
+        let r4 = recv_by_req_id(&mut reader, "r4").await;
+        assert_eq!(r4["type"], "bridge:error");
+
+        // session:set_effort
+        write_ws_client_text(&mut writer, &json!({ "type": "session:set_effort", "reqId": "r5", "effort": "high" }).to_string()).await.unwrap();
+        let r5 = recv_by_req_id(&mut reader, "r5").await;
+        assert_eq!(r5["type"], "session:effort_updated");
+        assert_eq!(r5["effort"], "high");
+
+        // logs:read
+        write_ws_client_text(&mut writer, &json!({ "type": "logs:read", "reqId": "r6" }).to_string()).await.unwrap();
+        let r6 = recv_by_req_id(&mut reader, "r6").await;
+        assert_eq!(r6["type"], "logs:content");
+        assert!(r6["terminalLogEnabled"].is_boolean());
+
+        // usage:refresh
+        write_ws_client_text(&mut writer, &json!({ "type": "usage:refresh", "reqId": "r7" }).to_string()).await.unwrap();
+        let r7 = recv_by_req_id(&mut reader, "r7").await;
+        assert_eq!(r7["type"], "usage:limits");
+        assert_eq!(r7["limits"]["agy"]["pct5h"], 0.25);
+
+        // versions:refresh
+        write_ws_client_text(&mut writer, &json!({ "type": "versions:refresh", "reqId": "r8" }).to_string()).await.unwrap();
+        let r8 = recv_by_req_id(&mut reader, "r8").await;
+        assert_eq!(r8["type"], "bridge:versions");
+        assert_eq!(r8["versionInfo"]["hostKind"], "pc");
+        assert_eq!(r8["versionInfo"]["bridgeCompat"], crate::PEER_COMPAT);
+
+        server.stop().await;
+        host.abort();
     }
 }

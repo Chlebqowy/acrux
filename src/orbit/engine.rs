@@ -2115,7 +2115,12 @@ pub(crate) async fn start_remote_server(
     } else {
         bins.remote_token.clone()
     };
-    match RemoteServer::start(bins.remote_port, token.clone(), snap, remote_tx).await {
+    let remote_bins = crate::orbit::remote::RemoteBins {
+        agy: bins.agy.clone(),
+        claude: bins.claude.clone(),
+        codex: bins.codex.clone(),
+    };
+    match RemoteServer::start(bins.remote_port, token.clone(), snap, remote_bins, remote_tx).await {
         Ok(srv) => {
             let url = srv.lan_url.clone();
             state.remote_url = Some(url.clone());
@@ -2165,6 +2170,14 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         .collect();
     let pending_permissions = state.pending_permission.iter().map(permission_json).collect();
 
+    let session_title = state
+        .session_id
+        .as_deref()
+        .and_then(|id| state.sessions.iter().find(|s| s.matches(state.backend, Some(id))))
+        .map(|s| s.title.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| state.workspace_short_name());
+
     RemoteSnapshot {
         host,
         cwd: state.cwd.clone(),
@@ -2172,10 +2185,12 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
             .session_id
             .clone()
             .unwrap_or_else(|| "live".to_string()),
-        session_title: state.workspace_short_name(),
+        session_title,
         backend_name: state.backend.label().to_string(),
+        backend_id: state.backend.short_label().to_string(),
         model_id: state.current_model.clone(),
         mode_id: state.current_mode.clone(),
+        effort: state.current_effort().to_string(),
         acp_running: state.connection == ConnectionState::Connected,
         available_modes,
         available_models,
@@ -2183,6 +2198,7 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         history_events: Vec::new(),
         queued_prompts: state.queued_prompts.iter().map(|q| q.text.clone()).collect(),
         queue_edit_ids: queue_edit_ids(state),
+        limits: state.limits.clone(),
     }
 }
 
@@ -2342,6 +2358,118 @@ pub(crate) async fn handle_remote_command(
         }
         RemoteCommand::SetModel { model_id } => {
             apply_model_selection(&model_id, &model_id, state, client).await;
+            sync_remote_sessions(state, remote_srv).await;
+        }
+        RemoteCommand::SetEffort { effort } => {
+            let changed = !state.current_effort().eq_ignore_ascii_case(&effort);
+            if state.set_effort(&effort) && changed && state.backend == BackendKind::Claude && !state.turn_active {
+                restart_claude_worker(state, client, bins, acp_tx).await;
+            }
+            sync_remote_sessions(state, remote_srv).await;
+        }
+        RemoteCommand::RenameSession { session_id, title, result } => {
+            let clean = session_meta::clean_title(&title);
+            let outcome = if clean.is_empty() {
+                Err("Session title cannot be empty".to_owned())
+            } else {
+                let active_id = state.session_id.clone().unwrap_or_else(|| "live".to_owned());
+                let target_backend = state
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == session_id)
+                    .map(|s| s.backend)
+                    .or_else(|| (session_id == active_id).then_some(state.backend));
+                if let Some(backend) = target_backend {
+                    if let Some(renamed) = rename_session(state, client, true, backend, &session_id, &clean) {
+                        bins.sessions.send_modify(|saved| {
+                            if let Some(row) = saved.iter_mut().find(|s| s.matches(backend, Some(&session_id))) {
+                                row.title = renamed.clone();
+                            }
+                        });
+                        let snap = build_remote_snapshot(state);
+                        let mut session = crate::orbit::remote::session_json(&snap);
+                        if session_id != active_id {
+                            session["id"] = json!(session_id);
+                            session["title"] = json!(renamed);
+                        }
+                        if let Some(srv) = remote_srv.as_ref() {
+                            srv.update_snapshot(snap).await;
+                            srv.broadcast_json(json!({ "type": "sessions:list", "sessions": [session.clone()] }));
+                        }
+                        Ok(session)
+                    } else {
+                        Err("Could not rename session".to_owned())
+                    }
+                } else {
+                    Err(format!("Session '{session_id}' not found"))
+                }
+            };
+            let _ = result.send(outcome);
+        }
+        RemoteCommand::DeleteSessions { session_ids, result } => {
+            let mut deleted = Vec::new();
+            for id in session_ids {
+                if id.is_empty() {
+                    continue;
+                }
+                let active_id = state.session_id.as_deref().unwrap_or("live");
+                let backend = state
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map(|s| s.backend)
+                    .unwrap_or(state.backend);
+                if id == active_id {
+                    if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+                        let _ = c.session_cancel(sid);
+                    }
+                    state.pending_permission = None;
+                    state.permission_queue.clear();
+                }
+                if delete_session(state, client, true, backend, &id) {
+                    bins.sessions.send_modify(|saved| saved.retain(|row| !row.matches(backend, Some(&id))));
+                }
+                deleted.push(id);
+            }
+            sync_remote_sessions(state, remote_srv).await;
+            let _ = result.send(Ok(deleted));
+        }
+        RemoteCommand::SetCwd { session_id: _, cwd, create_new, result } => {
+            if !std::path::Path::new(&cwd).is_dir() {
+                let _ = result.send(Err(format!("Directory not found: {cwd}")));
+            } else {
+                state.cwd = cwd.clone();
+                state.config.push_workspace(&cwd);
+                state.config.save();
+                if !state.workspaces.iter().any(|w| w.eq_ignore_ascii_case(&cwd)) {
+                    state.workspaces.insert(0, cwd.clone());
+                }
+                if create_new {
+                    state.items.clear();
+                    state.tools.clear();
+                    state.plan.clear();
+                    if state.backend == BackendKind::Agy {
+                        if let Some(c) = client.as_ref() {
+                            let _ = c.session_new(&cwd).await;
+                            let _ = c.session_list(&cwd).await;
+                        }
+                    } else {
+                        switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+                    }
+                } else if state.backend == BackendKind::Claude && !state.turn_active {
+                    restart_claude_worker(state, client, bins, acp_tx).await;
+                }
+                let snap = build_remote_snapshot(state);
+                let session = crate::orbit::remote::session_json(&snap);
+                if let Some(srv) = remote_srv.as_ref() {
+                    srv.update_snapshot(snap).await;
+                    srv.broadcast_json(json!({ "type": "sessions:list", "sessions": [session.clone()] }));
+                }
+                let _ = result.send(Ok((session, cwd)));
+            }
+        }
+        RemoteCommand::RefreshUsage { result } => {
+            let _ = result.send(state.limits.clone());
         }
         RemoteCommand::PermissionRespond {
             rpc_id,
@@ -2370,6 +2498,15 @@ pub(crate) async fn handle_remote_command(
                 state.advance_permission_queue();
             }
         }
+    }
+}
+
+async fn sync_remote_sessions(state: &AppState, remote_srv: &Option<RemoteServer>) {
+    if let Some(srv) = remote_srv.as_ref() {
+        let snap = build_remote_snapshot(state);
+        let session = crate::orbit::remote::session_json(&snap);
+        srv.update_snapshot(snap).await;
+        srv.broadcast_json(json!({ "type": "sessions:list", "sessions": [session] }));
     }
 }
 

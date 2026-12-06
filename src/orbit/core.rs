@@ -357,7 +357,14 @@ impl Core {
                     {
                         self.state.token_limit_error = None;
                     }
-                    self.state.limits = updated;
+                    self.state.limits = updated.clone();
+                    if let Some(srv) = remote_srv.as_ref() {
+                        srv.update_snapshot(build_remote_snapshot(&self.state)).await;
+                        srv.broadcast_json(serde_json::json!({
+                            "type": "usage:limits",
+                            "limits": crate::orbit::remote::limits_to_bridge_json(&updated),
+                        }));
+                    }
                     self.changed();
                 }
                 Ok(()) = sessions.changed(), if !self.demo => {
@@ -379,10 +386,21 @@ impl Core {
                 }
                 Some(rcmd) = remote_rx.recv() => {
                     if let Some(command) = rcmd.for_server(remote_srv.as_ref()) {
-                        handle_remote_command(command, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
-                        self.notify();
-                        self.changed();
-                        super::session_journal::flush_queue_async(&mut self.state).await;
+                        if let crate::orbit::remote::RemoteCommand::RefreshUsage { result } = command {
+                            let mut watch_rx = self.globals.limits.clone();
+                            watch_rx.borrow_and_update();
+                            let _ = self.globals.usage_cmd.send(UsageCommand::Refresh { force: true });
+                            tokio::spawn(async move {
+                                let _ = tokio::time::timeout(Duration::from_secs(10), watch_rx.changed()).await;
+                                let snap = watch_rx.borrow().clone();
+                                let _ = result.send(snap);
+                            });
+                        } else {
+                            handle_remote_command(command, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
+                            self.notify();
+                            self.changed();
+                            super::session_journal::flush_queue_async(&mut self.state).await;
+                        }
                     }
                 }
                 cmd = cmd_rx.recv() => {
