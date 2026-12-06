@@ -40,14 +40,6 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 /// macOS).
 pub type WindowId = u64;
 
-/// Acrux shortcuts reserved while a hosted window has the keyboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shortcut {
-    Tab(u8),
-    Tabs,
-    Inspector,
-}
-
 /// How long a launched app may take to show a window.
 const SEARCH_FOR: Duration = Duration::from_secs(30);
 /// How often to look for it meanwhile.
@@ -327,7 +319,9 @@ impl Hosted {
     fn keep(&mut self, parent: Parent, place: Option<Place>) {
         let Some(window) = &mut self.window else { return };
         if !sys::alive(window) {
-            self.window = None;
+            if let Some(window) = self.window.take() {
+                sys::release(window);
+            }
             self.status = Status::Closed;
             return;
         }
@@ -366,14 +360,15 @@ impl Hosted {
         false
     }
 
-    /// Reads shortcuts captured by the native host and supplies a wake callback for new input.
-    pub fn take_shortcuts(&mut self, wake: impl Fn() + Send + 'static) -> Vec<Shortcut> {
-        #[cfg(any(windows, all(unix, not(target_os = "android"))))]
+    /// Updates the native capture for the visible window. The release chord returns focus to
+    /// the host without hiding the window. Cursor confinement is currently supported on Win32.
+    pub fn capture_input(&mut self, parent: Parent, wake: impl Fn() + 'static) -> bool {
+        #[cfg(windows)]
         if self.applied.is_some_and(|(place, _)| place.is_some()) && let Some(window) = &mut self.window {
-            return sys::take_shortcuts(window, wake);
+            return sys::capture_input(window, parent, wake);
         }
-        let _ = wake;
-        Vec::new()
+        let _ = (parent, wake);
+        false
     }
 
     /// Whether the OS cursor is currently owned by the hosted app (inside its view or held by

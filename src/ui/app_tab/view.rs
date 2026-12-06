@@ -32,9 +32,11 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
     let close = TuiKey::new("Close tab", KeyLook::Tone(t.accent));
     let restartable = app.restartable() && matches!(phase, Phase::Shown | Phase::Closed | Phase::Failed(_));
     let stuck = !app.restartable() && matches!(phase, Phase::Closed | Phase::Failed(_));
+    let release = TuiKey::new("Ctrl+Alt+F12 releases input", KeyLook::Tone(t.accent));
+    let captured = app.input_captured && !covered;
     let spacing = 6.0;
     let mut right_w = 0.0;
-    for (key, on) in [(&give_back, shown), (&restart, restartable), (&close, stuck)] {
+    for (key, on) in [(&release, captured), (&give_back, shown), (&restart, restartable), (&close, stuck)] {
         if on {
             right_w += key.width(ui) + if right_w > 0.0 { spacing } else { 0.0 };
         }
@@ -49,6 +51,9 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
         },
         |ui| {
             ui.spacing_mut().item_spacing.x = spacing;
+            if captured {
+                release.static_label().show(ui, t);
+            }
             if shown && give_back.show(ui, t).on_hover_text("Hand the window back to the desktop and close this tab").clicked() {
                 app.release();
                 actions.push(AppAction::CloseTab);

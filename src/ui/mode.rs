@@ -189,17 +189,27 @@ pub(super) fn set_queue_top(ctx: &egui::Context, stream: Id, top: Option<f32>) {
     }
 }
 
+fn clear_guide(ctx: &egui::Context) {
+    ctx.data_mut(|data| {
+        data.remove::<egui::Rect>(Id::unique(GUIDE_RECT));
+        data.remove::<Vec<egui::Rect>>(Id::unique(GUIDE_CARDS));
+    });
+}
+
 /// The switch card ("Change mode") stays visible while there is room above the queue.
 /// Each mode's own card follows keyboard entry. Portrait stacks the cards, and short
 /// windows scroll the details while leaving the switch shortcuts in view.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
     let settings = acrux.mode == Mode::Settings;
-    let app = acrux.mode == Mode::App;
-    let details = app || ((acrux.mode_card || settings)
+    if acrux.mode == Mode::App {
+        clear_guide(ui.ctx());
+        return;
+    }
+    let details = (acrux.mode_card || settings)
         && !matches!(acrux.mode, Mode::Composer | Mode::Usage)
         && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. } | Overlay::Settings)
         && acrux.reading.panel.is_none()
-        && acrux.reading.select.is_none());
+        && acrux.reading.select.is_none();
     let viewport = ui.ctx().content_rect().shrink(8.0);
     let strip = ui.max_rect();
     let top = strip.bottom() + 8.0;
@@ -216,35 +226,28 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let bottom = queue_top.map_or(viewport.bottom(), |queue_top| viewport.bottom().min(queue_top - gap));
     let height = bottom - top;
     if height < ui.spacing().interact_size.y {
-        ui.data_mut(|data| {
-            data.remove::<egui::Rect>(Id::unique(GUIDE_RECT));
-            data.remove::<Vec<egui::Rect>>(Id::unique(GUIDE_CARDS));
-        });
+        clear_guide(ui.ctx());
         return;
     }
     let t = &acrux.tokens;
-    let available = if portrait || !details || app {
+    let available = if portrait || !details {
         (strip.width() - gap).max(140.0).min(viewport.width())
     } else {
         ((viewport.width() - gap) / 2.0).max(140.0)
     };
-    let switch = (!app).then(|| {
-        let switches = commands::switch_guide();
-        let rows: Vec<_> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
-        KeyCard::lay(ui, "Change mode", &rows, available, t)
-    });
+    let switches = commands::switch_guide();
+    let rows: Vec<_> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
+    let switch = KeyCard::lay(ui, "Change mode", &rows, available, t);
     let detail = details.then(|| {
         let title = format!("{} mode", acrux.mode.label());
         let mut rows = commands::guide(acrux.mode);
-        if !app {
-            rows.push(("F1", "All keys and commands"));
-        }
+        rows.push(("F1", "All keys and commands"));
         KeyCard::lay(ui, &title, &rows, available, t)
     });
     let detail_width = detail.as_ref().map_or(0.0, |card| card.size.x);
-    let switch_width = switch.as_ref().map_or(0.0, |card| card.size.x);
+    let switch_width = switch.size.x;
     let combined = detail_width + gap + switch_width;
-    let beside = !portrait && detail.is_some() && switch.is_some() && combined <= viewport.width();
+    let beside = !portrait && detail.is_some() && combined <= viewport.width();
     let width = if beside { combined } else { detail_width.max(switch_width) };
     let right = strip.right().clamp(viewport.left() + width.min(viewport.width()), viewport.right());
     let scroll = |ui: &mut Ui, card: KeyCard, height: f32, salt: &'static str| -> egui::Rect {
@@ -272,16 +275,11 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
                     if let Some(card) = detail {
                         cards.push(scroll(ui, card, height, "mode-detail"));
                     }
-                    if let Some(card) = switch {
-                        cards.push(scroll(ui, card, height, "mode-switch"));
-                    }
+                    cards.push(scroll(ui, switch, height, "mode-switch"));
                 });
             } else {
-                let mut left = height;
-                if let Some(card) = switch {
-                    left -= card.size.y + gap;
-                    cards.push(scroll(ui, card, height, "mode-switch"));
-                }
+                let left = height - switch.size.y - gap;
+                cards.push(scroll(ui, switch, height, "mode-switch"));
                 if let Some(card) = detail.filter(|_| left > 0.0) {
                     cards.push(scroll(ui, card, left, "mode-detail"));
                 }

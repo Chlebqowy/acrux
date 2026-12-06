@@ -175,7 +175,6 @@ const LOOK: Group = Group::In(Mode::Inspector);
 const FILES: Group = Group::In(Mode::Files);
 const TERM: Group = Group::In(Mode::Terminal);
 const EDIT: Group = Group::In(Mode::Editor);
-const APP: Group = Group::In(Mode::App);
 const PREFS: Group = Group::In(Mode::Settings);
 
 pub const ALLOW_KINDS: [&str; 2] = ["allow_once", "allow_always"];
@@ -333,10 +332,22 @@ pub const COMMANDS: &[Command] = &[
     info(FILES, "New file / folder", "N / M"),
     info(FILES, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
     info(FILES, "Trash / refresh", "Del / R"),
-    info(TERM, "Every other key goes to the shell", "Any key"),
-    info(TERM, "Copy the selection / paste", "Ctrl+Shift+C / V"),
-    info(TERM, "Scroll back", "Shift+PageUp / Down"),
+    info(TERM, "Copy selection (or Ctrl+C) / paste", "Ctrl+Shift+C / V"),
+    info(TERM, "Scroll back / forward", "Shift+PageUp / Down"),
     info(TERM, "Zoom text in / out / reset", "Alt+Shift+= - 0"),
+    info(TERM, "Interrupt / exit shell (EOF)", "Ctrl+C / Ctrl+D"),
+    info(TERM, "Clear screen", "Ctrl+L"),
+    info(TERM, "Previous / next history", "↑ ↓, Ctrl+P / N"),
+    info(TERM, "Search history (reverse / forward)", "Ctrl+R / Ctrl+S"),
+    info(TERM, "Complete / previous completion", "Tab / Shift+Tab"),
+    info(TERM, "Line start / end (Ctrl+A selects all in PS)", "Home/End, Ctrl+A/E"),
+    info(TERM, "Word left / right", "Ctrl+← / →"),
+    info(TERM, "Delete word left (Alt+Bksp in bash)", "Ctrl+Bksp, Ctrl+W"),
+    info(TERM, "Delete word right", "Ctrl+Del"),
+    info(TERM, "Delete to start / end (Esc clears line in PS)", "Ctrl+U / K, Esc"),
+    info(TERM, "Suspend (bash) or undo (PS) / yank or redo", "Ctrl+Z / Ctrl+Y"),
+    info(TERM, "Select on prompt line (PSReadLine)", "Shift+← →, Home, End"),
+    info(TERM, "Every other key goes to the shell (F1–F12 too)", "Any key"),
     info(EDIT, "Save / open / close", "Ctrl+S / O / Q"),
     info(EDIT, "Find / go to line", "Ctrl+F / L"),
     info(EDIT, "Next / previous match", "Ctrl+N / P"),
@@ -345,9 +356,6 @@ pub const COMMANDS: &[Command] = &[
     info(EDIT, "Command (>) / shell ($)", "Ctrl+E / Alt+E"),
     info(EDIT, "Multi-cursor / wrap", "Alt+S W C / Alt+Z"),
     info(EDIT, "Splits / all micro keys", "Ctrl+A D / Ctrl+G"),
-    info(APP, "Select tab", "Ctrl+1–8"),
-    info(APP, "Tab mode", "Ctrl+Space"),
-    info(APP, "Inspector mode", "Ctrl+I"),
     info(PREFS, "Scroll / choose / use", "↑ ↓ or K J / Tab / Space"),
     info(PREFS, "Next / previous Settings tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
     info(PREFS, "Search / open a tab by command", "/ / /settings <tab>"),
@@ -379,12 +387,6 @@ fn active_in(group: Group, run: Run, mode: Mode) -> bool {
 /// Whether the app's keymap may take this key press in `mode`. Keys the table doesn't list
 /// (F6, Ctrl+Q, a config file's own) work everywhere but in a terminal.
 pub fn key_active(key: egui::Key, mods: egui::Modifiers, mode: Mode) -> bool {
-    if mode == Mode::App {
-        return mods.ctrl && !mods.alt && !mods.shift && !mods.mac_cmd
-            && matches!(key, egui::Key::Space | egui::Key::I |
-                egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4 |
-                egui::Key::Num5 | egui::Key::Num6 | egui::Key::Num7 | egui::Key::Num8);
-    }
     let pressed = |spec: &str| KeySpec::parse(spec).is_ok_and(|k| k.matches(key, mods));
     let listed = COMMANDS
         .iter()
@@ -1011,10 +1013,6 @@ mod tests {
         assert!(on(Key::B, ctrl | Modifiers::SHIFT, Mode::Files) && on(Key::Q, ctrl, Mode::Composer));
         for key in [Key::Num1, Key::Num8, Key::Space, Key::I] {
             assert!(on(key, ctrl, Mode::App));
-            assert!(!on(key, ctrl | Modifiers::SHIFT, Mode::App));
-        }
-        for key in [Key::Num0, Key::Num9, Key::B, Key::Comma, Key::F1] {
-            assert!(!on(key, ctrl, Mode::App));
         }
     }
 

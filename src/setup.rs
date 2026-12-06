@@ -47,17 +47,20 @@ pub fn build_with(config: Config, shell: Shell) -> App {
         .with_error_view(errors)
         .with_keymap_filter(move |ui, focus| {
             let mut mode = Mode::default();
+            let mut captured = false;
             filter_shell.with_loaded(|acrux| {
-                mode = mode::update(acrux, ui, focus);
-                if mode == Mode::App && acrux.overlay == Overlay::None
+                if acrux.overlay == Overlay::None
                     && let Some(app) = acrux.focused_mut().and_then(|tab| tab.app_mut())
                 {
-                    let events = app.shortcut_events(ui.ctx());
-                    ui.input_mut(|input| input.events.extend(events));
+                    captured = app.update_input_capture(ui.ctx());
                 }
+                mode = mode::update(acrux, ui, focus);
             });
             let shell = filter_shell.clone();
             Box::new(move |key, mods| {
+                if captured {
+                    return true;
+                }
                 let mut claim = false;
                 shell.with_loaded(|acrux| {
                     if acrux.overlay == Overlay::None
@@ -340,7 +343,7 @@ impl Component for Body {
                     TabKind::App(_) => {
                         let frost = acrux.frost;
                         // A menu or dialog over the body: the app's window steps aside.
-                        let covered = acrux.overlay != Overlay::None;
+                        let covered = acrux.overlay != Overlay::None || !ui.is_enabled();
                         let tab_id = tab.id;
                         let actions = acrux
                             .tabs

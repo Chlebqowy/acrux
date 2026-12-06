@@ -73,9 +73,9 @@ To start a project by hand: replace `src/setup.rs` (the only app-specific file),
   details, keys, auto-dismiss) or replaceable through the `ErrorView` trait.
 
 **Input and events**
-* App mode shows a single shortcut card. Use `Ctrl+1`–`Ctrl+8` to select a tab, `Ctrl+Space`
-  for Tab mode, and `Ctrl+I` for Inspector mode. On Windows, these shortcuts also work while
-  the hosted window has keyboard focus.
+* On Windows, focusing an embedded app captures the pointer in its window. The game receives
+  keyboard input directly. Press `Ctrl+Alt+F12` to release capture and return to Acrux, then
+  click the embedded app to capture again. OS shortcuts remain under system control.
 * `Keymap` with `"cmd+shift+k"` syntax, focus-scoped bindings, later-wins overrides, and
   sensible behaviour while a text field has focus. Matched keys are consumed, so widgets don't
   see them too.

@@ -65,15 +65,16 @@ const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE
 const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
 
 #[test]
-fn app_mode_shows_one_card_and_reserves_three_shortcuts() {
+fn app_mode_without_capture_hides_the_guide_and_allows_acrux_shortcuts() {
     let mut window = Window::new();
     window.acrux(|acrux| acrux.open_app(acrux::ui::app_tab::Source::Launch(apphost::Launch::parse("demo").unwrap())));
     window.run(Vec::new());
     window.run(Vec::new());
     assert_eq!(window.mode(), Mode::App);
-    assert_eq!(acrux::ui::mode::guide_cards(&window.ctx).len(), 1);
+    assert!(acrux::ui::mode::guide_cards(&window.ctx).is_empty());
+    assert!(acrux::ui::mode::guide_rect(&window.ctx).is_none());
     window.press(Key::B, CTRL);
-    assert_eq!(window.mode(), Mode::App);
+    assert_eq!(window.mode(), Mode::Sidebar);
     window.press(Key::Space, CTRL);
     assert_eq!(window.mode(), Mode::Tabs);
     window.key(Key::Escape);

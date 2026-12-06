@@ -53,6 +53,7 @@ pub struct AppTab {
     error: Option<String>,
     /// On screen last frame: showing it again gives it the keyboard.
     visible: bool,
+    input_captured: bool,
     demo: bool,
     /// Let go of because Acrux is quitting: never starts again.
     closing: bool,
@@ -61,13 +62,13 @@ pub struct AppTab {
 impl AppTab {
     /// A tab that starts `launch` when it is first shown.
     pub fn launch(launch: Launch) -> Self {
-        Self { source: Source::Launch(launch), hosted: None, error: None, visible: false, demo: false, closing: false }
+        Self { source: Source::Launch(launch), hosted: None, error: None, visible: false, input_captured: false, demo: false, closing: false }
     }
 
     /// A tab that takes over the open window `info`.
     pub fn attach(info: &WindowInfo) -> Self {
         let source = Source::Window { id: info.id, title: info.title.clone(), program: info.program.clone() };
-        Self { source, hosted: None, error: None, visible: false, demo: false, closing: false }
+        Self { source, hosted: None, error: None, visible: false, input_captured: false, demo: false, closing: false }
     }
 
     /// For screenshots: shows the tab's frame, starts nothing.
@@ -149,12 +150,14 @@ impl AppTab {
 
     /// Closes the app (a started one) and starts it again on the next frame.
     pub fn restart(&mut self) {
+        self.input_captured = false;
         self.hosted = None;
         self.error = None;
     }
 
     /// Hands the window back to the desktop as a normal window.
     pub fn release(&mut self) {
+        self.input_captured = false;
         if let Some(hosted) = self.hosted.as_mut() {
             hosted.release();
         }
@@ -162,6 +165,7 @@ impl AppTab {
 
     /// Closes a started app and gives a taken-over window back (Acrux is quitting).
     pub fn shut(&mut self) {
+        self.input_captured = false;
         self.hosted = None;
         self.closing = true;
     }
@@ -184,6 +188,7 @@ impl AppTab {
             hosted.focus();
         }
         self.visible = visible;
+        self.input_captured &= visible;
         changed
     }
 
@@ -198,31 +203,12 @@ impl AppTab {
         self.visible && self.hosted.as_ref().is_some_and(Hosted::has_keyboard_focus)
     }
 
-    pub fn shortcut_events(&mut self, ctx: &egui::Context) -> Vec<egui::Event> {
-        let Some(hosted) = &mut self.hosted else { return Vec::new() };
+    pub fn update_input_capture(&mut self, ctx: &egui::Context) -> bool {
         let wake = ctx.clone();
-        hosted.take_shortcuts(move || wake.request_repaint()).into_iter().filter_map(|shortcut| {
-            use apphost::Shortcut;
-            use egui::{Key, Modifiers};
-
-            let key = match shortcut {
-                Shortcut::Tab(number) => *[
-                    Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8,
-                ].get(usize::from(number.checked_sub(1)?))?,
-                Shortcut::Tabs => Key::Space,
-                Shortcut::Inspector => Key::I,
-            };
-            if matches!(shortcut, Shortcut::Tabs | Shortcut::Inspector) {
-                apphost::unfocus(crate::window::parent(ctx));
-            }
-            Some(egui::Event::Key {
-                key,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: Modifiers { ctrl: true, command: !cfg!(target_os = "macos"), ..Modifiers::NONE },
-            })
-        }).collect()
+        self.input_captured = self.visible && self.hosted.as_mut().is_some_and(|hosted| {
+            hosted.capture_input(crate::window::parent(ctx), move || wake.request_repaint())
+        });
+        self.input_captured
     }
 
     /// Whether its window is on screen now (clicks elsewhere take the keyboard back).

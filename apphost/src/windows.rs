@@ -40,10 +40,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_MAXIMIZEBOX, WS_MINIMIZE, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
 };
 
-use crate::{Parent, Place, Shortcut, WindowId, WindowInfo};
+use crate::{Parent, Place, WindowId, WindowInfo};
 
-#[path = "windows/shortcuts.rs"]
-mod shortcuts;
+#[path = "windows/capture.rs"]
+mod capture;
 
 /// Style bits of a top-level frame (plus minimized/maximized state), removed while the window
 /// is in a tab.
@@ -199,7 +199,7 @@ unsafe fn clamp_to_parent(parent: Parent, x: i32, y: i32, w: i32, h: i32) -> (i3
 
 /// An app window inside one of our tabs, and how to give it back.
 pub struct Embedded {
-    shortcuts: Option<shortcuts::Shortcuts>,
+    capture: Option<capture::Capture>,
     window: HWND,
     container: HWND,
     style: isize,
@@ -391,7 +391,7 @@ pub fn embed(parent: Parent, id: WindowId) -> Result<Embedded, String> {
         }
         refresh_frame(window);
         Ok(Embedded {
-            shortcuts: None,
+            capture: None,
             window,
             container,
             style,
@@ -414,7 +414,7 @@ unsafe fn refresh_frame(window: HWND) {
 
 pub fn place(e: &mut Embedded, parent: Parent, place: Option<Place>) {
     if place.is_none() {
-        e.shortcuts = None;
+        e.capture = None;
     }
     // SAFETY: positions our container and the app's window; stale handles just fail. The app
     // is resized asynchronously, so a hung app can't stall the UI.
@@ -455,19 +455,23 @@ pub fn place(e: &mut Embedded, parent: Parent, place: Option<Place>) {
                 let size_drifted = screen_origin.is_some()
                     && GetWindowRect(e.window, &mut wrect) != 0
                     && !same_rect(wrect, crect);
-                if rect_changed {
+                if rect_changed || !size_drifted {
                     e.retries = 0;
-                } else if size_drifted {
+                } else {
                     e.retries = e.retries.saturating_add(1);
                 }
-                let mut flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS | SWP_SHOWWINDOW;
-                if frame_changed || moved_on_screen || size_drifted {
+                let settle_size = size_drifted && e.retries <= MAX_SETTLE_RETRIES;
+                let show_child = IsWindowVisible(e.window) == 0;
+                if frame_changed || rect_changed || moved_on_screen || settle_size || show_child {
+                    let mut flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS | SWP_SHOWWINDOW;
                     // `SWP_FRAMECHANGED` forces `WM_NCCALCSIZE` + `WM_WINDOWPOSCHANGED` even
                     // when parent-relative `(0, 0, cw, ch)` didn't change (e.g. Acrux moved on
                     // screen, so the hosted app refreshes its cached screen coordinates).
-                    flags |= SWP_FRAMECHANGED;
+                    if frame_changed || moved_on_screen || settle_size {
+                        flags |= SWP_FRAMECHANGED;
+                    }
+                    SetWindowPos(e.window, null_mut(), 0, 0, cw, ch, flags);
                 }
-                SetWindowPos(e.window, null_mut(), 0, 0, cw, ch, flags);
                 e.last_client = Some(client);
                 if screen_origin.is_some() {
                     e.last_screen = screen_origin;
@@ -549,24 +553,30 @@ pub fn focus(e: &Embedded) {
 }
 
 pub fn has_keyboard_focus(e: &Embedded) -> bool {
-    shortcuts::focused(e.container)
+    capture::focused(e.container)
 }
 
-pub fn take_shortcuts(e: &mut Embedded, wake: impl Fn() + 'static) -> Vec<Shortcut> {
-    if e.shortcuts.is_none() {
-        e.shortcuts = shortcuts::Shortcuts::new(e.container, wake);
+pub fn capture_input(e: &mut Embedded, parent: Parent, wake: impl Fn() + 'static) -> bool {
+    if e.capture.is_none() {
+        e.capture = capture::Capture::new(e.container, wake);
     }
-    e.shortcuts.as_ref().map_or_else(Vec::new, shortcuts::Shortcuts::take)
+    let (active, release) = e.capture.as_ref().map_or((false, false), capture::Capture::poll);
+    if release && has_keyboard_focus(e) {
+        unfocus(parent);
+    }
+    active
 }
 
 pub fn unfocus(parent: Parent) {
     if let Parent::Win32(parent) = parent {
         // SAFETY: our own window.
         unsafe { SetFocus(parent as HWND) };
+        capture::refresh_focus();
     }
 }
 
-pub fn release(e: Embedded) {
+pub fn release(mut e: Embedded) {
+    e.capture = None;
     // SAFETY: restores the saved styles and position; the container is ours to destroy.
     unsafe {
         SetWindowLongPtrW(e.container, GWLP_USERDATA, 0);
@@ -590,13 +600,13 @@ pub fn close(id: WindowId) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, DPI_AWARENESS_CONTEXT_UNAWARE, SetThreadDpiAwarenessContext,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SendMessageW, TranslateMessage, WS_OVERLAPPEDWINDOW,
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SendMessageW, TranslateMessage, WM_WINDOWPOSCHANGING, WS_OVERLAPPEDWINDOW,
     };
 
     static PARENT_SAW_SETCURSOR: AtomicBool = AtomicBool::new(false);
@@ -604,6 +614,15 @@ mod tests {
     unsafe extern "system" fn test_parent_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if msg == WM_SETCURSOR {
             PARENT_SAW_SETCURSOR.store(true, Ordering::SeqCst);
+        }
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    static CHILD_POSITION_CHANGES: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "system" fn test_child_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if msg == WM_WINDOWPOSCHANGING {
+            CHILD_POSITION_CHANGES.fetch_add(1, Ordering::SeqCst);
         }
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     }
@@ -636,7 +655,7 @@ mod tests {
         unsafe {
             let prev_dpi = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let pclass = register_test_class("AcruxTestParentClass", Some(test_parent_wndproc));
-            let cclass = register_test_class("AcruxTestChildClass", Some(DefWindowProcW));
+            let cclass = register_test_class("AcruxTestChildClass", Some(test_child_wndproc));
             let parent = CreateWindowExW(
                 0,
                 pclass.as_ptr(),
@@ -687,6 +706,11 @@ mod tests {
             assert_eq!((crect.left, crect.top, crect.right - crect.left, crect.bottom - crect.top), (origin.x, origin.y, 420, 310));
             assert!(same_rect(wrect, crect), "window rect {:?} != container rect {:?}", (wrect.left, wrect.top, wrect.right, wrect.bottom), (crect.left, crect.top, crect.right, crect.bottom));
             assert_eq!((wclient.right, wclient.bottom), (420, 310));
+
+            CHILD_POSITION_CHANGES.store(0, Ordering::SeqCst);
+            place(&mut embedded, parent_handle, Some(target));
+            pump_messages();
+            assert_eq!(CHILD_POSITION_CHANGES.load(Ordering::SeqCst), 0);
 
             // 2. Container is opaque to hit-testing (HTCLIENT, never HTTRANSPARENT).
             let hit = SendMessageW(embedded.container, WM_NCHITTEST, 0, 0);
