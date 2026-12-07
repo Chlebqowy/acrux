@@ -27,7 +27,7 @@ use super::paint::{fade, gradient_circle, mix, one_line, text_left};
 use super::style::{S2, S3, S4, Tokens};
 use super::tool::{self, Category};
 use super::typography::{BODY, CONTROL, Ink, META, TITLE};
-use super::widgets::focus_ring;
+use super::widgets::{Btn, focus_ring, xs_button, xs_width};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, StreamItem, ToolCallRecord};
@@ -190,6 +190,40 @@ fn fold_line(ui: &mut Ui, id: egui::Id, label: &str, open: bool, ink: Color32) -
     let g = one_line(ui, label, CONTROL, ink, rect.width() - 20.0);
     text_left(ui.painter(), g, rect.left() + 16.0, cy, ink);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// The row under a queued message: `.btn-xs` buttons (first one leftmost) after an optional
+/// `note`, on the side the user's bubbles are on. The label of the clicked button.
+fn queued_actions(
+    ui: &mut Ui,
+    t: &Tokens,
+    note: Option<&str>,
+    buttons: &[(Btn, &'static str, bool)],
+) -> Option<&'static str> {
+    const GAP: f32 = 8.0;
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+    let note = note.map(|text| META.galley(ui, text, t.ink(Ink::Muted)));
+    let widths: Vec<f32> = buttons.iter().map(|&(kind, label, _)| xs_width(ui, None, label, kind)).collect();
+    let gaps = (widths.len() + usize::from(note.is_some())).saturating_sub(1) as f32 * GAP;
+    let total = widths.iter().sum::<f32>() + note.as_ref().map_or(0.0, |g| g.size().x) + gaps;
+    let mut x = match t.surface.bubble_align {
+        BubbleAlign::Left => row.left(),
+        BubbleAlign::Right | BubbleAlign::Full => row.right() - total,
+    };
+    if let Some(g) = note {
+        let width = g.size().x;
+        ui.painter().galley(pos2(x, row.center().y - g.size().y / 2.0), g, t.ink(Ink::Muted));
+        x += width + GAP;
+    }
+    let mut clicked = None;
+    for (&(kind, label, enabled), width) in buttons.iter().zip(widths) {
+        let rect = Rect::from_min_size(pos2(x, row.top()), vec2(width, row.height()));
+        if xs_button(ui, rect, kind, None, label, enabled, t).clicked() && enabled {
+            clicked = Some(label);
+        }
+        x += width + GAP;
+    }
+    clicked
 }
 
 /// Readable ink colour (`white` or deep near-black) over `bg`.
@@ -1250,11 +1284,12 @@ pub fn conversation(
                                         if std::mem::take(&mut edit.focus) {
                                             field.request_focus();
                                         }
-                                        let (save, cancel) = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            let save = ui.add_enabled(!edit.text.trim().is_empty(), egui::Button::new("Save").min_size(vec2(44.0, 44.0))).clicked();
-                                            let cancel = ui.add(egui::Button::new("Cancel").min_size(vec2(44.0, 44.0))).clicked();
-                                            (save, cancel)
-                                        }).inner;
+                                        let actions = [
+                                            (Btn::Primary, "Save", !edit.text.trim().is_empty()),
+                                            (Btn::Ghost, "Cancel", true),
+                                        ];
+                                        let clicked = queued_actions(ui, t, None, &actions);
+                                        let (save, cancel) = (clicked == Some("Save"), clicked == Some("Cancel"));
                                         if save {
                                             out.cmds.push(Cmd::EditQueued { id: edit.id.clone(), text: edit.text.clone() });
                                         }
@@ -1263,15 +1298,12 @@ pub fn conversation(
                                         }
                                     } else {
                                         show_user_message(ui, &prompt.text, t);
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if !prompt.steered
-                                                && ui.add_enabled(queue_edit.is_none(), egui::Button::new("Edit").min_size(vec2(44.0, 44.0))).clicked()
-                                            {
-                                                queue_edit = Some(QueueEdit { id: prompt.id.clone(), text: prompt.text.clone(), focus: true });
-                                                ui.ctx().request_repaint();
-                                            }
-                                            ui.label(egui::RichText::new("Queued").size(11.0).color(t.muted));
-                                        });
+                                        let edit = (Btn::Secondary, "Edit", queue_edit.is_none());
+                                        let actions: &[_] = if prompt.steered { &[] } else { std::slice::from_ref(&edit) };
+                                        if queued_actions(ui, t, Some("Queued"), actions).is_some() {
+                                            queue_edit = Some(QueueEdit { id: prompt.id.clone(), text: prompt.text.clone(), focus: true });
+                                            ui.ctx().request_repaint();
+                                        }
                                     }
                                 });
                             })
