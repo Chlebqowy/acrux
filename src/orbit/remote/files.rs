@@ -3,6 +3,8 @@
 //! handler takes the request and the shared workspace folder, and returns the reply or the
 //! `bridge:error` message. Callers have already authenticated the client with the bridge token.
 
+use std::collections::HashMap;
+use tokio::io::{AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use base64::Engine as _;
 use serde_json::{Value, json};
 use std::fs;
@@ -87,6 +89,80 @@ fn percent_decode(input: &str) -> String {
         i += 1;
     }
     String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+/// `GET /api/file?path=&cwd=`: the file's bytes, which the phone hands to other apps.
+pub async fn serve(
+    stream: &mut (impl AsyncWrite + Unpin),
+    query: &HashMap<String, String>,
+    workspace: &Path,
+) -> anyhow::Result<()> {
+    let get = |key: &str| query.get(key).map(String::as_str).unwrap_or_default();
+    let raw = get("path");
+    let full = resolve_file(raw, &resolve_dir(get("cwd"), workspace));
+    let opened = match full {
+        Some(full) => match tokio::fs::File::open(&full).await {
+            Ok(file) => file.metadata().await.ok().filter(|m| m.is_file()).map(|m| (full, file, m.len())),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    let Some((full, file, len)) = opened else {
+        let body = json!({ "error": format!("File not found: {raw}") }).to_string();
+        let head = format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    };
+    // Quotes and control characters would break out of the header.
+    let name: String = full
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .chars()
+        .filter(|c| *c != '"' && !c.is_control())
+        .collect();
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {len}\r\nContent-Disposition: inline; filename=\"{name}\"\r\nConnection: close\r\n\r\n",
+        mime_of(&full)
+    );
+    stream.write_all(head.as_bytes()).await?;
+    tokio::io::copy(&mut file.take(len), stream).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
+/// The bridge's `MIME` table; anything else is served as text, like there.
+fn mime_of(path: &Path) -> &'static str {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "md" => "text/markdown; charset=utf-8",
+        "py" => "text/x-python; charset=utf-8",
+        "sh" => "text/x-shellscript; charset=utf-8",
+        "yaml" | "yml" => "text/yaml; charset=utf-8",
+        "xml" => "application/xml; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "apk" => "application/vnd.android.package-archive",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        _ => "text/plain; charset=utf-8",
+    }
 }
 
 /// A file path as typed: `file://` URLs, `~`, and relative to `cwd`; `None` when empty.

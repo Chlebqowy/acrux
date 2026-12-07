@@ -426,6 +426,11 @@ async fn handle_connection(
         return Ok(());
     }
 
+    if path == "/api/file" {
+        let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+        return files::serve(&mut stream, &pty::parse_query(query), &workspace).await;
+    }
+
     if path == "/api/workspaces" {
         let s = snapshot.lock().await.clone();
         let mut dirs = Vec::new();
