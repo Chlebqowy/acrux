@@ -1,7 +1,10 @@
 # 17 Releases and websites
 
+**Don't release Meissa in this part** (user): no Meissa packages in releases (the tagged release workflow builds
+them today, so leave them out) and don't deploy `meissa/site/`.
+
 1. AI disclaimer on the Acrux and Meissa websites: TODO in `site/index.html:15`, text from the `agy-pocket` site.
-   Then deploy `site/` and `meissa/site/` (ask the user where).
+   Then deploy `site/` (ask the user where).
 2. `4.0.0`, `4.1.0` and `4.2.0` were tagged without `-b`, but `AGENTS.md` says to keep it until 1.0.0 and to update
    old tags. Ask before changing tags that are already pushed or released.
 3. When 1.0.0 is close: publish one last beta that says it is the last one and explains how to switch, because

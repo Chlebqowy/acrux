@@ -11,6 +11,7 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 | [15](plan/15-accounts-apis.md) | In-app sign-in, direct APIs | large |
 | [16](plan/16-app-tabs.md) | App tab capture and fullscreen on Linux and macOS | medium |
 | [17](plan/17-release-sites.md) | Version tags, last beta, websites, packages | small |
+| [18](plan/18-meissa-parity.md) | Acrux's settings, modes and keybinds in Meissa | large |
 
 [plan/ideas.md](plan/ideas.md) has things that aren't decided yet. Don't start those without being asked.
 
