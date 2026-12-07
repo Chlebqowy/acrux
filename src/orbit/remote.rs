@@ -18,6 +18,7 @@ mod auth;
 pub(crate) mod diagnostics;
 mod files;
 mod pty;
+mod sync;
 mod transport;
 use auth::AuthManager;
 pub use diagnostics::{RemoteBins, limits_to_bridge_json};
@@ -147,6 +148,8 @@ struct Hosted {
     versions: VersionCache,
     ptys: PtyRegistry,
     auth: AuthManager,
+    /// One Git job at a time: `cloud:*` and `sync:*` share checkouts and the config file.
+    git: Arc<Mutex<()>>,
 }
 
 pub struct RemoteServer {
@@ -462,7 +465,7 @@ async fn run_ws_session(
     cmd_tx: RemoteSender,
     hosted: Hosted,
 ) -> Result<()> {
-    let Hosted { bins, versions: version_cache, auth, .. } = hosted;
+    let Hosted { bins, versions: version_cache, auth, git, .. } = hosted;
     let count = client_count.fetch_add(1, Ordering::Relaxed) + 1;
     cmd_tx.send(RemoteCommand::ClientCountChanged(count));
 
@@ -715,6 +718,37 @@ async fn run_ws_session(
                             }
                             "auth:cancel" => {
                                 reply(auth.cancel(msg["backend"].as_str().unwrap_or_default()).await);
+                            }
+                            kind if sync::is_sync_or_cloud(kind) => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let msg = msg.clone();
+                                let rid = req_id.clone();
+                                let tx = direct_tx.clone();
+                                let everyone = broadcast_tx.clone();
+                                // Reading saved conversations needs no Git, so it doesn't queue.
+                                let git = (!matches!(kind, "cloud:list" | "cloud:load")).then(|| Arc::clone(&git));
+                                tokio::spawn(async move {
+                                    let _guard = match &git {
+                                        Some(git) => Some(git.lock().await),
+                                        None => None,
+                                    };
+                                    let done = tokio::task::spawn_blocking(move || sync::handle_blocking(&msg, &workspace))
+                                        .await
+                                        .unwrap_or_else(|err| Err(err.to_string()));
+                                    let mut payload = match done {
+                                        Ok(done) => {
+                                            if let Some(event) = done.broadcast {
+                                                let _ = everyone.send(event.to_string());
+                                            }
+                                            done.reply
+                                        }
+                                        Err(message) => json!({ "type": "bridge:error", "message": message }),
+                                    };
+                                    if let (Some(rid), Some(obj)) = (rid, payload.as_object_mut()) {
+                                        obj.insert("reqId".to_owned(), rid);
+                                    }
+                                    let _ = tx.send(payload.to_string());
+                                });
                             }
                             "permission:respond" => {
                                 let rpc_id = msg.get("rpcId").cloned().unwrap_or(Value::Null);
