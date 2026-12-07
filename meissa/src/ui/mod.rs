@@ -1,5 +1,6 @@
 pub mod composer;
 pub mod inspector;
+pub mod links;
 pub mod overlays;
 pub mod sidebar;
 pub mod statusbar;
@@ -21,8 +22,11 @@ pub const BUSY: &str = "◌";
 /// Top-level 3-region spacious shell:
 /// [Left Sidebar (optional)] │ [Center Stream + Composer] │ [Right Inspector (optional)]
 /// [1-line quiet Status Footer]
-pub fn render(frame: &mut Frame, state: &AppState) {
+pub fn render(frame: &mut Frame, state: &AppState, links: &crate::links::Links) {
     render_inner(frame, state);
+    if links.open {
+        links::render(frame, frame.area(), state, links);
+    }
     apply_bg_gradients(frame, &crate::theme::of(state));
     if state.link_hue_current.abs() >= 0.25 {
         apply_link_hue_shift(frame, state.link_hue_current);

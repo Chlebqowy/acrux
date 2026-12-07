@@ -454,8 +454,10 @@ pub fn render_keybinds_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                 ("Allow tool once / quick allow", "y / Ctrl+K"),
                 ("Always allow tool", "a"),
                 ("Deny tool call", "n"),
-                ("Host Orbit mobile remote control", "Ctrl+Y / /remote"),
-                ("Connect to an Orbit phone bridge", "/connect-phone"),
+                ("Links: share, pair, peers, Remote Control", "Ctrl+Y"),
+                ("Share this session / stop", "/remote"),
+                ("Connect to a device (pairing link or URL)", "/connect"),
+                ("Back to this computer's agent", "/reconnect"),
             ],
         ),
         (

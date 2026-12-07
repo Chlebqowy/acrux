@@ -102,6 +102,12 @@ pub fn start(cwd: &Path, wake: impl Fn() + Send + Sync + Clone + 'static) -> Res
     Ok(())
 }
 
+/// The link to join another computer's session, if it is one.
+pub fn join_link(link: &str) -> Result<&str, &'static str> {
+    let link = link.trim();
+    link.starts_with("https://claude.ai/").then_some(link).ok_or("A Remote Control link starts with https://claude.ai/")
+}
+
 /// Stops the running process, if any.
 pub fn stop() {
     let mut host = host();

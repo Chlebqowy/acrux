@@ -232,10 +232,7 @@ pub fn open_remote_control(acrux: &mut Acrux) {
 
 /// Opens a Claude Remote Control session link in the browser (also `/rc <link>`).
 pub fn join_remote_control(ctx: &Context, link: &str) -> Result<(), &'static str> {
-    let link = link.trim();
-    if !link.starts_with("https://claude.ai/") {
-        return Err("A Remote Control link starts with https://claude.ai/");
-    }
+    let link = crate::orbit::claude_rc::join_link(link)?;
     ctx.open_url(egui::OpenUrl::new_tab(link));
     Ok(())
 }

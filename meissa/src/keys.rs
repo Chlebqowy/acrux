@@ -1,6 +1,6 @@
 //! Orbit Deck's keys (agytui `handle_key` and the modal handlers), working on the merged view
 //! (`App::view`): UI changes edit it directly, everything the engine does becomes a [`Cmd`].
-//! Dropped from Deck: tiled panes, the raw protocol log and the pairing dialog.
+//! Dropped from Deck: tiled panes and the raw protocol log. The Links sheet's keys are in `links`.
 
 use acrux::orbit::backend::BackendKind;
 use acrux::orbit::core::Cmd;
@@ -8,6 +8,7 @@ use acrux::orbit::state::{AppState, FocusPane, PickerKind, SidebarSection};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 
 use crate::clipboard::{clipboard_get, clipboard_set};
+use crate::links::{Links, Page};
 
 /// What a key asks for beyond editing the view.
 pub enum Effect {
@@ -18,6 +19,7 @@ pub enum Effect {
 
 pub struct Keys<'a> {
     pub s: &'a mut AppState,
+    pub links: &'a mut Links,
     pub out: Vec<Effect>,
 }
 
@@ -39,6 +41,12 @@ impl Keys<'_> {
         } else {
             self.s.open_picker(kind);
         }
+    }
+
+    fn open_links(&mut self) {
+        self.close_modals();
+        let page = if self.s.remote_peer { Page::Peers } else { Page::Share };
+        self.links.show(page);
     }
 
     fn close_modals(&mut self) {
@@ -64,6 +72,15 @@ impl Keys<'_> {
         }
         if self.s.show_settings {
             self.settings_key(key);
+            return;
+        }
+
+        if self.links.open {
+            if ctrl && matches!(key.code, KeyCode::Char('q' | 'Q')) {
+                self.s.should_quit = true;
+            } else {
+                self.links.key(key, self.s, &mut self.out);
+            }
             return;
         }
 
@@ -280,7 +297,7 @@ impl Keys<'_> {
             KeyCode::Char('e') => self.open_picker(PickerKind::Effort),
             KeyCode::Char('d') | KeyCode::Char('D') => self.open_picker(PickerKind::Workspace),
             KeyCode::Char('s') => self.open_picker(PickerKind::Session),
-            KeyCode::Char('y') => self.cmd(Cmd::ToggleRemote),
+            KeyCode::Char('y') => self.open_links(),
             KeyCode::Char('b') => self.s.toggle_sidebar(),
             KeyCode::Char('i') => self.s.toggle_inspector(),
             KeyCode::Char('p') => {
@@ -316,13 +333,7 @@ impl Keys<'_> {
                 s.clear_input();
                 s.stream_auto_follow = true;
                 let line = auto.unwrap_or(text);
-                if line.trim() == "/remote link" {
-                    // The engine has no clipboard; the terminal does.
-                    let copied = self.s.remote_link.as_deref().is_some_and(clipboard_set);
-                    self.s.set_toast(if copied { "Copied the pairing link: it works once" } else { "No pairing link to copy (/remote on first)" });
-                } else {
-                    self.cmd(Cmd::Submit(line));
-                }
+                self.submit(line);
             }
             KeyCode::Backspace => s.backspace(),
             KeyCode::Delete => s.delete_char_forward(),
@@ -355,6 +366,30 @@ impl Keys<'_> {
             }
             KeyCode::Char(c) if !ctrl => s.insert_char(c),
             _ => {}
+        }
+    }
+
+    /// A composer line: the link commands the terminal handles itself, else the engine.
+    fn submit(&mut self, line: String) {
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("/remote"), Some("link")) => {
+                // The engine has no clipboard; the terminal does.
+                let copied = self.s.remote_link.as_deref().is_some_and(clipboard_set);
+                self.s.set_toast(if copied { "Copied the pairing link: it works once" } else { "No pairing link to copy (/remote on first)" });
+            }
+            // Pairing happens in the sheet, so the invitation never lands in the prompt history.
+            (Some("/connect" | "/connect-phone" | "/connect-pc"), Some(link)) if link.starts_with("orbit://") => {
+                self.links.show(Page::Peers);
+                self.links.pair(link);
+            }
+            (Some("/remote"), arg) => {
+                if matches!(arg, None | Some("on" | "start")) && self.s.remote_url.is_none() {
+                    self.links.show(Page::Share);
+                }
+                self.cmd(Cmd::Submit(line));
+            }
+            _ => self.cmd(Cmd::Submit(line)),
         }
     }
 
@@ -438,6 +473,12 @@ impl Keys<'_> {
             "pick_effort" | "cycle_effort" => self.open_picker(PickerKind::Effort),
             "pick_workspace" => self.open_picker(PickerKind::Workspace),
             "pick_session" => self.open_picker(PickerKind::Session),
+            "toggle_remote" => {
+                if self.s.remote_url.is_none() {
+                    self.links.show(Page::Share);
+                }
+                self.cmd(Cmd::Palette(id.to_string()));
+            }
             "toggle_theme" => self.s.toggle_theme(),
             "toggle_sidebar" => self.s.toggle_sidebar(),
             "toggle_inspector" => self.s.toggle_inspector(),
@@ -520,6 +561,9 @@ impl Keys<'_> {
             MouseEventKind::ScrollDown => false,
             _ => return,
         };
+        if self.links.open {
+            return;
+        }
         let s = &mut *self.s;
         let step = |i: &mut usize, len: usize| {
             if up {

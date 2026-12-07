@@ -5,6 +5,7 @@ mod app;
 mod clipboard;
 mod icon;
 mod keys;
+mod links;
 mod markdown;
 mod screenshot;
 mod settings;
@@ -40,6 +41,7 @@ use tokio::sync::mpsc;
 
 use crate::app::App;
 use crate::keys::{Effect, Keys};
+use crate::links::Links;
 
 const TITLE: &str = "Meissa";
 
@@ -85,6 +87,9 @@ struct Cli {
     /// Open Agent Setup (screenshots)
     #[arg(long)]
     setup: bool,
+    /// Open the Links sheet: share, pair, peers, join, rc (screenshots)
+    #[arg(long)]
+    links: Option<String>,
     /// Append this markdown file as an agent reply (screenshots)
     #[arg(long, hide = true)]
     markdown: Option<PathBuf>,
@@ -142,10 +147,12 @@ fn main() -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     terminal.clear()?;
 
-    let mut app = App::new(tab, globals, local);
+    let mut app = App::new(tab, globals, local, Links::new(cli.demo.is_some()));
     let result = rt.block_on(run(&mut terminal, &mut app, wake_rx, toast_rx));
 
     app.send(Cmd::Shutdown);
+    // Remote Control stops with Meissa, as it does with Acrux.
+    acrux::orbit::claude_rc::stop();
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), DisableMouseCapture, LeaveAlternateScreen)?;
     terminal.show_cursor()?;
@@ -202,7 +209,11 @@ fn screenshot(cli: &Cli, mut s: AppState, out: &std::path::Path) -> Result<()> {
         .split_once('x')
         .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
         .unwrap_or((156, 44));
-    let issues = screenshot::render_to_png(&s, cols, rows, out)?;
+    let mut links = Links::new(true);
+    if let Some(which) = cli.links.as_deref() {
+        links.demo(which, &mut s);
+    }
+    let issues = screenshot::render_to_png(&s, &links, cols, rows, out)?;
     println!("Saved {} ({cols}x{rows}, border issues: {})", out.display(), issues.len());
     for issue in issues {
         eprintln!("BORDER WARNING: {issue}");
@@ -221,7 +232,7 @@ async fn run(
     let mut ticker = tokio::time::interval(Duration::from_millis(100));
     loop {
         app.refresh();
-        terminal.draw(|frame| ui::render(frame, &app.view))?;
+        terminal.draw(|frame| ui::render(frame, &app.view, &app.links))?;
         if app.view.should_quit {
             return Ok(());
         }
@@ -233,7 +244,7 @@ async fn run(
                 app.commit();
             }
             Some(Ok(event)) = events.next() => {
-                let mut keys = Keys { s: &mut app.view, out: Vec::new() };
+                let mut keys = Keys { s: &mut app.view, links: &mut app.links, out: Vec::new() };
                 match event {
                     Event::Key(key) if key.kind == KeyEventKind::Press => keys.key(key),
                     Event::Mouse(mouse) => keys.mouse(mouse.kind),

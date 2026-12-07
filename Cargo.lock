@@ -2693,6 +2693,7 @@ dependencies = [
  "futures",
  "image",
  "pulldown-cmark",
+ "qrcode",
  "ratatui",
  "ratatui-image",
  "serde_json",

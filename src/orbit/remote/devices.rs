@@ -27,6 +27,11 @@ fn hashes(dir: &Path) -> Vec<String> {
     std::fs::read_to_string(dir.join(FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
 
+/// How many devices have a token (only hashes are kept, so they have no names).
+pub fn count(dir: &Path) -> usize {
+    hashes(dir).len()
+}
+
 /// Makes and remembers a token for one more device.
 pub fn add(dir: &Path) -> Result<String, String> {
     let token = secret()?;

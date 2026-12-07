@@ -22,6 +22,8 @@ unicode-width = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 ab_glyph = "0.2"
+# The pairing link as a QR code in the Links sheet (Acrux uses the same crate).
+qrcode = { version = "0.14", default-features = false }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 futures = "0.3"

@@ -15,6 +15,8 @@ use acrux::orbit::config::AppConfig;
 use acrux::orbit::core::{Cmd, Globals, TabHandle, caps_of};
 use acrux::orbit::state::AppState;
 
+use crate::links::Links;
+
 /// Copies Meissa's own UI fields from one state to another.
 macro_rules! ui_fields {
     ($from:expr, $to:expr) => {
@@ -39,6 +41,8 @@ pub struct App {
     prev: Arc<AppState>,
     /// What the UI draws and the keys edit.
     pub view: AppState,
+    /// The Links sheet: sharing, saved peers and Claude Remote Control.
+    pub links: Links,
     /// A config Meissa changed and sent, shown until the engine's snapshot has it too.
     pending_config: Option<(AppConfig, String)>,
     /// Slash commands the engine itself knows (Acrux's UI commands are dropped from the list).
@@ -47,7 +51,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(tab: TabHandle, globals: Globals, mut local: AppState) -> Self {
+    pub fn new(tab: TabHandle, globals: Globals, mut local: AppState, links: Links) -> Self {
         let native = local.slash_commands.iter().map(|c| c.name.clone()).collect();
         let snap = tab.state();
         local.theme = acrux::orbit::theme::Theme::load(local.config.theme_mode);
@@ -57,6 +61,7 @@ impl App {
             view: (*snap).clone(),
             prev: snap,
             local,
+            links,
             pending_config: None,
             native,
             started: Instant::now(),
@@ -76,6 +81,9 @@ impl App {
 
     /// Rebuilds `view` from the newest snapshot and Meissa's UI fields.
     pub fn refresh(&mut self) {
+        if let Some(text) = self.links.poll() {
+            self.local.toast = Some((text, Instant::now()));
+        }
         let snap = self.tab.state();
         self.adopt(&snap);
         let mut view = (*snap).clone();
@@ -100,6 +108,7 @@ impl App {
         // No hue animation: the linked-mode shift snaps to its target.
         view.link_hue_current = view.link_hue_target;
         view.tick = self.tick();
+        self.links.mask(&mut view);
         self.view = view;
         self.prev = snap;
     }
@@ -107,6 +116,13 @@ impl App {
     /// Takes over what the engine opened or switched (slash commands like `/settings`, `/model`,
     /// `/theme`, `/quit`), then clears the engine's flags so it can raise them again.
     fn adopt(&mut self, snap: &AppState) {
+        // The sheet never opens by itself (a key meant for the composer must not let a device in).
+        if let Some(code) = &snap.remote_pair_code
+            && self.prev.remote_pair_code.as_ref() != Some(code)
+            && !self.links.open
+        {
+            self.local.toast = Some((format!("A device wants to pair. Code {code}: Ctrl+Y to answer"), Instant::now()));
+        }
         let prev = &self.prev;
         let mut dismiss = false;
         macro_rules! rising {

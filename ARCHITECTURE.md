@@ -114,6 +114,7 @@ src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.r
                     token of its own (`remote/devices.rs`, hashes only; "Forget phones" revokes them
                     and drops their connections). There is no shared token unless one is given on
                     the command line. The other end is Orbit's `core/orbit-proto/src/pair.rs`.
+                    Saved peers, pairing-link parsing and the joining request are `remote/peers.rs`, shared with Meissa.
                     `remote/` holds the hosted side of `agy-pocket/bridge/server.mjs`, one file per
                     area: files (messages and `GET /api/file`), diagnostics, pty (`/ws/tui` persistent PTYs and `cmd:exec`), auth
                     (`auth:*`, re-exporting `orbit::auth`), sync (`cloud:*`, `sync:*` on `orbit::{cloud,sync}`),

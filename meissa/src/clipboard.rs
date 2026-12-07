@@ -1,4 +1,18 @@
-//! Clipboard through the system tools (copied from Orbit Deck).
+//! Clipboard and browser through the system tools (clipboard copied from Orbit Deck).
+
+/// Opens a web page in the default browser.
+pub fn open_url(url: &str) -> bool {
+    use std::process::{Command, Stdio};
+    // No shell in between: the URL is pasted by the user.
+    let (program, args): (&str, &[&str]) = if cfg!(target_os = "windows") {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else {
+        ("xdg-open", &[])
+    };
+    Command::new(program).args(args).arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+}
 
 #[cfg(target_os = "windows")]
 pub fn clipboard_set(text: &str) -> bool {

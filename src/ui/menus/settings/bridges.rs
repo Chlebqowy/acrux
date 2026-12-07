@@ -8,7 +8,8 @@ use super::form::{Form, full_url, parse_pairing};
 use super::kit::{
     Input, boxed, button, checkbox, field, hint, inline_form, input, note, pill, pre, row, section, segmented,
 };
-use crate::orbit::remote::{PairClient, PairEvent};
+use crate::orbit::remote::peers::{Joined, PAIRING_WARNING, add_paired};
+pub use crate::orbit::remote::peers::Joining;
 use crate::orbit::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::prefs::Peer;
@@ -54,7 +55,7 @@ pub fn show(
                             }
                             error.clear();
                             match invite {
-                                Some(invite) => match Joining::start(ui.ctx(), peer, &invite) {
+                                Some(invite) => match start_joining(ui.ctx(), peer, &invite) {
                                     Ok(request) => {
                                         *joining = Some(request);
                                         form.pair.clear();
@@ -180,60 +181,26 @@ pub fn show(
     asked
 }
 
-/// What whoever holds the link can do; Orbit shows the same words.
-const PAIRING_WARNING: &str = "A paired device gets full control of this computer: it can run commands, read and change files and use your signed-in agents. Pair only your own devices and keep the link private.";
-
-/// This computer's request to be let in by another one.
-pub struct Joining {
-    client: PairClient,
-    peer: Peer,
-    code: Option<String>,
-    confirmed: bool,
-}
-
-impl std::fmt::Debug for Joining {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Joining").field("peer", &self.peer.name).finish_non_exhaustive()
-    }
-}
-
-impl Joining {
-    fn start(ctx: &egui::Context, peer: Peer, invite: &str) -> Result<Self, String> {
-        let repaint = ctx.clone();
-        let fingerprint = peer.fingerprint.as_deref().unwrap_or_default();
-        let client = PairClient::start(&peer.url, invite, fingerprint, move || repaint.request_repaint())?;
-        Ok(Self { client, peer, code: None, confirmed: false })
-    }
+fn start_joining(ctx: &egui::Context, peer: Peer, invite: &str) -> Result<Joining, String> {
+    let repaint = ctx.clone();
+    Joining::start(peer, invite, move || repaint.request_repaint())
 }
 
 /// Orbit's "Confirm on both devices" box. True once the new peer is in the form.
 fn joining_box(ui: &mut Ui, form: &mut Form, joining: &mut Option<Joining>, error: &mut String, t: &Tokens) -> bool {
     let Some(request) = joining.as_mut() else { return false };
-    let mut token = None;
     let mut over = false;
-    for event in request.client.poll() {
-        match event {
-            PairEvent::Code(code) => request.code = Some(code),
-            PairEvent::Linked(new) => token = Some(new),
-            PairEvent::Error(problem) => {
-                *error = problem;
-                over = true;
-            }
+    match request.poll() {
+        Some(Joined::Linked(peer)) => {
+            *joining = None;
+            form.peer = add_paired(&mut form.peers, peer);
+            return true;
         }
-    }
-    if let Some(token) = token {
-        let mut peer = joining.take().expect("checked above").peer;
-        peer.token = token;
-        // Pairing again with a known address renews that peer.
-        match form.peers.iter().position(|known| known.url == peer.url && !known.builtin) {
-            Some(index) => {
-                form.peers[index].token = peer.token;
-                form.peers[index].fingerprint = peer.fingerprint;
-                form.peer = index;
-            }
-            None => form.add_peer(peer),
+        Some(Joined::Failed(problem)) => {
+            *error = problem;
+            over = true;
         }
-        return true;
+        None => {}
     }
     boxed(ui, t, |ui| {
         match &request.code {
@@ -247,8 +214,7 @@ fn joining_box(ui: &mut Ui, form: &mut Form, joining: &mut Option<Joining>, erro
         row(ui, |ui| {
             let ready = request.code.is_some() && !request.confirmed;
             if button(ui, Btn::Primary, None, "Confirm", ready, t) {
-                request.client.confirm();
-                request.confirmed = true;
+                request.confirm();
             }
             over |= button(ui, Btn::Ghost, None, "Cancel pairing", true, t);
         });

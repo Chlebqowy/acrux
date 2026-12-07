@@ -17,6 +17,7 @@ use std::time::Duration;
 mod auth;
 pub mod devices;
 pub mod pair;
+pub mod peers;
 pub(crate) mod diagnostics;
 mod files;
 mod rc;

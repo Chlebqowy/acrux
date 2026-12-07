@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::orbit::remote::peers::Peer;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -136,20 +138,6 @@ impl Default for Prefs {
     }
 }
 
-/// A machine running Orbit's bridge (mobile's `BridgeTarget`).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Peer {
-    pub name: String,
-    pub url: String,
-    pub token: String,
-    pub fingerprint: Option<String>,
-    pub default_workspace: String,
-    pub hide_url: bool,
-    /// "This computer" can be edited but not renamed or removed.
-    pub builtin: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedTab {
@@ -242,6 +230,21 @@ impl Prefs {
         } else {
             write_prefs(&path, &text);
         }
+    }
+
+    /// Replaces only the peers in the stored file (for Meissa, which owns nothing else in it).
+    /// A file that can't be read is left alone rather than overwritten with defaults.
+    pub fn save_peers(peers: &[Peer]) -> Result<(), String> {
+        let path = Self::path().ok_or("No config folder")?;
+        let mut prefs: Self = match std::fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).map_err(|e| format!("prefs.toml is not readable: {e}"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(format!("Could not read prefs.toml: {e}")),
+        };
+        prefs.peers = peers.to_vec();
+        prefs.save();
+        Self::flush();
+        Ok(())
     }
 
     /// Waits for any queued background `prefs.toml` writes to finish (called on shutdown).
