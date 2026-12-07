@@ -1413,6 +1413,7 @@ pub(crate) async fn connect_peer(
     }
     state.peer_url.clear();
     state.peer_workspace.clear();
+    state.peer = Default::default();
     state.items.clear();
     state.tools.clear();
     state.plan.clear();
@@ -2185,7 +2186,10 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
     let available_models = state
         .models
         .iter()
-        .map(|m| json!({ "modelId": m.id, "id": m.id, "name": m.name, "description": m.description }))
+        .map(|m| json!({
+            "modelId": m.id, "id": m.id, "name": m.name, "description": m.description,
+            "efforts": m.efforts, "restricted": m.restricted,
+        }))
         .collect();
     let pending_permissions = state.pending_permission.iter().map(permission_json).collect();
 

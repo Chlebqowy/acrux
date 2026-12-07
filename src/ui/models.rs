@@ -16,7 +16,7 @@ pub(super) fn agent_caption(
     state: Option<&AppState>,
     backend: BackendKind,
 ) -> String {
-    let availability = state.and_then(|s| s.agent_registry.get(backend)).map(|a| a.availability);
+    let availability = state.and_then(|s| s.availability(backend));
     if matches!(availability, Some(AgentAvailability::NeedsAuth | AgentAvailability::NotInstalled))
     {
         return "Needs setup".to_owned();

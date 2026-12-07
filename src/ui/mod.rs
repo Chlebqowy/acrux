@@ -1128,7 +1128,7 @@ impl Acrux {
             }
             return;
         }
-        if self.demo.is_none() && focused.as_ref().is_some_and(|s| !s.agent_registry.is_installed(session.backend)) {
+        if self.demo.is_none() && focused.as_ref().is_some_and(|s| !s.remote_peer && !s.agent_registry.is_installed(session.backend)) {
             self.set_toast(format!("{} is unavailable", session.backend.label()));
             return;
         }

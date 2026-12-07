@@ -15,6 +15,8 @@ pub enum DemoScenario {
     Empty,
     Error,
     OutOfTokens,
+    /// Driving a linked computer.
+    Peer,
 }
 
 impl DemoScenario {
@@ -27,6 +29,7 @@ impl DemoScenario {
             "empty" => Some(Self::Empty),
             "error" => Some(Self::Error),
             "out-of-tokens" | "tokens" | "limit" => Some(Self::OutOfTokens),
+            "peer" => Some(Self::Peer),
             _ => None,
         }
     }
@@ -35,6 +38,10 @@ impl DemoScenario {
 /// The canned demo data is Antigravity's: give another agent's demo its own name and models.
 pub fn show_as(state: &mut AppState, backend: crate::orbit::backend::BackendKind) {
     use crate::orbit::backend::{self, BackendKind};
+    // A linked computer says what it runs.
+    if state.remote_peer {
+        return;
+    }
     state.backend = backend;
     let models = match backend {
         BackendKind::Agy => return,
@@ -109,6 +116,7 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
     state.max_tokens = 200_000;
 
     match scenario {
+        DemoScenario::Peer => link_peer(state),
         DemoScenario::Empty => {
             if state.new_session_settings.is_none() {
                 state.sessions.truncate(1);
@@ -445,4 +453,29 @@ pub fn populate_demo_secondary(state: &mut AppState, backend: crate::orbit::back
         elapsed_secs: Some(3.2),
     });
     state.split_pane = Some(sec);
+}
+
+/// A `bridge:hello` from an Orbit bridge, decoded like a real one.
+fn link_peer(state: &mut AppState) {
+    state.remote_peer = true;
+    state.peer_url = "https://192.168.1.57:8787".to_string();
+    state.session_id = None;
+    state.sessions.clear();
+    let hello = json!({
+        "type": "bridge:hello",
+        "host": "studio-linux",
+        "agyAvailable": true, "claudeAvailable": true, "codexAvailable": false, "localAvailable": false,
+        "workspaceRoot": "/home/sam/projects",
+        "availableModelsByBackend": { "claude": [
+            { "id": "claude-opus-5-5", "name": "Opus 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"] },
+            { "id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "efforts": ["low", "medium", "high"] },
+        ] },
+        "sessions": [{
+            "id": "peer-weather", "backend": "claude", "title": "Calibrate the rain gauge",
+            "cwd": "/home/sam/projects/weather-station", "mode": "plan", "model": "claude-opus-5-5",
+            "effort": "xhigh", "updatedAt": 1
+        }]
+    });
+    crate::orbit::remote::replay_bridge_message(state, &hello);
+    populate_conversation(state, false);
 }

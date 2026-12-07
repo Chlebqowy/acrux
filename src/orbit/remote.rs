@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use crate::orbit::acp::{
-    AcpEvent, ModeOption, ModelOption, PermissionOption, PermissionRequest,
+    AcpEvent, PermissionOption, PermissionRequest,
     RawDirection, RawLogEntry, SessionSummary, ToolCallKind,
 };
 use anyhow::{Context, Result};
@@ -20,6 +20,7 @@ pub mod pair;
 pub mod peers;
 pub(crate) mod diagnostics;
 mod files;
+pub mod hello;
 mod rc;
 mod pty;
 mod setup;
@@ -1586,49 +1587,64 @@ fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>
     }
 }
 
+fn send_peer(tx: &mpsc::UnboundedSender<AcpEvent>, change: hello::PeerChange) {
+    let _ = tx.send(AcpEvent::Peer(Box::new(change)));
+}
+
+/// Runs a bridge message through the client's decoding (the demo's linked computer).
+pub(crate) fn replay_bridge_message(state: &mut crate::orbit::state::AppState, msg: &Value) {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    dispatch_phone_bridge_event(msg, &tx);
+    while let Ok(event) = rx.try_recv() {
+        state.handle_acp_event(event);
+    }
+}
+
 fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
     match msg.get("type").and_then(Value::as_str).unwrap_or_default() {
         "bridge:hello" => {
-            let sessions: Vec<_> = msg.get("sessions").and_then(Value::as_array)
-                .into_iter().flatten().filter_map(phone_session).collect();
+            let rows = msg.get("sessions").and_then(Value::as_array);
+            let sessions: Vec<_> = rows.into_iter().flatten().filter_map(phone_session).collect();
+            send_peer(tx, hello::PeerChange::Hello(hello::parse(msg)));
             if let Some(first) = sessions.first() {
                 let _ = tx.send(AcpEvent::PeerCreated(first.clone()));
                 let _ = tx.send(AcpEvent::SessionReady {
                     session_id: first.id.clone(),
-                    modes: vec![
-                        ModeOption {
-                            id: "auto".to_string(),
-                            name: "Auto".to_string(),
-                            description: "Phone agent mode".to_string(),
-                        },
-                        ModeOption {
-                            id: "plan".to_string(),
-                            name: "Plan".to_string(),
-                            description: "Read-only planning".to_string(),
-                        },
-                    ],
-                    current_mode: Some("auto".to_string()),
-                    models: vec![ModelOption {
-                        id: "phone-default".to_string(),
-                        name: "Phone agy".to_string(),
-                        description: "Remote Termux agy model".to_string(),
-                        ..ModelOption::default()
-                    }],
-                    current_model: Some("phone-default".to_string()),
+                    modes: Vec::new(),
+                    current_mode: None,
+                    models: Vec::new(),
+                    current_model: None,
                 });
             }
             let _ = tx.send(AcpEvent::PeerSessions(sessions));
         }
         "sessions:list" => {
-            if let Some(sessions) = msg.get("sessions").and_then(Value::as_array)
-                && let Some(sessions) = sessions.iter().map(phone_session).collect::<Option<Vec<_>>>()
+            if let Some(rows) = msg.get("sessions").and_then(Value::as_array)
+                && let Some(sessions) = rows.iter().map(phone_session).collect::<Option<Vec<_>>>()
             {
+                let settings = hello::settings(rows);
+                if !settings.is_empty() {
+                    send_peer(tx, hello::PeerChange::Sessions(settings));
+                }
                 let _ = tx.send(AcpEvent::PeerSessions(sessions));
             }
         }
         "session:created" => {
-            if let Some(session) = msg.get("session").and_then(phone_session) {
+            if let Some(row) = msg.get("session")
+                && let Some(session) = phone_session(row)
+            {
+                send_peer(tx, hello::PeerChange::Sessions(hello::settings([row])));
                 let _ = tx.send(AcpEvent::PeerCreated(session));
+            }
+        }
+        "models:list" => {
+            if let Some(change) = hello::model_list(msg) {
+                send_peer(tx, change);
+            }
+        }
+        "local:status" => {
+            if let Some(on) = msg.get("available").and_then(Value::as_bool) {
+                send_peer(tx, hello::PeerChange::Local(on));
             }
         }
         "session:history" => {

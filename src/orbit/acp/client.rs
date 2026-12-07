@@ -47,6 +47,8 @@ pub enum AcpEvent {
     LocalHistory { id: String, events: Vec<AcpEvent> },
     BackgroundTask { id: String, running: bool },
     PeerSessions(Vec<SessionSummary>),
+    /// What the linked bridge reports about its agents and settings.
+    Peer(Box<crate::orbit::remote::hello::PeerChange>),
     PeerCreated(SessionSummary),
     PeerHistory { id: String, events: Vec<AcpEvent>, streaming: bool },
     PeerUpdate { id: String, event: Box<AcpEvent> },

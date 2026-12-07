@@ -5,6 +5,5 @@ from: `connection.rs` in `agy-pocket`. Do part 13 first.
 
 Found by an agent's comparison, then approved by the user (all three; start after part 13): [agy 776af6bf]
 
-2. Real models, modes, effort, agents and folder from `bridge:hello` instead of "Phone agy" and two fixed modes.
 3. Changing effort and folder, editing the queue, limits, versions, tokens per second.
 4. Remote folder picker, files, editor, terminal and `/run`.

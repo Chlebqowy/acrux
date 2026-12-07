@@ -140,7 +140,7 @@ fn cycle_hint(name: &str, section: Section, s: &AppState) -> String {
 fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, v: &View<'_>) -> Response {
     let wt = v.world(kind);
     let s = v.state.as_deref();
-    let availability = s.and_then(|s| s.agent_registry.get(kind)).map(|a| a.availability);
+    let availability = s.and_then(|s| s.availability(kind));
     let missing = availability == Some(AgentAvailability::NotInstalled);
     let needs_setup = availability == Some(AgentAvailability::NeedsAuth);
     let caption = crate::ui::models::agent_caption(v.config, s, kind);
@@ -219,7 +219,10 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
         focus_ring(ui, rect, r_tile, v.t);
     }
     let hover = match availability {
-        Some(AgentAvailability::NotInstalled) => format!("{} isn't installed on this PC", kind.label()),
+        Some(AgentAvailability::NotInstalled) => {
+            let place = if s.is_some_and(|s| s.remote_peer) { "the linked computer" } else { "this PC" };
+            format!("{} isn't installed on {place}", kind.label())
+        }
         Some(AgentAvailability::NeedsAuth) => format!("{}: sign in first", kind.label()),
         _ if selected => format!("{} · {caption}", kind.label()),
         _ if s.is_none() => format!("Open a {} tab", kind.label()),

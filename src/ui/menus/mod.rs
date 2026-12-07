@@ -155,7 +155,7 @@ fn rows(kind: PickerKind, s: &AppState) -> Vec<list::Row> {
             .iter()
             .map(|&k| {
                 let id = k.short_label().to_ascii_lowercase();
-                let status = s.agent_registry.get(k).map_or("", |a| a.availability.label());
+                let status = s.availability(k).map_or("", |a| a.label());
                 row(&id, k.label(), status, s.backend == k, false)
             })
             .collect(),

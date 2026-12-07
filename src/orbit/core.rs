@@ -761,7 +761,8 @@ impl Core {
                 };
                 state.set_toast("Rollover 3/3: picking up handoff…");
                 send_prompt_to_active_backend(pickup_cmd, state, client, remote_srv).await;
-            } else {
+            // A linked computer keeps its own mode.
+            } else if !state.remote_peer {
                 let fresh = AppConfig::load();
                 state.config.persist_agent_mode = fresh.persist_agent_mode;
                 state.config.default_modes = fresh.default_modes;

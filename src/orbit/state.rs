@@ -610,6 +610,8 @@ pub struct AppState {
     pub settings_editing: bool,
     pub settings_edit_buf: String,
     pub agent_registry: AgentRegistry,
+    /// What the linked computer reported (peer tabs).
+    pub peer: crate::orbit::remote::hello::PeerInfo,
 
     // Animation tick
     pub tick: u64,
@@ -769,6 +771,7 @@ impl AppState {
             settings_editing: false,
             settings_edit_buf: String::new(),
             agent_registry: AgentRegistry::default(),
+            peer: Default::default(),
             tick: 0,
             thinking_anim_style: 0,
             thinking_phrase_idx: 0,
@@ -954,9 +957,8 @@ impl AppState {
             }
             PickerKind::Backend => {
                 let badge = |k: BackendKind| -> String {
-                    self.agent_registry
-                        .get(k)
-                        .map(|s| format!("[{} {}] ", s.availability.symbol(), s.availability.label()))
+                    self.availability(k)
+                        .map(|a| format!("[{} {}] ", a.symbol(), a.label()))
                         .unwrap_or_default()
                 };
                 vec![
@@ -1981,6 +1983,7 @@ impl AppState {
                     self.update_saved_sessions(&list);
                 }
             }
+            AcpEvent::Peer(change) => self.apply_peer_change(*change),
             AcpEvent::PeerSessions(list) => {
                 if self.remote_peer {
                     self.sessions = list;
@@ -2235,6 +2238,7 @@ impl AppState {
                 self.permission_queue.clear();
                 self.turn_active = false;
                 self.thought_started_at = None;
+                self.apply_peer_settings();
             }
             AcpEvent::PeerHistory { id, events, streaming } => {
                 if self.session_id.as_deref() == Some(&id) {

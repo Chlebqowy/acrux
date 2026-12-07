@@ -61,10 +61,11 @@ pub fn show(ui: &mut Ui, s: &AppState, t: &Tokens) -> Vec<Cmd> {
         (avail_h * 0.42 - 24.0).clamp(88.0, planet::LARGE)
     };
     // A missing status (demo tabs) counts as installed.
+    // A peer tab can't install anything here.
     let missing = s
         .agent_registry
         .get(s.backend)
-        .filter(|a| a.availability == AgentAvailability::NotInstalled);
+        .filter(|a| !s.remote_peer && a.availability == AgentAvailability::NotInstalled);
     let extra = if missing.is_some() {
         230.0
     } else if ui.available_width() < 360.0 {
