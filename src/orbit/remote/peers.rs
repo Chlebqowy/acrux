@@ -48,6 +48,24 @@ pub fn add_paired(peers: &mut Vec<Peer>, peer: Peer) -> usize {
     }
 }
 
+/// Acrux and Meissa both write the saved peers: `ours` plus what `theirs` changed since `base`.
+/// Our own edits and removals win; a peer they added, changed or removed is kept that way.
+pub fn merge(base: &[Peer], ours: &[Peer], theirs: &[Peer]) -> Vec<Peer> {
+    let find = |list: &[Peer], peer: &Peer| {
+        list.iter().find(|p| p.builtin == peer.builtin && (peer.builtin || p.url == peer.url)).cloned()
+    };
+    let mut merged: Vec<Peer> = ours
+        .iter()
+        .filter_map(|peer| match find(base, peer) {
+            Some(was) if was == *peer => find(theirs, peer),
+            _ => Some(peer.clone()),
+        })
+        .collect();
+    let added = theirs.iter().filter(|p| find(base, p).is_none() && find(ours, p).is_none());
+    merged.extend(added.cloned());
+    merged
+}
+
 /// This computer's request to be let in by another one.
 pub struct Joining {
     client: PairClient,

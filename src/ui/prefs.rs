@@ -74,6 +74,9 @@ pub struct Prefs {
     pub shortcuts: std::collections::BTreeMap<String, String>,
     /// Other machines running Orbit's bridge (their tokens included).
     pub peers: Vec<Peer>,
+    /// `peers` as last read or written, to tell Meissa's changes from this app's.
+    #[serde(skip)]
+    peers_seen: Vec<Peer>,
     /// Recently opened files shown in the file manager toolbar.
     pub recent_files: Vec<String>,
     /// Commands app tabs started, newest first (the app picker offers them again).
@@ -126,6 +129,7 @@ impl Default for Prefs {
             editor: "auto".to_owned(),
             shortcuts: Default::default(),
             peers: Vec::new(),
+            peers_seen: Vec::new(),
             recent_files: Vec::new(),
             recent_apps: Vec::new(),
             run_on_x11: false,
@@ -208,10 +212,26 @@ impl Prefs {
     }
 
     pub fn load() -> Self {
-        Self::path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|t| toml::from_str(&t).ok())
-            .unwrap_or_default()
+        let mut prefs = Self::stored().unwrap_or_default();
+        prefs.peers_seen.clone_from(&prefs.peers);
+        prefs
+    }
+
+    fn stored() -> Option<Self> {
+        let text = std::fs::read_to_string(Self::path()?).ok()?;
+        toml::from_str(&text).ok()
+    }
+
+    /// Takes in the peers another process (Meissa) saved since this one last looked.
+    pub fn sync_peers(&mut self) {
+        if self.ephemeral {
+            return;
+        }
+        // Or a queued write of our own would look like their change.
+        Self::flush();
+        let Some(stored) = Self::stored() else { return };
+        self.peers = crate::orbit::remote::peers::merge(&self.peers_seen, &self.peers, &stored.peers);
+        self.peers_seen.clone_from(&self.peers);
     }
 
     /// Defaults that [`Prefs::save`] never writes: demo runs and tests leave the user's file alone.
@@ -219,7 +239,15 @@ impl Prefs {
         Self { ephemeral: true, ..Self::default() }
     }
 
-    pub fn save(&self) {
+    pub fn save(&mut self) {
+        if self.ephemeral {
+            return;
+        }
+        self.sync_peers();
+        self.write();
+    }
+
+    fn write(&self) {
         if self.ephemeral {
             return;
         }
@@ -242,7 +270,7 @@ impl Prefs {
             Err(e) => return Err(format!("Could not read prefs.toml: {e}")),
         };
         prefs.peers = peers.to_vec();
-        prefs.save();
+        prefs.write();
         Self::flush();
         Ok(())
     }

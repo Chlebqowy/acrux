@@ -42,6 +42,8 @@ pub struct Form {
     pub caps: [String; 4],
     // Bridges
     pub peers: Vec<Peer>,
+    /// The saved peers the draft started from, then those it last applied.
+    peers_was: std::cell::RefCell<Vec<Peer>>,
     pub peer: usize,
     /// 0 = Orbit bridge, 1 = Claude Remote Control.
     pub link_type: usize,
@@ -95,6 +97,7 @@ impl Form {
             ollama_url: c.ollama_url.clone(),
             caps: crate::orbit::core::caps_of(c).map(show_cap),
             peers,
+            peers_was: prefs.peers.clone().into(),
             peer: 0,
             link_type: 0,
             pair: String::new(),
@@ -180,7 +183,9 @@ impl Form {
         c.setup_merge_branch = self.sync_merge_branch.trim().to_owned();
         c.auto_publish_lite_branches = self.lite_branches;
         prefs.editor.clone_from(&self.editor);
-        prefs.peers.clone_from(&self.peers);
+        // Peers saved while the form was open (Meissa, a pairing) stay.
+        prefs.peers = crate::orbit::remote::peers::merge(&self.peers_was.borrow(), &self.peers, &prefs.peers);
+        self.peers_was.borrow_mut().clone_from(&self.peers);
     }
 
     /// Trimmed, with names and branches filled in.

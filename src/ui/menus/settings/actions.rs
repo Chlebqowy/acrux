@@ -63,6 +63,7 @@ pub fn draft(acrux: &mut Acrux, state: Option<&AppState>) -> Form {
         acrux.config = AppConfig::load();
         acrux.config.theme_mode = theme;
     }
+    acrux.prefs.sync_peers();
     let model = state.map_or("", |s| s.current_model.as_str());
     let custom = Theme::load(ThemeMode::Custom);
     let mut form = Form::new(&acrux.config, &acrux.prefs, model, custom.custom_colours());
