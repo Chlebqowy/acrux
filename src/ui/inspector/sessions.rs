@@ -1,14 +1,13 @@
 //! Active sessions: every open agent tab in Acrux, rendered with Orbit mobile's session row
 //! (`android-egui/src/drawer.rs` / `sidebar/lists.rs`: 34 px stable-hue avatar, title + agent
 //! tag, folder + live status). Clicking a row (or pressing Enter with keyboard focus) switches
-//! straight to that tab. Under that, what the conversation has used so far: context window meter
-//! and the figures of Orbit mobile's usage pill (`session_usage::describe`), details in the tip.
+//! straight to that tab. The usage line shows conversation and context counts through fixed-size
+//! dots using Orbit mobile's usage colours, with details in the tip.
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::super::tip::Tip;
 use super::card::{self, Head};
-use super::usage::usage_meter;
 use super::{Act, Row, Section, View};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::question;
@@ -18,14 +17,18 @@ use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{Gradient, galley, gradient_rect, hsl, one_line, path_tail, text_left};
 use crate::ui::sidebar::{agent_short, lists::{session_hue, session_initials}};
-use crate::ui::style::Tokens;
+use crate::ui::style::{S2, Tokens};
 use crate::ui::typography::{INITIALS, ITEM, Ink, META, PATH};
+use crate::ui::usage::usage_colour;
 use crate::ui::widgets::tag;
 
 const ROW_H: f32 = 54.0;
 /// The usage line under a session that has used something.
 const USAGE_H: f32 = 18.0;
 const ROW_R: f32 = 12.0;
+const USAGE_DOT_R: f32 = 3.0;
+const USAGE_DOT_CEILING: f32 = 1_000_000.0;
+const USAGE_DOT_LOG_UNIT: f32 = 1_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStatus {
@@ -245,23 +248,45 @@ fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egu
         text_left(p, sub, text_l + indent, sub_c, t.muted);
     }
     if let Some(usage) = &x.usage {
-        usage_line(ui, usage, text_l, side_r, sub_c + USAGE_H, t, clock);
+        usage_line(ui, usage, avatar.left(), side_r, sub_c + USAGE_H, t);
     }
     r
 }
 
-/// `[meter] 74.8k tok · ctx 37% · 42.1 tok/s`; without a known window, only the text.
-fn usage_line(ui: &Ui, usage: &UsageText, left: f32, right: f32, cy: f32, t: &Tokens, clock: fx::Fx) {
-    let text = META.galley_ellipsized(ui, &usage.line, t.ink(Ink::Muted), right - left);
+/// Token counts share one absolute, logarithmic colour scale across all context windows.
+fn usage_line(ui: &Ui, usage: &UsageText, left: f32, right: f32, cy: f32, t: &Tokens) {
     let p = ui.painter();
-    let Some(context) = usage.context else {
-        card::put(p, text, left, cy);
-        return;
-    };
-    let text_l = card::put_right(p, text, right, cy);
-    let track = Rect::from_min_max(pos2(left, cy - 3.0), pos2(text_l - 8.0, cy + 3.0));
-    if track.width() >= 16.0 {
-        usage_meter(ui, track, Some(context), t, clock);
+    let ink = t.ink(Ink::Muted);
+    let separator = META.galley(ui, " · ", ink);
+    let dot_width = 2.0 * USAGE_DOT_R + S2;
+    let parts = [
+        usage.total.as_ref().map(|r| (r.label.as_str(), Some(r.tokens))),
+        usage.context.as_ref().map(|r| (r.label.as_str(), Some(r.tokens))),
+        usage.speed.as_deref().map(|label| (label, None)),
+    ];
+    let mut x = left;
+    for (index, (label, tokens)) in parts.into_iter().flatten().enumerate() {
+        let separator_width = if index == 0 { 0.0 } else { separator.size().x };
+        let start = x + separator_width + if tokens.is_some() { dot_width } else { 0.0 };
+        if right - start < S2 {
+            break;
+        }
+        let text = META.galley_ellipsized(ui, label, ink, right - start);
+        if index > 0 {
+            card::put(p, separator.clone(), x, cy);
+        }
+        if let Some(tokens) = tokens {
+            let scaled = (tokens as f32 / USAGE_DOT_LOG_UNIT).ln_1p();
+            let ceiling = (USAGE_DOT_CEILING / USAGE_DOT_LOG_UNIT).ln_1p();
+            let color = usage_colour(t.dark, scaled / ceiling);
+            p.circle_filled(pos2(x + separator_width + USAGE_DOT_R, cy), USAGE_DOT_R, color);
+        }
+        x = start + text.size().x;
+        let elided = text.elided;
+        card::put(p, text, start, cy);
+        if elided {
+            break;
+        }
     }
 }
 

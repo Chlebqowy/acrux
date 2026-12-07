@@ -426,6 +426,11 @@ fn a_prompt_gets_a_reply_from_claude() {
         });
         println!("turn {turn}: {reply:?} (error: {:?})", state.error_banner);
         assert!(reply.is_some_and(|r| r.contains("pineapple")), "{:?}", state.error_banner);
+        // The transcript's counts replace the estimates shortly after the turn.
+        wait("usage", &|s| s.usage_exact && s.turn_count as usize == turn + 1);
+        let state = tab.state();
+        println!("{:?} (reported cost: {})", acrux::orbit::session_usage::describe(&state), state.cost_reported);
+        assert!(state.used_tokens > 1000 && state.context_window() >= 200_000 && state.cost_reported);
     }
     tab.send(Cmd::Shutdown);
 }

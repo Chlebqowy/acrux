@@ -174,7 +174,7 @@ impl Transcript {
                     model.clone_into(&mut self.usage.model);
                 }
             }
-            (Some("event_msg"), Some("user_message")) => self.start_turn(),
+            (Some("event_msg"), Some("task_started")) => self.start_turn(),
             (Some("event_msg"), Some("token_count")) => {
                 let info = &p["info"];
                 let Ok(total) = Counters::deserialize(&info["total_token_usage"]) else { return };
@@ -318,20 +318,25 @@ impl StreamRate {
 /// A conversation's usage as text, ready to show.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageText {
-    /// `74.8k tok · ctx 37% · 42.1 tok/s`
-    pub line: String,
+    pub total: Option<TokenReadout>,
+    pub context: Option<TokenReadout>,
+    pub speed: Option<String>,
     pub tooltip: String,
-    /// How full the context window is, when its size is known.
-    pub context: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenReadout {
+    pub label: String,
+    pub tokens: u64,
 }
 
 /// `None` while the conversation has used nothing.
 pub fn describe(state: &AppState) -> Option<UsageText> {
     let (input, output) = (state.input_tokens, state.output_tokens);
-    let (mut parts, mut tips) = (Vec::new(), Vec::new());
-    if input + output > 0 {
+    let tokens = input.saturating_add(output);
+    let mut tips = Vec::new();
+    let total = (tokens > 0).then(|| {
         let approx = if state.usage_exact { "" } else { "~" };
-        parts.push(format!("{approx}{} tok", format_tokens(input + output)));
         let mut tip = format!("This conversation: {approx}{} in / {approx}{} out", format_tokens(input), format_tokens(output));
         if state.cached_tokens > 0 {
             tip.push_str(&format!(" (+{} cache reads)", format_tokens(state.cached_tokens)));
@@ -340,21 +345,27 @@ pub fn describe(state: &AppState) -> Option<UsageText> {
             tip.push_str(&format!(" over {} turn{}", state.turn_count, if state.turn_count == 1 { "" } else { "s" }));
         }
         tips.push(tip);
-    }
-    let window = state.context_window();
-    let context = (window > 0 && state.used_tokens > 0).then(|| state.context_ratio() as f32);
-    if let Some(fraction) = context {
-        let pct = (fraction * 100.0).round() as u32;
-        parts.push(format!("ctx {pct}%"));
-        tips.push(format!("Context window: {pct}% ({} of {})", format_tokens(state.used_tokens), format_tokens(window)));
-    }
-    if let Some(tps) = state.tokens_per_sec.filter(|tps| tps.is_finite() && *tps > 0.0) {
-        parts.push(format!("{tps:.1} tok/s"));
-    }
+        TokenReadout { label: format!("{approx}{} tok", format_tokens(tokens)), tokens }
+    });
+    let context = (state.used_tokens > 0).then(|| {
+        let tokens = state.used_tokens;
+        let window = state.context_window();
+        let label = if window > 0 {
+            let pct = (state.context_ratio() as f32 * 100.0).round() as u32;
+            tips.push(format!("Context window: {pct}% ({} of {})", format_tokens(tokens), format_tokens(window)));
+            format!("ctx {pct}%")
+        } else {
+            tips.push(format!("Context used: {} tokens", format_tokens(tokens)));
+            "ctx".into()
+        };
+        TokenReadout { label, tokens }
+    });
+    let speed = state.tokens_per_sec.filter(|tps| tps.is_finite() && *tps > 0.0).map(|tps| format!("{tps:.1} tok/s"));
     if let Some(cost) = state.cost_usd.filter(|cost| cost.is_finite() && *cost > 0.0) {
         tips.push(format!("Last turn cost: ${cost:.3}"));
     }
-    (!parts.is_empty()).then(|| UsageText { line: parts.join(" · "), tooltip: tips.join("\n"), context })
+    (total.is_some() || context.is_some() || speed.is_some())
+        .then(|| UsageText { total, context, speed, tooltip: tips.join("\n") })
 }
 
 #[cfg(test)]
@@ -410,7 +421,7 @@ mod tests {
                 "last_token_usage": {"input_tokens": last, "cached_input_tokens": 0, "output_tokens": 1},
                 "model_context_window": 475_000}}})
         };
-        t.row(&json!({"type": "event_msg", "payload": {"type": "user_message", "message": "hi"}}));
+        t.row(&json!({"type": "event_msg", "payload": {"type": "task_started"}}));
         t.row(&count(1000, 0, 10, 1000));
         t.row(&count(1000, 0, 10, 1000));
         t.row(&count(2100, 900, 30, 1100));
@@ -471,7 +482,9 @@ mod tests {
             ..SessionUsage::default()
         });
         let text = describe(&s).unwrap();
-        assert_eq!(text.line, "74.8k tok · ctx 37% · 42.1 tok/s");
+        assert_eq!(text.total, Some(TokenReadout { label: "74.8k tok".into(), tokens: 74_800 }));
+        assert_eq!(text.context, Some(TokenReadout { label: "ctx 37%".into(), tokens: 74_000 }));
+        assert_eq!(text.speed.as_deref(), Some("42.1 tok/s"));
         assert_eq!(
             text.tooltip,
             "This conversation: 62.4k in / 12.4k out (+38.2k cache reads) over 4 turns\n\
@@ -479,5 +492,28 @@ mod tests {
         );
         s.reset_usage();
         assert_eq!(describe(&s), None);
+    }
+
+    #[test]
+    fn context_readout_keeps_raw_count_without_a_window() {
+        let mut s = AppState::new(String::new(), Default::default());
+        s.backend = BackendKind::Local;
+        s.used_tokens = 74_000;
+        assert_eq!(s.context_window(), 0);
+        let text = describe(&s).unwrap();
+        assert_eq!(text.context, Some(TokenReadout { label: "ctx".into(), tokens: 74_000 }));
+        assert_eq!(text.tooltip, "Context used: 74.0k tokens");
+    }
+
+    /// Prints what the newest real transcripts add up to: `cargo test print_real -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads this machine's transcripts"]
+    fn print_real() {
+        for var in ["CLAUDE", "CODEX", "AGY"] {
+            let Ok(id) = std::env::var(format!("ACRUX_USAGE_{var}")) else { continue };
+            let backend = BackendKind::parse(&var.to_lowercase()).unwrap();
+            let start = Instant::now();
+            println!("{var} {:?} in {:?}", Transcript::new(backend, &id).read(), start.elapsed());
+        }
     }
 }
