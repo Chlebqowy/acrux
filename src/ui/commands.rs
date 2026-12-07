@@ -484,6 +484,7 @@ fn has_argument(line: &str) -> bool {
         || rename_arg(line).is_some()
         || rc_arg(line).is_some()
         || files_arg(line).is_some()
+        || hex_arg(line).is_some()
         || shell_arg(line).is_some()
 }
 
