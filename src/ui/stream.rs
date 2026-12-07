@@ -274,6 +274,8 @@ pub fn show_user_bubble(ui: &mut Ui, text: &str, t: &Tokens, interactive: bool) 
         }
     };
 
+    // The diagonal trim only fits square-ish corners; on round ones it pokes past the outline.
+    let trim = surface.paper_trim && matches!(shape, BubbleShape::Sharp | BubbleShape::Card);
     let avail_w = ui.available_width().max(80.0);
     let pad_x = if shape == BubbleShape::Minimal { 14.0 } else { 16.0 };
     let pad_y = if shape == BubbleShape::Minimal { 10.0 } else { 12.0 };
@@ -319,13 +321,13 @@ pub fn show_user_bubble(ui: &mut Ui, text: &str, t: &Tokens, interactive: bool) 
         fx::fill_rrect(p, bubble, corners, Fill::Solid(t.fx.glass));
         fx::fill_rrect(p, bubble, corners, Fill::Solid(fade(accent, if t.dark { 0.18 } else { 0.12 })));
         fx::ring(p, bubble, corners, bw, |_| fade(accent, 0.55));
-        if surface.paper_trim {
+        if trim {
             fx::paper_slash_trim(p, bubble.shrink(bw), t.fx.agent[0], align == BubbleAlign::Right);
         }
     } else if style == BubbleStyle::Outlined {
         fx::fill_rrect(p, bubble, corners, Fill::Solid(fade(t.fx.glass_strong, 0.72)));
         fx::ring(p, bubble, corners, bw, |_| accent);
-        if surface.paper_trim {
+        if trim {
             fx::paper_slash_trim(p, bubble.shrink(bw), t.fx.agent[0], align == BubbleAlign::Right);
         }
     } else {
@@ -345,7 +347,7 @@ pub fn show_user_bubble(ui: &mut Ui, text: &str, t: &Tokens, interactive: bool) 
         } else {
             fx::fill_rrect(p, bubble, corners, Fill::Linear(t.user_grad.angle, &stops));
         }
-        if surface.paper_trim && matches!(shape, BubbleShape::Sharp | BubbleShape::Card) {
+        if trim {
             fx::paper_slash_trim(p, bubble.shrink(bw), t.fx.agent[0], align == BubbleAlign::Right);
             fx::ring(p, bubble, corners, bw, |_| t.fx.border_strong);
         } else if surface.glass_strength > 0.05 {
