@@ -490,6 +490,8 @@ pub struct AppState {
     pub workspaces: Vec<String>,
     pub sessions: Vec<SessionSummary>,
     pub remote_peer: bool,
+    /// The way to the linked computer's files and shells, while connected.
+    pub peer_link: Option<crate::orbit::remote::link::PeerLink>,
     /// This computer's limits while `limits` shows a peer's.
     pub local_limits: crate::orbit::usage::LimitsSnapshot,
     /// Typed with `/codex …` on a peer tab: sent once that session opens.
@@ -684,6 +686,7 @@ impl AppState {
             workspaces,
             sessions: Vec::new(),
             remote_peer: false,
+            peer_link: None,
             local_limits: Default::default(),
             peer_pending_prompt: None,
             peer_url: String::new(),

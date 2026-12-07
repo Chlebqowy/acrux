@@ -111,6 +111,7 @@ async fn start_backend_session_inner(
     state.current_mode = initial_mode.to_string();
     if state.remote_peer {
         state.remote_peer = false;
+        state.peer_link = None;
         state.limits = std::mem::take(&mut state.local_limits);
         state.peer_url.clear();
         state.peer_workspace.clear();
@@ -1443,6 +1444,7 @@ pub(crate) async fn connect_peer(
     }
     state.peer_url.clear();
     state.peer_workspace.clear();
+    state.peer_link = None;
     state.peer = Default::default();
     if !state.remote_peer {
         state.local_limits = std::mem::take(&mut state.limits);
@@ -1461,6 +1463,7 @@ pub(crate) async fn connect_peer(
         Ok(peer) => {
             state.remote_peer = true;
             state.peer_url = url.to_owned();
+            state.peer_link = Some(crate::orbit::remote::link::PeerLink::new(url, token, fingerprint));
             state.peer_workspace = workspace.to_owned();
             state.sessions.clear();
             state.background_tasks.clear();

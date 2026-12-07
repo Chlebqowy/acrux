@@ -21,6 +21,8 @@ pub mod peers;
 pub(crate) mod diagnostics;
 mod files;
 pub mod hello;
+pub mod link;
+mod link_demo;
 pub(crate) mod peer_ops;
 mod rc;
 mod pty;

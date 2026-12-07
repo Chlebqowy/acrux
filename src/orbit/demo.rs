@@ -459,6 +459,9 @@ pub fn populate_demo_secondary(state: &mut AppState, backend: crate::orbit::back
 fn link_peer(state: &mut AppState) {
     state.remote_peer = true;
     state.peer_url = "https://192.168.1.57:8787".to_string();
+    let mut link = crate::orbit::remote::link::PeerLink::demo(&state.peer_url);
+    link.name = "studio-linux".to_string();
+    state.peer_link = Some(link);
     state.session_id = None;
     state.sessions.clear();
     let hello = json!({

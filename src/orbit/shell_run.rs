@@ -6,11 +6,13 @@
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use super::acp::AcpEvent;
+use super::remote::link::PeerLink;
 use super::state::{AppState, StreamItem};
 
 /// The bridge's limits: how long a command may run, and how much of its output is kept (the end).
@@ -47,14 +49,19 @@ pub fn start(line: &str, command: &str, state: &mut AppState, tx: &mpsc::Unbound
         state.set_toast(USAGE);
         return;
     }
-    if state.remote_peer {
-        state.set_toast("Shell commands run on this computer, not on the linked one");
+    // A peer tab's command runs where its conversation is, never here.
+    let peer = state.remote_peer.then(|| state.peer_link.clone());
+    if matches!(peer, Some(None)) {
+        state.set_toast("The linked computer is disconnected");
         return;
     }
     let id = push(line, state);
     let (command, cwd, tx) = (command.to_owned(), state.cwd.clone(), tx.clone());
     tokio::spawn(async move {
-        let markdown = run(&command, &cwd, TIMEOUT).await;
+        let markdown = match peer.flatten() {
+            Some(link) => run_on(&link, &command, &cwd).await,
+            None => run(&command, &cwd, TIMEOUT).await,
+        };
         let _ = tx.send(AcpEvent::ShellFinished { id, markdown });
     });
 }
@@ -152,6 +159,21 @@ async fn run(command: &str, cwd: &str, timeout: Duration) -> String {
     };
     parts.retain(|part| !part.is_empty());
     reply(&parts.join("\n"), exit, started.elapsed().as_millis())
+}
+
+/// [`run`] on the linked computer (`cmd:exec`).
+async fn run_on(link: &PeerLink, command: &str, cwd: &str) -> String {
+    let message = json!({ "type": "cmd:exec", "kind": "shell", "command": command, "cwd": cwd });
+    match link.call(message).await {
+        Ok(answer) => {
+            let result = &answer["result"];
+            let mut parts = ["stdout", "stderr"].map(|key| plain(result[key].as_str().unwrap_or_default().as_bytes())).to_vec();
+            parts.retain(|part| !part.is_empty());
+            let exit = result["exitCode"].as_i64().unwrap_or(1) as i32;
+            reply(&parts.join("\n"), exit, u128::from(result["durationMs"].as_u64().unwrap_or(0)))
+        }
+        Err(error) => error,
+    }
 }
 
 /// Reads `pipe` to its end, keeping the last `keep` bytes in `into` (also when cancelled).
