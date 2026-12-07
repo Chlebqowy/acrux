@@ -1,11 +1,10 @@
 # Plan
 
 Split by part of the code. Give one agent one part at a time, in this order, by sending it e.g.
-`Do plan/09-editor-files.md`. Use a new conversation for each part, so it only reads what it needs.
+`Do plan/10-build-size.md`. Use a new conversation for each part, so it only reads what it needs.
 
 | Part | What | Size |
 |---|---|---|
-| [09](plan/09-editor-files.md) | Focused line, Term mode, open file in Files | small |
 | [10](plan/10-build-size.md) | Build size and old worktrees | medium |
 | [12](plan/12-look.md) | Finish themes, font sets and bubbles | small |
 | [13](plan/13-pairing.md) | Pairing warnings and approval | large |
