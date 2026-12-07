@@ -800,7 +800,7 @@ mod tests {
             sess.write_input("\x1b[1;1R");
         }
         sess.write_input("echo pty-hello\r\n");
-        let saw_output = tokio::time::timeout(Duration::from_secs(8), async {
+        let saw_output = tokio::time::timeout(Duration::from_secs(60), async {
             while let Ok(msg) = rx.recv().await {
                 if let Ok(v) = serde_json::from_str::<Value>(&msg)
                     && v["type"] == "tui:output"

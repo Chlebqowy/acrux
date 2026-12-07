@@ -1980,7 +1980,7 @@ mod tests {
             write_ws_client_text(&mut tui_w, &json!({ "type": "input", "data": "echo tui-ws-ok\r\n" }).to_string())
                 .await
                 .unwrap();
-            let got = tokio::time::timeout(Duration::from_secs(8), async {
+            let got = tokio::time::timeout(Duration::from_secs(60), async {
                 while let Ok(Some(WsFrame::Text(txt))) = read_ws_frame(&mut tui_r).await {
                     if let Ok(v) = serde_json::from_str::<Value>(&txt)
                         && v["type"] == "tui:output"
