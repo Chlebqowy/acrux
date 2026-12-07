@@ -490,6 +490,10 @@ pub struct AppState {
     pub workspaces: Vec<String>,
     pub sessions: Vec<SessionSummary>,
     pub remote_peer: bool,
+    /// This computer's limits while `limits` shows a peer's.
+    pub local_limits: crate::orbit::usage::LimitsSnapshot,
+    /// Typed with `/codex …` on a peer tab: sent once that session opens.
+    pub peer_pending_prompt: Option<String>,
     pub peer_url: String,
     pub peer_workspace: String,
     pub(crate) background_tasks: BTreeSet<String>,
@@ -680,6 +684,8 @@ impl AppState {
             workspaces,
             sessions: Vec::new(),
             remote_peer: false,
+            local_limits: Default::default(),
+            peer_pending_prompt: None,
             peer_url: String::new(),
             peer_workspace: String::new(),
             background_tasks: BTreeSet::new(),
@@ -892,8 +898,11 @@ impl AppState {
             .position(|e| e.eq_ignore_ascii_case(level))
         {
             self.effort_idx = idx;
-            self.config.effort = self.current_effort().to_string();
-            self.config.save();
+            // A linked computer's effort isn't this one's default.
+            if !self.remote_peer {
+                self.config.effort = self.current_effort().to_string();
+                self.config.save();
+            }
             self.set_toast(format!("Effort set to {}", self.current_effort()));
             true
         } else {
@@ -1019,7 +1028,7 @@ impl AppState {
                 })
                 .collect(),
             PickerKind::Workspace => self
-                .workspaces
+                .folders()
                 .iter()
                 .map(|w| {
                     let name = Path::new(w)
@@ -2238,6 +2247,7 @@ impl AppState {
                 self.permission_queue.clear();
                 self.turn_active = false;
                 self.thought_started_at = None;
+                self.reset_usage();
                 self.apply_peer_settings();
             }
             AcpEvent::PeerHistory { id, events, streaming } => {

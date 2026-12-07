@@ -223,7 +223,7 @@ pub fn options(section: Section, s: &AppState) -> Vec<PickerOption> {
     };
     match section {
         Section::Workspace => s
-            .workspaces
+            .folders()
             .iter()
             .map(|w| {
                 let name = std::path::Path::new(w).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| w.clone());
@@ -711,6 +711,10 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
                     select(acrux, kind, rows[next].clone());
                 }
             }
+        }
+        Act::ChooseFolder if acrux.active_state().is_some_and(|s| s.remote_peer) => {
+            acrux.sidebar.open = None;
+            crate::ui::menus::open_workspace(acrux);
         }
         Act::ChooseFolder => {
             acrux.sidebar.open = None;

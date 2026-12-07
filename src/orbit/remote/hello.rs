@@ -10,7 +10,8 @@ use crate::orbit::acp::{ModeOption, ModelOption};
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::modes;
-use crate::orbit::state::{AppState, ConnectionState};
+use crate::orbit::state::{AppState, ConnectionState, QueuedPrompt, StreamItem};
+use crate::orbit::usage::LimitsSnapshot;
 
 const AGENTS: [(BackendKind, &str); 4] = [
     (BackendKind::Agy, "agyAvailable"),
@@ -36,6 +37,10 @@ pub struct PeerInfo {
     models: HashMap<BackendKind, Vec<ModelOption>>,
     sessions: HashMap<String, PeerSettings>,
     workspace: String,
+    /// CLI versions, and the bridge's own.
+    versions: HashMap<BackendKind, String>,
+    bridge: String,
+    limits: Value,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +49,50 @@ pub enum PeerChange {
     Sessions(HashMap<String, PeerSettings>),
     Models(BackendKind, Vec<ModelOption>),
     Local(bool),
+    /// A conversation's waiting messages: text, and the id it can be edited by.
+    Queue(String, Vec<(String, Option<String>)>),
+    /// `usage:limits`, by agent.
+    Limits(Value),
+    Versions(HashMap<BackendKind, String>, String),
+    /// A conversation moved to another folder.
+    Cwd(String, String),
+    /// A prompt started over there (a queued one, or another device's).
+    Prompt(String),
+    Notice(String),
+}
+
+/// `versionInfo`: each agent's version, and the bridge's.
+fn versions(info: &Value) -> (HashMap<BackendKind, String>, String) {
+    let agents = AGENTS.iter()
+        .filter_map(|&(kind, _)| Some((kind, info["agents"][kind.short_label()]["version"].as_str()?.to_owned())))
+        .collect();
+    let bridge = match (info["bridgeVersion"].as_str(), info["bridgeCompat"].as_u64()) {
+        (Some(version), Some(compat)) => format!("v{version} · P{compat}"),
+        (Some(version), None) => format!("v{version}"),
+        _ => String::new(),
+    };
+    (agents, bridge)
+}
+
+pub(super) fn change(msg: &Value) -> Option<PeerChange> {
+    Some(match msg["type"].as_str()? {
+        "acp:queue" => {
+            let ids = &msg["queuedEditIds"];
+            let items = msg["queued"].as_array()?.iter().enumerate()
+                .map(|(i, v)| (v.as_str().unwrap_or_default().to_owned(), ids[i].as_str().map(str::to_owned)))
+                .collect();
+            PeerChange::Queue(msg["sessionId"].as_str()?.to_owned(), items)
+        }
+        "usage:limits" => PeerChange::Limits(msg["limits"].clone()),
+        "bridge:versions" => {
+            let (agents, bridge) = versions(&msg["versionInfo"]);
+            PeerChange::Versions(agents, bridge)
+        }
+        "session:cwd_updated" => {
+            PeerChange::Cwd(msg["session"]["id"].as_str()?.to_owned(), msg["cwd"].as_str()?.to_owned())
+        }
+        _ => return None,
+    })
 }
 
 fn text<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
@@ -91,7 +140,8 @@ pub(super) fn settings<'a>(sessions: impl IntoIterator<Item = &'a Value>) -> Has
 /// `bridge:hello`.
 pub(super) fn parse(msg: &Value) -> PeerInfo {
     let sessions = msg["sessions"].as_array();
-    // Acrux's own host only reports `agyAvailable`: what it can drive is its shared tab's agent.
+    let (versions, bridge) = versions(&msg["versionInfo"]);
+    // An older Acrux host only reports `agyAvailable`: what it can drive is its shared tab's agent.
     let full = AGENTS.iter().skip(1).any(|(_, key)| msg[*key].is_boolean());
     let shared = sessions.and_then(|rows| rows.first())
         .and_then(|row| row["backend"].as_str())
@@ -107,6 +157,19 @@ pub(super) fn parse(msg: &Value) -> PeerInfo {
             .collect(),
         sessions: settings(sessions.into_iter().flatten()),
         workspace: text(msg, &["workspaceRoot"]).to_owned(),
+        versions,
+        bridge,
+        limits: msg["usageLimits"].clone(),
+    }
+}
+
+/// Takes the agents a `usage:limits` map mentions.
+fn merge_limits(into: &mut LimitsSnapshot, limits: &Value) {
+    let slots = [("agy", &mut into.agy), ("claude", &mut into.claude), ("codex", &mut into.codex), ("local", &mut into.local)];
+    for (key, slot) in slots {
+        if limits[key].is_object() {
+            *slot = super::diagnostics::agent_limits_from_json(&limits[key]);
+        }
     }
 }
 
@@ -132,7 +195,46 @@ impl AppState {
             return;
         }
         match change {
+            // These leave the conversation's settings as they are.
+            PeerChange::Queue(id, items) => {
+                if self.session_id.as_deref() == Some(id.as_str()) {
+                    self.queued_prompts = items.into_iter().enumerate()
+                        .map(|(i, (text, edit))| QueuedPrompt {
+                            steered: edit.is_none(),
+                            id: edit.unwrap_or_else(|| format!("peer_held_{i}")),
+                            text,
+                        })
+                        .collect();
+                }
+                return;
+            }
+            PeerChange::Limits(limits) => return merge_limits(&mut self.limits, &limits),
+            PeerChange::Versions(agents, bridge) => {
+                self.peer.versions = agents;
+                self.peer.bridge = bridge;
+                return;
+            }
+            PeerChange::Cwd(id, cwd) => {
+                if let Some(row) = self.sessions.iter_mut().find(|row| row.id == id) {
+                    row.cwd.clone_from(&cwd);
+                }
+                if self.session_id.as_deref() == Some(id.as_str()) {
+                    self.cwd = cwd;
+                    self.set_toast(format!("Workspace: {}", self.workspace_short_name()));
+                }
+                return;
+            }
+            PeerChange::Prompt(text) => {
+                // Already shown if this tab sent it.
+                let shown = matches!(self.items.last(), Some(StreamItem::User { text: last, .. }) if *last == text);
+                if !shown {
+                    self.push_user_message(text);
+                }
+                return;
+            }
+            PeerChange::Notice(message) => return self.set_toast(message),
             PeerChange::Hello(info) => {
+                merge_limits(&mut self.limits, &info.limits);
                 self.peer = info;
                 self.connection = ConnectionState::Connected;
                 if self.session_id.is_none() {
@@ -154,6 +256,34 @@ impl AppState {
             }
         }
         self.apply_peer_settings();
+    }
+
+    /// Folders to choose from: this computer's recent ones, or those the peer's conversations use.
+    pub fn folders(&self) -> Vec<String> {
+        if !self.remote_peer {
+            return self.workspaces.clone();
+        }
+        let mut folders: Vec<String> = Vec::new();
+        for folder in [&self.cwd, &self.peer.workspace].into_iter().chain(self.sessions.iter().map(|s| &s.cwd)) {
+            if !folder.is_empty() && !folders.contains(folder) {
+                folders.push(folder.clone());
+            }
+        }
+        folders
+    }
+
+    /// The linked bridge's version (`None`), or an agent's there.
+    pub fn peer_versions(&self, kind: Option<BackendKind>) -> Option<&str> {
+        match kind {
+            Some(kind) => self.peer.versions.get(&kind).map(String::as_str),
+            None => Some(self.peer.bridge.as_str()).filter(|v| !v.is_empty()),
+        }
+    }
+
+    pub(super) fn remember_peer_effort(&mut self, id: &str, effort: &str) {
+        if let Some(row) = self.peer.sessions.get_mut(id) {
+            row.effort = effort.to_owned();
+        }
     }
 
     /// Shows the open conversation's modes, models and effort as the peer has them.

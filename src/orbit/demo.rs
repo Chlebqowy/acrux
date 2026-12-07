@@ -478,4 +478,16 @@ fn link_peer(state: &mut AppState) {
     });
     crate::orbit::remote::replay_bridge_message(state, &hello);
     populate_conversation(state, false);
+    state.limits = Default::default();
+    for message in [
+        json!({ "type": "usage:limits", "limits": { "claude": { "pct5h": 0.37, "pct7d": 0.64, "exact": true } } }),
+        json!({ "type": "bridge:versions", "versionInfo": { "bridgeVersion": "0.9.4", "bridgeCompat": 4,
+            "agents": { "agy": { "version": "1.4.2" }, "claude": { "version": "2.1.80" } } } }),
+        json!({ "type": "session:usage", "sessionId": "peer-weather",
+            "usage": { "inputTokens": 18200, "outputTokens": 4100, "contextTokens": 41000, "tokensPerSec": 57.3 } }),
+        json!({ "type": "acp:queue", "sessionId": "peer-weather",
+            "queued": ["Then log the readings to CSV"], "queuedEditIds": ["q_1"] }),
+    ] {
+        crate::orbit::remote::replay_bridge_message(state, &message);
+    }
 }

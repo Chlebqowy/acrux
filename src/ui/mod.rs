@@ -1469,7 +1469,11 @@ impl Acrux {
 
     /// Triggers an immediate forced usage/limits refresh (bypassing the 5-minute external throttle).
     pub fn refresh_usage(&mut self) {
-        let _ = self.globals.usage_cmd.send(crate::orbit::usage::UsageCommand::Refresh { force: true });
+        if self.active_state().is_some_and(|s| s.remote_peer) {
+            self.send(Cmd::RefreshPeerUsage);
+        } else {
+            let _ = self.globals.usage_cmd.send(crate::orbit::usage::UsageCommand::Refresh { force: true });
+        }
         self.set_toast("Refreshing usage…");
     }
 

@@ -391,6 +391,28 @@ fn agent_limits_to_json(lim: &AgentLimits) -> Value {
     })
 }
 
+/// The reverse of [`agent_limits_to_json`], for a peer tab.
+pub(super) fn agent_limits_from_json(v: &Value) -> AgentLimits {
+    let flag = |key: &str| v[key].as_bool().unwrap_or(false);
+    AgentLimits {
+        pct_5h: v["pct5h"].as_f64(),
+        pct_7d: v["pct7d"].as_f64(),
+        tokens_5h: v["tokens5h"].as_u64().unwrap_or(0),
+        tokens_7d: v["tokens7d"].as_u64().unwrap_or(0),
+        exact: flag("exact"),
+        exact_5h: v["exact5h"].as_bool(),
+        exact_7d: v["exact7d"].as_bool(),
+        calibrated: flag("calibrated"),
+        resets_5h_at: v["resets5hAt"].as_f64(),
+        resets_7d_at: v["resets7dAt"].as_f64(),
+        limit_hit: flag("limitHit"),
+        limit_resets_at: v["limitResetsAt"].as_f64(),
+        limit_message: v["limitMessage"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+        no_limits: flag("noLimits"),
+        no_5h: flag("no5h"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

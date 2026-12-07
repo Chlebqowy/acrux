@@ -15,7 +15,7 @@ use crate::orbit::cloud;
 use crate::orbit::config::AppConfig;
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::engine::*;
-use crate::orbit::remote::{RemoteEvent, RemoteServer};
+use crate::orbit::remote::{RemoteEvent, RemoteServer, peer_ops};
 use crate::orbit::session_usage::Transcript;
 use crate::orbit::state::{AppState, PickerKind, PickerOption, RolloverPhase, SidebarSection};
 use crate::orbit::usage::{AUTO_REFRESH_INTERVAL, IDLE_REFRESH_INTERVAL, LimitsSnapshot, UsageCommand, UsageTracker, now_ms};
@@ -56,6 +56,8 @@ pub enum Cmd {
     Connect { url: String, token: String, workspace: String, fingerprint: Option<String> },
     /// Settings changed the default folder of a connected peer.
     PeerWorkspace(String),
+    /// Ask the linked computer to rescan its usage limits.
+    RefreshPeerUsage,
     /// Look for the agent CLIs again (the home screen's "Check again").
     DetectAgents,
     /// Show a saved cloud conversation in this tab.
@@ -434,6 +436,11 @@ impl Core {
                     {
                         self.state.token_limit_error = None;
                     }
+                    // A peer tab shows the linked computer's limits.
+                    if self.state.remote_peer {
+                        self.state.local_limits = updated;
+                        continue;
+                    }
                     self.state.limits = updated.clone();
                     if let Some(srv) = remote_srv.as_ref() {
                         srv.update_snapshot(build_remote_snapshot(&self.state)).await;
@@ -634,6 +641,7 @@ impl Core {
         }
         // A steered message Claude hasn't taken in yet runs right after this result: same turn.
         if let AcpEvent::PromptFinished { ref stop_reason } = ev
+            && !state.remote_peer
             && state.backend == BackendKind::Claude
             && state.queued_prompts.iter().any(|q| q.steered)
         {
@@ -710,6 +718,12 @@ impl Core {
         mirror_event_to_remote(&ev, state, remote_srv).await;
         let got_peer_sessions = matches!(ev, AcpEvent::PeerSessions(_));
         state.handle_acp_event(ev);
+        if state.remote_peer
+            && state.session_id.is_some()
+            && let Some(prompt) = state.peer_pending_prompt.take()
+        {
+            send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
+        }
         if got_peer_sessions
             && let Some((backend, id)) = self.restoring_peer_session.take()
             && let Some(AgentClient::RemotePhone(peer)) = client.as_ref()
@@ -926,6 +940,10 @@ impl Core {
     fn preview_switch(&mut self, cmd: &Cmd) {
         let Cmd::Pick(PickerKind::Backend, opt) = cmd else { return };
         let Some(target) = BackendKind::parse(&opt.id).filter(|t| *t != self.state.backend) else { return };
+        // A peer tab stays on its link until the new session arrives.
+        if self.state.remote_peer {
+            return;
+        }
         let old = self.state.clone();
         self.state.set_backend(target);
         self.state.agent_name = target.label().to_string();
@@ -933,9 +951,6 @@ impl Core {
         self.state.items.clear();
         self.state.session_id = None;
         self.state.opening_session_id = None;
-        if self.state.remote_peer {
-            self.state.sessions.clone_from(&self.globals.bins.sessions.borrow());
-        }
         self.state.order_sessions();
         self.publish();
         self.state = old;
@@ -1072,6 +1087,9 @@ impl Core {
                     send_prompt_to_active_backend(trimmed, state, client, remote_srv).await;
                 }
             }
+            Cmd::EditQueued { id, text } if state.remote_peer => peer_ops::edit_queued(state, client, &id, &text),
+            Cmd::RefreshPeerUsage => peer_ops::refresh(state, client, "usage:refresh"),
+            Cmd::DetectAgents if state.remote_peer => peer_ops::refresh(state, client, "versions:refresh"),
             Cmd::EditQueued { id, text } => {
                 if let Err(message) = edit_queued_prompt_with_persist(&id, text, state, remote_srv, Some(persist_worker)).await {
                     state.set_toast(message);

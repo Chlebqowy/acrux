@@ -37,12 +37,19 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, state: Option<&AppState>, t: &Tokens
     });
     section(ui, Category::Read, Icon::Orbit, "System & versions", "", t, |ui| {
         pair(ui, crate::APP_TITLE, &format!("v{} · P{}", env!("CARGO_PKG_VERSION"), crate::PEER_COMPAT), t);
+        let peer = state.filter(|s| s.remote_peer);
+        if let Some(bridge) = peer.and_then(|s| s.peer_versions(None)) {
+            pair(ui, "Linked computer", bridge, t);
+        }
         for kind in AGENTS {
-            let status = state.and_then(|s| s.agent_registry.get(kind)).map_or("Not checked", |a| a.availability.label());
-            let version = versions::TOOLS
-                .iter()
-                .position(|(_, bin)| *bin == kind.short_label())
-                .and_then(|i| versions::result().and_then(|v| v.get(i).cloned().flatten()));
+            let status = state.and_then(|s| s.availability(kind)).map_or("Not checked", |a| a.label());
+            let version = match peer {
+                Some(s) => s.peer_versions(Some(kind)).map(str::to_owned),
+                None => versions::TOOLS
+                    .iter()
+                    .position(|(_, bin)| *bin == kind.short_label())
+                    .and_then(|i| versions::result().and_then(|v| v.get(i).cloned().flatten())),
+            };
             pair(ui, kind.label(), &version.map_or_else(|| status.to_owned(), |v| format!("{v} · {status}")), t);
         }
         if let Some(found) = versions::result()

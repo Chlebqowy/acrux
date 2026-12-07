@@ -13,7 +13,7 @@ use crate::orbit::checkpoint::{
     clear_paused_state_file, load_paused_state,
     mark_all_active_halted, save_last_layout, save_paused_state,
 };
-use crate::orbit::remote::{RemoteCommand, RemoteEvent, RemotePhoneClient, RemoteServer, RemoteSnapshot};
+use crate::orbit::remote::{peer_ops, RemoteCommand, RemoteEvent, RemotePhoneClient, RemoteServer, RemoteSnapshot};
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::state::{
     AppState, ConnectionState, FocusPane, PickerKind, PickerOption, QueuedPrompt, RolloverPhase,
@@ -111,6 +111,7 @@ async fn start_backend_session_inner(
     state.current_mode = initial_mode.to_string();
     if state.remote_peer {
         state.remote_peer = false;
+        state.limits = std::mem::take(&mut state.local_limits);
         state.peer_url.clear();
         state.peer_workspace.clear();
         state.sessions.clone_from(&bins.sessions.borrow());
@@ -213,6 +214,13 @@ pub(crate) async fn switch_backend(
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
+    // A peer tab keeps its link: the other agent starts over there.
+    if state.remote_peer && matches!(client, Some(AgentClient::RemotePhone(_))) {
+        if matches!(resume, ResumeMode::Fresh) {
+            peer_ops::switch_agent(state, client, target);
+        }
+        return;
+    }
     let was_local = matches!(client.as_ref(), Some(AgentClient::Local(_)));
     let can_recycle_agy = !state.turn_active && state.pending_permission.is_none();
     if let Some(old) = client.take() {
@@ -680,7 +688,8 @@ pub(crate) async fn drain_queued_prompt(
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) {
-    if state.turn_active || state.queued_prompts.is_empty() {
+    // A peer drains its own queue.
+    if state.remote_peer || state.turn_active || state.queued_prompts.is_empty() {
         return;
     }
     let next = state.queued_prompts.remove(0);
@@ -717,6 +726,14 @@ pub(crate) async fn send_prompt_to_active_backend(
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) {
+    if state.remote_peer && state.session_id.is_some() {
+        if state.turn_active || !state.queued_prompts.is_empty() {
+            peer_ops::queue_prompt(state, client, &text);
+        } else {
+            dispatch_prompt_now(text, state, client, remote_srv).await;
+        }
+        return;
+    }
     if state.turn_active
         || (state.connection == ConnectionState::Connecting
             && state.session_id.is_none()
@@ -1032,7 +1049,7 @@ pub(crate) async fn apply_picker_choice(
                     PickerKind::Model => apply_model_selection(&opt.id, &opt.label, state, client).await,
                     PickerKind::Mode => apply_mode_selection(&opt.id, &opt.label, state, client, bins, acp_tx).await,
                     PickerKind::Effort => {
-                        state.set_effort(&opt.label);
+                        choose_effort(state, client, &opt.label);
                     }
                     PickerKind::Backend => {
                         if let Some(target) = BackendKind::parse(&opt.id)
@@ -1187,6 +1204,15 @@ pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>,
     }
 }
 
+/// Sets the effort; a peer tab also tells the linked computer.
+fn choose_effort(state: &mut AppState, client: &Option<AgentClient>, level: &str) -> bool {
+    let set = state.set_effort(level);
+    if set && state.remote_peer {
+        peer_ops::set_effort(state, client);
+    }
+    set
+}
+
 pub(crate) async fn switch_workspace(
     raw_path: String,
     state: &mut AppState,
@@ -1194,6 +1220,10 @@ pub(crate) async fn switch_workspace(
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
+    if state.remote_peer {
+        peer_ops::set_cwd(state, client, raw_path);
+        return;
+    }
     let expanded = if let Some(rest) = raw_path.strip_prefix('~') {
         if let Some(home) = dirs::home_dir() {
             let trimmed = rest.trim_start_matches(['/', '\\']);
@@ -1246,9 +1276,9 @@ pub(crate) async fn apply_model_selection(
         model_id
     };
     state.current_model = model_id.to_string();
-    // Apply per-model saved default effort if configured
+    // Apply per-model saved default effort if configured (a linked computer keeps its own)
     let eff = state.config.effort_for_model(model_id);
-    if let Some(idx) = state
+    if !state.remote_peer && let Some(idx) = state
         .effort_levels
         .iter()
         .position(|e| e.eq_ignore_ascii_case(&eff))
@@ -1414,6 +1444,12 @@ pub(crate) async fn connect_peer(
     state.peer_url.clear();
     state.peer_workspace.clear();
     state.peer = Default::default();
+    if !state.remote_peer {
+        state.local_limits = std::mem::take(&mut state.limits);
+    }
+    state.limits = Default::default();
+    state.queued_prompts.clear();
+    state.reset_usage();
     state.items.clear();
     state.tools.clear();
     state.plan.clear();
@@ -1433,6 +1469,9 @@ pub(crate) async fn connect_peer(
             state.set_toast("Connected to Orbit peer");
         }
         Err(error) => {
+            if !state.remote_peer {
+                state.limits = std::mem::take(&mut state.local_limits);
+            }
             state.connection = ConnectionState::Error;
             state.error_banner = Some(format!(
                 "{error}. Check the bridge URL and token, or use USB forwarding on port 8787."
@@ -1447,7 +1486,7 @@ pub(crate) fn new_peer_session(peer: &RemotePhoneClient, state: &mut AppState) {
         &state.peer_workspace,
         &state.current_mode,
         &state.current_model,
-        &state.config.effort_for_model(&state.current_model),
+        state.current_effort(),
     ) {
         state.set_toast(format!("New session failed: {error}"));
     }
@@ -1633,7 +1672,7 @@ pub(crate) async fn execute_slash_command(
                     };
                     let m = state.current_model.clone();
                     state.config.set_model_effort(&m, Some(&target_eff));
-                    let _ = state.set_effort(&target_eff);
+                    let _ = choose_effort(state, client, &target_eff);
                     state.set_toast(format!("Default effort for `{m}` set to {target_eff}"));
                 }
                 Some("cap") => {
@@ -1695,7 +1734,12 @@ pub(crate) async fn execute_slash_command(
             // The prompt as typed: its line breaks and spacing count.
             let prompt = cmd.trim_start()[head.len()..].trim();
             if !prompt.is_empty() {
-                send_prompt_to_active_backend(prompt.to_owned(), state, client, remote_srv).await;
+                // On a peer tab the other agent's session isn't open yet: the prompt waits for it.
+                if state.remote_peer && BackendKind::parse(&head[1..]) != Some(state.backend) {
+                    state.peer_pending_prompt = Some(prompt.to_owned());
+                } else {
+                    send_prompt_to_active_backend(prompt.to_owned(), state, client, remote_srv).await;
+                }
             }
         }
         "/coder" => {
@@ -1983,7 +2027,7 @@ pub(crate) async fn execute_slash_command(
         }
         "/effort" => {
             if let Some(wanted) = rest_args.first() {
-                if !state.set_effort(wanted) {
+                if !choose_effort(state, client, wanted) {
                     state.open_picker(PickerKind::Effort);
                     state.picker_query = wanted.clone();
                 }
@@ -2222,6 +2266,11 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         queued_prompts: state.queued_prompts.iter().map(|q| q.text.clone()).collect(),
         queue_edit_ids: queue_edit_ids(state),
         limits: state.limits.clone(),
+        available: [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Local]
+            .into_iter()
+            .filter(|_| !state.agent_registry.statuses.is_empty())
+            .map(|kind| (kind, state.agent_registry.is_installed(kind)))
+            .collect(),
     }
 }
 
@@ -2291,6 +2340,18 @@ pub(crate) async fn mirror_event_to_remote(
             srv.broadcast_json(json!({ "type": "acp:permission_request", "permission": permission_json(req) }));
         }
         AcpEvent::PromptFinished { stop_reason } => {
+            if state.used_tokens > 0 || state.tokens_per_sec.is_some() {
+                srv.broadcast_json(json!({ "type": "session:usage", "sessionId": sid, "usage": {
+                    "inputTokens": state.input_tokens,
+                    "outputTokens": state.output_tokens,
+                    "cacheReadTokens": state.cached_tokens,
+                    "turns": state.turn_count,
+                    "contextTokens": state.used_tokens,
+                    "contextWindow": state.max_tokens,
+                    "costUsd": state.cost_usd,
+                    "tokensPerSec": state.tokens_per_sec,
+                }}));
+            }
             srv.broadcast_json(json!({
                 "type": "acp:prompt_finished",
                 "sessionId": sid,
@@ -2356,7 +2417,7 @@ pub(crate) async fn handle_remote_command(
             };
             let _ = result.send(outcome);
         }
-        RemoteCommand::NewSession { cwd } => {
+        RemoteCommand::NewSession { cwd, backend, mode, model, effort } => {
             if let Some(dir) = cwd
                 && std::path::Path::new(&dir).is_dir() {
                     state.cwd = dir;
@@ -2364,18 +2425,24 @@ pub(crate) async fn handle_remote_command(
             state.items.clear();
             state.tools.clear();
             state.plan.clear();
-            if state.backend == BackendKind::Claude {
-                switch_backend(
-                    BackendKind::Claude,
-                    &ResumeMode::Fresh,
-                    state,
-                    client,
-                    bins,
-                    acp_tx,
-                )
-                .await;
-            } else if let Some(c) = client.as_ref() {
-                let _ = c.session_new(&state.cwd).await;
+            let changed = backend.is_some_and(|target| target != state.backend);
+            if let Some(target) = backend {
+                state.set_backend(target);
+            }
+            if !effort.is_empty() {
+                state.set_effort(&effort);
+            }
+            if !model.is_empty() || !mode.is_empty() {
+                let mode = if mode.is_empty() { modes::default_mode_for(state.backend).to_owned() } else { mode };
+                state.new_session_settings = Some((model, mode));
+            }
+            state.session_id = None;
+            state.reset_usage();
+            match client.as_ref() {
+                Some(c @ AgentClient::Agy(_)) if !changed => {
+                    let _ = c.session_new(&state.cwd).await;
+                }
+                _ => switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await,
             }
         }
         RemoteCommand::Cancel => {

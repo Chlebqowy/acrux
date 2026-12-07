@@ -22,6 +22,11 @@ pub(in crate::ui) fn open(acrux: &mut Acrux) {
         return;
     }
     let Some(state) = acrux.active_state() else { return };
+    // The browser reads this computer's disk; a peer tab lists its known folders instead.
+    if state.remote_peer {
+        super::toggle_picker(acrux, crate::orbit::state::PickerKind::Workspace);
+        return;
+    }
     let mut browser = if acrux.demo.is_some() {
         FileManagerState::demo()
     } else {

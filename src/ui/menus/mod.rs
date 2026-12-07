@@ -99,7 +99,7 @@ fn toggle_picker(acrux: &mut Acrux, kind: PickerKind) {
 }
 
 fn open_picker(acrux: &mut Acrux, kind: PickerKind) {
-    if kind == PickerKind::Workspace {
+    if kind == PickerKind::Workspace && !acrux.active_state().is_some_and(|s| s.remote_peer) {
         open_workspace(acrux);
         return;
     }

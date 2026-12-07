@@ -21,6 +21,7 @@ pub mod peers;
 pub(crate) mod diagnostics;
 mod files;
 pub mod hello;
+pub(crate) mod peer_ops;
 mod rc;
 mod pty;
 mod setup;
@@ -61,6 +62,10 @@ pub enum RemoteCommand {
     },
     NewSession {
         cwd: Option<String>,
+        backend: Option<crate::orbit::backend::BackendKind>,
+        mode: String,
+        model: String,
+        effort: String,
     },
     Cancel,
     SetMode {
@@ -144,9 +149,15 @@ pub struct RemoteSnapshot {
     pub queued_prompts: Vec<String>,
     pub queue_edit_ids: Vec<Option<String>>,
     pub limits: crate::orbit::usage::LimitsSnapshot,
+    /// Which agents are installed; empty while unknown.
+    pub available: Vec<(crate::orbit::backend::BackendKind, bool)>,
 }
 
 impl RemoteSnapshot {
+    fn has(&self, kind: crate::orbit::backend::BackendKind) -> Option<bool> {
+        self.available.iter().find(|(k, _)| *k == kind).map(|(_, on)| *on)
+    }
+
     fn queue_event(&self) -> Value {
         json!({
             "type": "acp:queue", "sessionId": self.session_id,
@@ -405,6 +416,7 @@ async fn handle_connection(
     // caller, so an unauthenticated LAN scanner learns nothing about what's open.
     if path == "/health" {
         let s = snapshot.lock().await.clone();
+        let agy = s.has(crate::orbit::backend::BackendKind::Agy).unwrap_or(true);
         let authed = is_authorized(&token, &hosted.devices_dir, &headers, query);
         let body = json!({
             "ok": true,
@@ -415,7 +427,7 @@ async fn handle_connection(
             "platform": if cfg!(target_os = "windows") { "win32" } else { std::env::consts::OS },
             "arch": std::env::consts::ARCH,
             "agyBin": "agytui",
-            "agyAvailable": true,
+            "agyAvailable": agy,
             "acpRunning": s.acp_running,
             "promptQueue": true,
             "backend": if authed { s.backend_name } else { String::new() },
@@ -559,7 +571,7 @@ async fn run_ws_session(
     // Send bridge:hello (matches agy-pocket bridge/server.mjs)
     let initial_limits = {
         let s = snapshot.lock().await.clone();
-        let hello = json!({
+        let mut hello = json!({
             "type": "bridge:hello",
             "peerCompat": crate::PEER_COMPAT,
             "host": s.host,
@@ -570,6 +582,10 @@ async fn run_ws_session(
             "sessions": [session_json(&s)],
             "pendingPermissions": s.pending_permissions
         });
+        // `agyAvailable` and its siblings, as Orbit's bridge names them.
+        for (kind, on) in &s.available {
+            hello[format!("{}Available", kind.short_label())] = json!(on);
+        }
         let _ = write_ws_text(&mut stream, &hello.to_string()).await;
         s.limits
     };
@@ -675,10 +691,36 @@ async fn run_ws_session(
                                 reply(json!({ "type": "session:edit_queued_result", "error": error }));
                             }
                             "session:new" => {
+                                let field = |key: &str| msg[key].as_str().unwrap_or_default().to_owned();
                                 let cwd = msg.get("cwd").and_then(Value::as_str).map(ToString::to_string);
-                                cmd_tx.send(RemoteCommand::NewSession { cwd });
-                                let s = snapshot.lock().await.clone();
-                                reply(json!({ "type": "session:created", "session": session_json(&s) }));
+                                let backend = msg["backend"].as_str().and_then(crate::orbit::backend::BackendKind::parse);
+                                let before = snapshot.lock().await.clone();
+                                if let Some(kind) = backend.filter(|kind| before.has(*kind) == Some(false)) {
+                                    reply(json!({ "type": "bridge:error", "message": format!("{} is unavailable here", kind.label()) }));
+                                } else {
+                                    cmd_tx.send(RemoteCommand::NewSession {
+                                        cwd, backend, mode: field("mode"), model: field("model"), effort: field("effort"),
+                                    });
+                                    // Answer once the new conversation has its id (or give up and say what's there).
+                                    let snapshot = Arc::clone(&snapshot);
+                                    let tx = direct_tx.clone();
+                                    let rid = req_id.clone();
+                                    tokio::spawn(async move {
+                                        let wanted = backend.map_or(before.backend_id.as_str(), |kind| kind.short_label());
+                                        for _ in 0..100 {
+                                            tokio::time::sleep(Duration::from_millis(100)).await;
+                                            let s = snapshot.lock().await;
+                                            if s.backend_id == wanted && s.session_id != before.session_id && s.session_id != "live" {
+                                                break;
+                                            }
+                                        }
+                                        let mut payload = json!({ "type": "session:created", "session": session_json(&*snapshot.lock().await) });
+                                        if let Some(rid) = rid {
+                                            payload["reqId"] = rid;
+                                        }
+                                        let _ = tx.send(payload.to_string());
+                                    });
+                                }
                             }
                             "session:cancel" => {
                                 cmd_tx.send(RemoteCommand::Cancel);
@@ -1441,7 +1483,7 @@ impl RemotePhoneClient {
         })
     }
 
-    fn send_json(&self, v: Value) -> Result<()> {
+    pub(super) fn send_json(&self, v: Value) -> Result<()> {
         self.tx
             .send(v.to_string())
             .map_err(|_| anyhow::anyhow!("Phone bridge WebSocket closed"))
@@ -1573,7 +1615,7 @@ fn phone_session(session: &Value) -> Option<SessionSummary> {
 
 fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
     let kind = msg.get("type").and_then(Value::as_str).unwrap_or_default();
-    if matches!(kind, "acp:update" | "acp:prompt_finished" | "acp:permission_request")
+    if matches!(kind, "acp:update" | "acp:prompt_started" | "acp:prompt_finished" | "acp:permission_request")
         && let Some(id) = msg.get("sessionId").or_else(|| msg.pointer("/permission/sessionId")).and_then(Value::as_str)
         && !id.is_empty()
     {
@@ -1640,6 +1682,21 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
         "models:list" => {
             if let Some(change) = hello::model_list(msg) {
                 send_peer(tx, change);
+            }
+        }
+        "acp:queue" | "usage:limits" | "bridge:versions" | "session:cwd_updated" => {
+            if let Some(change) = hello::change(msg) {
+                send_peer(tx, change);
+            }
+        }
+        "acp:prompt_started" => {
+            if let Some(text) = msg["text"].as_str() {
+                send_peer(tx, hello::PeerChange::Prompt(text.to_owned()));
+            }
+        }
+        "session:edit_queued_result" => {
+            if let Some(error) = msg["error"].as_str() {
+                send_peer(tx, hello::PeerChange::Notice(error.to_owned()));
             }
         }
         "local:status" => {
