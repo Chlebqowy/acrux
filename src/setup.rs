@@ -271,7 +271,7 @@ impl Component for Body {
                         if acrux.mode == Mode::Composer
                             && acrux.overlay == Overlay::None
                             && !state.turn_active
-                            && ui.memory(|memory| memory.has_focus(prompt))
+                            && ui.memory(|memory| memory.has_focus(prompt) || memory.had_focus_last_frame(prompt))
                             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
                         {
                             ui.memory_mut(|memory| memory.surrender_focus(prompt));
