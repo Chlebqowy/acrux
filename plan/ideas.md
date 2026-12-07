@@ -14,3 +14,5 @@ Orbit:
 - None effects mode, Paper theme, settings search.
 - Agent defaults in settings (model, mode, effort, Ollama address).
 - Open a folder from Files in the terminal.
+
+Custom tiny UI framework with docs and guides that uses the app's egui elements. Accessible to agents and end users. Used mainly for custom modules but also other things. Also target using it to explain stuff visually. Give common examples to promote consistency between the app and modules.

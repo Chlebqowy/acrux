@@ -7,3 +7,5 @@
 3. When 1.0.0 is close: publish one last beta that says it is the last one and explains how to switch, because
    updaters treat 1.0.0 as older than the betas. [codex 01a23d50]
 4. Later: openSUSE Build Service packages. [codex 01a24c8e]
+Also show screenshots of more features on the sites, such as the built-in terminal, app mode with docs, etc. 
+Create 1.0.0-pre after this
