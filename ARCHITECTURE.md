@@ -94,7 +94,8 @@ src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.r
                     for USB forwarding. Stopping sharing closes active sockets and discards
                     queued commands from that sharing session.
                     `remote/` holds the hosted side of `agy-pocket/bridge/server.mjs`, one file per
-                    area: files, diagnostics, pty (`/ws/tui` persistent PTYs and `cmd:exec`).
+                    area: files, diagnostics, pty (`/ws/tui` persistent PTYs and `cmd:exec`), auth
+                    (`auth:*` CLI sign-in over pipes).
 src/orbit/usage/    per-agent usage & rate-limit fetching ported from Orbit mobile (`bridge/server.mjs`
                     + `android-egui/src/usage.rs`): `agy usage --json` + auto-calibrated transcript
                     fallback, Claude `rate_limit_event` + OAuth `/api/oauth/usage` poll, Codex

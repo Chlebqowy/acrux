@@ -14,10 +14,12 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
+mod auth;
 pub(crate) mod diagnostics;
 mod files;
 mod pty;
 mod transport;
+use auth::AuthManager;
 pub use diagnostics::{RemoteBins, limits_to_bridge_json};
 use diagnostics::VersionCache;
 use pty::{PtyRegistry, TuiRequest};
@@ -138,6 +140,15 @@ impl RemoteSnapshot {
     }
 }
 
+/// Server-wide state that every connection shares.
+#[derive(Clone, Default)]
+struct Hosted {
+    bins: Arc<RemoteBins>,
+    versions: VersionCache,
+    ptys: PtyRegistry,
+    auth: AuthManager,
+}
+
 pub struct RemoteServer {
     id: u64,
     pub bind_addr: String,
@@ -148,7 +159,7 @@ pub struct RemoteServer {
     broadcast_tx: broadcast::Sender<String>,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     client_count: Arc<AtomicUsize>,
-    pty_registry: PtyRegistry,
+    hosted: Hosted,
     shutdown_tx: mpsc::Sender<()>,
     listener_task: JoinHandle<()>,
 }
@@ -193,8 +204,7 @@ impl RemoteServer {
         let (broadcast_tx, _) = broadcast::channel::<String>(256);
         let snapshot = Arc::new(Mutex::new(initial_snapshot));
         let client_count = Arc::new(AtomicUsize::new(0));
-        let version_cache = VersionCache::default();
-        let pty_registry = PtyRegistry::default();
+        let hosted = Hosted { bins: Arc::new(bins), ..Hosted::default() };
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
 
         let b_tx = broadcast_tx.clone();
@@ -202,9 +212,7 @@ impl RemoteServer {
         let cnt_arc = Arc::clone(&client_count);
         let tok_clone = token.clone();
         let conn_limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-        let bins_arc = Arc::new(bins);
-        let ver_cache = version_cache.clone();
-        let pty_reg = pty_registry.clone();
+        let shared = hosted.clone();
 
         let listener_task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
@@ -228,13 +236,11 @@ impl RemoteServer {
                         let cmd_tx = cmd_tx.clone();
                         let tok = tok_clone.clone();
                         let acceptor = acceptor.clone();
-                        let bins = Arc::clone(&bins_arc);
-                        let ver_cache = ver_cache.clone();
-                        let pty_reg = pty_reg.clone();
+                        let hosted = shared.clone();
                         connections.spawn(async move {
                             let _permit = permit; // released when this connection ends
                             if let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
-                                let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx, bins, ver_cache, pty_reg).await;
+                                let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx, hosted).await;
                             }
                         });
                     }
@@ -253,7 +259,7 @@ impl RemoteServer {
             broadcast_tx,
             snapshot,
             client_count,
-            pty_registry,
+            hosted,
             shutdown_tx,
             listener_task,
         })
@@ -297,7 +303,8 @@ impl RemoteServer {
     pub async fn stop(self) {
         let _ = self.shutdown_tx.send(()).await;
         let _ = self.listener_task.await;
-        self.pty_registry.kill_all().await;
+        self.hosted.ptys.kill_all().await;
+        self.hosted.auth.kill_all().await;
     }
 }
 
@@ -309,9 +316,7 @@ async fn handle_connection(
     broadcast_tx: broadcast::Sender<String>,
     client_count: Arc<AtomicUsize>,
     cmd_tx: RemoteSender,
-    bins: Arc<RemoteBins>,
-    version_cache: VersionCache,
-    pty_registry: PtyRegistry,
+    hosted: Hosted,
 ) -> Result<()> {
     // Bound the handshake phase so a slow/stalled client can't hold the connection (and its
     // semaphore permit) open indefinitely.
@@ -403,9 +408,9 @@ async fn handle_connection(
         stream.write_all(resp.as_bytes()).await?;
         stream.flush().await?;
         if path == "/ws/tui" {
-            run_tui_ws_session(stream, query, snapshot, bins, pty_registry).await?;
+            run_tui_ws_session(stream, query, snapshot, hosted).await?;
         } else {
-            run_ws_session(stream, snapshot, broadcast_tx, client_count, cmd_tx, bins, version_cache).await?;
+            run_ws_session(stream, snapshot, broadcast_tx, client_count, cmd_tx, hosted).await?;
         }
         return Ok(());
     }
@@ -455,9 +460,9 @@ async fn run_ws_session(
     broadcast_tx: broadcast::Sender<String>,
     client_count: Arc<AtomicUsize>,
     cmd_tx: RemoteSender,
-    bins: Arc<RemoteBins>,
-    version_cache: VersionCache,
+    hosted: Hosted,
 ) -> Result<()> {
+    let Hosted { bins, versions: version_cache, auth, .. } = hosted;
     let count = client_count.fetch_add(1, Ordering::Relaxed) + 1;
     cmd_tx.send(RemoteCommand::ClientCountChanged(count));
 
@@ -494,6 +499,16 @@ async fn run_ws_session(
         tokio::spawn(async move {
             let version_info = diagnostics::collect_version_info(&bins, false, &cache).await;
             let _ = tx.send(json!({ "type": "bridge:versions", "versionInfo": version_info }).to_string());
+        });
+    }
+
+    {
+        let tx = direct_tx.clone();
+        let bins = Arc::clone(&bins);
+        let auth = auth.clone();
+        tokio::spawn(async move {
+            let auth_status = auth.refresh_status(&bins).await;
+            let _ = tx.send(json!({ "type": "auth:status", "authStatus": auth_status }).to_string());
         });
     }
 
@@ -683,6 +698,24 @@ async fn run_ws_session(
                                     let _ = tx.send(payload.to_string());
                                 });
                             }
+                            "auth:status" => {
+                                reply(json!({ "type": "auth:status", "authStatus": auth.status() }));
+                            }
+                            "auth:start" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let backend = msg["backend"].as_str().unwrap_or_default();
+                                let mode = msg["mode"].as_str().unwrap_or_default();
+                                reply(auth.start(backend, mode, &workspace, Arc::clone(&bins), broadcast_tx.clone()).await);
+                            }
+                            "auth:input" => {
+                                let backend = msg["backend"].as_str().unwrap_or_default();
+                                let text = msg["text"].as_str().unwrap_or_default().to_owned();
+                                reply(auth.send_input(backend, text).await
+                                    .unwrap_or_else(|message| json!({ "type": "bridge:error", "message": message })));
+                            }
+                            "auth:cancel" => {
+                                reply(auth.cancel(msg["backend"].as_str().unwrap_or_default()).await);
+                            }
                             "permission:respond" => {
                                 let rpc_id = msg.get("rpcId").cloned().unwrap_or(Value::Null);
                                 let option_id = msg
@@ -748,10 +781,11 @@ async fn run_tui_ws_session(
     mut stream: impl BridgeStream,
     query: &str,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
-    bins: Arc<RemoteBins>,
-    pty_registry: PtyRegistry,
+    hosted: Hosted,
 ) -> Result<()> {
     use base64::Engine as _;
+
+    let Hosted { bins, ptys: pty_registry, .. } = hosted;
 
     let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
     let req = match TuiRequest::from_query(query, &workspace) {
