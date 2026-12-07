@@ -159,14 +159,6 @@ pub struct AppConfig {
     /// Automatically maintain stripped portable branches (`main-lite`, `gemini-lite`) for phone/laptop use.
     #[serde(default = "default_true")]
     pub auto_publish_lite_branches: bool,
-    /// Secret token the mobile remote-control bridge (`orbit::remote`) requires from every
-    /// client. Generated once (128-bit) on first use and persisted, so pairing links stay
-    /// stable. Empty only before the bridge has ever been started; `ensure_remote_token`
-    /// fills it. Never uploaded by cloud sync (it's a local secret).
-    #[serde(default)]
-    pub remote_token: String,
-    #[serde(default)]
-    pub remote_token_tls: bool,
 }
 
 fn default_cloud_branch() -> String {
@@ -235,8 +227,6 @@ impl Default for AppConfig {
             sync_codex: false,
             setup_merge_branch: String::new(),
             auto_publish_lite_branches: true,
-            remote_token: String::new(),
-            remote_token_tls: false,
         }
     }
 }
@@ -382,17 +372,6 @@ impl AppConfig {
         if let Ok(text) = toml::to_string_pretty(self) {
             let _ = fs::write(path, text);
         }
-    }
-
-    /// The bridge token, generating and persisting one on first use so every remote-control
-    /// session is authenticated and the pairing link stays stable across restarts.
-    pub fn ensure_remote_token(&mut self) -> Result<String, String> {
-        if self.remote_token.trim().is_empty() || !self.remote_token_tls {
-            self.remote_token = crate::orbit::remote::generate_bridge_token()?;
-            self.remote_token_tls = true;
-            self.save();
-        }
-        Ok(self.remote_token.clone())
     }
 
     pub fn push_workspace(&mut self, path: &str) {

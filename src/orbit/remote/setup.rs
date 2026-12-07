@@ -107,27 +107,20 @@ pub async fn local_status(ollama_url: &str) -> Value {
     })
 }
 
-/// The bridge's `getPairingInfo`, for a server listening at `url` with `token`.
-pub fn pairing_info(url: &str, port: u16, token: &str, fingerprint: &str, label: &str) -> Value {
-    let encode = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+/// The bridge's `getPairingInfo`, for a server listening at `url`. The link only invites: no
+/// token leaves here.
+pub fn pairing_info(url: &str, port: u16, fingerprint: &str, label: &str, link: &str) -> Value {
     let ip = url.trim_start_matches("https://").rsplit_once(':').map_or("", |(ip, _)| ip);
-    let uri = format!(
-        "orbit://pair?url={}&kind=pc&label={}&token={}&fingerprint={}",
-        encode(url),
-        encode(label),
-        encode(token),
-        encode(fingerprint)
-    );
     json!({
         "host": "0.0.0.0",
         "port": port,
         "isLan": true,
         "ips": [ip],
-        "token": token,
+        "token": "",
         "fingerprint": fingerprint,
         "kind": "pc",
         "label": label,
         "primaryUrl": url,
-        "pairingUri": uri,
+        "pairingUri": link,
     })
 }

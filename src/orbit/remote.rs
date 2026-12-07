@@ -15,6 +15,8 @@ use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
 mod auth;
+pub mod devices;
+pub mod pair;
 pub(crate) mod diagnostics;
 mod files;
 mod rc;
@@ -27,6 +29,8 @@ pub use diagnostics::{RemoteBins, limits_to_bridge_json};
 use diagnostics::VersionCache;
 use pty::{PtyRegistry, TuiRequest};
 use transport::{BridgeStream, Endpoint};
+use pair::Invitations;
+pub use pair::{PairClient, PairEvent, invitation_link};
 
 /// Cap on concurrent client connections, so a hostile peer can't exhaust tasks/sockets.
 const MAX_CONNECTIONS: usize = 64;
@@ -38,6 +42,10 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Debug)]
 pub enum RemoteCommand {
     ClientCountChanged(usize),
+    /// A device with the invitation asks to be let in; `code` has to match on both sides.
+    PairRequest { code: String },
+    /// That request is over; `link` is the next invitation.
+    PairEnded { linked: bool, link: String },
     /// A phone changed the saved settings.
     ReloadConfig,
     Prompt {
@@ -154,11 +162,29 @@ struct Hosted {
     auth: AuthManager,
     /// One Git job at a time: `cloud:*` and `sync:*` share checkouts and the config file.
     git: Arc<Mutex<()>>,
-    /// What `bridge:pairing_info` answers.
-    pairing: Arc<Value>,
+    /// What `bridge:pairing_info` answers, once the current invitation is put in.
+    pairing: Arc<LinkBase>,
+    invitations: Invitations,
+    /// Where the linked devices are kept.
+    devices_dir: Arc<std::path::PathBuf>,
     rc: rc::RemoteControl,
     /// This connection comes from the computer itself.
     local: bool,
+}
+
+/// Where this server is reached, for its pairing links.
+#[derive(Default)]
+struct LinkBase {
+    url: String,
+    port: u16,
+    fingerprint: String,
+    label: String,
+}
+
+impl LinkBase {
+    fn link(&self, invite: &str) -> String {
+        invitation_link(&self.url, invite, &self.fingerprint, &self.label)
+    }
 }
 
 pub struct RemoteServer {
@@ -166,7 +192,6 @@ pub struct RemoteServer {
     pub bind_addr: String,
     pub lan_url: String,
     pub port: u16,
-    pub token: String,
     pub fingerprint: String,
     broadcast_tx: broadcast::Sender<String>,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
@@ -185,7 +210,8 @@ impl RemoteServer {
         events: mpsc::UnboundedSender<RemoteEvent>,
     ) -> Result<Self> {
         let identity = crate::orbit::tls::server_identity().map_err(anyhow::Error::msg)?;
-        Self::start_on(([0, 0, 0, 0], port).into(), token, initial_snapshot, bins, events, identity).await
+        let devices = crate::config_dir().context("Cannot locate the bridge configuration directory")?;
+        Self::start_on(([0, 0, 0, 0], port).into(), token, initial_snapshot, bins, events, identity, devices).await
     }
 
     async fn start_on(
@@ -195,8 +221,8 @@ impl RemoteServer {
         bins: RemoteBins,
         events: mpsc::UnboundedSender<RemoteEvent>,
         (config, fingerprint): (Arc<rustls::ServerConfig>, String),
+        devices_dir: std::path::PathBuf,
     ) -> Result<Self> {
-        anyhow::ensure!(!token.trim().is_empty(), "An Orbit bridge token is required");
         let acceptor = tokio_rustls::TlsAcceptor::from(config);
         let id = NEXT_SERVER_ID.fetch_add(1, Ordering::Relaxed);
         let cmd_tx = RemoteSender { server_id: id, events };
@@ -216,8 +242,14 @@ impl RemoteServer {
         let (broadcast_tx, _) = broadcast::channel::<String>(256);
         let snapshot = Arc::new(Mutex::new(initial_snapshot));
         let client_count = Arc::new(AtomicUsize::new(0));
-        let pairing = setup::pairing_info(&lan_url, port, &token, &fingerprint, &snapshot.lock().await.host);
-        let hosted = Hosted { bins: Arc::new(bins), pairing: Arc::new(pairing), ..Hosted::default() };
+        let label = snapshot.lock().await.host.clone();
+        let hosted = Hosted {
+            bins: Arc::new(bins),
+            pairing: Arc::new(LinkBase { url: lan_url.clone(), port, fingerprint: fingerprint.clone(), label }),
+            invitations: Invitations::new().map_err(anyhow::Error::msg)?,
+            devices_dir: Arc::new(devices_dir),
+            ..Hosted::default()
+        };
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
 
         let b_tx = broadcast_tx.clone();
@@ -227,12 +259,19 @@ impl RemoteServer {
         let conn_limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let shared = hosted.clone();
 
+        let mut revoked = devices::revocations();
         let listener_task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             loop {
                 tokio::select! {
                     biased;
                     _ = shutdown_rx.recv() => break,
+                    () = revoked.next(&shared.devices_dir) => {
+                        // Forgotten devices lose what they have open, and what they started.
+                        connections.shutdown().await;
+                        shared.ptys.kill_all().await;
+                        shared.auth.kill_all().await;
+                    }
                     _ = connections.join_next(), if !connections.is_empty() => {}
                     accept_res = listener.accept() => {
                         let Ok((stream, peer)) = accept_res else {
@@ -267,7 +306,6 @@ impl RemoteServer {
             bind_addr,
             lan_url,
             port,
-            token,
             fingerprint,
             broadcast_tx,
             snapshot,
@@ -276,6 +314,16 @@ impl RemoteServer {
             shutdown_tx,
             listener_task,
         })
+    }
+
+    /// The link that invites the next device.
+    pub fn pairing_link(&self) -> String {
+        self.hosted.pairing.link(&self.hosted.invitations.current())
+    }
+
+    /// The person here compared the codes.
+    pub fn decide_pairing(&self, accept: bool) {
+        self.hosted.invitations.decide(accept);
     }
 
     pub fn client_count(&self) -> usize {
@@ -323,7 +371,7 @@ impl RemoteServer {
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_connection(
-    mut stream: impl BridgeStream,
+    mut stream: impl BridgeStream + 'static,
     token: String,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     broadcast_tx: broadcast::Sender<String>,
@@ -355,7 +403,7 @@ async fn handle_connection(
     // caller, so an unauthenticated LAN scanner learns nothing about what's open.
     if path == "/health" {
         let s = snapshot.lock().await.clone();
-        let authed = is_authorized(&token, &headers, query);
+        let authed = is_authorized(&token, &hosted.devices_dir, &headers, query);
         let body = json!({
             "ok": true,
             "name": "agytui-remote",
@@ -370,7 +418,7 @@ async fn handle_connection(
             "promptQueue": true,
             "backend": if authed { s.backend_name } else { String::new() },
             "workspaceRoot": if authed { s.cwd } else { String::new() },
-            "authRequired": !token.is_empty(),
+            "authRequired": true,
             "sessionCount": 1
         })
         .to_string();
@@ -378,8 +426,22 @@ async fn handle_connection(
         return Ok(());
     }
 
-    // Check optional Bearer / ?token= auth
-    if !is_authorized(&token, &headers, query) {
+    // The one door open without a device token: the current invitation, which still has to be
+    // confirmed here before it is worth anything.
+    if path == "/pair" {
+        let invite = pty::parse_query(query).get("invite").cloned().unwrap_or_default();
+        let key = headers.get("sec-websocket-key");
+        if let Some(key) = key.filter(|_| !headers.contains_key("origin") && hosted.invitations.accepts(&invite)) {
+            accept_upgrade(&mut stream, key).await?;
+            let link = |invite: &str| hosted.pairing.link(invite);
+            return pair::host(stream, &hosted.invitations, &hosted.devices_dir, &link, &cmd_tx).await;
+        }
+        write_http_response(&mut stream, "401 Unauthorized", "application/json", r#"{"error":"This invitation is no longer valid"}"#).await?;
+        return Ok(());
+    }
+
+    // Bearer / ?token= auth
+    if !is_authorized(&token, &hosted.devices_dir, &headers, query) {
         write_http_response(
             &mut stream,
             "401 Unauthorized",
@@ -417,12 +479,7 @@ async fn handle_connection(
         && (path == "/ws" || path == "/ws/tui")
         && let Some(ws_key) = headers.get("sec-websocket-key")
     {
-        let accept = compute_ws_accept(ws_key);
-        let resp = format!(
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
-        );
-        stream.write_all(resp.as_bytes()).await?;
-        stream.flush().await?;
+        accept_upgrade(&mut stream, ws_key).await?;
         if path == "/ws/tui" {
             run_tui_ws_session(stream, query, snapshot, hosted).await?;
         } else {
@@ -475,6 +532,16 @@ async fn handle_connection(
     Ok(())
 }
 
+async fn accept_upgrade(stream: &mut impl BridgeStream, key: &str) -> Result<()> {
+    let accept = compute_ws_accept(key);
+    let resp = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    stream.write_all(resp.as_bytes()).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
 async fn run_ws_session(
     mut stream: impl BridgeStream,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
@@ -483,7 +550,7 @@ async fn run_ws_session(
     cmd_tx: RemoteSender,
     hosted: Hosted,
 ) -> Result<()> {
-    let Hosted { bins, versions: version_cache, auth, git, pairing, local, rc, .. } = hosted;
+    let Hosted { bins, versions: version_cache, auth, git, pairing, invitations, local, rc, .. } = hosted;
     let count = client_count.fetch_add(1, Ordering::Relaxed) + 1;
     cmd_tx.send(RemoteCommand::ClientCountChanged(count));
 
@@ -789,7 +856,8 @@ async fn run_ws_session(
                             }
                             "bridge:pairing_info" => {
                                 reply(if local {
-                                    json!({ "type": "bridge:pairing_info", "pairing": *pairing })
+                                    let info = setup::pairing_info(&pairing.url, pairing.port, &pairing.fingerprint, &pairing.label, &pairing.link(&invitations.current()));
+                                    json!({ "type": "bridge:pairing_info", "pairing": info })
                                 } else {
                                     json!({ "type": "bridge:error", "message": "Pairing details are available on the host device." })
                                 });
@@ -1002,20 +1070,21 @@ fn ct_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-fn is_authorized(token: &str, headers: &HashMap<String, String>, query: &str) -> bool {
-    if token.is_empty() {
-        return false;
-    }
+/// A linked device's own token, or the one given on the command line.
+fn is_authorized(token: &str, devices_dir: &std::path::Path, headers: &HashMap<String, String>, query: &str) -> bool {
+    let valid = |presented: &str| {
+        (!token.is_empty() && ct_eq(presented, token)) || devices::knows(devices_dir, presented)
+    };
     if let Some(auth) = headers.get("authorization")
         && let Some(presented) = auth.trim().strip_prefix("Bearer ")
-        && ct_eq(presented.trim(), token)
+        && valid(presented.trim())
     {
         return true;
     }
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=')
             && k == "token"
-            && ct_eq(v, token)
+            && valid(v)
         {
             return true;
         }
@@ -1030,14 +1099,6 @@ fn is_loopback_host(host: Option<&String>) -> bool {
         _ => host,
     };
     ["127.0.0.1", "localhost", "[::1]"].iter().any(|local| name.eq_ignore_ascii_case(local))
-}
-
-/// A fresh 128-bit LAN bridge pairing token as 32 lowercase hex chars.
-/// Generated once and persisted so pairing links stay stable across restarts.
-pub fn generate_bridge_token() -> Result<String, String> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|error| format!("Could not generate an Orbit bridge token: {error}"))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 async fn read_http_request(
@@ -1281,6 +1342,36 @@ async fn verify_upgrade(reader: &mut (impl tokio::io::AsyncBufRead + Unpin), key
     Ok(())
 }
 
+type WsReader = BufReader<tokio::io::ReadHalf<Box<dyn BridgeStream>>>;
+type WsWriter = tokio::io::WriteHalf<Box<dyn BridgeStream>>;
+
+/// Dials a bridge and upgrades `path` to a WebSocket; also returns the host it dialled.
+async fn open_ws(url: &str, path: &str, token: &str, fingerprint: Option<&str>) -> Result<(WsReader, WsWriter, String)> {
+    anyhow::ensure!(token.bytes().all(|byte| byte.is_ascii_graphic()), "Invalid Orbit bridge token");
+    let endpoint = Endpoint::parse(url)?;
+    let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, endpoint.connect(fingerprint))
+        .await.context("Orbit bridge connection timed out")??;
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut reader = BufReader::new(reader);
+    let mut nonce = [0; 16];
+    getrandom::fill(&mut nonce).map_err(|error| anyhow::anyhow!("Could not generate WebSocket nonce: {error}"))?;
+    let key = b64_encode(&nonce);
+    let host_port = endpoint.authority;
+    let mut req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+    );
+    if !token.is_empty() {
+        req.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    req.push_str("\r\n");
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+        writer.write_all(req.as_bytes()).await?;
+        writer.flush().await?;
+        verify_upgrade(&mut reader, &key).await
+    }).await.context("Orbit bridge WebSocket upgrade timed out")??;
+    Ok((reader, writer, host_port))
+}
+
 /// Outbound Orbit bridge client. Plaintext is reserved for loopback USB forwarding.
 pub struct RemotePhoneClient {
     tx: mpsc::UnboundedSender<String>,
@@ -1295,28 +1386,7 @@ impl RemotePhoneClient {
         fingerprint: Option<&str>,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Result<Self> {
-        anyhow::ensure!(token.bytes().all(|byte| byte.is_ascii_graphic()), "Invalid Orbit bridge token");
-        let endpoint = Endpoint::parse(url)?;
-        let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, endpoint.connect(fingerprint))
-            .await.context("Orbit bridge connection timed out")??;
-        let (reader, mut writer) = tokio::io::split(stream);
-        let mut reader = BufReader::new(reader);
-        let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|error| anyhow::anyhow!("Could not generate WebSocket nonce: {error}"))?;
-        let key = b64_encode(&nonce);
-        let host_port = endpoint.authority;
-        let mut req = format!(
-            "GET /ws HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
-        );
-        if !token.is_empty() {
-            req.push_str(&format!("Authorization: Bearer {token}\r\n"));
-        }
-        req.push_str("\r\n");
-        tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
-            writer.write_all(req.as_bytes()).await?;
-            writer.flush().await?;
-            verify_upgrade(&mut reader, &key).await
-        }).await.context("Orbit bridge WebSocket upgrade timed out")??;
+        let (mut reader, mut writer, host_port) = open_ws(url, "/ws", token, fingerprint).await?;
 
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
@@ -1687,8 +1757,7 @@ mod tests {
             RemoteSnapshot::default(),
             RemoteBins::default(),
             events,
-            identity,
-        ).await.unwrap();
+            identity, dir.path().to_path_buf()).await.unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
         let _client = RemotePhoneClient::connect(&server.lan_url, token, Some(&server.fingerprint), tx).await.unwrap();
         let connected = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
@@ -1702,6 +1771,55 @@ mod tests {
             }
             panic!("Bridge closed without reporting disconnection");
         }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pairing_needs_both_sides_and_forgetting_revokes() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::orbit::tls::server_identity_at(dir.path()).unwrap();
+        let (events, mut remote_rx) = mpsc::unbounded_channel();
+        let server = RemoteServer::start_on(
+            ([127, 0, 0, 1], 0).into(), String::new(), RemoteSnapshot::default(), RemoteBins::default(),
+            events, identity, dir.path().to_path_buf()).await.unwrap();
+        let invite = |link: &str| link.split("invite=").nth(1).unwrap().split('&').next().unwrap().to_owned();
+        let first = invite(&server.pairing_link());
+
+        let mut token = String::new();
+        for accept in [false, true] {
+            let current = invite(&server.pairing_link());
+            let client = PairClient::start(&server.lan_url, &current, &server.fingerprint, || {}).unwrap();
+            let asked = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
+            let Some(RemoteCommand::PairRequest { code }) = asked.for_server(Some(&server)) else { panic!("no request") };
+            client.confirm();
+            server.decide_pairing(accept);
+            let ended = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
+            assert!(matches!(ended.for_server(Some(&server)), Some(RemoteCommand::PairEnded { linked, .. }) if linked == accept));
+            let mut heard = Vec::new();
+            for _ in 0..100 {
+                heard.extend(client.poll());
+                if heard.len() >= 2 { break; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(matches!(&heard[0], PairEvent::Code(shown) if *shown == code));
+            match &heard[1] {
+                PairEvent::Linked(new) if accept => token.clone_from(new),
+                PairEvent::Error(_) if !accept => {}
+                _ => panic!("wrong outcome"),
+            }
+        }
+        // Each invitation works once.
+        assert_ne!(invite(&server.pairing_link()), first);
+        assert!(open_ws(&server.lan_url, &format!("/pair?invite={first}"), "", Some(&server.fingerprint)).await.is_err());
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let _client = RemotePhoneClient::connect(&server.lan_url, &token, Some(&server.fingerprint), tx).await.unwrap();
+        devices::forget_all(dir.path()).unwrap();
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+            while !matches!(rx.recv().await, Some(AcpEvent::Disconnected(_))) {}
+        }).await.unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        assert!(RemotePhoneClient::connect(&server.lan_url, &token, Some(&server.fingerprint), tx).await.is_err());
+        server.stop().await;
     }
 
     #[test]
@@ -1799,8 +1917,7 @@ mod tests {
                 codex: "nonexistent-codex-bin".to_owned(),
             },
             events,
-            identity,
-        )
+            identity, dir.path().to_path_buf())
         .await
         .unwrap();
 
@@ -1920,8 +2037,7 @@ mod tests {
             initial,
             RemoteBins::default(),
             events,
-            identity,
-        )
+            identity, dir.path().to_path_buf())
         .await
         .unwrap();
 

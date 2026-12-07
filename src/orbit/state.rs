@@ -552,8 +552,10 @@ pub struct AppState {
 
     // Mobile remote control (agy-pocket bridge)
     pub remote_url: Option<String>,
-    pub remote_token: String,
-    pub remote_fingerprint: Option<String>,
+    /// The pairing link that invites the next device, while sharing.
+    pub remote_link: Option<String>,
+    /// A device is asking to pair: the code both sides have to show.
+    pub remote_pair_code: Option<String>,
     pub remote_clients: usize,
 
     // Tiled 2-agent split, rollover macro, and full pause state
@@ -722,8 +724,8 @@ impl AppState {
             usage_epoch: 0,
             limits: LimitsSnapshot::default(),
             remote_url: None,
-            remote_token: String::new(),
-            remote_fingerprint: None,
+            remote_link: None,
+            remote_pair_code: None,
             remote_clients: 0,
             split_pane: None,
             active_tile: 0,

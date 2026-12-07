@@ -1882,15 +1882,17 @@ pub(crate) async fn execute_slash_command(
         "/remote" => {
             match rest_args.first().map(|s| s.to_ascii_lowercase()).as_deref() {
                 Some("off") | Some("stop") => {
-                    if let Some(srv) = remote_srv.take() {
-                        srv.stop().await;
-                    }
-                    state.remote_url = None;
-                    state.remote_token.clear();
-                    state.remote_fingerprint = None;
-                    state.remote_clients = 0;
+                    stop_remote_server(state, remote_srv).await;
                     state.set_toast("Remote control stopped");
                 }
+                Some(answer @ ("accept" | "reject")) => match remote_srv.as_ref() {
+                    Some(srv) if state.remote_pair_code.is_some() => {
+                        srv.decide_pairing(answer == "accept");
+                        state.remote_pair_code = None;
+                    }
+                    _ => state.set_toast("No device is asking to pair"),
+                },
+                Some("forget") => forget_devices(state),
                 Some("on") | Some("start") => {
                     if remote_srv.is_none() {
                         start_remote_server(bins, state, remote_srv, remote_tx.clone()).await;
@@ -2116,31 +2118,16 @@ pub(crate) async fn start_remote_server(
     remote_tx: mpsc::UnboundedSender<RemoteEvent>,
 ) {
     let snap = build_remote_snapshot(state);
-    // Always authenticate the bridge: generate+persist a token on first use instead of the
-    // historically empty `bins.remote_token` (which disabled auth entirely). A CLI-provided
-    // token still wins if one was passed.
-    let token = if bins.remote_token.trim().is_empty() {
-        match state.config.ensure_remote_token() {
-            Ok(token) => token,
-            Err(error) => {
-                state.error_banner = Some(error);
-                return;
-            }
-        }
-    } else {
-        bins.remote_token.clone()
-    };
     let remote_bins = crate::orbit::remote::RemoteBins {
         agy: bins.agy.clone(),
         claude: bins.claude.clone(),
         codex: bins.codex.clone(),
     };
-    match RemoteServer::start(bins.remote_port, token.clone(), snap, remote_bins, remote_tx).await {
+    match RemoteServer::start(bins.remote_port, bins.remote_token.clone(), snap, remote_bins, remote_tx).await {
         Ok(srv) => {
             let url = srv.lan_url.clone();
             state.remote_url = Some(url.clone());
-            state.remote_token = token;
-            state.remote_fingerprint = Some(srv.fingerprint.clone());
+            state.remote_link = Some(srv.pairing_link());
             state.remote_clients = 0;
             *remote_srv = Some(srv);
             state.set_toast(format!("Remote control listening on {url}"));
@@ -2151,18 +2138,35 @@ pub(crate) async fn start_remote_server(
     }
 }
 
+async fn stop_remote_server(state: &mut AppState, remote_srv: &mut Option<RemoteServer>) {
+    if let Some(srv) = remote_srv.take() {
+        srv.stop().await;
+    }
+    state.remote_url = None;
+    state.remote_link = None;
+    state.remote_pair_code = None;
+    state.remote_clients = 0;
+}
+
+/// Revokes every linked device, sharing or not.
+pub(crate) fn forget_devices(state: &mut AppState) {
+    let forgotten = crate::config_dir()
+        .ok_or_else(|| "Cannot locate the bridge configuration directory".to_owned())
+        .and_then(|dir| crate::orbit::remote::devices::forget_all(&dir));
+    match forgotten {
+        Ok(()) => state.set_toast("Forgot every linked device"),
+        Err(error) => state.error_banner = Some(error),
+    }
+}
+
 pub(crate) async fn toggle_remote_server(
     bins: &BinPaths,
     state: &mut AppState,
     remote_srv: &mut Option<RemoteServer>,
     remote_tx: mpsc::UnboundedSender<RemoteEvent>,
 ) {
-    if let Some(srv) = remote_srv.take() {
-        srv.stop().await;
-        state.remote_url = None;
-        state.remote_token.clear();
-        state.remote_fingerprint = None;
-        state.remote_clients = 0;
+    if remote_srv.is_some() {
+        stop_remote_server(state, remote_srv).await;
         state.set_toast("Mobile remote control stopped");
     } else {
         start_remote_server(bins, state, remote_srv, remote_tx).await;
@@ -2318,6 +2322,15 @@ pub(crate) async fn handle_remote_command(
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
     match rcmd {
+        RemoteCommand::PairRequest { code } => {
+            state.set_toast(format!("A device wants to pair. Code {code}: check it in Settings > Bridges"));
+            state.remote_pair_code = Some(code);
+        }
+        RemoteCommand::PairEnded { linked, link } => {
+            state.remote_pair_code = None;
+            state.remote_link = Some(link);
+            state.set_toast(if linked { "Device paired" } else { "Pairing ended without linking" });
+        }
         RemoteCommand::ClientCountChanged(n) => {
             state.remote_clients = n;
             if n > 0 {

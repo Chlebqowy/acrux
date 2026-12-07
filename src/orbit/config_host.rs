@@ -142,11 +142,9 @@ pub fn push(prefs: &Prefs, dotfiles: Option<PathBuf>) -> Result<String, String> 
             let text = toml::to_string_pretty(&portable(prefs.clone())).map_err(|e| e.to_string())?;
             std::fs::write(dir.join(name), text).map_err(err)?;
         } else if name == "config.toml" && from.is_file() {
-            // The bridge token is a per-machine secret; strip it before upload.
-            let mut cfg: AppConfig =
+            // Rewritten, so fields this version dropped (an old bridge token) are not uploaded.
+            let cfg: AppConfig =
                 toml::from_str(&std::fs::read_to_string(&from).map_err(err)?).unwrap_or_default();
-            cfg.remote_token.clear();
-            cfg.remote_token_tls = false;
             let text = toml::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
             std::fs::write(dir.join(name), text).map_err(err)?;
         } else if from.is_file() {
@@ -190,19 +188,6 @@ pub fn pull(prefs: &Prefs, dotfiles: Option<PathBuf>) -> Result<String, String> 
             let text = std::fs::read_to_string(&from).map_err(err)?;
             let remote: Prefs = toml::from_str(&text).map_err(|e| e.to_string())?;
             let text = toml::to_string_pretty(&merged(remote, prefs)).map_err(|e| e.to_string())?;
-            std::fs::write(&to, text).map_err(err)?;
-        } else if name == "config.toml" {
-            // Keep this machine's bridge token; take everything else from the branch.
-            let mut remote: AppConfig =
-                toml::from_str(&std::fs::read_to_string(&from).map_err(err)?).map_err(|e: toml::de::Error| e.to_string())?;
-            let local = to
-                .exists()
-                .then(|| std::fs::read_to_string(&to).ok())
-                .flatten()
-                .and_then(|t| toml::from_str::<AppConfig>(&t).ok());
-            (remote.remote_token, remote.remote_token_tls) = local
-                .map(|cfg| (cfg.remote_token, cfg.remote_token_tls)).unwrap_or_default();
-            let text = toml::to_string_pretty(&remote).map_err(|e| e.to_string())?;
             std::fs::write(&to, text).map_err(err)?;
         } else {
             std::fs::copy(&from, &to).map_err(err)?;

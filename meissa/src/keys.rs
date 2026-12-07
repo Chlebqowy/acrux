@@ -315,7 +315,14 @@ impl Keys<'_> {
                 }
                 s.clear_input();
                 s.stream_auto_follow = true;
-                self.cmd(Cmd::Submit(auto.unwrap_or(text)));
+                let line = auto.unwrap_or(text);
+                if line.trim() == "/remote link" {
+                    // The engine has no clipboard; the terminal does.
+                    let copied = self.s.remote_link.as_deref().is_some_and(clipboard_set);
+                    self.s.set_toast(if copied { "Copied the pairing link: it works once" } else { "No pairing link to copy (/remote on first)" });
+                } else {
+                    self.cmd(Cmd::Submit(line));
+                }
             }
             KeyCode::Backspace => s.backspace(),
             KeyCode::Delete => s.delete_char_forward(),

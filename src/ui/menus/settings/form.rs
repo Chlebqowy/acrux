@@ -257,9 +257,11 @@ pub fn full_url(url: &str) -> bool {
 }
 
 /// `orbit://pair?url=…&token=…&label=…` or a `<url> <token>` line (mobile's `parse_pairing`).
-pub fn parse_pairing(text: &str) -> Option<Peer> {
+/// The second value is the invitation of a link that still has to be confirmed on both sides.
+pub fn parse_pairing(text: &str) -> Option<(Peer, Option<String>)> {
     let text = text.trim();
     let mut peer = Peer::default();
+    let mut invite = None;
     if let Some(query) = text.strip_prefix("orbit://pair?") {
         for (key, value) in query.split('&').filter_map(|kv| kv.split_once('=')) {
             let value = percent_decode(value);
@@ -268,6 +270,7 @@ pub fn parse_pairing(text: &str) -> Option<Peer> {
                 "token" => peer.token = value,
                 "fingerprint" => peer.fingerprint = Some(value),
                 "label" => peer.name = value,
+                "invite" => invite = Some(value),
                 _ => {}
             }
         }
@@ -276,22 +279,7 @@ pub fn parse_pairing(text: &str) -> Option<Peer> {
         peer.url = parts.next().unwrap_or_default().to_owned();
         peer.token = parts.next().unwrap_or_default().to_owned();
     }
-    full_url(&peer.url).then_some(peer)
-}
-
-/// The link that lets Orbit pair with this computer (mobile's `pairing_link`).
-pub fn pairing_link(url: &str, token: &str, fingerprint: Option<&str>) -> String {
-    let encode = |s: &str| {
-        s.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => char::from(b).to_string(),
-                _ => format!("%{b:02X}"),
-            })
-            .collect::<String>()
-    };
-    let token = if token.is_empty() { String::new() } else { format!("&token={}", encode(token)) };
-    let fingerprint = fingerprint.map_or_else(String::new, |pin| format!("&fingerprint={}", encode(pin)));
-    format!("orbit://pair?url={}{token}&kind=pc{fingerprint}", encode(url))
+    full_url(&peer.url).then_some((peer, invite))
 }
 
 fn percent_decode(s: &str) -> String {
@@ -316,14 +304,14 @@ mod tests {
 
     #[test]
     fn pairing_links_and_lines_parse() {
-        let p = parse_pairing("orbit://pair?url=http%3A%2F%2F10.0.0.2%3A8787&token=a%20b&label=Work").unwrap();
-        assert_eq!((p.url.as_str(), p.token.as_str(), p.name.as_str()), ("http://10.0.0.2:8787", "a b", "Work"));
-        assert_eq!(parse_pairing("http://pc:1 tok").unwrap().token, "tok");
+        let (p, invite) = parse_pairing("orbit://pair?url=http%3A%2F%2F10.0.0.2%3A8787&token=a%20b&label=Work").unwrap();
+        assert_eq!((p.url.as_str(), p.token.as_str(), p.name.as_str(), invite), ("http://10.0.0.2:8787", "a b", "Work", None));
+        assert_eq!(parse_pairing("http://pc:1 tok").unwrap().0.token, "tok");
         assert!(parse_pairing("nonsense").is_none());
-        let fingerprint = "ab".repeat(32);
-        let back = parse_pairing(&pairing_link("http://10.0.0.2:8787", "a b", Some(&fingerprint))).unwrap();
-        assert_eq!(back.fingerprint, Some(fingerprint));
-        assert_eq!((back.url.as_str(), back.token.as_str()), ("http://10.0.0.2:8787", "a b"));
+        let link = crate::orbit::remote::invitation_link("https://10.0.0.2:8787", "cd", "ab", "My PC");
+        let (back, invite) = parse_pairing(&link).unwrap();
+        assert_eq!((back.url.as_str(), back.name.as_str(), invite.as_deref()), ("https://10.0.0.2:8787", "My PC", Some("cd")));
+        assert_eq!(back.fingerprint.as_deref(), Some("ab"));
     }
 
     #[test]

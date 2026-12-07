@@ -46,6 +46,9 @@ pub enum Cmd {
     Sidebar(SidebarSection, usize),
     /// Ctrl+Y: host / stop the phone bridge.
     ToggleRemote,
+    /// The person compared a joining device's code.
+    PairDecision(bool),
+    ForgetDevices,
     /// Settings changed in the UI (shared config file).
     Config(Box<AppConfig>),
     /// Settings "Use" on a bridge: drive the agent on another machine. Not a composer command, so
@@ -1104,6 +1107,14 @@ impl Core {
                 .await;
             }
             Cmd::ToggleRemote => toggle_remote_server(bins, state, remote_srv, remote_tx.clone()).await,
+            Cmd::PairDecision(accept) => {
+                if let Some(server) = remote_srv.as_ref().filter(|_| state.remote_pair_code.take().is_some()) {
+                    server.decide_pairing(accept);
+                } else {
+                    state.set_toast("No device is asking to pair");
+                }
+            }
+            Cmd::ForgetDevices => forget_devices(state),
             Cmd::Config(cfg) => {
                 let model = state.current_model.clone();
                 let before = state.config.effort_for_model(&model);

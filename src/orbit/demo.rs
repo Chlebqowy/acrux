@@ -258,7 +258,8 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
         ..Default::default()
     };
     state.remote_url = Some("https://192.168.1.42:8787".to_string());
-    state.remote_fingerprint = Some("ab".repeat(32));
+    state.remote_link = Some(crate::orbit::remote::invitation_link(
+        "https://192.168.1.42:8787", &"cd".repeat(32), &"ab".repeat(32), "workstation"));
     state.remote_clients = 1;
     state.fixed_turn_elapsed_secs = Some(if streaming { 14 } else { 9 });
     state.turn_active = streaming;

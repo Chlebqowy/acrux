@@ -345,6 +345,12 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             format!("  {}", truncate_ellipsis(url, max_w.saturating_sub(2))),
             Style::default().fg(t.accent_strong),
         )));
+        let hints = match &state.remote_pair_code {
+            Some(code) => [format!("  Pair? Code {code}"), "  /remote accept | reject".to_owned()],
+            None => ["  /remote link: copy invite".to_owned(), "  full control: own devices".to_owned()],
+        };
+        let colour = if state.remote_pair_code.is_some() { t.warning } else { t.text_muted };
+        lines.extend(hints.map(|hint| Line::from(Span::styled(truncate_ellipsis(&hint, max_w), Style::default().fg(colour)))));
     } else {
         lines.push(Line::from(vec![
             Span::styled("  ○ ", Style::default().fg(t.text_muted)),

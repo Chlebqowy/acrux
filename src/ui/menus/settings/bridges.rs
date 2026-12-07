@@ -4,10 +4,11 @@
 use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 
 use super::Ask;
-use super::form::{Form, full_url, pairing_link, parse_pairing};
+use super::form::{Form, full_url, parse_pairing};
 use super::kit::{
     Input, boxed, button, checkbox, field, hint, inline_form, input, note, pill, pre, row, section, segmented,
 };
+use crate::orbit::remote::{PairClient, PairEvent};
 use crate::orbit::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::prefs::Peer;
@@ -19,6 +20,7 @@ pub fn show(
     ui: &mut Ui,
     form: &mut Form,
     state: Option<&AppState>,
+    joining: &mut Option<Joining>,
     error: &mut String,
     t: &Tokens,
 ) -> Option<Ask> {
@@ -44,15 +46,26 @@ pub fn show(
         });
         if form.link_type == 0 {
             field(ui, "Quick pair (paste a pairing link from another device)", t, |ui| {
-                if inline_form(ui, "Pairing link", &mut form.pair, "orbit://pair?url=http://…&token=…", "Apply", t) {
+                if inline_form(ui, "Pairing link", &mut form.pair, "orbit://pair?url=https://…", "Apply", t) {
                     match parse_pairing(&form.pair) {
-                        Some(mut peer) => {
+                        Some((mut peer, invite)) => {
                             if peer.name.is_empty() {
                                 peer.name = format!("Peer {}", form.peers.len());
                             }
-                            form.add_peer(peer);
-                            form.pair.clear();
                             error.clear();
+                            match invite {
+                                Some(invite) => match Joining::start(ui.ctx(), peer, &invite) {
+                                    Ok(request) => {
+                                        *joining = Some(request);
+                                        form.pair.clear();
+                                    }
+                                    Err(problem) => *error = problem,
+                                },
+                                None => {
+                                    form.add_peer(peer);
+                                    form.pair.clear();
+                                }
+                            }
                         }
                         None => *error = "Paste an orbit://pair?… link or a \"<url> <token>\" line.".into(),
                     }
@@ -68,6 +81,9 @@ pub fn show(
                     }
                 }
             });
+        }
+        if joining_box(ui, form, joining, error, t) {
+            asked = Some(Ask::SavePaired);
         }
         if !error.is_empty() {
             note(ui, error, t.danger);
@@ -129,19 +145,36 @@ pub fn show(
             None => pre(ui, "Start sharing (Ctrl+Shift+L) to get a pairing link.", t),
         }
         note(ui, PAIRING_WARNING, t.warning);
+        if let Some(code) = state.and_then(|s| s.remote_pair_code.as_deref()) {
+            boxed(ui, t, |ui| {
+                pre(ui, &format!("A device wants to pair. Code: {code}"), t);
+                hint(ui, "Accept only if that device shows the same code.", t);
+                row(ui, |ui| {
+                    if button(ui, Btn::Primary, None, "Codes match", true, t) {
+                        asked = Some(Ask::PairDecision(true));
+                    }
+                    if button(ui, Btn::Danger, None, "Reject", true, t) {
+                        asked = Some(Ask::PairDecision(false));
+                    }
+                });
+            });
+        }
         row(ui, |ui| {
             let text = if shared.is_some() { "Stop sharing" } else { "Start sharing" };
             if button(ui, Btn::Secondary, Some(Icon::Phone), text, state.is_some(), t) {
                 asked = Some(Ask::ToggleShare);
             }
-            if button(ui, Btn::Ghost, Some(Icon::Copy), "Copy pairing link", shared.is_some(), t) {
+            let link = state.and_then(|s| s.remote_link.as_deref());
+            if button(ui, Btn::Ghost, Some(Icon::Copy), "Copy pairing link", link.is_some(), t) {
                 asked = Some(Ask::CopyPairing);
             }
+            if button(ui, Btn::Danger, Some(Icon::Trash), "Forget phones", state.is_some(), t) {
+                asked = Some(Ask::ForgetDevices);
+            }
         });
-        if let Some((s, url)) = state.zip(shared) {
-            field(ui, "Pair another device (QR code)", t, |ui| {
-                paint_qr_code(ui, &pairing_link(url, &s.remote_token, s.remote_fingerprint.as_deref()), t);
-            });
+        hint(ui, "Each link pairs one device. Forget phones revokes every linked phone and computer.", t);
+        if let Some(link) = state.and_then(|s| s.remote_link.as_deref()) {
+            field(ui, "Pair another device (QR code)", t, |ui| paint_qr_code(ui, link, t));
         }
     });
     asked
@@ -149,6 +182,82 @@ pub fn show(
 
 /// What whoever holds the link can do; Orbit shows the same words.
 const PAIRING_WARNING: &str = "A paired device gets full control of this computer: it can run commands, read and     change files and use your signed-in agents. Pair only your own devices and keep the link private.";
+
+/// This computer's request to be let in by another one.
+pub struct Joining {
+    client: PairClient,
+    peer: Peer,
+    code: Option<String>,
+    confirmed: bool,
+}
+
+impl std::fmt::Debug for Joining {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Joining").field("peer", &self.peer.name).finish_non_exhaustive()
+    }
+}
+
+impl Joining {
+    fn start(ctx: &egui::Context, peer: Peer, invite: &str) -> Result<Self, String> {
+        let repaint = ctx.clone();
+        let fingerprint = peer.fingerprint.as_deref().unwrap_or_default();
+        let client = PairClient::start(&peer.url, invite, fingerprint, move || repaint.request_repaint())?;
+        Ok(Self { client, peer, code: None, confirmed: false })
+    }
+}
+
+/// Orbit's "Confirm on both devices" box. True once the new peer is in the form.
+fn joining_box(ui: &mut Ui, form: &mut Form, joining: &mut Option<Joining>, error: &mut String, t: &Tokens) -> bool {
+    let Some(request) = joining.as_mut() else { return false };
+    let mut token = None;
+    let mut over = false;
+    for event in request.client.poll() {
+        match event {
+            PairEvent::Code(code) => request.code = Some(code),
+            PairEvent::Linked(new) => token = Some(new),
+            PairEvent::Error(problem) => {
+                *error = problem;
+                over = true;
+            }
+        }
+    }
+    if let Some(token) = token {
+        let mut peer = joining.take().expect("checked above").peer;
+        peer.token = token;
+        // Pairing again with a known address renews that peer.
+        match form.peers.iter().position(|known| known.url == peer.url && !known.builtin) {
+            Some(index) => {
+                form.peers[index].token = peer.token;
+                form.peers[index].fingerprint = peer.fingerprint;
+                form.peer = index;
+            }
+            None => form.add_peer(peer),
+        }
+        return true;
+    }
+    boxed(ui, t, |ui| {
+        match &request.code {
+            Some(code) => {
+                pre(ui, &format!("Confirm on both devices. Code: {code}"), t);
+                let waiting = if request.confirmed { "Waiting for the other computer to confirm." } else { "Check that the other computer shows the same code." };
+                hint(ui, waiting, t);
+            }
+            None => hint(ui, "Connecting…", t),
+        }
+        row(ui, |ui| {
+            let ready = request.code.is_some() && !request.confirmed;
+            if button(ui, Btn::Primary, None, "Confirm", ready, t) {
+                request.client.confirm();
+                request.confirmed = true;
+            }
+            over |= button(ui, Btn::Ghost, None, "Cancel pairing", true, t);
+        });
+    });
+    if over {
+        *joining = None;
+    }
+    false
+}
 
 /// Orbit mobile's QR drawing, with a white quiet zone for scanners.
 fn paint_qr_code(ui: &mut Ui, data: &str, t: &Tokens) {

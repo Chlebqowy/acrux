@@ -77,6 +77,8 @@ pub enum Run {
     Pause,
     Remote,
     CopyUrl,
+    PairDecision(bool),
+    ForgetDevices,
     /// Scroll the conversation by pages.
     Scroll(f32),
     /// Scroll the inspector by pages.
@@ -277,6 +279,9 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Pause or resume all work", "/pause", "alt+z", Run::Pause),
     cmd(CHAT, "Link or unlink phone", "/remote", "ctrl+shift+l", Run::Remote),
     cmd(CHAT, "Copy the phone link URL", "/copy-url", "ctrl+shift+r", Run::CopyUrl),
+    cmd(CHAT, "Pairing: the codes match", "/remote accept", "", Run::PairDecision(true)),
+    cmd(CHAT, "Pairing: reject the device", "/remote reject", "", Run::PairDecision(false)),
+    cmd(CHAT, "Forget linked devices", "/remote forget", "", Run::ForgetDevices),
     cmd(CHAT, "Save to the cloud", "/cloud save", "alt+s", Run::CloudSave),
     cmd(CHAT, "Sync cloud conversations", "/cloud sync", "ctrl+shift+g", Run::CloudSync),
     cmd(CHAT, "Cloud repository status", "/cloud status", "alt+t", Run::CloudJob(cloud::Job::Status)),
@@ -932,6 +937,8 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::NewSession => sidebar::apply(acrux, sidebar::Act::NewSession, &ctx),
         Run::Pause => acrux.send(Cmd::Palette("toggle_pause".to_owned())),
         Run::Remote => acrux.send(Cmd::ToggleRemote),
+        Run::PairDecision(accept) => acrux.send(Cmd::PairDecision(accept)),
+        Run::ForgetDevices => acrux.send(Cmd::ForgetDevices),
         Run::CopyUrl => match state.as_ref().and_then(|s| s.remote_url.clone()) {
             Some(url) => {
                 ctx.copy_text(url);

@@ -105,6 +105,8 @@ impl SettingsTab {
 pub struct SettingsState {
     /// The form being edited (while open).
     draft: Option<Form>,
+    /// A pairing request this computer sent, waiting on both people.
+    joining: Option<bridges::Joining>,
     /// Why the form can't be saved, or what is wrong on the Bridges tab.
     error: String,
     /// The search field's text; while set, the page lists matches.
@@ -124,6 +126,7 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
     let p = fx::presence(ctx, Id::unique("acrux-settings-sheet"), open, Motion::Sheet);
     if !p.mounted {
         acrux.menus.form.draft = None;
+        acrux.menus.form.joining = None;
         acrux.menus.form.error.clear();
         return;
     }
@@ -210,7 +213,8 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                         SettingsTab::Agents => agents::defaults(ui, &mut draft, &t),
                         SettingsTab::Accounts => asked = accounts::show(ui, &mut acrux.menus.form.accounts, state, &t),
                         SettingsTab::Bridges => {
-                            asked = bridges::show(ui, &mut draft, state, &mut acrux.menus.form.error, &t);
+                            let form = &mut acrux.menus.form;
+                            asked = bridges::show(ui, &mut draft, state, &mut form.joining, &mut form.error, &t);
                         }
                         SettingsTab::Editor => agents::editor(ui, &mut draft, &t),
                         SettingsTab::Sync => asked = sync::show(ui, &mut draft, &report, &t),
@@ -263,6 +267,7 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
     acrux.menus.form.draft = Some(draft);
     if close && open {
         acrux.menus.form.draft = None;
+        acrux.menus.form.joining = None;
         acrux.menus.form.error.clear();
         acrux.menus.form.query.clear();
         super::close(acrux);

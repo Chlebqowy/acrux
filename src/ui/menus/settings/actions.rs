@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use egui::Context;
 
 use super::accounts;
-use super::form::{Form, pairing_link};
+use super::form::Form;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::config_host;
@@ -33,6 +33,10 @@ pub(crate) enum Ask {
     Disconnect,
     ToggleShare,
     CopyPairing,
+    PairDecision(bool),
+    ForgetDevices,
+    /// A computer let this one in: keep the new peer.
+    SavePaired,
     /// Start (`true`) or stop (`false`) hosting Claude Remote Control on this computer.
     RemoteControl(bool),
     CopyRcLink(String),
@@ -135,12 +139,17 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             }
         }
         Ask::CopyPairing => {
-            if let Some(s) = acrux.active_state()
-                && let Some(url) = &s.remote_url
-            {
-                ctx.copy_text(pairing_link(url, &s.remote_token, s.remote_fingerprint.as_deref()));
-                acrux.set_toast("Copied the pairing link");
+            if let Some(link) = acrux.active_state().and_then(|s| s.remote_link.clone()) {
+                ctx.copy_text(link);
+                acrux.set_toast("Copied the pairing link: it works once");
             }
+        }
+        Ask::PairDecision(accept) => acrux.send(Cmd::PairDecision(accept)),
+        Ask::ForgetDevices => acrux.send(Cmd::ForgetDevices),
+        Ask::SavePaired => {
+            form.apply(&mut acrux.config, &mut acrux.prefs);
+            acrux.apply_config();
+            acrux.set_toast("Paired: press Use to drive that computer");
         }
         Ask::RemoteControl(true) => {
             let cwd = acrux.active_state().map(|s| s.cwd.clone()).filter(|c| std::path::Path::new(c).is_dir());
