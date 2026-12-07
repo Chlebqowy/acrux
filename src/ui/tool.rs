@@ -128,7 +128,7 @@ pub fn chip(ui: &Ui, right: f32, cy: f32, label: &str, ink: Ink, lead: Lead, t: 
     let w = 16.0 + lead_w + g.size().x;
     let rect = Rect::from_min_size(pos2(right - w, cy - h / 2.0), vec2(w, h));
     let p = ui.painter();
-    p.rect(rect, h / 2.0, fade(fg, 0.14), Stroke::new(1.0, fade(fg, 0.30)), StrokeKind::Inside);
+    p.rect(rect, t.surface.pill_radius(h), fade(fg, 0.14), Stroke::new(1.0, fade(fg, 0.30)), StrokeKind::Inside);
     let x = rect.left() + 8.0;
     match lead {
         Lead::Check => paint_icon(p, Icon::Check, pos2(x + 5.5, cy), 11.0, fg),
@@ -322,16 +322,18 @@ pub fn card_tree(
         }
     });
     let rect = inner.response.rect;
-    let r = CornerRadius::same(RADIUS as u8);
+    let rad = t.surface.ctrl_radius;
+    let ru = rad.round().clamp(0.0, 255.0) as u8;
+    let r = CornerRadius::same(ru);
     let wash = Gradient::new(90.0, &[(0.0, fade(tone_c, 0.12)), (0.60, Color32::TRANSPARENT), (1.0, Color32::TRANSPARENT)]);
     let strip = Rect::from_min_max(rect.min, pos2(rect.left() + 3.0, rect.bottom()));
     ui.painter().set(
         slot,
         Shape::Vec(vec![
             Shape::rect_filled(rect, r, t.fx.glass),
-            gradient_rect_shape(ui.painter(), rect, RADIUS, &wash),
-            Shape::rect_stroke(rect, r, Stroke::new(1.0, t.fx.border), StrokeKind::Inside),
-            Shape::rect_filled(strip, CornerRadius { nw: RADIUS as u8, sw: RADIUS as u8, ne: 0, se: 0 }, tone_c),
+            gradient_rect_shape(ui.painter(), rect, rad, &wash),
+            Shape::rect_stroke(rect, r, Stroke::new(t.surface.border_subtle, t.fx.border), StrokeKind::Inside),
+            Shape::rect_filled(strip, CornerRadius { nw: ru, sw: ru, ne: 0, se: 0 }, tone_c),
         ]),
     );
     out
@@ -357,8 +359,8 @@ pub fn block(ui: &mut Ui, label: &str, tone: Color32, job: egui::text::LayoutJob
         ui.painter().galley(lr.min, lg, tone);
         egui::Frame::new()
             .fill(t.code)
-            .stroke(Stroke::new(1.0, t.fx.border))
-            .corner_radius(CornerRadius::same(RADIUS as u8))
+            .stroke(Stroke::new(t.surface.border_subtle, t.fx.border))
+            .corner_radius(CornerRadius::same(t.surface.ctrl_radius.round().clamp(0.0, 255.0) as u8))
             .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());

@@ -241,7 +241,14 @@ src/ui/mode.rs      keyboard modes and a shared guide. General > Keep mode tips 
                     strip (stacking on narrow bodies or portrait) and cap height to keep room
                     for the conversation below when the body is too narrow to wrap beside them
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
-src/ui/style.rs     Tokens from the theme and agent (ramps, sky mesh, glass, fills), fonts.
+src/ui/look.rs      visual customisation preferences (`LookPrefs`, `BubblePrefs`) and resolved
+                    per-theme shape/effect profiles (`SurfaceStyle`: corner radii, border widths,
+                    glass strength, warm Paper offset shadows, speech-bubble shape/style/alignment/colour)
+src/ui/font_sets.rs built-in portable font sets (Orbit, Geometric, Mono, System) plus PC-only curated
+                    sets (Laptop Iosevka, Editorial, Classic Code) and user custom font sets (`FontMode`,
+                    `FontSet`), separate from colour themes, with a pure-Rust OS font scanner (`name` + `OS/2`)
+                    and `.ttf`/`.otf` file picker
+src/ui/style.rs     Tokens from the theme and agent (ramps, sky mesh, glass, fills, `SurfaceStyle`), fonts.
                     `style/work.rs` holds Android's editor and terminal palette.
 src/ui/paint.rs     gradients (exact multi-stop meshes), gradient text, one-line/path text
 src/ui/icons.rs     Orbit's SVG icons (assets/icons, resvg, cached per size) + the Acrux mark

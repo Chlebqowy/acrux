@@ -20,7 +20,6 @@ use crate::ui::{Acrux, Overlay, Shell};
 
 /// The strip's height, `.settings-tab`'s.
 pub const HEIGHT: f32 = 32.0;
-const RADIUS: f32 = 16.0;
 const GAP: f32 = 6.0;
 const MIN_W: f32 = 108.0;
 const MAX_W: f32 = 200.0;
@@ -167,7 +166,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> (bool, f32, Rect) {
                 pill(ui, acrux, &t, rect, index, chip, active, &mut acts);
                 if cursor == Some(index) {
                     tab_anchor = rect.left().clamp(view.left(), view.right());
-                    ui.painter().rect_stroke(rect, RADIUS, Stroke::new(2.0, t.accent), StrokeKind::Inside);
+                    ui.painter().rect_stroke(rect, t.surface.pill_radius(HEIGHT), Stroke::new(2.0, t.accent), StrokeKind::Inside);
                 }
             }
         });
@@ -230,14 +229,22 @@ fn pill(
     let hovered = ui.rect_contains_pointer(rect);
 
     let p = ui.painter();
+    let r = t.surface.pill_radius(HEIGHT);
+    let bw = if active { t.surface.border_width } else { t.surface.border_subtle };
     if active {
         // Opaque under the tint: the strip floats on the sky.
-        p.rect_filled(rect, RADIUS, t.raised);
-        gradient_rect(p, rect, RADIUS, &t.soft_grad());
-        p.rect_stroke(rect, RADIUS, Stroke::new(1.0, t.line), StrokeKind::Inside);
+        p.rect_filled(rect, r, t.raised);
+        if t.surface.paper_trim {
+            p.rect_filled(rect, r, t.fx.surface_hover);
+            fx::paper_slash_trim(p, rect.shrink(bw), t.fx.agent[0], false);
+            p.rect_stroke(rect, r, Stroke::new(bw, t.fx.border_strong), StrokeKind::Inside);
+        } else {
+            gradient_rect(p, rect, r, &t.soft_grad());
+            p.rect_stroke(rect, r, Stroke::new(bw, t.line), StrokeKind::Inside);
+        }
     } else {
         let (fill, border) = if hovered { (t.hover, t.border_strong) } else { (t.glass_side, t.border) };
-        p.rect(rect, RADIUS, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+        p.rect(rect, r, fill, Stroke::new(bw, border), StrokeKind::Inside);
     }
 
     let dot = pos2(rect.left() + DOT_X, rect.center().y);
@@ -392,7 +399,8 @@ fn plus_button(ui: &mut Ui, t: &Tokens, rect: Rect, acts: &mut Vec<Act>) {
     let resp = ui.interact(rect, Id::unique("acrux-tab-new"), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New tab"));
     let (fill, colour) = if resp.hovered() { (t.hover, t.text) } else { (t.glass_side, t.text2) };
-    ui.painter().rect(rect, RADIUS, fill, Stroke::new(1.0, t.border), StrokeKind::Inside);
+    let r = t.surface.pill_radius(HEIGHT);
+    ui.painter().rect(rect, r, fill, Stroke::new(t.surface.border_subtle, t.border), StrokeKind::Inside);
     paint_icon(ui.painter(), Icon::Plus, rect.center(), 14.0, colour);
     let resp = resp.tip("Choose a new tab type");
     if resp.clicked() || resp.secondary_clicked() {

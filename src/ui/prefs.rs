@@ -28,8 +28,19 @@ pub struct Prefs {
     pub sidebar_split: f32,
     /// Share of what is below the sessions that cloud gets (commands get the rest).
     pub cloud_split: f32,
-    /// The computer's own UI font instead of Acrux's.
+    /// The computer's own UI font instead of Acrux's (legacy switch; superseded by `font_mode`).
     pub system_font: bool,
+    /// Active font selection (`orbit`, `system`, or `custom` PC-only font set).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_mode: Option<super::font_sets::FontMode>,
+    /// Name of the active custom font set when `font_mode == Custom` (PC only).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub active_font_set: String,
+    /// User-defined custom font sets (PC only; separate from colour themes).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub font_sets: Vec<super::font_sets::FontSet>,
+    /// Visual customisation overrides (shapes, surfaces, borders, sky, scale, accent, speech bubble).
+    pub look: super::look::LookPrefs,
     /// Dotfiles used only inside Acrux (`ui::dotfiles`); empty = the usual ones.
     pub dotfiles: String,
     /// Where the whole config is hosted (`orbit::config_host`); empty = the agent setup repo.
@@ -85,6 +96,10 @@ impl Default for Prefs {
             sidebar_split: 0.45,
             cloud_split: 0.5,
             system_font: false,
+            font_mode: None,
+            active_font_set: String::new(),
+            font_sets: Vec::new(),
+            look: super::look::LookPrefs::default(),
             dotfiles: String::new(),
             config_repo: String::new(),
             config_branch: crate::orbit::config_host::DEFAULT_BRANCH.to_owned(),
@@ -151,6 +166,28 @@ impl Prefs {
 
     pub fn effects(&self) -> super::fx::Effects {
         self.effects.unwrap_or(if self.fast_effects { super::fx::Effects::Fast } else { super::fx::Effects::Full })
+    }
+
+    /// Active font mode (migrates legacy `system_font = true` when `font_mode` isn't set).
+    pub fn font_mode(&self) -> super::font_sets::FontMode {
+        let mode = self.font_mode.unwrap_or(if self.system_font {
+            super::font_sets::FontMode::System
+        } else {
+            super::font_sets::FontMode::Orbit
+        });
+        if mode.is_pc_only() && !super::font_sets::SUPPORTED {
+            super::font_sets::FontMode::Orbit
+        } else {
+            mode
+        }
+    }
+
+    /// The currently selected custom font set (PC only).
+    pub fn current_font_set(&self) -> Option<&super::font_sets::FontSet> {
+        self.font_sets
+            .iter()
+            .find(|s| s.name == self.active_font_set)
+            .or_else(|| self.font_sets.first())
     }
 
     fn path() -> Option<std::path::PathBuf> {

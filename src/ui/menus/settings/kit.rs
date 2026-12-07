@@ -11,7 +11,7 @@ use crate::ui::paint::{fade, gradient_rect, text_left};
 use crate::ui::style::{S2, S3, Tokens, alpha};
 use crate::ui::tool::{Category, tone};
 use crate::ui::typography::{CODE, CODE_LINE, CONTROL, INPUT, TEXT, TITLE};
-use crate::ui::widgets::{Btn, R_CTRL, button_width, paint_button};
+use crate::ui::widgets::{Btn, button_width, paint_button};
 
 const FIELD_H: f32 = 34.0;
 const PILL_H: f32 = 30.0;
@@ -91,11 +91,12 @@ pub fn boxed(ui: &mut Ui, t: &Tokens, add: impl FnOnce(&mut Ui)) {
         add(ui);
     });
     let r = inner.response.rect;
+    let rad = t.surface.ctrl_radius;
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            Shape::rect_filled(r, R_CTRL, alpha(t.text, 0.04)),
-            Shape::rect_stroke(r, R_CTRL, Stroke::new(1.0, t.border), StrokeKind::Inside),
+            Shape::rect_filled(r, rad, alpha(t.text, 0.04)),
+            Shape::rect_stroke(r, rad, Stroke::new(t.surface.border_subtle, t.border), StrokeKind::Inside),
         ]),
     );
 }
@@ -115,7 +116,7 @@ pub fn button(ui: &mut Ui, kind: Btn, icon: Option<Icon>, text: &str, enabled: b
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, PILL_H), sense);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
-    paint_button(ui, &resp, rect, kind, R_CTRL, icon.map(|i| (i, 14.0)), text, enabled, t);
+    paint_button(ui, &resp, rect, kind, t.surface.ctrl_radius, icon.map(|i| (i, 14.0)), text, enabled, t);
     enabled && resp.clicked()
 }
 
@@ -140,18 +141,24 @@ pub fn pill(ui: &mut Ui, icon: Option<Icon>, text: &str, selected: bool, t: &Tok
 /// colour.
 pub fn selection_surface(ui: &Ui, rect: Rect, resp: &Response, selected: bool, outlined: bool, t: &Tokens) -> Color32 {
     let p = ui.painter();
-    let radius = rect.height() / 2.0;
+    let radius = t.surface.pill_radius(rect.height());
     if resp.has_focus() {
         p.rect_stroke(rect.expand(1.5), radius + 1.5, Stroke::new(1.5, t.accent_strong), StrokeKind::Outside);
     }
     if selected {
-        fx::box_shadows(p, rect, radius, &[fx::BoxShadow::new(0.0, 2.0, 10.0, 0.0, alpha(t.fx.agent[1], 0.35))]);
+        let shadow = if let Some(tint) = t.surface.shadow_tint {
+            let [ox, oy] = t.surface.shadow_offset;
+            fx::BoxShadow::new(ox, oy, 8.0, 0.0, tint)
+        } else {
+            fx::BoxShadow::new(0.0, 2.0, 10.0, 0.0, alpha(t.fx.agent[1], 0.35))
+        };
+        fx::box_shadows(p, rect, radius, &[shadow]);
         gradient_rect(p, rect, radius, &t.fill_grad());
         return t.on_fill;
     }
     if outlined {
         let line = if resp.hovered() { t.border_strong } else { t.border };
-        p.rect(rect, radius, alpha(t.text, 0.05), Stroke::new(1.0, line), StrokeKind::Inside);
+        p.rect(rect, radius, alpha(t.text, 0.05), Stroke::new(t.surface.border_subtle, line), StrokeKind::Inside);
     } else if resp.hovered() {
         p.rect_filled(rect, radius, t.hover);
     }
@@ -175,7 +182,13 @@ pub fn choice(ui: &mut Ui, options: &[&str], selected: &mut usize, t: &Tokens) -
 /// `.segmented`: equal buttons in one track; returns whether the choice changed.
 pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize, t: &Tokens) -> bool {
     let (track, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-    ui.painter().rect(track, 19.0, alpha(t.text, 0.05), Stroke::new(1.0, t.border), StrokeKind::Inside);
+    ui.painter().rect(
+        track,
+        t.surface.pill_radius(38.0),
+        alpha(t.text, 0.05),
+        Stroke::new(t.surface.border_subtle, t.border),
+        StrokeKind::Inside,
+    );
     let inner = track.shrink(4.0);
     let w = (inner.width() - 2.0 * (options.len() - 1) as f32) / options.len() as f32;
     let mut changed = false;
@@ -196,6 +209,7 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize, t: &Tokens
 }
 
 /// `segmented` for a yes/no setting (`options` = [false, true]).
+#[allow(dead_code)]
 pub fn switch(ui: &mut Ui, options: [&str; 2], value: &mut bool, t: &Tokens) {
     let mut i = usize::from(*value);
     if segmented(ui, &options, &mut i, t) {
@@ -284,12 +298,14 @@ pub fn input_w(ui: &mut Ui, w: f32, name: &str, value: &mut String, placeholder:
         }
     }
     let focused = resp.has_focus();
+    let rad = t.surface.ctrl_radius;
+    let bw = if focused { t.surface.border_width } else { t.surface.border_subtle };
     let mut shapes = vec![
-        Shape::rect_filled(rect, R_CTRL, t.code),
-        Shape::rect_stroke(rect, R_CTRL, Stroke::new(1.0, if focused { t.accent } else { t.border }), StrokeKind::Inside),
+        Shape::rect_filled(rect, rad, t.code),
+        Shape::rect_stroke(rect, rad, Stroke::new(bw, if focused { t.accent } else { t.border }), StrokeKind::Inside),
     ];
     if focused {
-        shapes.push(Shape::rect_stroke(rect, R_CTRL, Stroke::new(3.0, t.soft[1]), StrokeKind::Outside));
+        shapes.push(Shape::rect_stroke(rect, rad, Stroke::new(3.0, t.soft[1]), StrokeKind::Outside));
     }
     ui.painter().set(slot, Shape::Vec(shapes));
     resp
@@ -348,11 +364,12 @@ pub fn pre(ui: &mut Ui, text: &str, t: &Tokens) {
         text_block(ui, g, t.text2);
     });
     let r = inner.response.rect;
+    let rad = t.surface.ctrl_radius;
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            Shape::rect_filled(r, R_CTRL, t.code),
-            Shape::rect_stroke(r, R_CTRL, Stroke::new(1.0, t.border), StrokeKind::Inside),
+            Shape::rect_filled(r, rad, t.code),
+            Shape::rect_stroke(r, rad, Stroke::new(t.surface.border_subtle, t.border), StrokeKind::Inside),
         ]),
     );
 }

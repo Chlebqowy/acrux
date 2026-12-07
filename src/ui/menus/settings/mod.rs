@@ -11,6 +11,7 @@ mod about;
 mod actions;
 mod agents;
 mod bridges;
+mod fonts_ui;
 mod form;
 mod general;
 pub(crate) mod kit;

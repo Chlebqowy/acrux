@@ -327,19 +327,28 @@ fn text_field(ui: &mut Ui, rect: Rect, id: Id, draft: &mut String, hint: &str, t
 
 /// Mobile's `input_surface`: the field's rounded surface, ringed when focused.
 fn input_surface(ui: &Ui, t: &Tokens, theme: ThemeMode, area: Rect, focus_line: Option<Color32>) -> Rect {
-    // Mobile's `--surface` per theme; Paper (no mobile counterpart) takes Starlight's.
     let rgba = |r, g, b, a: f32| Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8);
     let surface = match theme {
         ThemeMode::Dark => rgba(150, 165, 255, 0.055),
         ThemeMode::BlackHole => rgba(255, 255, 255, 0.045),
         ThemeMode::Slate => rgba(153, 158, 171, 0.08),
         ThemeMode::Custom => alpha(t.text, 0.08),
-        ThemeMode::Light | ThemeMode::Laptop => rgba(255, 255, 255, 0.62),
+        ThemeMode::Light => rgba(255, 255, 255, 0.62),
+        ThemeMode::Laptop => t.fx.surface_raised,
         ThemeMode::LightColor => rgba(255, 255, 255, 0.56),
     };
-    fx::fill_rrect(ui.painter(), area, TEXTAREA_R, fx::Fill::Solid(surface));
+    let r = if t.surface.composer_radius <= 8.0 {
+        t.surface.ctrl_radius
+    } else {
+        (t.surface.composer_radius - 6.0).clamp(2.0, TEXTAREA_R)
+    };
+    fx::fill_rrect(ui.painter(), area, r, fx::Fill::Solid(surface));
     if let Some(line) = focus_line {
-        fx::ring(ui.painter(), area, TEXTAREA_R, 1.0, |_| line);
+        let bw = if t.surface.paper_trim { t.surface.border_subtle } else { 1.0 };
+        let col = if t.surface.paper_trim { t.fx.border_strong } else { line };
+        fx::ring(ui.painter(), area, r, bw, |_| col);
+    } else if t.surface.paper_trim {
+        fx::ring(ui.painter(), area, r, 1.0, |_| t.fx.border);
     }
     area.shrink2(vec2(FIELD_INSET, 1.0))
 }
@@ -354,7 +363,7 @@ fn send_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, label: &str, stop: b
     let s = fx::tween(ui.ctx(), id.with("scale"), if pressed { 0.96 } else { 1.0 }, 0.18, Ease::STANDARD);
     let h = fx::tween(ui.ctx(), id.with("hover"), if hovered { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
     let transform = TSTransform::new(rect.center().to_vec2() * (1.0 - s), s);
-    let r = rect.height() / 2.0;
+    let r = t.surface.pill_radius(rect.height());
     ui.with_visual_transform(transform, |ui| {
         let mut painter = ui.painter().clone();
         if !enabled {
@@ -367,16 +376,22 @@ fn send_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, label: &str, stop: b
                 (1.0, fx::mix(alpha(e2, 0.12), alpha(e2, 0.20), h)),
             ];
             fx::fill_rrect(&painter, rect, r, fx::Fill::Linear(120.0, &stops));
-            fx::ring(&painter, rect, r, 1.0, |_| alpha(d, 0.4));
+            fx::ring(&painter, rect, r, t.surface.border_subtle, |_| alpha(d, 0.4));
             paint_icon(&painter, Icon::Stop, rect.center(), 16.0, d);
         } else {
             if enabled {
-                fx::box_shadows(&painter, rect, r, &[fx::BoxShadow::new(0.0, 4.0, 16.0, 0.0, alpha(t.fx.agent[1], 0.35))]);
+                let shadow = if let Some(tint) = t.surface.shadow_tint {
+                    let [ox, oy] = t.surface.shadow_offset;
+                    fx::BoxShadow::new(ox, oy, 10.0, 0.0, tint)
+                } else {
+                    fx::BoxShadow::new(0.0, 4.0, 16.0, 0.0, alpha(t.fx.agent[1], 0.35))
+                };
+                fx::box_shadows(&painter, rect, r, &[shadow]);
             }
             let bright = 1.0 + 0.12 * h;
             let (a, b) = (fx::filter_colour(t.fill[0], 1.0, bright), fx::filter_colour(t.fill[1], 1.0, bright));
             fx::fill_rrect(&painter, rect, r, fx::Fill::Linear(120.0, &[(0.0, a), (1.0, b)]));
-            if enabled {
+            if enabled && t.surface.glass_strength > 0.05 {
                 fx::inset_highlight(&painter, rect, r, 1.0, Color32::from_white_alpha(51));
             }
             paint_icon(&painter, Icon::Send, rect.center(), 18.0, t.on_fill);

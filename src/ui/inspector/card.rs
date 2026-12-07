@@ -12,7 +12,8 @@ use crate::ui::paint::{Gradient, gradient_rect, gradient_rect_shape};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{Ink, META, TEXT, TITLE};
 
-/// Card corner radius (mobile `RADIUS_MD`).
+/// Card corner radius default (mobile `RADIUS_MD`).
+#[allow(dead_code)]
 pub const RADIUS: f32 = 14.0;
 /// Header height.
 const HEAD: f32 = 44.0;
@@ -31,6 +32,8 @@ pub struct Head<'a> {
 /// Draws one card; `body` fills it while it is open.
 pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>, head: Head<'_>, body: impl FnOnce(&mut Ui, &mut Vec<Act>)) {
     let t = v.t;
+    let card_r = t.surface.card_radius;
+    let card_ru = card_r.round().clamp(0.0, 255.0) as u8;
     let open = v.open(head.section);
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
@@ -43,12 +46,12 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>, head: Head<'_>, body
             acts.push(Act::Toggle(head.section));
         }
         if resp.hovered() {
-            let r = CornerRadius { nw: RADIUS as u8, ne: RADIUS as u8, sw: if open { 0 } else { RADIUS as u8 }, se: if open { 0 } else { RADIUS as u8 } };
+            let r = CornerRadius { nw: card_ru, ne: card_ru, sw: if open { 0 } else { card_ru }, se: if open { 0 } else { card_ru } };
             ui.painter().rect_filled(rect, r, t.hover);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         header(ui, rect, &head, open, t);
-        v.ring(ui, Row::Head(head.section), rect, RADIUS - 1.0);
+        v.ring(ui, Row::Head(head.section), rect, (card_r - 1.0).max(0.0));
         if open {
             egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 12 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -59,11 +62,12 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>, head: Head<'_>, body
     });
     let rect = inner.response.rect;
     let glass = Gradient::new(150.0, &[(0.0, t.fx.glass_grad[0]), (1.0, t.fx.glass_grad[1])]);
+    let border_col = if t.surface.paper_trim { t.fx.border_strong } else { t.fx.border };
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            gradient_rect_shape(ui.painter(), rect, RADIUS, &glass),
-            Shape::rect_stroke(rect, RADIUS, Stroke::new(1.0, t.fx.border), StrokeKind::Inside),
+            gradient_rect_shape(ui.painter(), rect, card_r, &glass),
+            Shape::rect_stroke(rect, card_r, Stroke::new(t.surface.border_subtle, border_col), StrokeKind::Inside),
         ]),
     );
 }
@@ -73,7 +77,7 @@ fn header(ui: &Ui, rect: Rect, head: &Head<'_>, open: bool, t: &Tokens) {
     let cy = rect.center().y;
     let mut x = rect.left() + 12.0;
     let badge = Rect::from_min_size(pos2(x, cy - 12.0), vec2(24.0, 24.0));
-    gradient_rect(p, badge, 7.0, &t.fill_grad());
+    gradient_rect(p, badge, t.surface.ctrl_radius.min(7.0), &t.fill_grad());
     paint_icon(p, head.icon, badge.center(), 13.0, t.ink(Ink::OnFill));
     x = badge.right() + 8.0;
     let title = TITLE.galley(ui, head.title, t.ink(Ink::Primary));

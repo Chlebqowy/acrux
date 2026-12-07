@@ -269,7 +269,7 @@ pub struct FxTheme {
     pub blob: [f32; 3],
     /// `--ribbon-a/b/c` (agent-1, agent-3, agent-2 band strengths).
     pub ribbon: [f32; 3],
-    /// `--sheen` glows (agent-1, agent-3); `None` = `--sheen: none` (Black Hole).
+    /// `--sheen` glows (agent-1, agent-3); `None` = `--sheen: none` (Black Hole / Paper).
     pub sheen: Option<[f32; 2]>,
     /// `[data-theme='black-hole'] .drawer::before` (a dimmer, agent-2 corner glow).
     pub black_hole: bool,
@@ -277,11 +277,12 @@ pub struct FxTheme {
     pub light: bool,
     /// Aurora Light (`[data-theme='light-color']` shadows on composer, menu, drawer).
     pub light_color: bool,
+    /// Paper (`ThemeMode::Laptop`): dotfiles warm parchment with crisp frames and warm amber shadow.
+    pub paper: bool,
 }
 
 impl FxTheme {
     pub fn of(theme: ThemeMode) -> Self {
-
         let mut t = Self {
             blob: [0.18, 0.15, 0.11],
             ribbon: [0.22, 0.18, 0.15],
@@ -289,6 +290,7 @@ impl FxTheme {
             black_hole: false,
             light: !theme.is_dark(),
             light_color: theme == ThemeMode::LightColor,
+            paper: theme == ThemeMode::Laptop,
         };
         match theme {
             ThemeMode::Dark => {}
@@ -309,8 +311,13 @@ impl FxTheme {
                 t.ribbon = [0.09, 0.07, 0.06];
                 t.sheen = Some([0.07, 0.06]);
             }
-            // Paper (Deck's warm sheet) has no mobile counterpart: the flat themes' quiet set.
-            ThemeMode::Custom | ThemeMode::Laptop => {
+            // Paper (Chlebqowy/dotfiles Laptop): flat warm parchment, no neon blobs/ribbons/sheen.
+            ThemeMode::Laptop => {
+                t.blob = [0.0; 3];
+                t.ribbon = [0.0; 3];
+                t.sheen = None;
+            }
+            ThemeMode::Custom => {
                 t.ribbon = [0.09, 0.07, 0.06];
                 t.sheen = Some([0.07, 0.06]);
             }
@@ -343,13 +350,14 @@ pub struct Tokens {
     pub tone_search: Color32,
     pub tone_edit_2: Color32,
     pub fx: FxTheme,
+    /// Resolved shape, border, shadow, and trim profile for this theme + user overrides.
+    pub shape: crate::ui::look::SurfaceStyle,
 }
 
 impl Tokens {
     /// The tokens of `theme` for the backdrop hues `bg` (`--bg-1..3`, Acrux: the sky's mesh)
     /// and the `agent` colours. Custom uses its own surface colour (`custom_surface`,
-    /// `custom_bg`; Orbit's defaults when `None`). Acrux: Paper is Starlight's glass over its
-    /// own warm sheet.
+    /// `custom_bg`; Orbit's defaults when `None`).
     pub fn resolve(theme: ThemeMode, bg: [Color32; 3], agent: [Color32; 3], custom: Option<(Color32, Color32)>) -> Self {
         let rgba = |r, g, b, a: f32| Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8);
         let [b1, _, b3] = bg;
@@ -365,7 +373,7 @@ impl Tokens {
                 rgba(3, 4, 12, 0.62),
                 Color32::from_rgb(0x0b, 0x0d, 0x1c),
             ),
-            ThemeMode::Light | ThemeMode::Laptop => (
+            ThemeMode::Light => (
                 rgba(255, 255, 255, 0.72),
                 rgba(250, 251, 255, 0.94),
                 [color_mix(white, 0.72, b1), color_mix(white, 0.72, b3)],
@@ -374,6 +382,18 @@ impl Tokens {
                 rgba(40, 50, 110, 0.26),
                 rgba(30, 34, 70, 0.4),
                 Color32::from_rgb(0xec, 0xef, 0xfb),
+            ),
+            // Paper (Chlebqowy/dotfiles Laptop): #F3E6CA / #F3EADA translucent parchment,
+            // #6f6b60 structural borders and #b25435 dark-accent active frames.
+            ThemeMode::Laptop => (
+                rgba(0xf3, 0xea, 0xda, 0.88),
+                rgba(0xf3, 0xe6, 0xca, 0.95),
+                [rgba(0xf3, 0xea, 0xda, 0.93), rgba(0xf3, 0xe6, 0xca, 0.93)],
+                [rgba(0xf3, 0xea, 0xda, 0.96), rgba(0xec, 0xdf, 0xc4, 0.96)],
+                rgba(0x6f, 0x6b, 0x60, 0.62),
+                Color32::from_rgb(0xb2, 0x54, 0x35),
+                rgba(0x28, 0x1e, 0x16, 0.46),
+                Color32::from_rgb(0xf3, 0xe6, 0xca),
             ),
             ThemeMode::LightColor => (
                 color_mix(b1, 0.68, rgba(255, 255, 255, 0.55)),
@@ -416,10 +436,15 @@ impl Tokens {
                 rgba(150, 165, 255, 0.1),
                 rgba(150, 165, 255, 0.16),
             ),
-            ThemeMode::Light | ThemeMode::Laptop => (
+            ThemeMode::Light => (
                 rgba(255, 255, 255, 0.62),
                 rgba(255, 255, 255, 0.88),
                 rgba(225, 230, 250, 0.95),
+            ),
+            ThemeMode::Laptop => (
+                rgba(0xd8, 0xc1, 0xad, 0.32),
+                rgba(0xf8, 0xf1, 0xe3, 0.92),
+                rgba(0xd8, 0xc1, 0xad, 0.72),
             ),
             ThemeMode::LightColor => (
                 rgba(255, 255, 255, 0.56),
@@ -459,7 +484,32 @@ impl Tokens {
             tone_search: Color32::from_rgb(0xb0, 0x8c, 0xff),
             tone_edit_2: Color32::from_rgb(0xf0, 0x8a, 0x5a),
             fx: FxTheme::of(theme),
+            shape: crate::ui::look::SurfaceStyle::for_theme(theme),
         }
+    }
+
+    /// Applies the resolved [`crate::ui::look::SurfaceStyle`] (including user overrides for
+    /// corners, surface finish, and border weight) onto these effect tokens.
+    pub fn with_shape(mut self, shape: crate::ui::look::SurfaceStyle) -> Self {
+        let g = shape.glass_strength.clamp(0.0, 1.5);
+        if g <= 0.01 {
+            self.fx.blob = [0.0; 3];
+            self.fx.ribbon = [0.0; 3];
+            self.fx.sheen = None;
+        } else if (g - 1.0).abs() > 0.01 || self.fx.paper {
+            // If a user explicitly enables Glass over Paper, restore subtle glass decorators.
+            let base_blob = if self.fx.blob == [0.0; 3] { [0.14, 0.11, 0.08] } else { self.fx.blob };
+            let base_ribbon = if self.fx.ribbon == [0.0; 3] { [0.14, 0.11, 0.09] } else { self.fx.ribbon };
+            self.fx.blob = base_blob.map(|v| v * g);
+            self.fx.ribbon = base_ribbon.map(|v| v * g);
+            if self.fx.sheen.is_none() && !self.fx.black_hole {
+                self.fx.sheen = Some([0.08 * g, 0.06 * g]);
+            } else if let Some(s) = self.fx.sheen {
+                self.fx.sheen = Some([s[0] * g, s[1] * g]);
+            }
+        }
+        self.shape = shape;
+        self
     }
 }
 
@@ -1791,32 +1841,83 @@ pub fn topbar(painter: &Painter, rect: Rect, env: &Env<'_>) {
     edge_h(painter, line, t.agent, 0.9, busy, fx);
 }
 
-/// `.composer` (radius 20): shadows (idle / focused / busy; Aurora Light's own), the
-/// `--glass-strong-grad` glass + blur(18), the focused `--agent-line` border, ribbons, the
-/// `::after` sheen and the flowing `.fx-ring`. Paint before the composer's content.
+/// Dotfiles Paper slanted diagonal accent stripe (``/`` geometry) along a pill or card edge.
+pub fn paper_slash_trim(painter: &Painter, rect: Rect, color: Color32, on_right: bool) {
+    if rect.height() < 6.0 || rect.width() < 12.0 {
+        return;
+    }
+    let w = (rect.height() * 0.24).clamp(4.0, 8.0);
+    let slant = (rect.height() * 0.28).clamp(4.0, 10.0);
+    let pts = if on_right {
+        vec![
+            pos2(rect.right() - w, rect.top()),
+            pos2(rect.right(), rect.top()),
+            pos2(rect.right() - slant.min(w), rect.bottom()),
+            pos2(rect.right() - w - slant, rect.bottom()),
+        ]
+    } else {
+        vec![
+            pos2(rect.left() + slant, rect.top()),
+            pos2(rect.left() + slant + w, rect.top()),
+            pos2(rect.left() + w, rect.bottom()),
+            pos2(rect.left(), rect.bottom()),
+        ]
+    };
+    let clipped = clip_to_rect(&pts, rect);
+    let mut mesh = Mesh::default();
+    fan(&mut mesh, &clipped, |_| color);
+    if !mesh.is_empty() {
+        painter.add(Shape::mesh(mesh));
+    }
+}
+
+/// `.composer`: radius & border from `t.shape` (Orbit: 20 px glass + flowing ring; Paper: 4 px
+/// parchment + bold `#b25435` border + warm amber offset shadow). Paint before the composer's content.
 pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focus_line: Option<Color32>) {
     let Env { t, frost, busy, fx, .. } = *env;
     let light_color = t.fx.light_color;
+    let shape = t.shape;
+    let r = shape.composer_radius;
     let a2 = t.agent[1];
     let focused = focus_line.is_some();
-    let base = BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_black_alpha(64));
-    let shadows = if light_color {
-        vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
-    } else if busy {
-        vec![base, BoxShadow::new(0.0, 0.0, 26.0, 0.0, alpha(a2, 0.28))]
-    } else if focused {
-        vec![base, BoxShadow::new(0.0, 0.0, 22.0, 0.0, alpha(a2, 0.25))]
+    let shadows = if let Some(tint) = shape.shadow_tint {
+        let [ox, oy] = shape.shadow_offset;
+        vec![BoxShadow::new(ox, oy, 16.0, 0.0, tint)]
     } else {
-        vec![base, BoxShadow::new(0.0, 0.0, 0.0, 1.0, alpha(a2, 0.10))]
+        let base = BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_black_alpha(64));
+        if light_color {
+            vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
+        } else if busy {
+            vec![base, BoxShadow::new(0.0, 0.0, 26.0, 0.0, alpha(a2, 0.28))]
+        } else if focused {
+            vec![base, BoxShadow::new(0.0, 0.0, 22.0, 0.0, alpha(a2, 0.25))]
+        } else {
+            vec![base, BoxShadow::new(0.0, 0.0, 0.0, 1.0, alpha(a2, 0.10))]
+        }
     };
-    let border = focus_line.map(|colour| (1.0, colour));
+    let bw = if focused { shape.border_width } else { shape.border_subtle };
+    let border = if shape.paper_trim {
+        Some((bw, if focused { t.border_strong } else { t.border }))
+    } else if shape.border_width > 1.05 {
+        Some((bw, focus_line.unwrap_or(t.border_strong)))
+    } else {
+        focus_line.map(|colour| (bw, colour))
+    };
     let stops = [(0.0, t.glass_strong_grad[0]), (1.0, t.glass_strong_grad[1])];
-    glass(painter, rect, 20.0, &Glass { border, shadows: &shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) }, fx);
-    let (pr, pc) = padding_box(rect, 20.0, 1.0);
-    ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
-    sheen(painter, pr, pc, t.agent, &t.fx, false);
-    edge_ring(painter, rect.expand(1.0), 21.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
-    ring_glint(painter, rect.expand(1.0), 21.0, 1.5, t.agent[0], busy, fx);
+    let use_frost = if shape.glass_strength > 0.05 { frost } else { None };
+    glass(painter, rect, r, &Glass { border, shadows: &shadows, frost: use_frost, ..Glass::new(Fill::Linear(150.0, &stops)) }, fx);
+    let (pr, pc) = padding_box(rect, r, bw);
+    if shape.glass_strength > 0.05 {
+        ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
+        sheen(painter, pr, pc, t.agent, &t.fx, false);
+        edge_ring(painter, rect.expand(1.0), r + 1.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
+        ring_glint(painter, rect.expand(1.0), r + 1.0, 1.5, t.agent[0], busy, fx);
+    } else if shape.paper_trim && (focused || busy) {
+        // Paper/dotfiles top accent strip when focused or streaming.
+        let strip = Rect::from_min_max(pos2(pr.left(), pr.top()), pos2(pr.right(), pr.top() + 2.5));
+        let accent = if busy { t.agent[0] } else { t.border_strong };
+        painter.rect_filled(strip, 0.0, accent);
+    }
 }
 
 /// `.drawer` (304 px, right border): open shadow, `--glass-strong-grad` + blur(20) saturate(150)
@@ -1826,19 +1927,22 @@ pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focus_line: Option
 pub fn drawer(painter: &Painter, rect: Rect, env: &Env<'_>, open: bool) {
     let Env { t, frost, busy, fx, .. } = *env;
     let light_color = t.fx.light_color;
+    let shape = t.shape;
     let shadow = [BoxShadow::new(12.0, 0.0, 40.0, 0.0, if light_color { Color32::from_rgba_unmultiplied(34, 48, 120, 51) } else { Color32::from_black_alpha(102) })];
     let stops = [(0.0, t.glass_strong_grad[0]), (1.0, t.glass_strong_grad[1])];
-    let frost = frost.map(|f| Frost { tint: f.tint.or(Some(t.scrim)), ..f });
+    let frost = if shape.glass_strength > 0.05 { frost.map(|f| Frost { tint: f.tint.or(Some(t.scrim)), ..f }) } else { None };
     let shadows: &[BoxShadow] = if open { &shadow } else { &[] };
     glass(painter, rect, 0.0, &Glass { shadows, frost, ..Glass::new(Fill::Linear(150.0, &stops)) }, fx);
-    // border-right 1px
-    painter.rect_filled(Rect::from_min_max(pos2(rect.right() - 1.0, rect.top()), rect.max), 0.0, t.border);
-    let pr = Rect::from_min_max(rect.min, pos2(rect.right() - 1.0, rect.bottom()));
-    decor_blobs(painter, pr, 0.0, blob_colours(t.agent, t.fx.blob), fx);
-    ribbons(painter, pr, 0.0, t.agent, t.fx.ribbon, busy, fx);
-    sheen(painter, pr, 0.0, t.agent, &t.fx, true);
-    let edge = Rect::from_min_max(pos2(pr.right() - 2.0, pr.top()), pr.max);
-    edge_v(painter, edge, t.agent, 0.8, busy, fx);
+    let bw = shape.border_width;
+    painter.rect_filled(Rect::from_min_max(pos2(rect.right() - bw, rect.top()), rect.max), 0.0, if shape.paper_trim { t.border_strong } else { t.border });
+    let pr = Rect::from_min_max(rect.min, pos2(rect.right() - bw, rect.bottom()));
+    if shape.glass_strength > 0.05 {
+        decor_blobs(painter, pr, 0.0, blob_colours(t.agent, t.fx.blob), fx);
+        ribbons(painter, pr, 0.0, t.agent, t.fx.ribbon, busy, fx);
+        sheen(painter, pr, 0.0, t.agent, &t.fx, true);
+        let edge = Rect::from_min_max(pos2(pr.right() - 2.0, pr.top()), pr.max);
+        edge_v(painter, edge, t.agent, 0.8, busy, fx);
+    }
 }
 
 /// The floating surfaces (one look per web class).
@@ -1871,93 +1975,152 @@ pub enum Floating {
 pub fn floating(painter: &Painter, rect: Rect, kind: Floating, env: &Env<'_>) {
     let Env { t, frost, fx, .. } = *env;
     let light_color = t.fx.light_color;
+    let shape = t.shape;
+    let card_r = shape.card_radius;
+    let sheet_r = shape.sheet_radius;
+    let bw = shape.border_width;
+    let use_glass = shape.glass_strength > 0.05;
+    let use_frost = if use_glass { frost } else { None };
     let white = |a: f32| Color32::from_white_alpha((a * 255.0).round() as u8);
     let black = |a: f32| Color32::from_black_alpha((a * 255.0).round() as u8);
     let blobs = blob_colours(t.agent, t.fx.blob);
+    let paper_shadow = |blur: f32| {
+        shape.shadow_tint.map(|tint| {
+            let [ox, oy] = shape.shadow_offset;
+            vec![BoxShadow::new(ox, oy, blur, 0.0, tint)]
+        })
+    };
     match kind {
         Floating::SlashMenu | Floating::WorkspacePopover => {
             let menu = kind == Floating::SlashMenu;
-            let shadows = if light_color && menu {
-                vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
-            } else {
-                vec![BoxShadow::new(0.0, 16.0, 46.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 28.0, 0.0, alpha(t.agent[0], 0.2))]
-            };
-            let highlight = (!menu).then_some(white(0.2));
-            glass(painter, rect, 14.0, &Glass { border: Some((1.0, t.border_strong)), highlight, shadows: &shadows, frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
-            let (pr, pc) = padding_box(rect, 14.0, 1.0);
-            menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift(12.0), fx);
+            let shadows = paper_shadow(18.0).unwrap_or_else(|| {
+                if light_color && menu {
+                    vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(34, 48, 120, 36))]
+                } else {
+                    vec![BoxShadow::new(0.0, 16.0, 46.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 28.0, 0.0, alpha(t.agent[0], 0.2))]
+                }
+            });
+            let highlight = (!menu && use_glass).then_some(white(0.2));
+            glass(painter, rect, card_r, &Glass { border: Some((bw, t.border_strong)), highlight, shadows: &shadows, frost: use_frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
+            if use_glass {
+                let (pr, pc) = padding_box(rect, card_r, bw);
+                menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift(12.0), fx);
+            }
         }
         Floating::ModalSheet => {
-            let shadows = if t.fx.light {
-                vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(40, 50, 110, 36))]
+            let shadows = paper_shadow(20.0).unwrap_or_else(|| {
+                if t.fx.light {
+                    vec![BoxShadow::new(0.0, -4.0, 30.0, 0.0, Color32::from_rgba_unmultiplied(40, 50, 110, 36))]
+                } else {
+                    vec![BoxShadow::new(0.0, -14.0, 48.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 36.0, 0.0, alpha(t.agent[1], 0.18))]
+                }
+            });
+            let fill = if t.fx.black_hole {
+                Color32::from_rgb(5, 5, 8)
+            } else if shape.paper_trim {
+                t.glass_strong
             } else {
-                vec![BoxShadow::new(0.0, -14.0, 48.0, 0.0, black(0.45)), BoxShadow::new(0.0, 0.0, 36.0, 0.0, alpha(t.agent[1], 0.18))]
+                color_mix(t.glass_strong, 0.55, t.bg)
             };
-            let fill = if t.fx.black_hole { Color32::from_rgb(5, 5, 8) } else { color_mix(t.glass_strong, 0.55, t.bg) };
-            let c = Corners::top(22.0);
-            glass(painter, rect, c, &Glass { shadows: &shadows, highlight: Some(white(if t.fx.light { 0.5 } else { 0.2 })), ..Glass::new(Fill::Solid(fill)) }, fx);
-            // border 1px --border-strong without the bottom side
-            let (pr, pc) = padding_box(rect, c, 1.0);
-            ring(painter, rect, c, 1.0, |p| if p.y > pr.bottom() - 0.5 { Color32::TRANSPARENT } else { t.border_strong });
-            menu_blobs(painter, Rect::from_min_max(pr.min, pos2(pr.right(), rect.bottom())), pc, blobs, BlobMotion::SheetTiles, fx);
+            let c = if shape.paper_trim { Corners::from(sheet_r) } else { Corners::top(sheet_r) };
+            let highlight = use_glass.then_some(white(if t.fx.light { 0.5 } else { 0.2 }));
+            glass(painter, rect, c, &Glass { shadows: &shadows, highlight, ..Glass::new(Fill::Solid(fill)) }, fx);
+            let (pr, pc) = padding_box(rect, c, bw);
+            if shape.paper_trim {
+                ring(painter, rect, c, bw, |_| t.border_strong);
+            } else {
+                // border without the bottom side
+                ring(painter, rect, c, bw, |p| if p.y > pr.bottom() - 0.5 { Color32::TRANSPARENT } else { t.border_strong });
+            }
+            if use_glass {
+                menu_blobs(painter, Rect::from_min_max(pr.min, pos2(pr.right(), rect.bottom())), pc, blobs, BlobMotion::SheetTiles, fx);
+            }
         }
         Floating::DirPicker => {
             glass(painter, rect, 0.0, &Glass::new(Fill::Solid(t.glass)), fx);
-            menu_blobs(painter, rect, 0.0, blobs, BlobMotion::Drift(13.0), fx);
-            painter.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 1.0)), 0.0, t.border);
+            if use_glass {
+                menu_blobs(painter, rect, 0.0, blobs, BlobMotion::Drift(13.0), fx);
+            }
+            painter.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), shape.border_subtle)), 0.0, t.border);
         }
         Floating::Toast | Floating::PermissionCard => {
             let toast = kind == Floating::Toast;
-            let r = if toast { 16.0 } else { 14.0 };
-            let shadows = if toast {
-                vec![BoxShadow::new(0.0, 10.0, 30.0, 0.0, black(0.4))]
-            } else {
-                vec![BoxShadow::new(0.0, 10.0, 34.0, 0.0, black(0.36)), BoxShadow::new(0.0, 0.0, 32.0, 0.0, alpha(t.warning, 0.26))]
-            };
+            let r = if toast { shape.pill_radius(32.0).max(card_r) } else { card_r };
+            let shadows = paper_shadow(16.0).unwrap_or_else(|| {
+                if toast {
+                    vec![BoxShadow::new(0.0, 10.0, 30.0, 0.0, black(0.4))]
+                } else {
+                    vec![BoxShadow::new(0.0, 10.0, 34.0, 0.0, black(0.36)), BoxShadow::new(0.0, 0.0, 32.0, 0.0, alpha(t.warning, 0.26))]
+                }
+            });
             box_shadows(painter, rect, r, &shadows);
-            if toast {
-                gradient_border(painter, rect, r, 1.5, 120.0, &[(0.0, t.agent[0]), (1.0, t.agent[1])]);
+            let ring_w = bw.max(1.5);
+            if shape.paper_trim {
+                let frame = if toast { t.border_strong } else { t.warning };
+                ring(painter, rect, r, ring_w, |_| frame);
+            } else if toast {
+                gradient_border(painter, rect, r, ring_w, 120.0, &[(0.0, t.agent[0]), (1.0, t.agent[1])]);
             } else {
-                gradient_border(painter, rect, r, 1.5, 120.0, &[(0.0, t.warning), (0.6, t.danger), (1.0, t.tone_search)]);
+                gradient_border(painter, rect, r, ring_w, 120.0, &[(0.0, t.warning), (0.6, t.danger), (1.0, t.tone_search)]);
             }
-            let (pr, pc) = padding_box(rect, r, 1.5);
-            glass(painter, pr, pc, &Glass { highlight: Some(white(if toast { 0.22 } else { 0.16 })), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
-            menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift4(if toast { 11.0 } else { 13.0 }), fx);
+            let (pr, pc) = padding_box(rect, r, ring_w);
+            let highlight = use_glass.then_some(white(if toast { 0.22 } else { 0.16 }));
+            glass(painter, pr, pc, &Glass { highlight, frost: use_frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
+            if use_glass {
+                menu_blobs(painter, pr, pc, blobs, BlobMotion::Drift4(if toast { 11.0 } else { 13.0 }), fx);
+            }
         }
         Floating::UsageNotice { tone } => {
             let stops = [(0.0, alpha(tone, 0.18)), (1.0, alpha(t.tone_edit_2, 0.10))];
-            glass(painter, rect, 14.0, &Glass { border: Some((1.0, color_mix(tone, 0.45, t.border))), frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
-            let (pr, pc) = padding_box(rect, 14.0, 1.0);
+            glass(painter, rect, card_r, &Glass { border: Some((bw, color_mix(tone, 0.45, t.border))), frost: use_frost, ..Glass::new(Fill::Solid(t.glass_strong)) }, fx);
+            let (pr, pc) = padding_box(rect, card_r, bw);
             fill_rrect(painter, pr, pc, Fill::Linear(120.0, &stops));
         }
         Floating::UnavailableCallout | Floating::EditorHomeCard => {
             let callout = kind == Floating::UnavailableCallout;
             let (fill, border) = if callout { (t.glass, color_mix(t.warning, 0.36, t.border)) } else { (t.glass_strong, t.border_strong) };
-            glass(painter, rect, 14.0, &Glass { border: Some((1.0, border)), ..Glass::new(Fill::Solid(fill)) }, fx);
-            let (pr, pc) = padding_box(rect, 14.0, 1.0);
-            decor_blobs(painter, pr, pc, blobs, fx);
+            glass(painter, rect, card_r, &Glass { border: Some((bw, border)), ..Glass::new(Fill::Solid(fill)) }, fx);
+            if use_glass {
+                let (pr, pc) = padding_box(rect, card_r, bw);
+                decor_blobs(painter, pr, pc, blobs, fx);
+            }
         }
     }
 }
 
-/// `.modal-sheet-top`: the sticky Settings header (`color-mix(--glass-strong 40%, --bg)`, radius
-/// 22 22 0 0, bottom border).
+/// `.modal-sheet-top`: the sticky Settings header.
 pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
     let Env { t, .. } = *env;
-    let c = Corners::top(22.0);
-    let fill = if t.fx.black_hole { Color32::from_rgb(5, 5, 8) } else { color_mix(t.glass_strong, 0.4, t.bg) };
+    let shape = t.shape;
+    let c = Corners::top(shape.sheet_radius);
+    let fill = if t.fx.black_hole {
+        Color32::from_rgb(5, 5, 8)
+    } else if shape.paper_trim {
+        t.glass
+    } else {
+        color_mix(t.glass_strong, 0.4, t.bg)
+    };
     fill_rrect(painter, rect, c, Fill::Solid(fill));
-    painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 1.0), rect.max), 0.0, t.border);
+    let bw = shape.border_subtle;
+    painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - bw), rect.max), 0.0, if shape.paper_trim { t.border_strong } else { t.border });
 }
 
 /// Frosted work area with a contrast-preserving wash over the backdrop texture.
 /// Acrux: `colour` is the work area's surface (mobile's `work_area_colors`), `border` the
 /// theme border. The wash alphas match Orbit's `fx::work_surface`; change both together.
 pub fn work_surface(painter: &Painter, rect: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
-    let surface = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 });
-    glass(painter, rect, 14.0, &Glass {
-        border: Some((1.0, border)),
-        frost,
+    let shape = crate::ui::style::Current::of(painter.ctx())
+        .map(|c| c.t.surface)
+        .unwrap_or_else(|| crate::ui::look::SurfaceStyle::for_theme(ThemeMode::Dark));
+    let use_glass = shape.glass_strength > 0.05;
+    let surface = if use_glass {
+        alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 })
+    } else {
+        alpha(colour, 0.94)
+    };
+    glass(painter, rect, shape.card_radius, &Glass {
+        border: Some((shape.border_subtle, border)),
+        frost: if use_glass { frost } else { None },
         ..Glass::new(Fill::Solid(surface))
     }, fx);
 }

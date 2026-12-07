@@ -27,14 +27,25 @@ pub fn panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool
     let start = painter.ctx().graphics(|g| g.get(painter.layer_id()).map_or(0, |l| l.next_idx().0));
     let fx = Fx::at(clock, Fx::mode(ui.ctx()));
     let ft = &t.fx;
+    let shape = t.surface;
     let stops = [(0.0, ft.glass_strong_grad[0]), (1.0, ft.glass_strong_grad[1])];
     fx::glass(&painter, rect, 0.0, &Glass::new(Fill::Linear(150.0, &stops)), fx);
-    painter.rect_filled(Rect::from_min_max(pos2(rect.right() - 1.0, rect.top()), rect.max), 0.0, ft.border);
-    let pad = Rect::from_min_max(rect.min, pos2(rect.right() - 1.0, rect.bottom()));
-    fx::ribbons(&painter, pad, 0.0, ft.agent, ft.fx.ribbon, busy, fx);
-    fx::sheen(&painter, pad, 0.0, ft.agent, &ft.fx, true);
-    let line = Rect::from_min_max(pos2(pad.right() - 2.0, pad.top()), pad.max);
-    fx::edge_v(&painter, line, ft.agent, 0.8, busy, fx);
+    let bw = shape.border_width;
+    let border_col = if shape.paper_trim { ft.border_strong } else { ft.border };
+    painter.rect_filled(Rect::from_min_max(pos2(rect.right() - bw, rect.top()), rect.max), 0.0, border_col);
+    let pad = Rect::from_min_max(rect.min, pos2(rect.right() - bw, rect.bottom()));
+    if shape.glass_strength > 0.05 {
+        fx::ribbons(&painter, pad, 0.0, ft.agent, ft.fx.ribbon, busy, fx);
+        fx::sheen(&painter, pad, 0.0, ft.agent, &ft.fx, true);
+        let line = Rect::from_min_max(pos2(pad.right() - 2.0, pad.top()), pad.max);
+        fx::edge_v(&painter, line, ft.agent, 0.8, busy, fx);
+    } else if shape.paper_trim {
+        // Dotfiles Laptop: subtle warm accent stripe along the inner edge when working.
+        if busy {
+            let line = Rect::from_min_max(pos2(pad.right() - 2.5, pad.top()), pad.max);
+            painter.rect_filled(line, 0.0, ft.agent[0]);
+        }
+    }
     if edge == Edge::Left {
         mirror(&painter, start, rect.center().x);
     }

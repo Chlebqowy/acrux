@@ -1,10 +1,15 @@
-//! Look (mobile's tab): theme, agent colours, font and effects apply at once; the custom
-//! colours are written on "Save settings".
+//! Look (mobile's tab): themes (colours + shapes + effects), visual customisation overrides,
+//! speech bubble customisation with live preview, PC-only custom font sets (separate from
+//! themes), and chat message fold defaults. All changes apply live; custom theme hex colours
+//! are written on "Save settings".
 
 use egui::Ui;
 
+use super::fonts_ui;
 use super::form::Form;
-use super::kit::{checkbox, colour_field, colour_field_or, field, hint, pill, row, section, segmented, switch};
+use super::kit::{
+    boxed, button, checkbox, colour_field, colour_field_or, field, hint, pill, row, section, segmented,
+};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
 use crate::orbit::theme::{SCHEME_AGENTS, SCHEME_LABELS, Theme, scheme_index};
@@ -12,53 +17,257 @@ use crate::ui::Acrux;
 use crate::ui::chat_fold::FilesFoldMode;
 use crate::ui::fx::Effects;
 use crate::ui::icons::Icon;
+use crate::ui::look::{
+    AccentPreset, BUBBLE_SWATCHES, BorderWeight, BubbleAlign, BubbleShape, BubbleStyle, CornerStyle, SkyStyle,
+    SurfaceFinish, UiScale,
+};
 use crate::ui::style::Tokens;
 use crate::ui::tool::Category;
+use crate::ui::widgets::Btn;
+
+fn theme_summary(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::Dark => "Rounded cosmic glass, deep indigo sky, flowing agent edges.",
+        ThemeMode::BlackHole => "Pure OLED black, crisp compact corners, minimal hairline edges.",
+        ThemeMode::Slate => "Smoked matte panels, balanced corners, understated motion.",
+        ThemeMode::Light => "Soft frosted glass over a light pastel sky, rounded capsules.",
+        ThemeMode::LightColor => "Luminous aurora glass, extra-soft corners, vivid sky glows.",
+        ThemeMode::Laptop => "Warm parchment (#F3E6CA), 4 px corners, bold #b25435 borders & amber shadow (Chlebqowy/dotfiles Laptop).",
+        ThemeMode::Custom => "Your own custom-theme.toml colours and optional per-agent schemes.",
+    }
+}
 
 pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
     let mut theme = None;
-    let mut colours = false;
-    let (mut system_font, mut effects) = (acrux.prefs.system_font, acrux.prefs.effects());
-    section(ui, Category::Web, Icon::Palette, "Appearance & typography", "", t, |ui| {
-        field(ui, "Color theme", t, |ui| {
-            row(ui, |ui| {
-                for mode in ThemeMode::ALL {
-                    if pill(ui, None, mode.label(), acrux.theme.mode == mode, t) {
-                        theme = Some(mode);
+    let mut prefs_changed = false;
+    let mut effects = acrux.prefs.effects();
+
+    // 1. Theme & Colours
+    section(
+        ui,
+        Category::Web,
+        Icon::Palette,
+        "Theme & colours",
+        "Themes define colours, corner shapes, borders and surface effects (fonts stay separate)",
+        t,
+        |ui| {
+            field(ui, "Theme", t, |ui| {
+                row(ui, |ui| {
+                    for mode in ThemeMode::ALL {
+                        if pill(ui, None, mode.label(), acrux.theme.mode == mode, t) {
+                            theme = Some(mode);
+                        }
                     }
-                }
+                });
+                hint(ui, theme_summary(acrux.theme.mode), t);
             });
-        });
-        if acrux.theme.mode == ThemeMode::Custom {
-            field(ui, "Custom colours", t, |ui| {
-                for (name, value) in ["Background", "Surface", "Accent", "Text"].into_iter().zip(&mut form.palette) {
-                    colour_field(ui, name, value, t);
-                }
-                hint(ui, "Saved to custom-theme.toml with \"Save settings\".", t);
-            });
-            field(ui, "Agent colour schemes", t, |ui| scheme(ui, form, &acrux.theme, t));
-        }
-        field(ui, "Agent colours", t, |ui| {
-            colours = checkbox(ui, &mut acrux.prefs.per_agent_colors, "Colours follow the active agent", t);
-            hint(ui, "When off, every agent uses Acrux gold. Paper always keeps one accent; Custom does unless an agent has colours of its own.", t);
-        });
-        field(ui, "Font", t, |ui| switch(ui, ["Orbit (default)", "System font"], &mut system_font, t));
-        field(ui, "Effects", t, |ui| {
-            row(ui, |ui| {
-                for (choice, label) in [(Effects::Full, "Full"), (Effects::Fast, "Fast"), (Effects::None, "None")] {
-                    if pill(ui, None, label, choice == effects, t) {
-                        effects = choice;
+            if acrux.theme.mode == ThemeMode::Custom {
+                field(ui, "Custom colours", t, |ui| {
+                    for (name, value) in ["Background", "Surface", "Accent", "Text"].into_iter().zip(&mut form.palette) {
+                        colour_field(ui, name, value, t);
                     }
+                    hint(ui, "Saved to custom-theme.toml with \"Save settings\".", t);
+                });
+                field(ui, "Agent colour schemes", t, |ui| scheme(ui, form, &acrux.theme, t));
+            }
+            field(ui, "Agent colours", t, |ui| {
+                prefs_changed |= checkbox(ui, &mut acrux.prefs.per_agent_colors, "Colours follow the active agent", t);
+                hint(
+                    ui,
+                    "When off, every agent uses Acrux gold. Paper always keeps one accent; Custom does unless an agent has colours of its own.",
+                    t,
+                );
+            });
+            field(ui, "Quick accent override", t, |ui| {
+                row(ui, |ui| {
+                    for preset in AccentPreset::ALL {
+                        if pill(ui, None, preset.label(), acrux.prefs.look.accent == preset, t)
+                            && acrux.prefs.look.accent != preset
+                        {
+                            acrux.prefs.look.accent = preset;
+                            prefs_changed = true;
+                        }
+                    }
+                });
+                hint(ui, "Pick one accent ramp across the whole app without editing custom hex colours.", t);
+            });
+            field(ui, "Effects", t, |ui| {
+                row(ui, |ui| {
+                    for (choice, label) in [(Effects::Full, "Full"), (Effects::Fast, "Fast"), (Effects::None, "None")] {
+                        if pill(ui, None, label, choice == effects, t) {
+                            effects = choice;
+                        }
+                    }
+                });
+                let text = match effects {
+                    Effects::Full => "Moving sky, flowing edges and glass blur.",
+                    Effects::Fast => "Still sky and decoration. No blur.",
+                    Effects::None => "Flat colors with no gradients or decorative motion.",
+                };
+                hint(ui, text, t);
+            });
+        },
+    );
+
+    // 2. Easy Visual Customisation (Shapes, Surfaces, Sky, Scale)
+    section(
+        ui,
+        Category::Agent,
+        Icon::Spark,
+        "Shapes, surfaces & backdrop",
+        "Fine-tune geometry, panel finish, sky intensity and interface scale",
+        t,
+        |ui| {
+            field(ui, "Corners", t, |ui| {
+                row(ui, |ui| {
+                    for choice in CornerStyle::ALL {
+                        if pill(ui, None, choice.label(), acrux.prefs.look.corners == choice, t)
+                            && acrux.prefs.look.corners != choice
+                        {
+                            acrux.prefs.look.corners = choice;
+                            prefs_changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, "Surface finish", t, |ui| {
+                row(ui, |ui| {
+                    for choice in SurfaceFinish::ALL {
+                        if pill(ui, None, choice.label(), acrux.prefs.look.surface == choice, t)
+                            && acrux.prefs.look.surface != choice
+                        {
+                            acrux.prefs.look.surface = choice;
+                            prefs_changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, "Borders", t, |ui| {
+                row(ui, |ui| {
+                    for choice in BorderWeight::ALL {
+                        if pill(ui, None, choice.label(), acrux.prefs.look.border == choice, t)
+                            && acrux.prefs.look.border != choice
+                        {
+                            acrux.prefs.look.border = choice;
+                            prefs_changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, "Sky backdrop", t, |ui| {
+                row(ui, |ui| {
+                    for choice in SkyStyle::ALL {
+                        if pill(ui, None, choice.label(), acrux.prefs.look.sky == choice, t)
+                            && acrux.prefs.look.sky != choice
+                        {
+                            acrux.prefs.look.sky = choice;
+                            prefs_changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, "Interface scale", t, |ui| {
+                let labels = UiScale::ALL.map(UiScale::label);
+                let mut cur = UiScale::ALL
+                    .iter()
+                    .position(|s| *s == acrux.prefs.look.ui_scale)
+                    .unwrap_or(1);
+                if segmented(ui, &labels, &mut cur, t) {
+                    acrux.prefs.look.ui_scale = UiScale::ALL[cur];
+                    prefs_changed = true;
                 }
             });
-            let text = match effects {
-                Effects::Full => "Moving sky, flowing edges and glass blur.",
-                Effects::Fast => "Still sky and decoration. No blur.",
-                Effects::None => "Flat colors with no gradients or decorative motion.",
-            };
-            hint(ui, text, t);
-        });
-    });
+            if acrux.prefs.look.has_overrides()
+                && button(ui, Btn::Secondary, None, "Reset shape & backdrop overrides", true, t)
+            {
+                acrux.prefs.look.reset_overrides();
+                prefs_changed = true;
+            }
+        },
+    );
+
+    // 3. Speech Bubble Customisation (with live preview)
+    section(
+        ui,
+        Category::Edit,
+        Icon::Chat,
+        "Speech bubble",
+        "Customise the shape, fill, alignment and colour of your messages",
+        t,
+        |ui| {
+            boxed(ui, t, |ui| {
+                crate::ui::stream::show_user_bubble(ui, "Can you refactor this module and add tests?", t, false);
+            });
+            field(ui, "Bubble shape", t, |ui| {
+                row(ui, |ui| {
+                    for choice in BubbleShape::ALL {
+                        if pill(ui, None, choice.label(), acrux.prefs.look.bubble.shape == choice, t)
+                            && acrux.prefs.look.bubble.shape != choice
+                        {
+                            acrux.prefs.look.bubble.shape = choice;
+                            prefs_changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, "Bubble style", t, |ui| {
+                row(ui, |ui| {
+                    for choice in BubbleStyle::ALL {
+                        if pill(ui, None, choice.label(), acrux.prefs.look.bubble.style == choice, t)
+                            && acrux.prefs.look.bubble.style != choice
+                        {
+                            acrux.prefs.look.bubble.style = choice;
+                            prefs_changed = true;
+                        }
+                    }
+                });
+            });
+            field(ui, "Alignment", t, |ui| {
+                let labels = BubbleAlign::ALL.map(BubbleAlign::label);
+                let mut cur = BubbleAlign::ALL
+                    .iter()
+                    .position(|a| *a == acrux.prefs.look.bubble.align)
+                    .unwrap_or(0);
+                if segmented(ui, &labels, &mut cur, t) {
+                    acrux.prefs.look.bubble.align = BubbleAlign::ALL[cur];
+                    prefs_changed = true;
+                }
+            });
+            field(ui, "Bubble colour", t, |ui| {
+                row(ui, |ui| {
+                    for (label, hex) in BUBBLE_SWATCHES {
+                        let sel = acrux.prefs.look.bubble.color.trim().eq_ignore_ascii_case(hex);
+                        if pill(ui, None, label, sel, t) && !sel {
+                            acrux.prefs.look.bubble.color = hex.to_owned();
+                            prefs_changed = true;
+                        }
+                    }
+                });
+                let before = acrux.prefs.look.bubble.color.clone();
+                let default_hex = {
+                    let c = t.user_grad.first();
+                    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+                };
+                colour_field_or(ui, "Custom hex", &mut acrux.prefs.look.bubble.color, Some(&default_hex), t);
+                if acrux.prefs.look.bubble.color != before {
+                    prefs_changed = true;
+                }
+                hint(ui, "Leave empty for the theme's own bubble colour. Text contrast adjusts automatically.", t);
+            });
+            if !acrux.prefs.look.bubble.is_default()
+                && button(ui, Btn::Secondary, None, "Reset speech bubble", true, t)
+            {
+                acrux.prefs.look.bubble = Default::default();
+                prefs_changed = true;
+            }
+        },
+    );
+
+    // 4. Typography & PC-only Custom Font Sets (separate from themes)
+    let (font_changed, font_prefs_changed) = fonts_ui::show(ui, acrux, t);
+    prefs_changed |= font_prefs_changed;
+
+    // 5. Chat Messages fold defaults
     let mut chat_changed = false;
     section(
         ui,
@@ -115,20 +324,19 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
             );
         },
     );
+
     if let Some(mode) = theme {
         acrux.set_theme(mode);
     }
-    let font_changed = system_font != acrux.prefs.system_font;
-    if font_changed || effects != acrux.prefs.effects() {
-        acrux.prefs.system_font = system_font;
+    if effects != acrux.prefs.effects() {
         acrux.prefs.effects = Some(effects);
         acrux.prefs.fast_effects = false;
-        colours = true;
+        prefs_changed = true;
     }
     if font_changed {
         acrux.install_fonts(&ui.ctx().clone());
     }
-    if colours {
+    if prefs_changed {
         acrux.apply_config();
     } else if chat_changed && acrux.demo.is_none() {
         acrux.prefs.save();

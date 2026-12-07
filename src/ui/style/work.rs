@@ -30,7 +30,10 @@ impl WorkColors {
         let rgb = |value| c32(hex(value));
         let color = |value| linked(hex(value));
         let base = if mode == ThemeMode::Custom { linked(theme.bg.rgb()) } else { left };
-        let (background, terminal_text) = if mode.is_dark() {
+        let (background, terminal_text) = if mode == ThemeMode::Laptop {
+            // Chlebqowy/dotfiles Laptop: exact #F3E6CA warm paper background and #0A050F ink.
+            (linked(hex(0xf3e6ca)), rgb(0x0a050f))
+        } else if mode.is_dark() {
             (fx::mix(base, rgb(0x070910), 0.55), rgb(0xe6ebff))
         } else {
             (fx::mix(base, Color32::WHITE, 0.45), rgb(0x161a33))
@@ -39,7 +42,8 @@ impl WorkColors {
             ThemeMode::Dark => (fade(rgb(0x96a5ff), 0.055), rgb(0x9099c0)),
             ThemeMode::BlackHole => (Color32::from_white_alpha(11), rgb(0x8d94ad)),
             ThemeMode::Slate => (fade(rgb(0x999eab), 0.08), rgb(0x969eb2)),
-            ThemeMode::Light | ThemeMode::Laptop => (fade(Color32::WHITE, 0.62), rgb(0x5a6185)),
+            ThemeMode::Light => (fade(Color32::WHITE, 0.62), rgb(0x5a6185)),
+            ThemeMode::Laptop => (linked(hex(0xeadbc0)), rgb(0x6f6b60)),
             ThemeMode::LightColor => (fade(Color32::WHITE, 0.56), rgb(0x4b5584)),
             ThemeMode::Custom => {
                 let text = c32(theme.text.rgb());
@@ -71,7 +75,10 @@ impl WorkColors {
             }
             None => {
                 let accent = linked(ramp[1]);
-                let ansi = if mode == ThemeMode::Custom {
+                let ansi = if mode == ThemeMode::Laptop {
+                    // Dotfiles Laptop: #ef8528 orange accent, #2892ef secondary blue, #b25435 dark accent.
+                    [linked(hex(0xef8528)), linked(hex(0x2892ef)), linked(hex(0xb25435))]
+                } else if mode == ThemeMode::Custom {
                     [
                         fx::color_mix(accent, 0.78, Color32::WHITE),
                         accent,

@@ -13,9 +13,8 @@ use crate::ui::style::{S1, S2, Tokens};
 use crate::ui::typography::{CONTROL, PATH_VALUE};
 use crate::ui::widgets::DISABLED;
 
-/// `.meta-pill` min-height and radius.
+/// `.meta-pill` min-height.
 pub const HEIGHT: f32 = 30.0;
-pub const RADIUS: f32 = 15.0;
 /// `.pill-dot` diameter.
 const DOT: f32 = 7.0;
 
@@ -120,6 +119,8 @@ impl Pill {
                 lerp(t.text2, t.text),
             ),
         };
+        let radius = t.surface.pill_radius(HEIGHT);
+        let bw = t.surface.border_subtle;
         let scale = if pressed { 0.95 } else { 1.0 };
         let transform = TSTransform::new(rect.center().to_vec2() * (1.0 - scale), scale);
         ui.with_visual_transform(transform, |ui| {
@@ -127,13 +128,13 @@ impl Pill {
             if !enabled {
                 p.multiply_opacity(DISABLED);
             }
-            fx::fill_rrect(&p, rect, RADIUS, fx::Fill::Linear(120.0, &[(0.0, bg[0]), (1.0, bg[1])]));
-            fx::ring(&p, rect, RADIUS, 1.0, |_| border);
-            if enabled {
-                let (pr, pc) = fx::padding_box(rect, RADIUS, 1.0);
+            fx::fill_rrect(&p, rect, radius, fx::Fill::Linear(120.0, &[(0.0, bg[0]), (1.0, bg[1])]));
+            fx::ring(&p, rect, radius, bw, |_| border);
+            if enabled && t.surface.glass_strength > 0.05 {
+                let (pr, pc) = fx::padding_box(rect, radius, bw);
                 fx::inset_highlight(&p, pr, pc, 1.0, Color32::from_white_alpha(36));
+                fx::pill_glint(&p, r.id.with("glint"), rect, radius, hovered);
             }
-            fx::pill_glint(&p, r.id.with("glint"), rect, RADIUS, hovered);
             let cy = rect.center().y;
             let x = rect.left() + 1.0 + S2;
             match self.lead {

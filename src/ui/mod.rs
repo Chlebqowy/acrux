@@ -15,12 +15,14 @@ pub mod editor;
 pub mod fade;
 pub mod file_manager;
 pub mod files;
+pub mod font_sets;
 pub mod fonts;
 pub mod fx;
 pub mod glass;
 pub mod home;
 pub mod icons;
 pub mod inspector;
+pub mod look;
 pub mod markdown;
 pub mod menus;
 pub mod mode;
@@ -334,6 +336,9 @@ pub struct Acrux {
     pub sat: f32,
     /// The blurred sky for glass surfaces, made by the sky pass each frame.
     pub frost: Option<fx::Frost>,
+    /// Initial zoom factor before `prefs.look.ui_scale` is applied.
+    base_zoom: Option<f32>,
+    applied_scale: Option<look::UiScale>,
 }
 
 impl Acrux {
@@ -362,7 +367,7 @@ impl Acrux {
             config.theme_mode = mode;
         }
         let theme = Theme::load(config.theme_mode);
-        let tokens = Tokens::build(&theme, None, 0.0, 1.0);
+        let tokens = Tokens::build_with_look(&theme, None, 0.0, 1.0, &prefs.look);
         let mut acrux = Acrux {
             ctx: ctx.clone(),
             rt,
@@ -415,6 +420,8 @@ impl Acrux {
             menus: menus::MenuState::default(),
             sat: 1.0,
             frost: None,
+            base_zoom: None,
+            applied_scale: None,
         };
         acrux.open_initial_tabs(ctx);
         acrux
@@ -1350,13 +1357,15 @@ impl Acrux {
         self.set_toast("Refreshing usage…");
     }
 
-    /// Installs Acrux's fonts, or the computer's when chosen and found.
+    /// Installs Acrux's active font set (portable built-in, OS system font, or PC-only set).
     pub fn install_fonts(&mut self, ctx: &egui::Context) {
-        let system = self.prefs.system_font.then(system::font).flatten();
-        if self.prefs.system_font && system.is_none() {
-            self.set_toast("No usable system font was found: keeping Acrux's");
+        let mode = self.prefs.font_mode();
+        let sys = (mode == font_sets::FontMode::System).then(system::font).flatten();
+        let report = font_sets::load_mode(mode, self.prefs.current_font_set(), sys);
+        if !report.missing.is_empty() {
+            self.set_toast(format!("Font fallback ({})", report.missing.join(", ")));
         }
-        style::install_fonts(ctx, system);
+        style::install_fonts_custom(ctx, report.loaded);
     }
 
     /// Switch the colour theme, save it (Deck's `theme_mode`) and say so.
@@ -1390,6 +1399,11 @@ impl Acrux {
         }
         let effects = self.prefs.effects();
         fx::Fx::install(ctx, effects, None);
+        let base_zoom = *self.base_zoom.get_or_insert_with(|| ctx.zoom_factor());
+        if self.applied_scale != Some(self.prefs.look.ui_scale) {
+            ctx.set_zoom_factor(base_zoom * self.prefs.look.ui_scale.factor());
+            self.applied_scale = Some(self.prefs.look.ui_scale);
+        }
         mode::set_guide_fit(ctx, self.guide_fit());
         let now = ctx.input(|i| i.time);
         let dt = self.last_time.map(|t| (now - t).clamp(0.0, 0.1)).unwrap_or(0.0);
@@ -1500,13 +1514,21 @@ impl Acrux {
         let agent = state.as_ref().map(|s| s.backend).or_else(|| tool.then(|| self.last_agent.unwrap_or(self.config.backend)));
         let world = if self.prefs.per_agent_colors { agent } else { None };
         let custom_key = [self.theme.surface.egui(), self.theme.bg.egui(), self.theme.accent.egui()];
-        let cache_key = (self.theme.mode, world, self.hue.to_bits(), self.sat.to_bits(), custom_key, self.theme.schemes_hash());
+        let look_hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.prefs.look.hash(&mut h);
+            h.finish()
+        };
+        let cache_key = (self.theme.mode, world, self.hue.to_bits(), self.sat.to_bits(), custom_key, look_hash);
         let (target, agents) = match &self.tokens_cache {
             Some((k, t, a)) if *k == cache_key => (t.clone(), a.clone()),
             _ => {
-                let target = Tokens::build(&self.theme, world, self.hue, self.sat);
-                let agents: Vec<Tokens> =
-                    sidebar::AGENTS.iter().map(|k| Tokens::build(&self.theme, Some(*k), self.hue, self.sat)).collect();
+                let target = Tokens::build_with_look(&self.theme, world, self.hue, self.sat, &self.prefs.look);
+                let agents: Vec<Tokens> = sidebar::AGENTS
+                    .iter()
+                    .map(|k| Tokens::build_with_look(&self.theme, Some(*k), self.hue, self.sat, &self.prefs.look))
+                    .collect();
                 self.tokens_cache = Some((cache_key, target.clone(), agents.clone()));
                 (target, agents)
             }
@@ -1536,7 +1558,10 @@ impl Acrux {
     /// theme without agent colours (Paper) every agent gets the theme's own.
     pub fn agent_tokens(&self, kind: BackendKind) -> Tokens {
         let i = sidebar::AGENTS.iter().position(|k| *k == kind).unwrap_or(0);
-        self.agent_tokens.get(i).cloned().unwrap_or_else(|| Tokens::build(&self.theme, Some(kind), self.hue, self.sat))
+        self.agent_tokens
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| Tokens::build_with_look(&self.theme, Some(kind), self.hue, self.sat, &self.prefs.look))
     }
 
     fn link_hue_target(&self, active: Option<&AppState>) -> f32 {

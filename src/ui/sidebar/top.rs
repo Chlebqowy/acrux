@@ -15,7 +15,7 @@ use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, galley, gradient_rect, gradient_text, one_line, text_left};
 use crate::ui::style::S1;
-use crate::ui::widgets::{R_CTRL, focus_ring, icon_button, interact};
+use crate::ui::widgets::{focus_ring, icon_button, interact};
 
 const HEAD_H: f32 = 44.0;
 const TILE_H: f32 = 48.0;
@@ -149,24 +149,29 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
     let p = ui.painter();
     let o = if missing { 0.68 } else if needs_setup && !selected { 0.78 } else { 1.0 };
     let hot = r.hovered() && !missing;
+    let r_tile = v.t.surface.ctrl_radius;
     if selected {
-        fx::box_shadows(
-            p,
-            rect,
-            R_CTRL,
-            &[fx::BoxShadow::new(0.0, 2.0, 10.0, 0.0, fade(wt.fx.agent[1], 0.35 * o))],
-        );
-        gradient_rect(p, rect, R_CTRL, &wt.fill_grad().gamma_multiply(o));
+        let shadow = if let Some(tint) = v.t.surface.shadow_tint {
+            let [ox, oy] = v.t.surface.shadow_offset;
+            fx::BoxShadow::new(ox, oy, 10.0, 0.0, tint.gamma_multiply(o))
+        } else {
+            fx::BoxShadow::new(0.0, 2.0, 10.0, 0.0, fade(wt.fx.agent[1], 0.35 * o))
+        };
+        fx::box_shadows(p, rect, r_tile, &[shadow]);
+        gradient_rect(p, rect, r_tile, &wt.fill_grad().gamma_multiply(o));
+        if v.t.surface.paper_trim {
+            p.rect_stroke(rect, r_tile, egui::Stroke::new(v.t.surface.border_width, wt.fx.agent[0].gamma_multiply(o)), egui::StrokeKind::Inside);
+        }
     } else {
         let (a0, a1) = if hot { (0.16, 0.10) } else { (0.10, 0.06) };
         gradient_rect(
             p,
             rect,
-            R_CTRL,
+            r_tile,
             &Gradient::even(120.0, &[fade(wt.fx.agent[0], a0), fade(wt.fx.agent[1], a1)]).gamma_multiply(o),
         );
         let border = if hot { wt.line } else { v.t.fx.border };
-        p.rect_stroke(rect, R_CTRL, egui::Stroke::new(1.0, border.gamma_multiply(o)), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, r_tile, egui::Stroke::new(v.t.surface.border_subtle, border.gamma_multiply(o)), egui::StrokeKind::Inside);
     }
     // Use the same two line boxes across tile states. Scale the text metrics independently of the tile.
     let inner = rect.shrink2(vec2(10.0, 7.0));
@@ -211,7 +216,7 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
     let cap = one_line(ui, &caption, caption_style, cap_fg, inner.width());
     text_left(p, cap, inner.left(), cap_c, cap_fg);
     if kb {
-        focus_ring(ui, rect, R_CTRL, v.t);
+        focus_ring(ui, rect, r_tile, v.t);
     }
     let hover = match availability {
         Some(AgentAvailability::NotInstalled) => format!("{} isn't installed on this PC", kind.label()),
@@ -253,7 +258,7 @@ fn chip(ui: &mut Ui, rect: Rect, section: Section, enabled: bool, hint: &str, v:
     let r = interact(ui, rect, ("chip", section as u8), hint, enabled, Some(open));
     selector(section, v.state.as_deref()).paint(ui, v.t, rect, &r, enabled, open);
     if v.kb(section).is_some() && !open {
-        focus_ring(ui, rect, pill::RADIUS, v.t);
+        focus_ring(ui, rect, v.t.surface.pill_radius(pill::HEIGHT), v.t);
     }
     let r = if enabled { r.tip(hint) } else { r.disabled_tip(hint) };
     if r.clicked() {

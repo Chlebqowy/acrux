@@ -7,10 +7,11 @@
 use egui::Color32;
 
 use super::fx;
+use super::look::{AccentPreset, LookPrefs, SkyStyle, SurfaceStyle};
 use super::paint::{Gradient, fade, mix};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
-use crate::orbit::theme::{Theme, blend, contrast_ratio, parse_hex, scheme_index, shift_hue};
+use crate::orbit::theme::{Theme, blend, contrast_ratio, shift_hue};
 use crate::sky::{SkyPalette, mix_colors};
 
 mod work;
@@ -94,8 +95,8 @@ fn theme_mesh(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb
             Some(Codex) => [0xe4c4ff, 0xffc4e4, 0xffd0d6],
             None => [0xffe0b8, 0xffcfd2, 0xe8d2ff],
         }),
-        // Paper: the warm sheet itself, no agent hues.
-        ThemeMode::Laptop => three([0xf3e6ca, 0xf6ecd8, 0xeadbbc]),
+        // Paper (Chlebqowy/dotfiles Laptop): warm parchment #F3E6CA / #F3EADA, no agent hues.
+        ThemeMode::Laptop => three([0xf3e6ca, 0xf3eada, 0xeadbc0]),
         ThemeMode::Custom => [base.surface.rgb(), base.bg.rgb(), base.surface_alt.rgb()],
     }
 }
@@ -103,7 +104,8 @@ fn theme_mesh(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb
 /// The four-stop ramp in `mode`: the engine's (or gold), or the theme's own accent family.
 fn theme_ramp(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb; 4] {
     match mode {
-        ThemeMode::Laptop => [hex(0xd08a4e), hex(0xb0643a), hex(0x8a4526), hex(0x963838)],
+        // Chlebqowy/dotfiles Laptop: #ef8528 accent, #b25435 dark accent, deep rust, #1a5d99 secondary.
+        ThemeMode::Laptop => [hex(0xef8528), hex(0xb25435), hex(0x8a4526), hex(0x1a5d99)],
         ThemeMode::Custom => {
             [base.accent_strong.rgb(), base.accent.rgb(), base.ramp_mid.rgb(), base.ramp.1.rgb()]
         }
@@ -118,7 +120,7 @@ fn theme_nebula(mode: ThemeMode) -> f32 {
         ThemeMode::BlackHole => 0.0,
         ThemeMode::Slate => 0.35,
         ThemeMode::Light => 0.7,
-        ThemeMode::Laptop => 0.45,
+        ThemeMode::Laptop => 0.08,
         ThemeMode::Custom => 0.5,
     }
 }
@@ -154,6 +156,7 @@ fn fx_lerp(a: &fx::Tokens, b: &fx::Tokens, t: f32) -> fx::Tokens {
             sheen: (a.fx.sheen.is_some() || b.fx.sheen.is_some()).then(|| [0, 1].map(|i| sa[i] + (sb[i] - sa[i]) * t)),
             ..late
         },
+        shape: a.shape.lerp(b.shape, t),
     }
 }
 
@@ -230,6 +233,8 @@ fn user_grad(mode: ThemeMode, accent: Color32, shift: impl Fn(Rgb) -> Color32) -
     let s = |c: Color32| shift((c.r(), c.g(), c.b()));
     match mode {
         ThemeMode::Slate => Gradient::even(135.0, &[shift(hex(0x3246b8)), shift(hex(0x4b3fb5))]),
+        // Chlebqowy/dotfiles Laptop: warm charcoal-olive bar (#6f6b60) with light ink (#e7e3e0).
+        ThemeMode::Laptop => Gradient::even(135.0, &[shift(hex(0x6f6b60)), shift(hex(0x5c584e))]),
         ThemeMode::Custom => Gradient::even(
             135.0,
             &[
@@ -317,6 +322,8 @@ pub struct Tokens {
     /// Orbit mobile's effect tokens (`ui::fx`: glass, borders, agent colours, per-theme
     /// ribbon/sheen strengths), for the panels and every mobile surface.
     pub fx: fx::Tokens,
+    /// Resolved shapes, borders, shadows, and speech-bubble profile for this theme + overrides.
+    pub surface: SurfaceStyle,
 }
 
 impl Tokens {
@@ -324,27 +331,21 @@ impl Tokens {
     /// for Acrux gold; ignored by themes without agent colours. `hue`/`sat`: the linked-mode
     /// shift (0 / 1 when no phone is connected).
     pub fn build(base: &Theme, world: Option<BackendKind>, hue: f32, sat: f32) -> Self {
+        Self::build_with_look(base, world, hue, sat, &LookPrefs::default())
+    }
+
+    /// Like [`Self::build`], with the user's visual customisation overrides (`LookPrefs`).
+    pub fn build_with_look(base: &Theme, world: Option<BackendKind>, hue: f32, sat: f32, look: &LookPrefs) -> Self {
         let mode = base.mode;
-        // Custom keeps one accent, except for agents with a colour scheme of their own.
-        let world = world.filter(|k| mode.agent_colors() || (mode == ThemeMode::Custom && base.has_scheme(*k)));
-        let scheme = world.filter(|_| mode == ThemeMode::Custom).map(|k| &base.schemes[scheme_index(k)]);
+        let world = world.filter(|_| mode.agent_colors() && look.accent == AccentPreset::Theme);
         let theme = match world {
             Some(kind) => base.for_engine(kind),
             None => base.clone(),
         };
         let l = |c: Rgb| c32(linked(c, hue, sat));
         let r = |c: crate::orbit::theme::Color| c.rgb();
-        let mut ramp = theme_ramp(mode, world, &theme);
-        let mut mesh = theme_mesh(mode, world, &theme);
-        // The agent's own colours win, one by one (agent-1..3 = ramp 1..3, agent-ink = ramp 0,
-        // bg-1..3 = the sky mesh); empty entries keep the theme's.
-        let own = |i: usize| scheme.and_then(|s| parse_hex(&s[i]));
-        for (slot, i) in [(1, 0), (2, 1), (3, 2), (0, 3)] {
-            ramp[slot] = own(i).unwrap_or(ramp[slot]);
-        }
-        for (slot, i) in [(0, 7), (1, 8), (2, 9)] {
-            mesh[slot] = own(i).unwrap_or(mesh[slot]);
-        }
+        let ramp = look.accent.ramp().unwrap_or_else(|| theme_ramp(mode, world, &theme));
+        let mesh = theme_mesh(mode, world, &theme);
         let bg = r(theme.bg);
         let white = (0xf4, 0xf6, 0xfa);
         let dark = contrast_ratio(bg, white) > contrast_ratio(bg, (0, 0, 0));
@@ -360,41 +361,76 @@ impl Tokens {
         let active = blend(r(theme.surface), ramp[1], 0.16);
         let ink = (0x10, 0x12, 0x1a);
         let on_accent = if contrast_ratio(accent, ink) >= contrast_ratio(accent, white) { ink } else { white };
-        let mut fill_pair = fill_stops(mode, world, ramp);
-        // fill-1 and fill-2 are the control gradient's stops; fill-3 has no use on the desktop.
-        for (slot, i) in [(0, 4), (1, 5)] {
-            fill_pair[slot] = own(i).unwrap_or(fill_pair[slot]);
-        }
+        let fill_pair = if look.accent != AccentPreset::Theme {
+            [ramp[1], ramp[2]]
+        } else {
+            fill_stops(mode, world, ramp)
+        };
         let fill = |c: Rgb| c32(deepen(linked(c, hue, sat)));
         let star = match mode {
             _ if dark => (0xf4, 0xf7, 0xff),
-            ThemeMode::Laptop => (0x6f, 0x5a, 0x48),
+            ThemeMode::Laptop => (0x6f, 0x6b, 0x60),
             _ => (0x4a, 0x4f, 0x7a),
         };
-        let sky_pal = SkyPalette {
+        let mut sky_pal = SkyPalette {
             dark,
             mesh: mesh.map(l),
             ramp: ramp.map(l),
             ink: l(star),
             nebula: theme_nebula(mode),
-            detail: 1.0,
+            detail: if mode == ThemeMode::Laptop { 0.45 } else { 1.0 },
         };
+        match look.sky {
+            SkyStyle::Theme => {}
+            SkyStyle::Vivid => {
+                sky_pal.nebula = (sky_pal.nebula * 1.4).clamp(0.6, 1.5);
+                sky_pal.detail = 1.0;
+            }
+            SkyStyle::Subtle => {
+                sky_pal.nebula *= 0.45;
+                sky_pal.detail *= 0.55;
+            }
+            SkyStyle::Minimal => {
+                sky_pal.nebula = 0.0;
+                sky_pal.detail = 0.0;
+            }
+            SkyStyle::Solid => {
+                sky_pal.mesh = [l(bg); 3];
+                sky_pal.nebula = 0.0;
+                sky_pal.detail = 0.0;
+            }
+        }
+        let surface = SurfaceStyle::resolve(mode, look);
+        let fx_agent = if mode == ThemeMode::Laptop && look.accent == AccentPreset::Theme {
+            // Paper keeps #ef8528 orange, #b25435 dark accent, #2892ef secondary blue.
+            [l(hex(0xef8528)), l(hex(0xb25435)), l(hex(0x2892ef))]
+        } else {
+            [l(ramp[1]), l(ramp[2]), l(ramp[3])]
+        };
+        let fx_tokens = fx::Tokens::resolve(
+            mode,
+            sky_pal.mesh,
+            fx_agent,
+            (mode == ThemeMode::Custom).then(|| (c32(r(theme.surface)), c32(r(theme.bg)))),
+        )
+        .with_shape(surface);
+        let glass_side_a = if surface.glass_strength <= 0.05 { 0.94 } else { 0.80 };
         Tokens {
             dark,
             world,
             bg: l(bg),
-            glass_side: with_alpha(l(side), 0.80),
-            glass_alt: with_alpha(l(alt), 0.80),
-            glass_stage: with_alpha(l(stage), 0.62),
-            raised: with_alpha(l(raised), 0.92),
+            glass_side: with_alpha(l(side), glass_side_a),
+            glass_alt: with_alpha(l(alt), glass_side_a),
+            glass_stage: with_alpha(l(stage), if surface.glass_strength <= 0.05 { 0.82 } else { 0.62 }),
+            raised: with_alpha(l(raised), if surface.glass_strength <= 0.05 { 0.98 } else { 0.92 }),
             overlay: with_alpha(l(blend(raised, mesh[1], 0.2)), 0.97),
-            code: with_alpha(l(blend(r(theme.surface_code), mesh[1], if world.is_some() { 0.3 } else { 0.0 })), 0.9),
+            code: with_alpha(l(blend(r(theme.surface_code), mesh[1], if world.is_some() { 0.3 } else { 0.0 })), 0.94),
             work: WorkColors::new(&theme, world, sky_pal.mesh[0], ramp, l),
             active: l(active),
             active_end: l(blend(active, ramp[3], 0.10)),
             hover: with_alpha(l(blend(r(theme.surface_raised), ramp[1], 0.08)), 0.9),
-            border: l(blend(r(theme.border), ramp[2], 0.15)),
-            border_strong: l(r(theme.border_strong)),
+            border: if mode == ThemeMode::Laptop { l(hex(0x6f6b60)) } else { l(blend(r(theme.border), ramp[2], 0.15)) },
+            border_strong: if mode == ThemeMode::Laptop { l(hex(0xb25435)) } else { l(r(theme.border_strong)) },
             text: l(r(theme.text)),
             text2: l(r(theme.text_secondary)),
             muted: l(r(theme.text_muted)),
@@ -418,16 +454,12 @@ impl Tokens {
             fill: [fill(fill_pair[0]), fill(fill_pair[1])],
             on_fill: l(ON_FILL),
             soft: [fade(l(ramp[0]), 0.18), fade(l(ramp[1]), 0.18)],
-            line: fade(l(ramp[1]), 0.45),
+            line: fade(l(ramp[1]), if mode == ThemeMode::Laptop { 0.85 } else { 0.45 }),
             danger_tint: fade(l(r(theme.danger)), 0.15),
             sky: sky_pal,
             user_grad: user_grad(mode, c32(r(theme.accent)), l),
-            fx: fx::Tokens::resolve(
-                mode,
-                sky_pal.mesh,
-                [l(ramp[1]), l(ramp[2]), l(ramp[3])],
-                (mode == ThemeMode::Custom).then(|| (c32(r(theme.surface)), c32(r(theme.bg)))),
-            ),
+            fx: fx_tokens,
+            surface,
         }
     }
 
@@ -488,6 +520,7 @@ impl Tokens {
             sky: self.sky.lerp(&to.sky, t),
             user_grad: lerp_grad(self.user_grad, to.user_grad, t),
             fx: fx_lerp(&self.fx, &to.fx, t),
+            surface: self.surface.lerp(to.surface, t),
         }
     }
 
@@ -523,29 +556,32 @@ impl Tokens {
         v.selection.bg_fill = with_alpha(self.accent, 0.35);
         v.selection.stroke = egui::Stroke::new(1.0, self.text);
         v.override_text_color = None;
-        v.window_stroke = egui::Stroke::new(1.0, self.border);
-        v.window_corner_radius = R_LG.into();
-        v.menu_corner_radius = R_SM.into();
+        v.window_stroke = egui::Stroke::new(self.surface.border_subtle, self.border);
+        let ctrl_r = self.surface.ctrl_radius.round().clamp(0.0, 255.0) as u8;
+        let card_r = self.surface.card_radius.round().clamp(0.0, 255.0) as u8;
+        v.window_corner_radius = card_r.into();
+        v.menu_corner_radius = ctrl_r.into();
         let w = &mut v.widgets;
-        let radius: egui::CornerRadius = R_SM.into();
+        let radius: egui::CornerRadius = ctrl_r.into();
+        let bw = self.surface.border_subtle;
         w.noninteractive.bg_fill = self.raised;
         w.noninteractive.weak_bg_fill = self.raised;
-        w.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border);
+        w.noninteractive.bg_stroke = egui::Stroke::new(bw, self.border);
         w.noninteractive.fg_stroke = egui::Stroke::new(1.0, self.text2);
         w.noninteractive.corner_radius = radius;
         w.inactive.bg_fill = self.raised;
         w.inactive.weak_bg_fill = self.raised;
-        w.inactive.bg_stroke = egui::Stroke::new(1.0, self.border);
+        w.inactive.bg_stroke = egui::Stroke::new(bw, self.border);
         w.inactive.fg_stroke = egui::Stroke::new(1.0, self.text);
         w.inactive.corner_radius = radius;
         w.hovered.bg_fill = self.active;
         w.hovered.weak_bg_fill = self.active;
-        w.hovered.bg_stroke = egui::Stroke::new(1.0, self.accent);
+        w.hovered.bg_stroke = egui::Stroke::new(bw, self.accent);
         w.hovered.fg_stroke = egui::Stroke::new(1.0, self.text);
         w.hovered.corner_radius = radius;
         w.active.bg_fill = self.active_end;
         w.active.weak_bg_fill = self.active_end;
-        w.active.bg_stroke = egui::Stroke::new(1.0, self.accent_strong);
+        w.active.bg_stroke = egui::Stroke::new(self.surface.border_width, self.accent_strong);
         w.active.fg_stroke = egui::Stroke::new(1.0, self.text);
         w.active.corner_radius = radius;
         w.open = w.active;
@@ -593,8 +629,18 @@ pub fn alpha(c: Color32, a: f32) -> Color32 {
 /// Orbit mobile's fonts (`ui::fonts`): egui's text styles map onto Inter (body, buttons,
 /// small), Space Grotesk (headings) and JetBrains Mono (code).
 pub fn install_fonts(ctx: &egui::Context, system: Option<Vec<u8>>) {
-    use super::fonts::{Weight::*, display, mono, sans};
     super::fonts::install(ctx, system);
+    install_text_styles(ctx);
+}
+
+/// Like [`install_fonts`], using a resolved PC-only custom font set.
+pub fn install_fonts_custom(ctx: &egui::Context, custom: super::font_sets::LoadedFontSet) {
+    super::fonts::install_custom(ctx, custom);
+    install_text_styles(ctx);
+}
+
+fn install_text_styles(ctx: &egui::Context) {
+    use super::fonts::{Weight::*, display, mono, sans};
     ctx.global_style_mut(|style| {
         use egui::TextStyle;
         style.text_styles = [
@@ -617,22 +663,6 @@ mod tests {
 
     fn rgb(c: Color32) -> Rgb {
         (c.r(), c.g(), c.b())
-    }
-
-    #[test]
-    fn custom_agent_scheme_overrides_only_that_agent() {
-        let mut theme = Theme::deep_space();
-        theme.mode = ThemeMode::Custom;
-        theme.schemes[scheme_index(BackendKind::Claude)][1] = "#102030".to_owned();
-        theme.schemes[scheme_index(BackendKind::Claude)][8] = "#405060".to_owned();
-        let claude = Tokens::build(&theme, Some(BackendKind::Claude), 0.0, 1.0);
-        assert_eq!(rgb(claude.ramp[2]), (0x10, 0x20, 0x30));
-        assert_eq!(rgb(claude.sky.mesh[1]), (0x40, 0x50, 0x60));
-        // Other agents, and no agent, keep the theme's one accent.
-        let codex = Tokens::build(&theme, Some(BackendKind::Codex), 0.0, 1.0);
-        let none = Tokens::build(&theme, None, 0.0, 1.0);
-        assert_eq!(rgb(codex.ramp[2]), rgb(none.ramp[2]));
-        assert_ne!(rgb(claude.ramp[2]), rgb(none.ramp[2]));
     }
 
     /// Built-in themes only: Custom depends on the user's file.

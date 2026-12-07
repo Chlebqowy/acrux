@@ -200,6 +200,22 @@ const NOTO_EMOJI: &[u8] = include_bytes!("../../assets/fonts/NotoEmoji.ttf");
 /// Builds the font definitions. `system`: the computer's UI font ([`crate::ui::system::font`]),
 /// put in front of the sans and display faces.
 pub fn definitions(system: Option<Vec<u8>>) -> FontDefinitions {
+    let custom = match system {
+        Some(bytes) => super::font_sets::LoadedFontSet {
+            sans: vec![(400, bytes.clone())],
+            display: vec![(400, bytes)],
+            mono: Vec::new(),
+            ..Default::default()
+        },
+        None => super::font_sets::LoadedFontSet::default(),
+    };
+    definitions_with_custom(custom)
+}
+
+/// Builds the font definitions with optional PC-only custom font faces for each family.
+/// Bundled faces, Nerd Symbols, Noto Emoji, and OS symbol fallbacks stay behind custom faces
+/// so missing glyphs never render as boxes.
+pub fn definitions_with_custom(custom: super::font_sets::LoadedFontSet) -> FontDefinitions {
     let mut defs = FontDefinitions::default();
     let tail_prop = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let tail_mono = defs.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
@@ -209,27 +225,54 @@ pub fn definitions(system: Option<Vec<u8>>) -> FontDefinitions {
     };
     add("noto_emoji", FontData::from_static(NOTO_EMOJI));
     add("nerd_symbols", FontData::from_static(NERD_SYMBOLS));
-    let system = system.map(|bytes| add("system", FontData::from_owned(bytes)));
     // Acrux: glyphs none of the bundled faces have (arrows, shapes) come from Windows.
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_owned());
     let symbols = std::fs::read(format!(r"{windir}\Fonts\seguisym.ttf")).ok().map(|b| add("symbols", FontData::from_owned(b)));
-    let faces: [Vec<(u16, String)>; 3] = [
+    let bundled: [Vec<(u16, String)>; 3] = [
         vec![(400, add("inter-400", FontData::from_static(INTER_400))), (600, add("inter-600", FontData::from_static(INTER_600)))],
         vec![(500, add("space-grotesk-500", FontData::from_static(GROTESK_500))), (700, add("space-grotesk-700", FontData::from_static(GROTESK_700)))],
         vec![(400, add("jetbrains-mono-400", FontData::from_static(MONO_400))), (700, add("jetbrains-mono-700", FontData::from_static(MONO_700)))],
     ];
+    let mut register_custom = |prefix: &str, entries: Vec<(u16, Vec<u8>)>| -> Vec<(u16, String)> {
+        entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, (w, bytes))| (w, add(&format!("custom-{prefix}-{i}-{w}"), FontData::from_owned(bytes))))
+            .collect()
+    };
+    let bundled_map = custom.bundled_map;
+    let custom_faces: [Vec<(u16, String)>; 3] = [
+        register_custom("sans", custom.sans),
+        register_custom("display", custom.display),
+        register_custom("mono", custom.mono),
+    ];
+    let family_idx = |f: Family| match f {
+        Family::Sans => 0,
+        Family::Display => 1,
+        Family::Mono => 2,
+    };
     for (fi, family) in [Family::Sans, Family::Display, Family::Mono].into_iter().enumerate() {
-        let avail: Vec<u16> = faces[fi].iter().map(|(w, _)| *w).collect();
-        let tail = if family == Family::Mono { &tail_mono } else { &tail_prop };
+        let bfi = family_idx(bundled_map[fi]);
+        let avail_bundled: Vec<u16> = bundled[bfi].iter().map(|(w, _)| *w).collect();
+        let avail_custom: Vec<u16> = custom_faces[fi].iter().map(|(w, _)| *w).collect();
+        let tail = if family == Family::Mono || bundled_map[fi] == Family::Mono { &tail_mono } else { &tail_prop };
         for weight in Weight::ALL {
-            let w = css_match(&avail, weight.css());
-            let mut list: Vec<String> = faces[fi].iter().filter(|(fw, _)| *fw == w).map(|(_, k)| k.clone()).collect();
+            let mut list: Vec<String> = Vec::new();
+            if !avail_custom.is_empty() {
+                let cw = css_match(&avail_custom, weight.css());
+                list.extend(custom_faces[fi].iter().filter(|(fw, _)| *fw == cw).map(|(_, k)| k.clone()));
+            }
+            let bw = css_match(&avail_bundled, weight.css());
+            for (_, k) in bundled[bfi].iter().filter(|(fw, _)| *fw == bw) {
+                if !list.contains(k) {
+                    list.push(k.clone());
+                }
+            }
             let rest: Vec<String> = tail.iter().filter(|k| !list.contains(k)).cloned().collect();
             list.extend(rest);
-            if family == Family::Mono {
-                list.insert(list.len().min(1), "nerd_symbols".to_owned());
-            } else if let Some(system) = &system {
-                list.insert(0, system.clone());
+            if family == Family::Mono || bundled_map[fi] == Family::Mono {
+                let insert_at = if avail_custom.is_empty() { list.len().min(1) } else { list.len().min(2) };
+                list.insert(insert_at, "nerd_symbols".to_owned());
             }
             list.push("noto_emoji".to_owned());
             list.extend(symbols.clone());
@@ -246,6 +289,11 @@ pub fn definitions(system: Option<Vec<u8>>) -> FontDefinitions {
 /// Installs the fonts (at start, and when the choice changes).
 pub fn install(ctx: &egui::Context, system: Option<Vec<u8>>) {
     ctx.set_fonts(definitions(system));
+}
+
+/// Installs bundled fonts with optional PC-only custom font faces.
+pub fn install_custom(ctx: &egui::Context, custom: super::font_sets::LoadedFontSet) {
+    ctx.set_fonts(definitions_with_custom(custom));
 }
 
 #[cfg(test)]
