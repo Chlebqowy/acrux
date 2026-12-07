@@ -1,12 +1,10 @@
 # Plan
 
 Split by part of the code. Give one agent one part at a time, in this order, by sending it e.g.
-`Do plan/07-usage.md`. Use a new conversation for each part, so it only reads what it needs.
+`Do plan/09-editor-files.md`. Use a new conversation for each part, so it only reads what it needs.
 
 | Part | What | Size |
 |---|---|---|
-| [07](plan/07-usage.md) | 5h / 7d limits, agy extra tokens | small |
-| [08](plan/08-menus-sidebar.md) | Hover box, sessions on every tab, slash commands | medium |
 | [09](plan/09-editor-files.md) | Focused line, Term mode, open file in Files | small |
 | [10](plan/10-build-size.md) | Build size and old worktrees | medium |
 | [11](plan/11-restart.md) | Restart in place, used by updates | medium |
