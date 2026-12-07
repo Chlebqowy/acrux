@@ -16,9 +16,11 @@ use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
 pub(crate) mod diagnostics;
 mod files;
+mod pty;
 mod transport;
 pub use diagnostics::{RemoteBins, limits_to_bridge_json};
 use diagnostics::VersionCache;
+use pty::{PtyRegistry, TuiRequest};
 use transport::{BridgeStream, Endpoint};
 
 /// Cap on concurrent client connections, so a hostile peer can't exhaust tasks/sockets.
@@ -146,6 +148,7 @@ pub struct RemoteServer {
     broadcast_tx: broadcast::Sender<String>,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
     client_count: Arc<AtomicUsize>,
+    pty_registry: PtyRegistry,
     shutdown_tx: mpsc::Sender<()>,
     listener_task: JoinHandle<()>,
 }
@@ -191,6 +194,7 @@ impl RemoteServer {
         let snapshot = Arc::new(Mutex::new(initial_snapshot));
         let client_count = Arc::new(AtomicUsize::new(0));
         let version_cache = VersionCache::default();
+        let pty_registry = PtyRegistry::default();
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
 
         let b_tx = broadcast_tx.clone();
@@ -200,6 +204,7 @@ impl RemoteServer {
         let conn_limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let bins_arc = Arc::new(bins);
         let ver_cache = version_cache.clone();
+        let pty_reg = pty_registry.clone();
 
         let listener_task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
@@ -225,10 +230,11 @@ impl RemoteServer {
                         let acceptor = acceptor.clone();
                         let bins = Arc::clone(&bins_arc);
                         let ver_cache = ver_cache.clone();
+                        let pty_reg = pty_reg.clone();
                         connections.spawn(async move {
                             let _permit = permit; // released when this connection ends
                             if let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
-                                let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx, bins, ver_cache).await;
+                                let _ = handle_connection(stream, tok, snap, b_tx, cnt, cmd_tx, bins, ver_cache, pty_reg).await;
                             }
                         });
                     }
@@ -247,6 +253,7 @@ impl RemoteServer {
             broadcast_tx,
             snapshot,
             client_count,
+            pty_registry,
             shutdown_tx,
             listener_task,
         })
@@ -290,6 +297,7 @@ impl RemoteServer {
     pub async fn stop(self) {
         let _ = self.shutdown_tx.send(()).await;
         let _ = self.listener_task.await;
+        self.pty_registry.kill_all().await;
     }
 }
 
@@ -303,6 +311,7 @@ async fn handle_connection(
     cmd_tx: RemoteSender,
     bins: Arc<RemoteBins>,
     version_cache: VersionCache,
+    pty_registry: PtyRegistry,
 ) -> Result<()> {
     // Bound the handshake phase so a slow/stalled client can't hold the connection (and its
     // semaphore permit) open indefinitely.
@@ -367,7 +376,7 @@ async fn handle_connection(
     // clients (the Orbit phone app and Acrux's own Rust client) are native and send no Origin;
     // a cross-site script driving `new WebSocket(...)` always does. This blocks drive-by
     // CSWSH independently of the token (defense in depth).
-    if path == "/ws" && headers.contains_key("origin") {
+    if (path == "/ws" || path == "/ws/tui") && headers.contains_key("origin") {
         write_http_response(
             &mut stream,
             "403 Forbidden",
@@ -378,22 +387,28 @@ async fn handle_connection(
         return Ok(());
     }
 
-    // WebSocket upgrade on /ws
+    // WebSocket upgrades on /ws (structured ACP/bridge) and /ws/tui (persistent PTYs)
     let is_upgrade = headers
         .get("upgrade")
         .map(|v| v.eq_ignore_ascii_case("websocket"))
         .unwrap_or(false);
-    if is_upgrade && path == "/ws"
-        && let Some(ws_key) = headers.get("sec-websocket-key") {
-            let accept = compute_ws_accept(ws_key);
-            let resp = format!(
-                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
-            );
-            stream.write_all(resp.as_bytes()).await?;
-            stream.flush().await?;
+    if is_upgrade
+        && (path == "/ws" || path == "/ws/tui")
+        && let Some(ws_key) = headers.get("sec-websocket-key")
+    {
+        let accept = compute_ws_accept(ws_key);
+        let resp = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(resp.as_bytes()).await?;
+        stream.flush().await?;
+        if path == "/ws/tui" {
+            run_tui_ws_session(stream, query, snapshot, bins, pty_registry).await?;
+        } else {
             run_ws_session(stream, snapshot, broadcast_tx, client_count, cmd_tx, bins, version_cache).await?;
-            return Ok(());
         }
+        return Ok(());
+    }
 
     // REST API endpoints used by agy-pocket
     if path == "/api/sessions" {
@@ -654,6 +669,20 @@ async fn run_ws_session(
                                 let _ = broadcast_tx.send(event.to_string());
                                 reply(event);
                             }
+                            "cmd:exec" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let msg_owned = msg.clone();
+                                let bins = Arc::clone(&bins);
+                                let tx = direct_tx.clone();
+                                let rid = req_id.clone();
+                                tokio::spawn(async move {
+                                    let mut payload = pty::run_captured_command(&msg_owned, &workspace, &bins).await;
+                                    if let (Some(rid), Some(obj)) = (rid, payload.as_object_mut()) {
+                                        obj.insert("reqId".to_owned(), rid);
+                                    }
+                                    let _ = tx.send(payload.to_string());
+                                });
+                            }
                             "permission:respond" => {
                                 let rpc_id = msg.get("rpcId").cloned().unwrap_or(Value::Null);
                                 let option_id = msg
@@ -710,6 +739,105 @@ async fn run_ws_session(
     }
     let remaining = client_count.fetch_sub(1, Ordering::Relaxed).saturating_sub(1);
     cmd_tx.send(RemoteCommand::ClientCountChanged(remaining));
+    Ok(())
+}
+
+/// Hosts the `/ws/tui` persistent PTY WebSocket (shells, editors, agent TUIs), matching
+/// `wssTui` in `agy-pocket/bridge/server.mjs`.
+async fn run_tui_ws_session(
+    mut stream: impl BridgeStream,
+    query: &str,
+    snapshot: Arc<Mutex<RemoteSnapshot>>,
+    bins: Arc<RemoteBins>,
+    pty_registry: PtyRegistry,
+) -> Result<()> {
+    use base64::Engine as _;
+
+    let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+    let req = match TuiRequest::from_query(query, &workspace) {
+        Ok(req) => req,
+        Err(reason) => {
+            let err_msg = json!({
+                "type": "tui:output",
+                "data": base64::engine::general_purpose::STANDARD.encode(format!("\r\n[Orbit] {reason}\r\n")),
+            });
+            let _ = write_ws_text(&mut stream, &err_msg.to_string()).await;
+            return Ok(());
+        }
+    };
+
+    let (session, reattached) = match pty_registry.attach(&req, &bins).await {
+        Ok(pair) => pair,
+        Err(reason) => {
+            let err_msg = json!({
+                "type": "tui:output",
+                "data": base64::engine::general_purpose::STANDARD.encode(format!("\r\n[Orbit] Could not start PTY: {reason}\r\n")),
+            });
+            let _ = write_ws_text(&mut stream, &err_msg.to_string()).await;
+            return Ok(());
+        }
+    };
+
+    let mut rx = session.subscribe();
+    let _ = write_ws_text(&mut stream, &session.meta_event(reattached).to_string()).await;
+    if reattached && let Some(replay) = session.replay_event() {
+        let _ = write_ws_text(&mut stream, &replay.to_string()).await;
+    }
+    session.resize(req.cols, req.rows);
+
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let key = req.key.clone();
+    let session_in = Arc::clone(&session);
+    let registry_in = pty_registry.clone();
+
+    let write = async move {
+        loop {
+            match rx.recv().await {
+                Ok(msg) => {
+                    if write_ws_text(&mut writer, &msg).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    };
+
+    let read = async move {
+        while let Ok(Some(frame)) = read_ws_frame(&mut reader).await {
+            match frame {
+                WsFrame::Text(txt) => {
+                    let Ok(msg) = serde_json::from_str::<Value>(&txt) else { continue };
+                    match msg.get("type").and_then(Value::as_str).unwrap_or_default() {
+                        "input" => {
+                            if let Some(data) = msg.get("data").and_then(Value::as_str) {
+                                session_in.write_input(data);
+                            }
+                        }
+                        "resize" => {
+                            let cols = msg.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
+                            let rows = msg.get("rows").and_then(Value::as_u64).unwrap_or(28) as u16;
+                            session_in.resize(cols, rows);
+                        }
+                        "kill" => {
+                            registry_in.kill_key(&key, &session_in).await;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                WsFrame::Close => break,
+                WsFrame::Ping(_) | WsFrame::Pong => {}
+            }
+        }
+    };
+
+    tokio::select! {
+        () = write => {}
+        () = read => {}
+    }
+    pty_registry.detach(req.key, session).await;
     Ok(())
 }
 
@@ -1618,5 +1746,126 @@ mod tests {
 
         server.stop().await;
         host.abort();
+    }
+
+    async fn connect_ws_path(
+        url: &str,
+        path_and_query: &str,
+        token: &str,
+        fingerprint: &str,
+    ) -> (BufReader<tokio::io::ReadHalf<Box<dyn BridgeStream>>>, tokio::io::WriteHalf<Box<dyn BridgeStream>>) {
+        let endpoint = Endpoint::parse(url).unwrap();
+        let stream = endpoint.connect(Some(fingerprint)).await.unwrap();
+        let (reader, mut writer) = tokio::io::split(stream);
+        let mut reader = BufReader::new(reader);
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let req = format!(
+            "GET {path_and_query} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\n\r\n",
+            endpoint.authority
+        );
+        writer.write_all(req.as_bytes()).await.unwrap();
+        writer.flush().await.unwrap();
+        verify_upgrade(&mut reader, key).await.unwrap();
+        (reader, writer)
+    }
+
+    #[tokio::test]
+    async fn ws_cmd_exec_and_tui_enforce_auth_and_origin() {
+        use base64::Engine as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::orbit::tls::server_identity_at(dir.path()).unwrap();
+        let (events, _remote_rx) = mpsc::unbounded_channel();
+        let token = "slice3-test-token";
+        let initial = RemoteSnapshot {
+            cwd: dir.path().to_string_lossy().into_owned(),
+            ..RemoteSnapshot::default()
+        };
+        let server = RemoteServer::start_on(
+            ([127, 0, 0, 1], 0).into(),
+            token.to_owned(),
+            initial,
+            RemoteBins::default(),
+            events,
+            identity,
+        )
+        .await
+        .unwrap();
+
+        // /ws/tui with a browser Origin header must be rejected with 403.
+        let endpoint = Endpoint::parse(&server.lan_url).unwrap();
+        let mut bad_stream = endpoint.connect(Some(&server.fingerprint)).await.unwrap();
+        let bad_req = format!(
+            "GET /ws/tui?cmd=shell HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\nOrigin: https://evil.example\r\n\r\n",
+            endpoint.authority
+        );
+        bad_stream.write_all(bad_req.as_bytes()).await.unwrap();
+        bad_stream.flush().await.unwrap();
+        let mut buf = [0u8; 256];
+        let n = bad_stream.read(&mut buf).await.unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 403"));
+
+        // cmd:exec over /ws
+        let (mut reader, mut writer) = connect_ws_path(&server.lan_url, "/ws", token, &server.fingerprint).await;
+        write_ws_client_text(
+            &mut writer,
+            &json!({ "type": "cmd:exec", "reqId": "c1", "kind": "shell", "command": "echo ws-exec-ok" }).to_string(),
+        )
+        .await
+        .unwrap();
+        let reply = recv_by_req_id(&mut reader, "c1").await;
+        assert_eq!(reply["type"], "cmd:result");
+        assert_eq!(reply["result"]["exitCode"], 0);
+        assert!(reply["result"]["stdout"].as_str().unwrap().contains("ws-exec-ok"));
+
+        // /ws/tui shell session
+        #[cfg(not(target_os = "android"))]
+        {
+            let (mut tui_r, mut tui_w) = connect_ws_path(
+                &server.lan_url,
+                "/ws/tui?cmd=shell&shellId=ws-test&cols=80&rows=24",
+                token,
+                &server.fingerprint,
+            )
+            .await;
+            let meta_frame = tokio::time::timeout(Duration::from_secs(5), read_ws_frame(&mut tui_r))
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let WsFrame::Text(meta_txt) = meta_frame else { panic!("expected meta frame") };
+            let meta: Value = serde_json::from_str(&meta_txt).unwrap();
+            assert_eq!(meta["type"], "tui:meta");
+            assert_eq!(meta["key"], "shell:ws-test");
+            assert_eq!(meta["reattached"], false);
+
+            if cfg!(windows) {
+                write_ws_client_text(&mut tui_w, &json!({ "type": "input", "data": "\u{1b}[1;1R" }).to_string())
+                    .await
+                    .unwrap();
+            }
+            write_ws_client_text(&mut tui_w, &json!({ "type": "input", "data": "echo tui-ws-ok\r\n" }).to_string())
+                .await
+                .unwrap();
+            let got = tokio::time::timeout(Duration::from_secs(8), async {
+                while let Ok(Some(WsFrame::Text(txt))) = read_ws_frame(&mut tui_r).await {
+                    if let Ok(v) = serde_json::from_str::<Value>(&txt)
+                        && v["type"] == "tui:output"
+                        && let Some(b64) = v["data"].as_str()
+                        && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64)
+                        && String::from_utf8_lossy(&bytes).contains("tui-ws-ok")
+                    {
+                        return true;
+                    }
+                }
+                false
+            })
+            .await
+            .unwrap_or(false);
+            assert!(got, "expected /ws/tui output to contain tui-ws-ok");
+            write_ws_client_text(&mut tui_w, &json!({ "type": "kill" }).to_string()).await.unwrap();
+        }
+
+        server.stop().await;
     }
 }
