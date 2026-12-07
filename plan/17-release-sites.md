@@ -9,3 +9,5 @@
 4. Later: openSUSE Build Service packages. [codex 01a24c8e]
 Also show screenshots of more features on the sites, such as the built-in terminal, app mode with docs, etc. 
 Create 1.0.0-pre after this
+5. The packaged updates (`packaging/`: Inno Setup, `.pkg`, `.deb`, RPM) should run `acrux-ai --restart` after
+   installing, as `install.ps1` / `install.sh` do. Inno Setup also has to replace the running `.exe`.

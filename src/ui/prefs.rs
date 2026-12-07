@@ -20,6 +20,9 @@ pub struct Prefs {
     pub restore_tabs: bool,
     /// Continue interrupted turns when reopening the saved sessions.
     pub autoresume: bool,
+    /// Written by a restart in place, so the new copy restores the tabs even with
+    /// `restore_tabs` off.
+    pub restarting: bool,
     pub show_sidebar: bool,
     pub show_inspector: bool,
     /// Keep the mode-switch shortcuts on screen, even while typing.
@@ -94,6 +97,7 @@ impl Default for Prefs {
             notify_system: true,
             restore_tabs: true,
             autoresume: false,
+            restarting: false,
             show_sidebar: true,
             show_inspector: true,
             show_mode_tips: true,
@@ -161,6 +165,9 @@ pub struct SavedTab {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub stash: String,
     pub interrupted: bool,
+    /// A restart stopped this turn: continue it, whatever `autoresume` says.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
     pub waiting_for_input: bool,
     /// Fallback queued prompts for tabs closed before receiving a real session ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

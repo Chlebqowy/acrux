@@ -15,12 +15,14 @@ use acrux::theme::Theme;
 use acrux::{setup, window};
 
 const HELP: &str = "\
-usage: acrux-ai [--config <file>] [--dump-config]
+usage: acrux-ai [--config <file>] [--dump-config] [--restart]
   -c, --config <file>  load a RON config file
       --dump-config    print the built-in config and exit
+      --restart        ask the running Acrux to restart when idle, and exit
   -h, --help           show this help";
 
 fn main() -> ExitCode {
+    acrux::restart::remember_exe();
     let mut config_path = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -28,6 +30,15 @@ fn main() -> ExitCode {
             "-h" | "--help" => {
                 println!("{HELP}");
                 return ExitCode::SUCCESS;
+            }
+            "--restart" => {
+                return match acrux::restart::request() {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        ExitCode::FAILURE
+                    }
+                };
             }
             "--dump-config" => {
                 // Every theme key with its effective style (built-in < palette < setup).
@@ -74,6 +85,9 @@ fn main() -> ExitCode {
     let outcome = std::panic::catch_unwind(|| run(config_path.as_deref()));
     for report in panic::drain() {
         eprintln!("{report}");
+    }
+    if let Err(error) = acrux::restart::relaunch_if_asked() {
+        eprintln!("error: couldn't restart: {error}");
     }
     match outcome {
         Ok(Ok(())) => ExitCode::SUCCESS,

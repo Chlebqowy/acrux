@@ -83,12 +83,18 @@ Invoke-Step 'cargo build --release --locked' {
 
 Invoke-Step "install into $dest and add a Start menu shortcut" {
     New-Item -ItemType Directory -Force $dest | Out-Null
-    try { Copy-Item -Force (Join-Path $here "target\release\$app.exe") $dest }
-    catch { Stop-With 'Could not replace the program. Close Acrux and run this again.' }
+    $exe = Join-Path $dest "$app.exe"
+    # A running program can't be overwritten, only renamed. Earlier ones go once they have exited.
+    Get-ChildItem $dest -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+    try {
+        if (Test-Path $exe) { Move-Item -Force $exe "$exe.$PID.old" }
+        Copy-Item -Force (Join-Path $here "target\release\$app.exe") $exe
+    } catch { Stop-With 'Could not replace the program. Close Acrux and run this again.' }
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     $link.TargetPath = Join-Path $dest "$app.exe"
     $link.WorkingDirectory = $env:USERPROFILE
     $link.Description = 'Acrux AI'
     $link.Save()
 }
+Invoke-Step 'restart a running Acrux once it is idle' { & (Join-Path $dest "$app.exe") --restart }
 Say "Installed. Start 'Acrux AI' from the Start menu."

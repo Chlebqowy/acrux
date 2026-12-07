@@ -4,6 +4,7 @@
 //! Keys stay clear of text editing (egui takes Ctrl+A/C/V/X/Z/Y/H/K/U/W and the Ctrl/Alt
 //! arrows) and of Ctrl+Alt (AltGr). So Deck's Ctrl+Y (phone bridge) is Ctrl+Shift+L here.
 
+use super::restart::Request;
 use super::terminal;
 use egui::{Id, vec2};
 
@@ -53,6 +54,7 @@ pub enum Run {
     Usage,
     Editor,
     Hex,
+    Restart(super::restart::Request),
     /// Toasts the focused tab's folder.
     Pwd,
     Terminal,
@@ -224,6 +226,9 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "New terminal tab", "/terminal", "f5", Run::Terminal),
     cmd(GLOBAL, "New files tab", "/files", "alt+f", Run::Files),
     cmd(GLOBAL, "Show the current folder", "/pwd", "", Run::Pwd),
+    cmd(GLOBAL, "Restart Acrux when idle", "/restart", "", Run::Restart(Request::WhenIdle)),
+    cmd(GLOBAL, "Restart Acrux now", "/restart now", "", Run::Restart(Request::Now)),
+    cmd(GLOBAL, "Cancel the restart", "/restart cancel", "", Run::Restart(Request::Cancel)),
     cmd(GLOBAL, "New Antigravity tab", "/new-tab agy", "f7", Run::Tab),
     cmd(GLOBAL, "New Claude Code tab", "/new-tab claude", "f8", Run::Tab),
     cmd(GLOBAL, "New Codex tab", "/new-tab codex", "f9", Run::Tab),
@@ -917,6 +922,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             acrux.open_files(None);
         }
         Run::Menu(name) => menus::toggle(acrux, name),
+        Run::Restart(request) => super::restart::request(acrux, request),
         Run::Agent(kind) => {
             if state.as_ref().is_none_or(|s| s.backend != kind) {
                 sidebar::apply(acrux, sidebar::Act::Agent(kind), &ctx);

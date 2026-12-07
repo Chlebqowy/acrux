@@ -7,7 +7,6 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 |---|---|---|
 | [09](plan/09-editor-files.md) | Focused line, Term mode, open file in Files | small |
 | [10](plan/10-build-size.md) | Build size and old worktrees | medium |
-| [11](plan/11-restart.md) | Restart in place, used by updates | medium |
 | [12](plan/12-look.md) | Finish themes, font sets and bubbles | small |
 | [13](plan/13-pairing.md) | Pairing warnings and approval | large |
 | [14](plan/14-remote-client.md) | Meissa connecting like Acrux, full remote control | large |

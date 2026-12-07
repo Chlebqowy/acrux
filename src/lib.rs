@@ -10,6 +10,7 @@
 //! Everything is drawn inside the one native window ([`window`]); popups and overlays are
 //! layers, not extra windows. See `README.md` for an overview and `AGENTS.md` for recipes.
 
+pub mod restart;
 pub mod action;
 pub mod app;
 pub mod components;

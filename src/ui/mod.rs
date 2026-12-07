@@ -30,6 +30,7 @@ mod models;
 pub mod notices;
 pub mod paint;
 pub mod prefs;
+pub mod restart;
 pub mod sidebar;
 pub(crate) mod shortcuts;
 pub mod stream;
@@ -316,6 +317,7 @@ pub struct Acrux {
     next_id: u64,
     pub demo: Option<String>,
     pub quit: bool,
+    pub restart: restart::Restart,
     pub fonts_installed: bool,
     pub drag_tab: Option<usize>,
     pub focus_composer: bool,
@@ -408,6 +410,7 @@ impl Acrux {
             next_id: 1,
             demo,
             quit: false,
+            restart: Default::default(),
             fonts_installed: false,
             drag_tab: None,
             focus_composer: true,
@@ -465,7 +468,8 @@ impl Acrux {
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
             return;
         }
-        if self.prefs.restore_tabs && (!self.prefs.tabs.is_empty() || !self.prefs.parked_sessions.is_empty()) {
+        let restarted = std::mem::take(&mut self.prefs.restarting);
+        if (self.prefs.restore_tabs || restarted) && (!self.prefs.tabs.is_empty() || !self.prefs.parked_sessions.is_empty()) {
             let saved_tabs = self.prefs.tabs.clone();
             let pins: Vec<bool> = saved_tabs.iter().map(|t| t.pinned).collect();
             let mut continuing = std::collections::HashSet::new();
@@ -548,7 +552,7 @@ impl Acrux {
             core::RestoredWork::Waiting
         } else if saved.interrupted {
             match session_id.as_ref() {
-                Some(id) if self.prefs.autoresume && cwd_exists && continuing.insert((backend, id.clone())) => {
+                Some(id) if (self.prefs.autoresume || saved.cut_off) && cwd_exists && continuing.insert((backend, id.clone())) => {
                     core::RestoredWork::Continue(backend, id.clone())
                 }
                 _ => core::RestoredWork::Interrupted,
@@ -1402,17 +1406,17 @@ impl Acrux {
                     title: t.title.clone(),
                     ..Default::default()
                 },
-                TabKind::Agent(h) => Self::save_agent_tab(t, &h.state()),
+                TabKind::Agent(h) => Self::save_agent_tab(t, &h.state(), self.prefs.restarting),
             } })
             .collect();
         self.prefs.parked_sessions = self.parked_sessions.iter()
-            .filter_map(|tab| tab.state().filter(|s| !s.should_quit).map(|s| Self::save_agent_tab(tab, &s)))
+            .filter_map(|tab| tab.state().filter(|s| !s.should_quit).map(|s| Self::save_agent_tab(tab, &s, self.prefs.restarting)))
             .collect();
         self.prefs.active = self.tabs.iter().take(self.active).filter(|t| kept(t)).count();
         self.prefs.save();
     }
 
-    fn save_agent_tab(tab: &Tab, state: &AppState) -> SavedTab {
+    fn save_agent_tab(tab: &Tab, state: &AppState, restarting: bool) -> SavedTab {
         let session_id = state.selected_session_id()
             .filter(|id| !crate::orbit::session_journal::is_placeholder_id(id))
             .map(str::to_owned);
@@ -1434,6 +1438,7 @@ impl Acrux {
                 || matches!(state.restored_work, core::RestoredWork::Continue(..) | core::RestoredWork::Interrupted),
             waiting_for_input: state.paused || state.pending_permission.is_some()
                 || !state.permission_queue.is_empty() || matches!(state.restored_work, core::RestoredWork::Waiting),
+            cut_off: restarting && state.is_working(),
             ..Default::default()
         }
     }
@@ -1519,6 +1524,7 @@ impl Acrux {
             self.set_toast(t);
         }
         cloud::poll(self);
+        restart::poll(self, ctx);
         if crate::orbit::config_host::take_pulled() {
             self.config = AppConfig::load();
             self.prefs = Prefs::load();

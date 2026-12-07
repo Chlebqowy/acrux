@@ -230,6 +230,7 @@ Keywords=ai;agent;claude;codex;antigravity;ollama;
 StartupWMClass=$APP
 EOF
     fi
+    run "$bin_dir/$APP" --restart
     say "Installed. Start it from your app menu or run: $bin_dir/$APP"
     [[ :$PATH: == *":$bin_dir:"* ]] || say "Add $bin_dir to your PATH to run '$APP' from a terminal."
 }
@@ -277,6 +278,7 @@ install_macos() {
 </dict></plist>
 EOF
     fi
+    run "$mac_app/Contents/MacOS/$APP" --restart
     say "Installed: $mac_app"
 }
 
