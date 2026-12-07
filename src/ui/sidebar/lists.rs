@@ -63,7 +63,8 @@ pub(super) fn part_bounds(area: Rect, split: (f32, f32), cloud_focused: bool) ->
 pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let s = v.state.as_deref();
-    let sessions: &[SessionSummary] = s.map(|s| s.sessions.as_slice()).unwrap_or_default();
+    let listed = v.listed.as_deref();
+    let sessions: &[SessionSummary] = listed.map(|s| s.sessions.as_slice()).unwrap_or_default();
     let commands: &[SlashCommandInfo] = s.map(|s| s.slash_commands.as_slice()).unwrap_or_default();
 
     // Sessions heading + New (Orbit mobile's .section-row).
@@ -72,7 +73,7 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     section_label(ui, head.left(), head.center().y + 2.0, None, &label, v.kb(Section::Sessions).is_some(), t);
     let new_w = xs_width(ui, Some(13.0), "New", Btn::Secondary);
     let new = Rect::from_min_max(pos2(head.right() - new_w, head.top()), head.max);
-    let hint = match s {
+    let hint = match listed {
         Some(s) => format!("Create a new {} session", s.backend.label()),
         None => "Open a new agent tab".to_owned(),
     };
@@ -198,7 +199,9 @@ pub(super) fn note(ui: &mut Ui, text: &str, t: &Tokens) {
 
 fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
-    let s = v.state.as_deref();
+    let s = v.listed.as_deref();
+    // Another tab's list: no row is the one shown, and clicking any goes to its tab.
+    let shown = v.state.is_some();
     scroll_list(ui, rect, "acrux-sidebar-sessions", |ui| {
         let Some(s) = s else {
             note(ui, "Pick an agent above to open a tab with its sessions.", t);
@@ -211,7 +214,7 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
             return;
         }
         let kb = v.kb(Section::Sessions);
-        let selected_id = s.selected_session_id();
+        let selected_id = s.selected_session_id().filter(|_| shown);
         let selected_key = sessions.first().filter(|row| row.matches(s.backend, selected_id)).map(SessionSummary::key);
         let scroll_id = ui.make_persistent_id("selected-session");
         let reveal_selected = ui.data_mut(|data| {

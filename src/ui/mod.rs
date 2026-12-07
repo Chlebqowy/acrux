@@ -296,6 +296,8 @@ pub struct Acrux {
     hue_started: f64,
     /// The agent last looked at: its colours stay on the editor, terminal and files.
     last_agent: Option<BackendKind>,
+    /// The agent tab last looked at: its sessions stay listed on tabs without an agent.
+    last_agent_tab: Option<u64>,
     /// The tab whose tool already took the keyboard (`setup::Body`).
     pub tool_focused: Option<u64>,
     /// Sky animation clock: only advances while an agent works (eased).
@@ -392,6 +394,7 @@ impl Acrux {
             hue_to: 0.0,
             hue_started: 0.0,
             last_agent: None,
+            last_agent_tab: None,
             tool_focused: None,
             sky_clock: 0.0,
             busy: 0.0,
@@ -741,9 +744,40 @@ impl Acrux {
         self.add_terminal(cwd, shell, None, None);
     }
 
-    /// The agent whose TUI a terminal tab offers: the one last looked at.
+    /// The agent tab whose sessions the sidebar lists: the focused one, or on a terminal,
+    /// editor, files or app tab the one last looked at (else one of the agent New starts).
+    pub(crate) fn listed_tab(&self) -> Option<&Tab> {
+        let focused = self.focused()?;
+        if focused.agent().is_some() {
+            return Some(focused);
+        }
+        if matches!(focused.kind, TabKind::Usage) {
+            return None;
+        }
+        let agent = self.terminal_agent();
+        let local = |tab: &&Tab| tab.state().is_some_and(|s| !s.remote_peer && s.backend == agent);
+        self.session_tabs()
+            .find(|tab| Some(tab.id) == self.last_agent_tab && local(tab))
+            .or_else(|| self.session_tabs().find(local))
+    }
+
+    /// The folder the focused tab works in, empty when it has none.
+    pub(crate) fn focused_cwd(&self) -> String {
+        let focused = self.focused();
+        self.active_state()
+            .map(|s| s.cwd.clone())
+            .or_else(|| focused.and_then(Tab::terminal).map(|t| t.cwd().to_string()))
+            .or_else(|| focused.and_then(Tab::files).map(|f| f.cwd.to_string_lossy().to_string()))
+            .or_else(|| self.listed_tab().and_then(Tab::state).map(|s| s.cwd.clone()))
+            .unwrap_or_default()
+    }
+
+    /// The agent whose TUI a terminal tab offers: the one last looked at (after a restart
+    /// that opens elsewhere, the first agent tab's).
     pub(crate) fn terminal_agent(&self) -> BackendKind {
-        self.last_agent.unwrap_or(self.config.backend)
+        self.last_agent
+            .or_else(|| self.session_tabs().find_map(|t| t.state().map(|s| s.backend)))
+            .unwrap_or(self.config.backend)
     }
 
     pub(crate) fn cycle_terminal(&mut self) {
@@ -969,9 +1003,14 @@ impl Acrux {
     pub fn new_tab(&mut self, backend: Option<BackendKind>) {
         let (b, cwd) = match self.active_state() {
             Some(s) => (s.backend, s.cwd.clone()),
+            // No agent here: the one whose colours and sessions the sidebar shows.
             None => (
-                self.config.backend,
-                std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+                self.terminal_agent(),
+                self.listed_tab()
+                    .and_then(Tab::state)
+                    .map(|s| s.cwd.clone())
+                    .or_else(|| std::env::current_dir().ok().map(|p| p.to_string_lossy().to_string()))
+                    .unwrap_or_default(),
             ),
         };
         let idx = self.open_agent(backend.unwrap_or(b), cwd, ResumeMode::Fresh, self.demo.clone(), None);
@@ -1572,12 +1611,13 @@ impl Acrux {
         self.hue = self.hue_from + (self.hue_to - self.hue_from) * eased;
         self.sat = 1.0 + 0.14 * (self.hue.abs() / 36.0).min(1.0);
 
-        // Editor, terminal and files have no agent: they keep the last one's colours.
+        // Editor, terminal, files and app tabs have no agent: they keep the last one's colours.
         if let Some(s) = &state {
             self.last_agent = Some(s.backend);
+            self.last_agent_tab = self.focused().map(|t| t.id);
         }
-        let tool = self.focused().is_some_and(|t| t.editor().is_some() || t.terminal().is_some() || t.files().is_some());
-        let agent = state.as_ref().map(|s| s.backend).or_else(|| tool.then(|| self.last_agent.unwrap_or(self.config.backend)));
+        let tool = self.focused().is_some_and(|t| t.agent().is_none() && !matches!(t.kind, TabKind::Usage));
+        let agent = state.as_ref().map(|s| s.backend).or_else(|| tool.then(|| self.terminal_agent()));
         let world = if self.prefs.per_agent_colors { agent } else { None };
         let custom_key = [self.theme.surface.egui(), self.theme.bg.egui(), self.theme.accent.egui()];
         let look_hash = {

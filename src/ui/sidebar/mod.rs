@@ -182,6 +182,8 @@ pub struct View<'a> {
     pub t: &'a Tokens,
     pub config: &'a AppConfig,
     pub state: Option<Arc<AppState>>,
+    /// Whose sessions are listed: `state`, or another tab's when the focused one has no agent.
+    pub listed: Option<Arc<AppState>>,
     pub hide_host_address: bool,
     pub hide_peer_address: bool,
     /// Each agent's own tokens (tiles keep their colour whichever agent is active).
@@ -288,9 +290,12 @@ fn keys(
     rect: Rect,
     nav: &mut SidebarState,
     s: Option<&AppState>,
+    listed: Option<&AppState>,
     cloud: &[(String, String)],
     split: (f32, f32),
 ) -> Vec<Act> {
+    // The state `section`'s rows come from.
+    let of = |section| if section == Section::Sessions { listed } else { s };
     if ui.ctx().egui_wants_keyboard_input() {
         return Vec::new();
     }
@@ -306,7 +311,7 @@ fn keys(
     }
     // On a session row: F2 renames it, Delete arms its delete (a second Delete deletes it).
     if nav.section == Section::Sessions
-        && let Some(x) = s.and_then(|s| s.sessions.get(nav.index))
+        && let Some(x) = listed.and_then(|s| s.sessions.get(nav.index))
     {
         if pressed(&[Key::F2]) {
             acts.push(Act::RenameStart(x.key(), x.title.clone()));
@@ -329,7 +334,7 @@ fn keys(
     for (key, section) in digits.into_iter().zip(Section::ORDER) {
         if pressed(&[key]) {
             nav.section = section;
-            nav.index = entry_index(section, s);
+            nav.index = entry_index(section, of(section));
             nav.open = None;
             moved = true;
         }
@@ -349,7 +354,7 @@ fn keys(
     });
     if let Some(section) = direction.or(tabbed) {
         nav.section = section;
-        nav.index = entry_index(nav.section, s);
+        nav.index = entry_index(nav.section, of(nav.section));
         nav.open = None;
         moved = true;
     }
@@ -362,7 +367,7 @@ fn keys(
             .and_then(|key| neighbor(ui, rect, nav, s, split, key, true));
         if let Some(section) = within {
             nav.section = section;
-            nav.index = entry_index(section, s);
+            nav.index = entry_index(section, of(section));
             moved = true;
         }
     }
@@ -387,7 +392,7 @@ fn keys(
     };
     if across != 0 {
         nav.section = nav.section.step_visible(across, s);
-        nav.index = entry_index(nav.section, s);
+        nav.index = entry_index(nav.section, of(nav.section));
         nav.open = None;
         moved = true;
     }
@@ -399,7 +404,7 @@ fn keys(
         0
     };
     if down != 0 {
-        let len = section_len(nav.section, s, cloud, nav.show_keys);
+        let len = section_len(nav.section, of(nav.section), cloud, nav.show_keys);
         // The first ↑/↓ on a closed list opens it at the current row.
         if matches!(nav.section, Section::Mode | Section::Effort) {
             acts.push(Act::Cycle(nav.section, down));
@@ -417,7 +422,7 @@ fn keys(
         moved = true;
     }
     if nav.section == Section::Sessions
-        && let Some(s) = s.filter(|s| !s.remote_peer)
+        && let Some(s) = listed.filter(|s| !s.remote_peer)
         && let Some(session) = s.sessions.get(nav.index)
     {
         let background = ui.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Enter));
@@ -427,7 +432,7 @@ fn keys(
         }
     }
     if pressed(&[Key::Enter, Key::Space]) {
-        acts.extend(activate(nav, s, cloud));
+        acts.extend(activate(nav, of(nav.section), cloud));
         moved = true;
     }
     if moved {
@@ -449,13 +454,14 @@ impl Component for Sidebar {
         let ctx = ui.ctx().clone();
         self.shell.with(&ctx, |acrux| {
             let state = acrux.active_state();
+            let listed = acrux.listed_tab().and_then(super::Tab::state);
             let tab_id = acrux.focused().map(|tab| tab.id);
             if acrux.sidebar.section == Section::Sessions
                 && let Some((focused_tab, key)) = &acrux.sidebar.session_focus
             {
-                acrux.sidebar.index = state.as_deref().filter(|_| tab_id == Some(*focused_tab))
+                acrux.sidebar.index = listed.as_deref().filter(|_| tab_id == Some(*focused_tab))
                     .and_then(|state| state.sessions.iter().position(|row| row.key() == *key))
-                    .unwrap_or_else(|| entry_index(Section::Sessions, state.as_deref()));
+                    .unwrap_or_else(|| entry_index(Section::Sessions, listed.as_deref()));
             }
             if !cx.focused {
                 acrux.sidebar.keyboard = false;
@@ -470,7 +476,7 @@ impl Component for Sidebar {
                 .iter()
                 .map(|e| (e.id.clone(), e.location_id.clone()))
                 .collect();
-            let mut acts = if mine { keys(ui, rect, &mut acrux.sidebar, state.as_deref(), &rows, (acrux.prefs.sidebar_split, acrux.prefs.cloud_split)) } else { Vec::new() };
+            let mut acts = if mine { keys(ui, rect, &mut acrux.sidebar, state.as_deref(), listed.as_deref(), &rows, (acrux.prefs.sidebar_split, acrux.prefs.cloud_split)) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
                 acrux.sidebar.keyboard = false;
             }
@@ -478,6 +484,7 @@ impl Component for Sidebar {
                 t: &acrux.tokens,
                 config: &acrux.config,
                 state: state.clone(),
+                listed: listed.clone(),
                 hide_host_address: acrux.prefs.peers.iter().any(|peer| peer.builtin && peer.hide_url),
                 hide_peer_address: acrux.prefs.peers.iter().any(|peer| {
                     peer.hide_url && state.as_ref().is_some_and(|s| peer.url.trim() == s.peer_url)
@@ -520,7 +527,7 @@ impl Component for Sidebar {
                     }
                 }
             }
-            acrux.sidebar.session_focus = match (acrux.sidebar.section, tab_id, state.as_deref()) {
+            acrux.sidebar.session_focus = match (acrux.sidebar.section, tab_id, listed.as_deref()) {
                 (Section::Sessions, Some(tab_id), Some(state)) => state.sessions.get(acrux.sidebar.index)
                     .map(|row| (tab_id, row.key())),
                 _ => None,
@@ -548,7 +555,9 @@ pub fn focus_section(acrux: &mut super::Acrux, section: Section, open: bool) {
     }
     let state = acrux.active_state();
     acrux.sidebar.section = section;
-    acrux.sidebar.index = entry_index(section, state.as_deref());
+    let listed = acrux.listed_tab().and_then(super::Tab::state);
+    let rows_of = if section == Section::Sessions { &listed } else { &state };
+    acrux.sidebar.index = entry_index(section, rows_of.as_deref());
     acrux.sidebar.session_focus = None;
     acrux.sidebar.open = (open && state.is_some()).then_some(section);
     acrux.sidebar.keyboard = true;
@@ -774,9 +783,7 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         Act::RenameCancel => end_rename(acrux),
         Act::RenameSave(key, title) => {
             end_rename(acrux);
-            if let Some(session) = acrux.active_state().and_then(|s| s.sessions.iter().find(|x| x.key() == key).cloned()) {
-                acrux.send(Cmd::RenameSession { backend: session.backend, id: session.id, title });
-            }
+            send_listed(acrux, &key, |s| Cmd::RenameSession { backend: s.backend, id: s.id, title });
         }
         Act::ArmDelete(id) => {
             acrux.sidebar.rename = None;
@@ -784,9 +791,7 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         }
         Act::Delete(key) => {
             acrux.sidebar.armed_delete = None;
-            if let Some(session) = acrux.active_state().and_then(|s| s.sessions.iter().find(|x| x.key() == key).cloned()) {
-                acrux.send(Cmd::DeleteSession { backend: session.backend, id: session.id });
-            }
+            send_listed(acrux, &key, |s| Cmd::DeleteSession { backend: s.backend, id: s.id });
         }
         Act::CloudSave => super::cloud::save(acrux),
         Act::CloudSync => super::cloud::sync(acrux),
@@ -797,6 +802,14 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         Act::RunApp(_) => {}
     }
     ctx.request_repaint();
+}
+
+/// Sends a command about the listed session `key` to the tab that lists it.
+fn send_listed(acrux: &super::Acrux, key: &str, cmd: impl FnOnce(crate::orbit::acp::SessionSummary) -> Cmd) {
+    let Some(tab) = acrux.listed_tab() else { return };
+    if let Some(session) = tab.state().and_then(|s| s.sessions.iter().find(|x| x.key() == key).cloned()) {
+        tab.send(cmd(session));
+    }
 }
 
 pub(super) fn select(acrux: &mut super::Acrux, kind: PickerKind, choice: PickerOption) {
