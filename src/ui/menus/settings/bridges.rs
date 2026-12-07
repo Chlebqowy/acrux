@@ -128,6 +128,7 @@ pub fn show(
             Some(url) => pre(ui, &format!("Sharing this tab on {url}"), t),
             None => pre(ui, "Start sharing (Ctrl+Shift+L) to get a pairing link.", t),
         }
+        note(ui, PAIRING_WARNING, t.warning);
         row(ui, |ui| {
             let text = if shared.is_some() { "Stop sharing" } else { "Start sharing" };
             if button(ui, Btn::Secondary, Some(Icon::Phone), text, state.is_some(), t) {
@@ -145,6 +146,9 @@ pub fn show(
     });
     asked
 }
+
+/// What whoever holds the link can do; Orbit shows the same words.
+const PAIRING_WARNING: &str = "A paired device gets full control of this computer: it can run commands, read and     change files and use your signed-in agents. Pair only your own devices and keep the link private.";
 
 /// Orbit mobile's QR drawing, with a white quiet zone for scanners.
 fn paint_qr_code(ui: &mut Ui, data: &str, t: &Tokens) {
