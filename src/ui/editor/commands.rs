@@ -67,8 +67,11 @@ impl EditorState {
                 None
             }
             "wq" => {
+                // A pane that couldn't save (or is still saving) stays.
                 let res = self.active_mut().save_file(demo);
-                self.close_active_pane();
+                if res.is_ok() {
+                    self.close_active_pane();
+                }
                 res.err()
             }
             "open" | "e" => {
@@ -76,7 +79,7 @@ impl EditorState {
                     self.pick_and_open_file()
                 } else {
                     self.open_file(Path::new(arg), None);
-                    Some(format!("Opened {}", leaf_name(arg)))
+                    self.active().remote.is_none().then(|| format!("Opened {}", leaf_name(arg)))
                 }
             }
             "vsplit" | "hsplit" => {

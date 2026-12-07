@@ -22,17 +22,20 @@ pub(in crate::ui) fn open(acrux: &mut Acrux) {
         return;
     }
     let Some(state) = acrux.active_state() else { return };
-    // The browser reads this computer's disk; a peer tab lists its known folders instead.
-    if state.remote_peer {
-        super::toggle_picker(acrux, crate::orbit::state::PickerKind::Workspace);
+    let link = state.remote_peer.then(|| acrux.tab_link(&state));
+    // A peer tab without a link lists the folders it knows.
+    if matches!(link, Some(None)) {
+        super::list_picker(acrux, PickerKind::Workspace);
         return;
     }
-    let mut browser = if acrux.demo.is_some() {
+    let mut browser = if let Some(link) = link.flatten() {
+        FileManagerState::linked(link, &state.cwd, "")
+    } else if acrux.demo.is_some() {
         FileManagerState::demo()
     } else {
         FileManagerState::new(Some(PathBuf::from(&state.cwd)))
     };
-    if !browser.demo && Path::new(&state.cwd) != browser.cwd.as_path() {
+    if !browser.demo && browser.remote.is_none() && Path::new(&state.cwd) != browser.cwd.as_path() {
         browser.browse_str(&state.cwd);
     }
     crate::ui::commands::close_all(acrux);
@@ -70,6 +73,10 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, recent: &[String], env: &Env<'_>)
         return;
     }
     let Some(mut browser) = acrux.menus.workspace.take() else { return };
+    browser.poll();
+    // Recent folders of the computer being browsed.
+    let known = browser.remote.is_some().then(|| acrux.active_state().map(|s| s.folders()).unwrap_or_default());
+    let recent = known.as_deref().unwrap_or(recent);
     let t = &acrux.tokens;
     let screen = ctx.content_rect();
     // Mobile's sheet (480 × 540 pt) fills a phone; on a desktop window it grows with the
@@ -129,8 +136,12 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, recent: &[String], env: &Env<'_>)
         Intent::Use => {
             let path = browser.path_input.trim().to_owned();
             if !path.is_empty() {
-                browser.browse_str(&path);
-                if browser.dir_error.is_empty() {
+                // The other computer answers later: a typed path is listed first, then used.
+                let listed = browser.remote.is_none() || path == browser.cwd.to_string_lossy();
+                if !listed || browser.remote.is_none() {
+                    browser.browse_str(&path);
+                }
+                if listed && !browser.loading() && browser.dir_error.is_empty() {
                     let path = browser.cwd.to_string_lossy().into_owned();
                     let differs = acrux
                         .active_state()
@@ -167,7 +178,11 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
     ui.horizontal(|ui| {
         let (icon, _) = ui.allocate_exact_size(vec2(18.0, 22.0), Sense::hover());
         paint_icon(ui.painter(), Icon::Folder, icon.center(), 15.0, t.fx.agent[0]);
-        ui.label(HEADING.rich("Workspace folder").color(t.text));
+        let heading = match &browser.remote {
+            Some(link) => format!("Workspace folder on {}", link.name),
+            None => "Workspace folder".to_owned(),
+        };
+        ui.label(HEADING.rich(heading).color(t.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
             if widgets::icon_button(ui, r, "Close workspace picker", Icon::Close, 15.0, true, t)
@@ -294,7 +309,7 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         if browser.dirs.is_empty() {
-                            kit::hint(ui, "No subfolders here.", t);
+                            kit::hint(ui, if browser.loading() { "Loading…" } else { "No subfolders here." }, t);
                         }
                         for (i, dir) in browser.dirs.iter().enumerate() {
                             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());

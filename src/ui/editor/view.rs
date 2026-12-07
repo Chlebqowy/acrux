@@ -200,6 +200,8 @@ pub fn show(
         }
     }
 
+    toast = ed.poll_remote().or(toast);
+
     // 1. Toolbar
     let dirty = ed.active().is_dirty();
     let locked = ed.active().unreadable;
@@ -1252,6 +1254,11 @@ fn show_status_bar(
             ui.set_min_height(inner_bar.height());
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+
+                // Which computer the file is on.
+                if let Some(remote) = &ed.active().remote {
+                    status_pill(ui, &remote.status(), fade(t.warning, 0.14), t.warning, Some(fade(t.warning, 0.36)), false);
+                }
 
                 // Micro statusformatl pill (from user's settings.json)
                 status_pill(ui, left_fmt.trim(), t.soft[0], t.accent, Some(fade(t.ramp[1], 0.34)), true);

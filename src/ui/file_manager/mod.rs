@@ -1,12 +1,14 @@
 //! File manager tab, ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`)
 //! and extended with local filesystem operations and full arrow-key navigation.
 
+mod remote;
 mod view;
 
 use std::path::{Path, PathBuf};
 
 use egui::{Key, Modifiers};
 
+use crate::orbit::remote::link::PeerLink;
 use crate::ui::editor::highlight::{detect_filetype, leaf_name};
 
 pub use view::show;
@@ -59,6 +61,9 @@ pub struct FileManagerState {
     pub dir_error: String,
     /// Demo mode uses an in-memory directory tree so screenshots and tests never touch disk.
     pub demo: bool,
+    /// Browsing the linked computer: every path is one of its own and never touches this disk.
+    pub remote: Option<PeerLink>,
+    pending: Vec<remote::Pending>,
 }
 
 impl FileManagerState {
@@ -85,6 +90,8 @@ impl FileManagerState {
             confirm_trash: None,
             dir_error: String::new(),
             demo: false,
+            remote: None,
+            pending: Vec::new(),
         };
         state.browse(&initial);
         state
@@ -108,6 +115,8 @@ impl FileManagerState {
             confirm_trash: None,
             dir_error: String::new(),
             demo: true,
+            remote: None,
+            pending: Vec::new(),
         };
         state.load_demo_dir("~/projects/acrux", None);
         state
@@ -172,10 +181,10 @@ impl FileManagerState {
 
     pub fn tab_label(&self) -> String {
         let name = leaf_name(&self.path_input);
-        if name.is_empty() {
-            "Files".to_owned()
-        } else {
-            format!("Files · {name}")
+        let label = if name.is_empty() { "Files".to_owned() } else { format!("Files · {name}") };
+        match &self.remote {
+            Some(link) => format!("{} · {label}", link.name),
+            None => label,
         }
     }
 
@@ -234,6 +243,11 @@ impl FileManagerState {
     /// Expands leading `~` and navigates to the given directory path string.
     pub fn browse_str(&mut self, raw: &str) {
         let trimmed = raw.trim();
+        // The other computer expands `~` and relative paths itself.
+        if self.remote.is_some() {
+            self.list(trimmed, None);
+            return;
+        }
         if self.demo {
             let target = if trimmed.is_empty() { "~" } else { trimmed };
             self.load_demo_dir(target, None);
@@ -257,6 +271,10 @@ impl FileManagerState {
     }
 
     fn browse_and_select(&mut self, target: &Path, select_name: Option<&str>) {
+        if self.remote.is_some() {
+            self.list(&target.to_string_lossy(), select_name);
+            return;
+        }
         if self.demo {
             self.load_demo_dir(&target.to_string_lossy(), select_name);
             return;
@@ -303,7 +321,9 @@ impl FileManagerState {
 
     pub fn go_up(&mut self) {
         let Some(parent) = self.parent.clone() else { return };
-        let child_name = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned());
+        // `leaf_name` splits at either separator: the path may be another system's.
+        let cwd = self.cwd.to_string_lossy();
+        let child_name = Some(leaf_name(&cwd).to_owned()).filter(|name| !name.is_empty());
         self.browse_and_select(&parent, child_name.as_deref());
     }
 
@@ -348,6 +368,10 @@ impl FileManagerState {
             self.restore_selection(Some(name));
             return Ok(PathBuf::from(path));
         }
+        if self.remote.is_some() {
+            self.create_remote(kind, name);
+            return Ok(PathBuf::from(name));
+        }
 
         let target = self.cwd.join(name);
         if target.exists() {
@@ -376,6 +400,9 @@ impl FileManagerState {
             self.files.retain(|f| f.path != path);
             self.selected_idx = self.selected_idx.min(self.total_entries().saturating_sub(1));
             return Ok(format!("Moved {name} to .orbit-trash"));
+        }
+        if self.remote.is_some() {
+            return Ok(self.trash_remote(path));
         }
         let src = Path::new(path);
         let parent = src.parent().unwrap_or(&self.cwd);

@@ -82,6 +82,19 @@ fn open_file(acrux: &mut Acrux, cwd: &str, file: &Changed, external: bool) {
     let path = files::resolve(cwd, &file.path);
     if acrux.demo.is_some() {
         acrux.set_toast(format!("Open {}", path.display()));
+    } else if acrux.active_state().is_some_and(|s| s.remote_peer) {
+        // The other computer's file: nothing here may stand in for it.
+        let path = std::path::PathBuf::from(&file.path);
+        if external {
+            acrux.open_on_peer(&file.path);
+        } else {
+            acrux.reading.panel = None;
+            if crate::ui::editor::is_previewable(&file.path) {
+                acrux.open_preview(path);
+            } else {
+                acrux.open_editor(Some(path), file.line.map(|n| n as usize));
+            }
+        }
     } else if !path.is_file() {
         acrux.set_toast(format!("{} doesn't exist any more", path.display()));
     } else if external {

@@ -99,10 +99,14 @@ fn toggle_picker(acrux: &mut Acrux, kind: PickerKind) {
 }
 
 fn open_picker(acrux: &mut Acrux, kind: PickerKind) {
-    if kind == PickerKind::Workspace && !acrux.active_state().is_some_and(|s| s.remote_peer) {
+    if kind == PickerKind::Workspace {
         open_workspace(acrux);
         return;
     }
+    list_picker(acrux, kind);
+}
+
+fn list_picker(acrux: &mut Acrux, kind: PickerKind) {
     let Some(state) = acrux.active_state() else { return };
     let index = rows(kind, &state).iter().position(|r| r.selected).unwrap_or(0);
     acrux.overlay = Overlay::Picker { kind, query: String::new(), index };

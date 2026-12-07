@@ -5,6 +5,7 @@
 pub(crate) mod editor;
 pub(crate) mod prompt;
 pub mod pty;
+mod remote;
 pub mod view;
 mod wrap;
 
@@ -17,6 +18,9 @@ use std::sync::Arc;
 use egui::Color32;
 
 use pty::{LocalPty, PtyMsg};
+use remote::Pty;
+
+use crate::orbit::remote::link::PeerLink;
 
 use crate::orbit::backend::BackendKind;
 
@@ -95,7 +99,9 @@ impl vt100::Callbacks for TerminalEvents {
 
 pub struct TerminalState {
     pub(crate) parser: vt100::Parser<TerminalEvents>,
-    pty: Option<LocalPty>,
+    pty: Option<Pty>,
+    /// The shell runs on the linked computer; `cwd` is a folder of its own.
+    pub remote: Option<PeerLink>,
     pub status: TerminalStatus,
     pub cols: u16,
     pub rows: u16,
@@ -123,6 +129,7 @@ impl TerminalState {
         let mut state = Self {
             parser: vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default()),
             pty: None,
+            remote: None,
             status: TerminalStatus::Idle,
             cols: 80,
             rows: 28,
@@ -139,6 +146,22 @@ impl TerminalState {
             selecting: false,
         };
         state.spawn(wake);
+        state
+    }
+
+    /// A shell on the linked computer, starting in `cwd` there.
+    pub fn linked(cwd: String, link: PeerLink) -> Self {
+        let mut state = Self::demo();
+        state.demo = link.is_demo();
+        state.cwd = cwd;
+        let demo = link.is_demo();
+        state.remote = Some(link);
+        if demo {
+            state.parser = vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default());
+            state.parser.process(b"sam@studio-linux:~/projects/weather-station$ ");
+        } else {
+            state.spawn(Arc::new(|| {}));
+        }
         state
     }
 
@@ -160,6 +183,7 @@ impl TerminalState {
         Self {
             parser,
             pty: None,
+            remote: None,
             status: TerminalStatus::Running,
             cols: 80,
             rows: 28,
@@ -187,7 +211,11 @@ impl TerminalState {
         self.selection = None;
         self.selecting = false;
         self.focus_requested = true;
-        match LocalPty::spawn(self.cols, self.rows, Some(&self.cwd), self.shell, self.editor.as_ref(), wake) {
+        let pty = match &self.remote {
+            Some(link) => Ok(Pty::remote(link, &self.cwd, self.cols, self.rows)),
+            None => LocalPty::spawn(self.cols, self.rows, Some(&self.cwd), self.shell, self.editor.as_ref(), wake).map(Pty::Local),
+        };
+        match pty {
             Ok(pty) => {
                 self.pty = Some(pty);
                 self.status = TerminalStatus::Running;
@@ -208,7 +236,7 @@ impl TerminalState {
     /// Shows the next of `agent`'s TUI and the shells, starting it the first time. The one
     /// left behind keeps running. The new one's name, if it changed.
     pub fn cycle(&mut self, agent: BackendKind, wake: Arc<dyn Fn() + Send + Sync>) -> Option<&'static str> {
-        if self.demo || self.editor.is_some() {
+        if self.demo || self.editor.is_some() || self.remote.is_some() {
             return None;
         }
         let options = Shell::cycle_options(agent);
@@ -237,14 +265,18 @@ impl TerminalState {
         if self.demo {
             return "shell";
         }
-        self.pty.as_ref().map_or("shell", LocalPty::shell_name)
+        self.pty.as_ref().map_or("shell", Pty::shell_name)
     }
 
     pub fn tab_label(&self) -> String {
         let dir = self.cwd.rsplit(['/', '\\']).find(|s| !s.is_empty());
-        match dir {
+        let label = match dir {
             Some(name) => format!("Terminal · {name}"),
             None => "Terminal".to_owned(),
+        };
+        match &self.remote {
+            Some(link) => format!("{} · {label}", link.name),
+            None => label,
         }
     }
 
@@ -302,7 +334,8 @@ impl TerminalState {
     /// the visual editor.
     pub fn take_open_file(&mut self) -> Option<String> {
         let path = self.parser.callbacks_mut().open_file.take();
-        let shell = self.editor.is_none() && !matches!(self.shell, Shell::Agent(_));
+        // A file name from the other computer means nothing here.
+        let shell = self.remote.is_none() && self.editor.is_none() && !matches!(self.shell, Shell::Agent(_));
         shell.then_some(path).flatten()
     }
 

@@ -55,6 +55,7 @@ use tokio::sync::mpsc;
 use crate::orbit::backend::{BackendKind, ResumeMode};
 use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::core::{self, Cmd, Globals, TabHandle, TabSpec};
+use crate::orbit::remote::link::PeerLink;
 use crate::orbit::state::{AppState, PickerKind};
 use crate::orbit::theme::Theme;
 use crate::telemetry::Telemetry;
@@ -127,6 +128,9 @@ pub enum TabKind {
     /// Another application's window (`app_tab`).
     App(Box<app_tab::AppTab>),
 }
+
+/// A linked computer and a folder on it.
+pub(crate) type Place = (PeerLink, String);
 
 pub struct Tab {
     pub id: u64,
@@ -485,7 +489,7 @@ impl Acrux {
                 }
                 if saved.kind == "editor" || saved.kind == "hex" {
                     let path = saved.path.as_deref().map(std::path::PathBuf::from).filter(|p| p.is_file());
-                    self.open_editor_as(path, None, saved.kind == "hex");
+                    self.open_editor_in(None, path, None, saved.kind == "hex");
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
@@ -495,7 +499,7 @@ impl Acrux {
                     } else {
                         cwd.clone()
                     };
-                    self.open_terminal(Some(dir), terminal::Shell::parse(&saved.backend).unwrap_or_default());
+                    self.add_terminal(None, Some(dir), terminal::Shell::parse(&saved.backend).unwrap_or_default(), None, None);
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
@@ -505,7 +509,7 @@ impl Acrux {
                     } else {
                         None
                     };
-                    self.open_files(dir);
+                    self.open_files_in(None, dir);
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
@@ -648,6 +652,7 @@ impl Acrux {
     /// Open a new editor tab (or focus an existing one already showing `path`).
     /// Opens a file requested by a shell's `OSC 7777;acrux-edit;<path>` in the visual editor.
     pub(crate) fn open_from_acrux_edit(&mut self, cwd: &str, shell: terminal::Shell, raw: &str) {
+        // Only local shells ask, so the file is this computer's whatever tab is focused.
         let (_, line) = files::split_location(raw);
         let path_part = files::split_location(raw).0;
         let resolved = terminal::resolve_acrux_edit_path(cwd, shell, path_part);
@@ -655,7 +660,8 @@ impl Acrux {
             self.set_toast(format!("acrux-edit: {} doesn't exist", resolved.display()));
             return;
         }
-        self.open_editor(Some(resolved), line.map(|n| n as usize));
+        self.open_editor_in(None, Some(resolved), line.map(|n| n as usize), false);
+        self.set_editor_mode(Some(editor::EditorMode::Visual));
     }
 
     pub fn open_editor(&mut self, path: Option<std::path::PathBuf>, line: Option<usize>) {
@@ -686,10 +692,18 @@ impl Acrux {
 
     /// Like [`Self::open_editor`]; `hex` opens a hex tab (`/hex`), where `line` is a byte offset.
     pub fn open_editor_as(&mut self, path: Option<std::path::PathBuf>, line: Option<usize>, hex: bool) {
+        let Some(place) = self.place() else { return };
+        self.open_editor_in(place, path, line, hex);
+    }
+
+    fn open_editor_in(&mut self, place: Option<Place>, path: Option<std::path::PathBuf>, line: Option<usize>, hex: bool) {
         if let Some(target) = &path {
             let target_str = target.to_string_lossy();
+            let url = place.as_ref().map(|(link, _)| link.url());
             if let Some(i) = self.tabs.iter().position(|t| {
-                t.editor().is_some_and(|ed| ed.hex_tab == hex && ed.open_path() == Some(target_str.as_ref()))
+                t.editor().is_some_and(|ed| {
+                    ed.hex_tab == hex && ed.linked().map(|link| link.url()) == url && ed.open_path() == Some(target_str.as_ref())
+                })
             }) {
                 self.active = i;
                 if let Some(ln) = line
@@ -706,14 +720,21 @@ impl Acrux {
         }
         let mut ed = if hex {
             editor::EditorState::new_hex()
-        } else if self.demo.is_some() && path.is_none() {
+        } else if self.demo.is_some() && path.is_none() && place.is_none() {
             editor::EditorState::demo()
         } else {
             editor::EditorState::new()
         };
+        let local = place.is_none();
+        if let Some((link, base)) = place {
+            ed.link(link, base);
+        }
         if let Some(p) = &path {
             ed.open_file(p, line);
-            self.record_recent_file(&p.to_string_lossy());
+            // Recent files are opened from this computer's disk.
+            if local {
+                self.record_recent_file(&p.to_string_lossy());
+            }
         }
         let id = self.take_id();
         let tab = Tab {
@@ -751,7 +772,57 @@ impl Acrux {
 
     /// Open a new local terminal tab next to the active tab, in `cwd` (or the active tab's folder).
     pub fn open_terminal(&mut self, cwd: Option<String>, shell: terminal::Shell) {
-        self.add_terminal(cwd, shell, None, None);
+        let Some(place) = self.place() else { return };
+        self.add_terminal(place, cwd, shell, None, None);
+    }
+
+    /// The linked computer the focused tab works on, and the folder there. `Some(None)`: this
+    /// computer. `None`: a peer tab without a link, which must not fall back to this disk.
+    pub(crate) fn place(&mut self) -> Option<Option<Place>> {
+        let found = match self.focused() {
+            Some(Tab { kind: TabKind::Files(fm), .. }) => fm.remote.clone().map(|link| (link, fm.cwd.to_string_lossy().into_owned())),
+            Some(Tab { kind: TabKind::Terminal(term), .. }) => term.remote.clone().map(|link| (link, term.cwd().to_owned())),
+            Some(Tab { kind: TabKind::Editor(ed), .. }) => {
+                ed.active().remote.as_ref().map(|remote| (remote.link.clone(), remote.base.clone()))
+            }
+            _ => match self.active_state().filter(|s| s.remote_peer) {
+                Some(state) => match self.tab_link(&state) {
+                    Some(link) => Some((link, state.cwd.clone())),
+                    None => {
+                        self.set_toast("The linked computer is disconnected");
+                        return None;
+                    }
+                },
+                None => None,
+            },
+        };
+        Some(found)
+    }
+
+    /// A typed or listed location as a path where the focused tab works. The other computer
+    /// resolves its own relative paths.
+    pub(crate) fn locate(&mut self, location: &str) -> std::path::PathBuf {
+        if matches!(self.place(), Some(Some(_))) {
+            return files::split_location(location).0.into();
+        }
+        let cwd = self.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
+        files::resolve(&cwd, location)
+    }
+
+    /// Opens a file of the linked computer in its default app there.
+    pub(crate) fn open_on_peer(&mut self, path: &str) {
+        let Some(Some((link, base))) = self.place() else { return };
+        link.request(serde_json::json!({ "type": "file:open", "path": path, "cwd": base }));
+        self.set_toast(format!("Opening it on {}", link.name));
+    }
+
+    /// A peer tab's link, under the saved peer's name (else the address).
+    pub(crate) fn tab_link(&self, state: &AppState) -> Option<PeerLink> {
+        let link = state.peer_link.as_ref()?;
+        let saved = self.prefs.peers.iter().find(|peer| !peer.builtin && peer.url.trim() == link.url());
+        let name = saved.map(|peer| peer.name.clone()).filter(|name| !name.is_empty());
+        let ctx = self.ctx.clone();
+        Some(link.for_tab(name.unwrap_or_else(|| link.name.clone()), Arc::new(move || ctx.request_repaint())))
     }
 
     /// The agent tab whose sessions the sidebar lists: the focused one, or on a terminal,
@@ -776,8 +847,8 @@ impl Acrux {
         let focused = self.focused();
         self.active_state()
             .map(|s| s.cwd.clone())
-            .or_else(|| focused.and_then(Tab::terminal).map(|t| t.cwd().to_string()))
-            .or_else(|| focused.and_then(Tab::files).map(|f| f.cwd.to_string_lossy().to_string()))
+            .or_else(|| focused.and_then(Tab::terminal).filter(|t| t.remote.is_none()).map(|t| t.cwd().to_string()))
+            .or_else(|| focused.and_then(Tab::files).filter(|f| f.remote.is_none()).map(|f| f.cwd.to_string_lossy().to_string()))
             .or_else(|| self.listed_tab().and_then(Tab::state).map(|s| s.cwd.clone()))
             .unwrap_or_default()
     }
@@ -804,7 +875,7 @@ impl Acrux {
             self.set_toast(format!("Open {} in terminal editor", path.display()));
             return;
         }
-        if self.active_state().is_some_and(|state| state.remote_peer) {
+        if self.active_state().is_some_and(|state| state.remote_peer) || !matches!(self.place(), Some(None)) {
             self.set_toast("Open this file’s terminal editor on the peer computer.");
             return;
         }
@@ -816,7 +887,7 @@ impl Acrux {
             Ok(launch) => {
                 let cwd = launch.cwd.as_ref().map(|dir| dir.to_string_lossy().into_owned());
                 let title = path.file_name().map(|name| format!("Edit · {}", name.to_string_lossy()));
-                self.add_terminal(cwd, terminal::Shell::Default, Some(launch), title);
+                self.add_terminal(None, cwd, terminal::Shell::Default, Some(launch), title);
             }
             Err(error) => self.set_toast(error),
         }
@@ -824,14 +895,17 @@ impl Acrux {
 
     fn add_terminal(
         &mut self,
+        place: Option<Place>,
         cwd: Option<String>,
         shell: terminal::Shell,
         editor: Option<apphost::Launch>,
         title: Option<String>,
     ) {
         let demo = self.demo.is_some();
+        let (link, base) = place.map_or((None, None), |(link, base)| (Some(link), Some(base)));
         let dir = cwd
-            .filter(|d| !d.is_empty() && (demo || std::path::Path::new(d).is_dir()))
+            .filter(|d| !d.is_empty() && (demo || link.is_some() || std::path::Path::new(d).is_dir()))
+            .or(base)
             .or_else(|| self.active_state().map(|s| s.cwd.clone()))
             .or_else(|| self.focused().and_then(Tab::terminal).map(|t| t.cwd().to_owned()))
             .or_else(|| self.focused().and_then(Tab::files).map(|f| f.cwd.to_string_lossy().into_owned()))
@@ -840,7 +914,9 @@ impl Acrux {
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_else(|_| ".".to_owned())
             });
-        let term = if demo {
+        let term = if let Some(link) = link {
+            terminal::TerminalState::linked(dir, link)
+        } else if demo {
             let mut t = terminal::TerminalState::demo();
             t.cwd = dir;
             t
@@ -885,6 +961,22 @@ impl Acrux {
 
     /// Open a new file manager tab next to the active tab, starting in `dir` (or the active tab's folder).
     pub fn open_files(&mut self, dir: Option<std::path::PathBuf>) {
+        let Some(place) = self.place() else { return };
+        self.open_files_in(place, dir);
+    }
+
+    fn open_files_in(&mut self, place: Option<Place>, dir: Option<std::path::PathBuf>) {
+        if let Some((link, base)) = place {
+            let target = dir.map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default();
+            let fm = file_manager::FileManagerState::linked(link, &base, &target);
+            let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+            let id = self.take_id();
+            self.tabs.insert(at, Self::blank_tab(id, TabKind::Files(Box::new(fm))));
+            self.active = at;
+            self.focus_composer = false;
+            self.save_tabs();
+            return;
+        }
         let start = dir
             .filter(|p| p.is_dir())
             .or_else(|| self.active_state().map(|s| std::path::PathBuf::from(&s.cwd)).filter(|p| p.is_dir()))
@@ -935,7 +1027,7 @@ impl Acrux {
         let app = match source {
             app_tab::Source::Launch(mut launch) => {
                 if launch.cwd.is_none() {
-                    launch.cwd = self.active_state().map(|s| std::path::PathBuf::from(&s.cwd)).filter(|d| d.is_dir());
+                    launch.cwd = self.active_state().filter(|s| !s.remote_peer).map(|s| std::path::PathBuf::from(&s.cwd)).filter(|d| d.is_dir());
                 }
                 let line = launch.line();
                 self.prefs.recent_apps.retain(|l| *l != line);
@@ -992,8 +1084,11 @@ impl Acrux {
 
     /// Appends a `File: "<path>"` reference to the nearest agent tab's composer draft and switches to it.
     pub fn link_file_to_chat(&mut self, path: &str) {
-        let Some(agent_idx) = self.tabs.iter().position(|t| t.agent().is_some()) else {
-            self.set_toast("Open an agent tab first to link files");
+        // The conversation has to be on the computer the file is on.
+        let url = self.focused().and_then(Tab::files).and_then(|fm| fm.remote.as_ref()).map(|link| link.url().to_owned());
+        let fits = |t: &Tab| t.state().is_some_and(|s| url.as_deref() == s.remote_peer.then_some(s.peer_url.as_str()));
+        let Some(agent_idx) = self.tabs.iter().position(fits) else {
+            self.set_toast("Open an agent tab on that computer first to link files");
             return;
         };
         let reference = format!("File: {}", serde_json::Value::String(path.to_owned()));
@@ -1378,7 +1473,10 @@ impl Acrux {
         // Taken-over windows can't come back after a restart, so they aren't saved.
         let kept = |t: &Tab| {
             t.app().is_none_or(|app| app.command_line().is_some())
-                && t.terminal().is_none_or(|term| term.editor.is_none())
+                && t.terminal().is_none_or(|term| term.editor.is_none() && term.remote.is_none())
+                // A restored tab would read the other computer's paths from this disk.
+                && t.files().is_none_or(|fm| fm.remote.is_none())
+                && t.editor().is_none_or(|ed| ed.linked().is_none())
         };
         self.prefs.tabs = self
             .tabs

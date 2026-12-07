@@ -1,0 +1,92 @@
+//! What a terminal tab talks to: its own PTY, or one on the linked computer (`/ws/tui`).
+
+use std::sync::mpsc::Receiver;
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::pty::{LocalPty, PtyMsg};
+use crate::orbit::remote::link::PeerLink;
+
+pub(super) enum Pty {
+    Local(LocalPty),
+    Remote(RemotePty),
+}
+
+pub(super) struct RemotePty {
+    input: UnboundedSender<Value>,
+    events: Receiver<Value>,
+    exited: std::cell::Cell<bool>,
+}
+
+impl Pty {
+    pub(super) fn remote(link: &PeerLink, cwd: &str, cols: u16, rows: u16) -> Self {
+        // A name of its own, so Restart gets a new shell and not the one still closing.
+        let mut random = [0u8; 8];
+        let _ = getrandom::fill(&mut random);
+        let id = format!("acrux-{:x}", u64::from_le_bytes(random));
+        let (input, events) = link.terminal(&id, cwd, cols, rows);
+        Self::Remote(RemotePty { input, events, exited: Default::default() })
+    }
+
+    pub(super) fn shell_name(&self) -> &str {
+        match self {
+            Self::Local(pty) => pty.shell_name(),
+            Self::Remote(_) => "shell",
+        }
+    }
+
+    pub(super) fn poll(&self) -> Vec<PtyMsg> {
+        let pty = match self {
+            Self::Local(pty) => return pty.poll(),
+            Self::Remote(pty) => pty,
+        };
+        let mut out = Vec::new();
+        for event in pty.events.try_iter() {
+            match event["type"].as_str() {
+                Some("tui:output") => {
+                    let data = event["data"].as_str().unwrap_or_default();
+                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) {
+                        out.push(PtyMsg::Output(bytes));
+                    }
+                }
+                Some("tui:exit") if !pty.exited.replace(true) => {
+                    out.push(PtyMsg::Exited(event["code"].as_i64().map(|code| code as i32)));
+                }
+                Some("tui:lost") if !pty.exited.replace(true) => {
+                    let why = event["message"].as_str().unwrap_or_default();
+                    out.push(PtyMsg::Output(format!("\r\n[{why}]\r\n").into_bytes()));
+                    out.push(PtyMsg::Exited(None));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    pub(super) fn write(&self, data: &str) {
+        match self {
+            Self::Local(pty) => pty.write(data),
+            Self::Remote(pty) => {
+                let _ = pty.input.send(json!({ "type": "input", "data": data }));
+            }
+        }
+    }
+
+    pub(super) fn resize(&self, cols: u16, rows: u16) {
+        match self {
+            Self::Local(pty) => pty.resize(cols, rows),
+            Self::Remote(pty) => {
+                let _ = pty.input.send(json!({ "type": "resize", "cols": cols, "rows": rows }));
+            }
+        }
+    }
+}
+
+impl Drop for RemotePty {
+    fn drop(&mut self) {
+        // Closing the tab ends its shell there; the host would otherwise keep it for a while.
+        let _ = self.input.send(json!({ "type": "kill" }));
+    }
+}

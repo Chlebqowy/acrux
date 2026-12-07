@@ -6,6 +6,7 @@ pub mod commands;
 pub mod config;
 pub mod hex;
 pub mod highlight;
+mod remote;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -113,6 +114,8 @@ pub struct EditorPane {
     pub font_size: f32,
     pub pending_cursor_line: Option<usize>,
     pub focus_editor: bool,
+    /// The file is on the linked computer; `open_path` is a path of its own.
+    pub remote: Option<remote::PaneRemote>,
 }
 
 impl EditorPane {
@@ -143,6 +146,7 @@ impl EditorPane {
             font_size: DEFAULT_FONT_SIZE,
             pending_cursor_line: None,
             focus_editor: true,
+            remote: None,
         }
     }
 
@@ -162,6 +166,9 @@ impl EditorPane {
         let Some(path) = self.open_path.clone() else {
             return Err("Open a file first".into());
         };
+        if let Some(remote) = &self.remote {
+            return Err(format!("Open this file's terminal editor on {}", remote.link.name));
+        }
         let term = if demo {
             TerminalState::demo()
         } else {
@@ -471,45 +478,49 @@ impl EditorPane {
         self.active_col = 1;
         self.match_idx = 0;
         self.pending_cursor_line = Some(1);
-        match self.mode {
-            EditorMode::Hex => match std::fs::read(path) {
-                Ok(bytes) if bytes.len() > MAX_HEX_BYTES => {
-                    self.unreadable = true;
-                    self.hex.clear();
-                    self.file_error = Some(format!("Too large for hex mode (max {} KB).", MAX_HEX_BYTES / 1024));
-                }
-                Ok(bytes) => {
-                    self.hex.load(bytes);
-                    self.git_baseline = None;
-                }
-                Err(e) => {
-                    self.unreadable = true;
-                    self.file_error = Some(format!("Could not read file: {e}"));
-                }
-            },
-            EditorMode::Visual | EditorMode::Preview | EditorMode::Terminal => match std::fs::read(path) {
-                Ok(bytes) => match String::from_utf8(bytes) {
-                    Ok(text) if !text.contains('\0') => {
-                        let normalized = text.replace("\r\n", "\n");
-                        self.saved_content = normalized.clone();
-                        self.draft = normalized;
-                        self.git_baseline = None;
-                        self.spawn_git_baseline(path);
-                        self.reset_history(&self.saved_content.clone());
-                    }
-                    _ => {
-                        self.unreadable = true;
-                        self.saved_content.clear();
-                        self.draft.clear();
-                        self.file_error = Some("Not a text file (UTF-8). Open in Hex mode instead.".into());
-                    }
-                },
-                Err(e) => {
-                    self.unreadable = true;
-                    self.file_error = Some(format!("Could not read file: {e}"));
-                }
-            },
+        if self.remote.is_some() {
+            self.read_remote();
+            return;
         }
+        let read = std::fs::read(path).map_err(|e| format!("Could not read file: {e}"));
+        if self.apply_read(read) {
+            self.spawn_git_baseline(path);
+        }
+    }
+
+    /// Fills the buffer with a file's bytes; true when a text buffer was loaded.
+    fn apply_read(&mut self, read: Result<Vec<u8>, String>) -> bool {
+        let hex = self.mode == EditorMode::Hex;
+        let error = match read {
+            Ok(bytes) if hex && bytes.len() > MAX_HEX_BYTES => {
+                self.hex.clear();
+                format!("Too large for hex mode (max {} KB).", MAX_HEX_BYTES / 1024)
+            }
+            Ok(bytes) if hex => {
+                self.hex.load(bytes);
+                self.git_baseline = None;
+                return false;
+            }
+            Ok(bytes) => match String::from_utf8(bytes) {
+                Ok(text) if !text.contains('\0') => {
+                    let normalized = text.replace("\r\n", "\n");
+                    self.saved_content = normalized.clone();
+                    self.draft = normalized;
+                    self.git_baseline = None;
+                    self.reset_history(&self.saved_content.clone());
+                    return true;
+                }
+                _ => {
+                    self.saved_content.clear();
+                    self.draft.clear();
+                    "Not a text file (UTF-8). Open in Hex mode instead.".into()
+                }
+            },
+            Err(error) => error,
+        };
+        self.unreadable = true;
+        self.file_error = Some(error);
+        false
     }
 
     /// Populates a demo buffer without touching the filesystem.
@@ -544,6 +555,10 @@ impl EditorPane {
             }
             self.file_error = None;
             return Ok(path);
+        }
+        if self.remote.is_some() {
+            // Not saved yet: `poll_remote` says when it is.
+            return Err(self.write_remote(&path));
         }
         let res = match self.mode {
             EditorMode::Hex => std::fs::write(&path, &self.hex.bytes),
@@ -759,9 +774,11 @@ impl EditorState {
             name = format!("{name} (hex)");
         }
         if self.is_dirty() {
-            format!("{name} ●")
-        } else {
-            name
+            name = format!("{name} ●");
+        }
+        match self.linked() {
+            Some(link) => format!("{} · {name}", link.name),
+            None => name,
         }
     }
 
@@ -791,7 +808,9 @@ impl EditorState {
     pub fn open_file(&mut self, path: &Path, line: Option<usize>) {
         let mode = self.file_mode();
         self.active_mut().load_file(path, mode);
-        if let Some(ln) = line {
+        if let Some(remote) = self.active_mut().remote.as_mut() {
+            remote.goto = line;
+        } else if let Some(ln) = line {
             if self.hex_tab {
                 self.active_mut().hex.goto(ln);
             } else {
@@ -805,6 +824,7 @@ impl EditorState {
         let id = self.next_pane_id;
         self.next_pane_id += 1;
         let mut pane = EditorPane::new(id, &self.settings);
+        pane.remote = self.active().remote.as_ref().map(remote::PaneRemote::fresh);
         if let Some(p) = path {
             pane.load_file(p, self.file_mode());
         } else if self.hex_tab {
@@ -1102,6 +1122,10 @@ impl EditorState {
 
     #[cfg(not(target_os = "android"))]
     pub fn pick_and_open_file(&mut self) -> Option<String> {
+        // The system's dialog only sees this computer.
+        if self.active().remote.is_some() {
+            return self.open_bar("open ");
+        }
         let mut dialog = rfd::FileDialog::new();
         if let Some(dir) = self.active().open_path.as_deref().and_then(|p| Path::new(p).parent())
             && dir.is_dir()
@@ -1144,6 +1168,10 @@ impl EditorState {
             BarKind::Shell => {
                 if demo {
                     self.shell_output = Some(format!("$ {line}\n(shell output disabled in demo mode)"));
+                    return None;
+                }
+                if self.active().remote.is_some() {
+                    self.shell_remote(line);
                     return None;
                 }
                 let cwd = self

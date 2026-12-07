@@ -56,6 +56,11 @@ pub fn show(
     keyboard_active: bool,
 ) -> Vec<FileAction> {
     let mut actions = Vec::new();
+    if let Some(toast) = fm.poll() {
+        actions.push(FileAction::Toast(toast));
+    }
+    // Recent files are this computer's.
+    let recent_files = if fm.remote.is_some() { &[] } else { recent_files };
     let base_id = Id::unique(("acrux-files", tab_id));
     let path_id = base_id.with("files-path");
     let new_item_id = base_id.with("files-new-item");
@@ -189,6 +194,9 @@ pub fn show(
 
     // Toolbar (mobile `.tui-toolbar`: Home, Up, + File, + Folder, Refresh, recent files)
     toolbar(ui, base_id, |ui| {
+        if let Some(link) = &fm.remote {
+            TuiKey::new(&link.name, KeyLook::Agent).static_label().show(ui, t).tip(format!("Files on {}", link.url()));
+        }
         if TuiKey::new("Home", KeyLook::Tone(t.info))
             .icon(Icon::Folder, 13.0)
             .show(ui, t)
@@ -482,9 +490,13 @@ pub fn show(
 
         // Subtle keyboard hint footer
         let (hint_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), hint_h), Sense::hover());
-        let count_text = format!("{} folders · {} files", fm.dirs.len(), fm.files.len());
+        let mut count_text = format!("{} folders · {} files", fm.dirs.len(), fm.files.len());
+        if let Some(link) = &fm.remote {
+            count_text = if fm.loading() { format!("Loading from {}…", link.name) } else { format!("{count_text} on {}", link.name) };
+        }
         let keys_text = "↑↓ move · →/Enter open · ←/Bksp up · P path · T/Shift+T term · E edit · O app · C link · Del trash · N new";
-        let left_g = META.galley_ellipsized(ui, keys_text, t.muted, (hint_rect.width() - 140.0).max(40.0));
+        let right_w = META.galley(ui, &count_text, t.muted).size().x.max(130.0) + 10.0;
+        let left_g = META.galley_ellipsized(ui, keys_text, t.muted, (hint_rect.width() - right_w).max(40.0));
         ui.painter().galley(
             pos2(hint_rect.left() + 4.0, hint_rect.center().y - left_g.size().y / 2.0),
             left_g,
@@ -534,6 +546,8 @@ pub fn show(
         actions.push(FileAction::OpenEditor(PathBuf::from(path)));
     } else if let Some((kind, name)) = create_req {
         match fm.create_item(kind, &name) {
+            // `poll` reports it once the other computer has done it.
+            Ok(_) if fm.remote.is_some() => {}
             Ok(created) => {
                 let what = if kind == CreateKind::File { "Created file" } else { "Created folder" };
                 actions.push(FileAction::Toast(format!("{what} {}", leaf_name(&created.to_string_lossy()))));

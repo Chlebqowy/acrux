@@ -108,8 +108,11 @@ pub fn show(
         bar_w,
         restart_w,
         |ui| {
+            if let Some(link) = &term.remote {
+                TuiKey::new(&link.name, KeyLook::Agent).static_label().show(ui, t).tip(format!("Shell on {}", link.url()));
+            }
             let kind = TuiKey::new(&shell_label, KeyLook::Agent).icon(Icon::Terminal, 13.0);
-            if term.editor.is_some() {
+            if term.editor.is_some() || term.remote.is_some() {
                 kind.static_label().show(ui, t).tip(term.cwd());
             } else {
                 let tip = format!("{}\nNext shell or agent TUI (Alt+Shift+J)", term.cwd());

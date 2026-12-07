@@ -330,6 +330,16 @@ impl Component for Body {
                             } else if acrux.demo.is_some() {
                                 let verb = if req.mode == stream::FileOpenMode::Visual { "Edit" } else { "Open" };
                                 acrux.set_toast(format!("{verb} {}", path.display()));
+                            } else if state.remote_peer {
+                                // Its paths are the other computer's: never looked up here.
+                                let path = std::path::PathBuf::from(files::split_location(&req.path).0);
+                                if req.mode == stream::FileOpenMode::Visual {
+                                    acrux.open_editor(Some(path), None);
+                                } else if editor::is_previewable(&path.to_string_lossy()) {
+                                    acrux.open_preview(path);
+                                } else {
+                                    acrux.open_on_peer(&path.to_string_lossy());
+                                }
                             } else if !path.exists() {
                                 acrux.set_toast(format!("{} doesn't exist any more", path.display()));
                             } else if req.mode == stream::FileOpenMode::Visual {
@@ -461,6 +471,9 @@ impl Component for Body {
                                     acrux.open_editor(Some(path), None);
                                 }
                                 file_manager::FileAction::OpenPreview(path) => acrux.open_preview(path),
+                                file_manager::FileAction::OpenExternal(path) if acrux.focused().and_then(|t| t.files()).is_some_and(|fm| fm.remote.is_some()) => {
+                                    acrux.open_on_peer(&path.to_string_lossy());
+                                }
                                 file_manager::FileAction::OpenExternal(path) => {
                                     let p = path.to_string_lossy().into_owned();
                                     acrux.record_recent_file(&p);

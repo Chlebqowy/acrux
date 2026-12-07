@@ -279,7 +279,7 @@ pub fn install(acrux: &mut Acrux, kind: BackendKind, update: bool) {
     if kind == BackendKind::Local {
         let launch = apphost::Launch { program: program.into(), args: args.map(Into::into).to_vec(), cwd: None };
         let title = Some(format!("Install · {}", kind.label()));
-        acrux.add_terminal(None, terminal::Shell::Default, Some(launch), title);
+        acrux.add_terminal(None, None, terminal::Shell::Default, Some(launch), title);
         acrux.overlay = Overlay::None;
         acrux.set_toast("Press \"Check again\" in Accounts when it is done");
         return;

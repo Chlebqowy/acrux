@@ -605,14 +605,13 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             shell.with_loaded(|acrux| acrux.open_terminal(None, which));
         } else if let Some(loc) = hex_arg(line) {
             shell.with_loaded(|acrux| {
-                let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
-                acrux.open_editor_as(Some(super::files::resolve(&cwd, loc)), None, true);
+                let path = acrux.locate(loc);
+                acrux.open_editor_as(Some(path), None, true);
             });
         } else if let Some(loc) = editor_arg(line) {
             shell.with_loaded(|acrux| {
-                let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
                 let (_, ln) = super::files::split_location(loc);
-                let path = super::files::resolve(&cwd, loc);
+                let path = acrux.locate(loc);
                 acrux.open_editor(Some(path), ln.map(|n| n as usize));
             });
         } else if let Some(title) = rename_arg(line) {
@@ -630,8 +629,7 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             app.set_focus(Some(Name::from_static("body")));
             shell.with_loaded(|acrux| {
                 leave_text(acrux);
-                let cwd = acrux.active_state().map(|s| s.cwd.clone()).unwrap_or_default();
-                let path = super::files::resolve(&cwd, dir);
+                let path = acrux.locate(dir);
                 acrux.open_files(Some(path));
             });
         } else if let Some(tab) = settings_tab(line) {
