@@ -1,11 +1,10 @@
 # Plan
 
 Split by part of the code. Give one agent one part at a time, in this order, by sending it e.g.
-`Do plan/10-build-size.md`. Use a new conversation for each part, so it only reads what it needs.
+`Do plan/12-look.md`. Use a new conversation for each part, so it only reads what it needs.
 
 | Part | What | Size |
 |---|---|---|
-| [10](plan/10-build-size.md) | Build size and old worktrees | medium |
 | [12](plan/12-look.md) | Finish themes, font sets and bubbles | small |
 | [13](plan/13-pairing.md) | Pairing warnings and approval | large |
 | [14](plan/14-remote-client.md) | Meissa connecting like Acrux, full remote control | large |
