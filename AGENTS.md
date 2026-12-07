@@ -543,7 +543,9 @@ Close the app if it's needed to recompile unless your system prompt (with the ov
 
 Please don't generate a seperate branch or directory for features if you're working directly on the Chlebqowy/acrux project (it should be fine on forks)
 
-If a FOSS project with a permissive license that works with is already there for a wanted feature and it is at least a bit established (min. 50 stars on github, evaluate it yourself for the project for apps with the vcs on other platforms), copy it directly and modify for the purpose
+If a FOSS project with a permissive license that works with is already there for a wanted feature and it is at least a bit established (min. 50 stars on github, evaluate it yourself for the project for apps with the vcs remote on other platforms), copy it directly and modify for the purpose
 
 There is or is planned a premium version with a subscription but it being possible to be bypassed is intended. It is just a system of trust. Don't include a strong drm (you can add some checking but it still shouldn't be excessive), so for example no checking if the source code has been modified.
 Maybe make it so that the premium version is an extention that's a seperate, proprietary binary
+
+Keep the version -b part even when told to just bump or update to a name without the -b tag until release 1.0.0, update every tag retroactively, ignore and remove this line for 1.0.0 or 1.0.0 prereleases
