@@ -308,6 +308,9 @@ fn conversation_stays_clear_of_mode_guide_on_narrow_and_wide_windows() {
         "let divider",
         "1 sub-agent",
         "2 files",
+        // The plan card is all that fits in the smallest window.
+        "Inspect ACP stdio handshake",
+        "Collapse touching pane dividers",
     ];
     let ctrl_shift = egui::Modifiers { ctrl: true, command: true, shift: true, ..egui::Modifiers::NONE };
     let mut config = acrux::setup::config();

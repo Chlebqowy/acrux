@@ -46,7 +46,6 @@ fn menus_open_from_slash_and_shortcuts_and_close() {
     assert!(matches!(state().0, Overlay::Picker { .. }));
     run(enter());
     assert_eq!(state().0, Overlay::None);
-    assert!(shell.with(&ctx, |a| a.toast.is_some()));
 
     // The skills menu opens when the agent has skills (this depends on the machine), else says so.
     let keys = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };

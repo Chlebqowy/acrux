@@ -241,8 +241,6 @@ fn every_mode_has_a_command_and_a_key() {
         ("/files-mode", Mode::Files),
         ("/terminal-mode", Mode::Terminal),
     ] {
-        w.shell.with(&w.ctx, |a| a.focus_composer = true);
-        w.press(Key::L, CTRL);
         assert_eq!(w.mode(), Mode::Composer, "before {line}");
         w.run(vec![Event::Text(line.to_owned())]);
         w.key(Key::Enter);

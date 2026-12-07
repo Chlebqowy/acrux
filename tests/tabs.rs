@@ -71,9 +71,12 @@ fn key(key: Key) -> Event {
 fn commands_open_switch_move_and_close_tabs() {
     let mut w = Window::new();
     assert_eq!(w.count(), (3, 0));
+    // The ends don't wrap round.
     w.tab(TabCmd::Prev);
-    assert_eq!(w.count(), (3, 2));
+    assert_eq!(w.count(), (3, 0));
     w.tab(TabCmd::Next);
+    assert_eq!(w.count(), (3, 1));
+    w.tab(TabCmd::Prev);
     assert_eq!(w.count(), (3, 0));
     w.tab(TabCmd::New(None));
     assert_eq!(w.count(), (4, 1));
