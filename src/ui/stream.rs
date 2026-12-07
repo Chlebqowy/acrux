@@ -474,8 +474,8 @@ fn part_ui(
             Some((text.clone(), if *is_error { t.danger } else { t.ink(Ink::Muted) }))
         }
         (Kind::Thought, StreamItem::Assistant { thought_expanded, .. }) => {
-            // The whole turn's thinking, one block (see `conversation::parts`).
-            let (thought, thought_seconds) = s.turn_thought(part.item);
+            // Contiguous thinking between text, one block per gap (see `conversation::parts`).
+            let (thought, thought_seconds) = s.thought_group(part.item);
             let label = thought_seconds.map_or_else(|| "Thinking".to_owned(), |secs| format!("Thought for {secs:.1}s"));
             if fold_line(ui, fold_id, &label, *thought_expanded, t.ink(Ink::Muted)) {
                 cmds.push(Cmd::ToggleThought(part.item));
@@ -846,7 +846,13 @@ fn turn_content_hash(
                     delivered.hash(&mut h);
                 }
                 StreamItem::Assistant { thought, thought_expanded, markdown, streaming, .. } => {
-                    thought.len().hash(&mut h);
+                    if part.kind == Kind::Thought {
+                        let (grouped, secs) = s.thought_group(part.item);
+                        grouped.len().hash(&mut h);
+                        secs.map(f32::to_bits).hash(&mut h);
+                    } else {
+                        thought.len().hash(&mut h);
+                    }
                     thought_expanded.hash(&mut h);
                     markdown.len().hash(&mut h);
                     markdown.as_bytes().get(markdown.len().saturating_sub(32)..).hash(&mut h);
@@ -977,8 +983,7 @@ fn stream_parts(
             .map(|(_, p)| p.item)
             .unwrap_or(usize::MAX);
         let turn_start_y = ui.cursor().top();
-        let mut thoughts = Vec::new();
-        let mut replies_and_notes = Vec::new();
+        let mut body_parts = Vec::new();
 
         for (part_idx, part) in turn {
             match part.kind {
@@ -986,18 +991,16 @@ fn stream_parts(
                     draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
                     ui.add_space(MSG_GAP);
                 }
-                Kind::Thought => thoughts.push((part_idx, part)),
                 Kind::Tool(_) => {}
-                Kind::Reply | Kind::Note => replies_and_notes.push((part_idx, part)),
+                Kind::Thought | Kind::Reply | Kind::Note => body_parts.push((part_idx, part)),
             }
         }
 
         let hint = hint.filter(|_| turn_idx == last_turn);
-        let notes_only = thoughts.is_empty()
-            && tool_parts.is_empty()
+        let notes_only = tool_parts.is_empty()
             && hint.is_none()
-            && replies_and_notes.iter().all(|(_, p)| p.kind == Kind::Note);
-        if notes_only && replies_and_notes.is_empty() {
+            && body_parts.iter().all(|(_, p)| p.kind == Kind::Note);
+        if notes_only && body_parts.is_empty() {
             let total_h = (ui.cursor().top() - turn_start_y).max(0.0);
             ui.data_mut(|d| d.insert_temp(height_id, (height_key, total_h)));
             continue;
@@ -1013,7 +1016,7 @@ fn stream_parts(
             cached
         } else {
             let mut turn_markdown = String::new();
-            for &(_, part) in &replies_and_notes {
+            for &(_, part) in &body_parts {
                 if part.kind == Kind::Reply
                     && let Some(StreamItem::Assistant { markdown, .. }) = s.items.get(part.item)
                 {
@@ -1042,10 +1045,6 @@ fn stream_parts(
         // Everything the agent did in the turn, under its avatar and name, along its line.
         let message = ui.push_id(("turn-message", turn_idx), |ui| {
             agent_message(ui, t, author, |ui| {
-                for (part_idx, part) in thoughts {
-                    draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
-                }
-
                 if split.has_regular_tools() {
                     ui.push_id(("turn-tools", turn_idx), |ui| {
                         tools_block(
@@ -1067,7 +1066,7 @@ fn stream_parts(
                     });
                 }
 
-                for (part_idx, part) in replies_and_notes {
+                for (part_idx, part) in body_parts {
                     draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
                 }
 
@@ -1332,5 +1331,93 @@ mod tests {
             assert!(frame(&state, 1, vec![]).is_empty());
             assert!(matches!(frame(&state, 1, vec![button(false)]).as_slice(), [Cmd::ToggleThought(0)]));
         }
+    }
+
+    fn collect_text_y(shape: &Shape, out: &mut Vec<(String, f32)>) {
+        match shape {
+            Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos.y)),
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_text_y(s, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn thinking_windows_render_after_tools_and_between_text() {
+        use crate::orbit::acp::{ToolCallKind, ToolCallStatus};
+        use std::time::Instant;
+
+        let ctx = egui::Context::default();
+        let tokens = Tokens::build(&Theme::deep_space(), None, 0.0, 1.0);
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.tools.push(ToolCallRecord {
+            id: "tool-1".into(),
+            title: "Read file".into(),
+            kind: ToolCallKind::Read,
+            status: ToolCallStatus::Completed,
+            raw_input: String::new(),
+            raw_output: String::new(),
+            diff_preview: None,
+            locations: Vec::new(),
+            parent_id: None,
+            agent_text: None,
+            started_at: Instant::now(),
+            duration_ms: Some(12),
+            expanded: false,
+        });
+        state.items = vec![
+            StreamItem::User { text: "check it".into(), timestamp: String::new(), delivered: true },
+            StreamItem::Assistant {
+                thought: "initial thought".into(),
+                thought_expanded: false,
+                thought_seconds: Some(1.5),
+                markdown: "First reply paragraph".into(),
+                streaming: false,
+                elapsed_secs: None,
+            },
+            StreamItem::ToolInline { tool_call_id: "tool-1".into() },
+            StreamItem::Assistant {
+                thought: "follow-up thought".into(),
+                thought_expanded: false,
+                thought_seconds: Some(0.8),
+                markdown: "Second reply paragraph".into(),
+                streaming: false,
+                elapsed_secs: None,
+            },
+        ];
+
+        let mut reading = Reading::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(720.0, 600.0))),
+            time: Some(0.1),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let mut stream_out = StreamOutput::default();
+            stream_parts(ui, &state, &tokens, &mut reading, false, &[], FoldDefaults::default(), &mut stream_out);
+        });
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            collect_text_y(&clipped.shape, &mut texts);
+        }
+        out.textures_delta.clear();
+
+        let y_of = |needle: &str| {
+            texts
+                .iter()
+                .find(|(text, _)| text.contains(needle))
+                .map(|(_, y)| *y)
+                .unwrap_or_else(|| panic!("missing {needle:?} in {texts:?}"))
+        };
+
+        let tools_y = y_of("1 tool used");
+        let thought_1_y = y_of("Thought for 1.5s");
+        let reply_1_y = y_of("First reply paragraph");
+        let thought_2_y = y_of("Thought for 0.8s");
+        let reply_2_y = y_of("Second reply paragraph");
+
+        assert!(tools_y < thought_1_y, "tools ({tools_y}) should sit above first thinking ({thought_1_y})");
+        assert!(thought_1_y < reply_1_y, "first thinking ({thought_1_y}) should sit above first reply ({reply_1_y})");
+        assert!(reply_1_y < thought_2_y, "second thinking ({thought_2_y}) should sit below first reply ({reply_1_y})");
+        assert!(thought_2_y < reply_2_y, "second thinking ({thought_2_y}) should sit above second reply ({reply_2_y})");
     }
 }

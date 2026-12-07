@@ -331,6 +331,12 @@ impl SecondaryPane {
                 }
             }
             AcpEvent::AgentThoughtChunk(chunk) => {
+                if let Some(StreamItem::Assistant { streaming, markdown, .. }) = self.items.last_mut()
+                    && *streaming
+                    && !markdown.trim_matches('\n').is_empty()
+                {
+                    *streaming = false;
+                }
                 let needs_new = !matches!(
                     self.items.last(),
                     Some(StreamItem::Assistant {
@@ -496,6 +502,7 @@ pub struct AppState {
     // Turn & usage metrics
     pub turn_active: bool,
     pub turn_started_at: Option<Instant>,
+    pub thought_started_at: Option<Instant>,
     pub turn_started_wall: Option<std::time::SystemTime>,
     pub fixed_turn_elapsed_secs: Option<u64>,
     /// Whether the lightweight `[Acrux runtime]` capability note was already sent for this session.
@@ -677,6 +684,7 @@ impl AppState {
             toast: None,
             turn_active: false,
             turn_started_at: None,
+            thought_started_at: None,
             turn_started_wall: None,
             fixed_turn_elapsed_secs: None,
             runtime_context_sent: false,
@@ -1459,46 +1467,71 @@ impl AppState {
             .collect()
     }
 
-    /// Toggles the latest turn's thinking block (its fold state lives on the turn's first
-    /// thinking item, see [`AppState::turn_thought_head`]).
+    /// Toggles the latest thinking window (its fold state lives on that window's first thinking
+    /// item, see [`AppState::thought_group_head`]).
     pub fn toggle_last_thought(&mut self) {
         let last = self.items.iter().rposition(|item| {
             matches!(item, StreamItem::Assistant { thought, .. } if !thought.trim().is_empty())
         });
-        if let Some(head) = last.and_then(|i| self.turn_thought_head(i))
+        if let Some(head) = last.and_then(|i| self.thought_group_head(i))
             && let Some(StreamItem::Assistant { thought_expanded, .. }) = self.items.get_mut(head)
         {
             *thought_expanded = !*thought_expanded;
         }
     }
 
-    /// The first item with thinking in the turn (the items after the latest prompt) that holds
-    /// `item`. A turn shows all its thinking as one block, anchored on that item.
-    pub fn turn_thought_head(&self, item: usize) -> Option<usize> {
-        let start = self.items[..=item.min(self.items.len().checked_sub(1)?)]
+    /// The first item with thinking in the contiguous thinking group (between prompts, notes, or
+    /// assistant reply text) that holds `item`. Consecutive thoughts separated only by tool calls
+    /// share one thinking window anchored on that item; any reply text splits them into separate
+    /// windows.
+    pub fn thought_group_head(&self, item: usize) -> Option<usize> {
+        let idx = item.min(self.items.len().checked_sub(1)?);
+        let start = self.items[..idx]
             .iter()
-            .rposition(|it| matches!(it, StreamItem::User { .. }))
+            .rposition(breaks_thought_group)
             .map_or(0, |i| i + 1);
-        (start..self.items.len())
-            .take_while(|&i| !matches!(self.items[i], StreamItem::User { .. }))
-            .find(|&i| matches!(&self.items[i], StreamItem::Assistant { thought, .. } if !thought.trim().is_empty()))
+        for i in start..self.items.len() {
+            match &self.items[i] {
+                StreamItem::Assistant { thought, markdown, .. } => {
+                    if !thought.trim().is_empty() {
+                        return Some(i);
+                    }
+                    if !markdown.trim_matches('\n').is_empty() {
+                        break;
+                    }
+                }
+                other if breaks_thought_group(other) => break,
+                _ => {}
+            }
+        }
+        None
     }
 
-    /// All thinking of the turn starting at `head` (see [`AppState::turn_thought_head`]), joined
-    /// in order, and the latest "thought for" time among its pieces.
-    pub fn turn_thought(&self, head: usize) -> (String, Option<f32>) {
+    /// All thinking in the contiguous thinking group starting at `head` (see
+    /// [`AppState::thought_group_head`]), joined in order, and the total thinking time of that
+    /// group. Stops at any prompt, note, or assistant reply text.
+    pub fn thought_group(&self, head: usize) -> (String, Option<f32>) {
         let mut text = String::new();
-        let mut seconds = None;
-        for item in self.items.iter().skip(head).take_while(|it| !matches!(it, StreamItem::User { .. })) {
-            if let StreamItem::Assistant { thought, thought_seconds, .. } = item {
-                let piece = thought.trim();
-                if !piece.is_empty() {
-                    if !text.is_empty() {
-                        text.push_str("\n\n");
+        let mut seconds: Option<f32> = None;
+        for item in self.items.iter().skip(head) {
+            match item {
+                StreamItem::User { .. } | StreamItem::SystemNote { .. } => break,
+                StreamItem::ToolInline { .. } => {}
+                StreamItem::Assistant { thought, thought_seconds, markdown, .. } => {
+                    let piece = thought.trim();
+                    if !piece.is_empty() {
+                        if !text.is_empty() {
+                            text.push_str("\n\n");
+                        }
+                        text.push_str(piece);
+                        if let Some(secs) = thought_seconds {
+                            *seconds.get_or_insert(0.0) += *secs;
+                        }
                     }
-                    text.push_str(piece);
+                    if !markdown.trim_matches('\n').is_empty() {
+                        break;
+                    }
                 }
-                seconds = thought_seconds.or(seconds);
             }
         }
         (text, seconds)
@@ -1752,7 +1785,9 @@ impl AppState {
         });
         self.turn_active = true;
         self.randomize_thinking_anim();
-        self.turn_started_at = Some(Instant::now());
+        let now = Instant::now();
+        self.turn_started_at = Some(now);
+        self.thought_started_at = Some(now);
         self.turn_started_wall = Some(std::time::SystemTime::now());
         self.fixed_turn_elapsed_secs = None;
         self.stream_auto_follow = true;
@@ -1942,9 +1977,18 @@ impl AppState {
                     self.output_tokens = self.output_tokens.saturating_add(delta);
                     self.used_tokens = self.used_tokens.saturating_add(delta);
                 }
+                if self.turn_active && self.turn_started_at.is_some() {
+                    self.thought_started_at = Some(Instant::now());
+                }
             }
             AcpEvent::AgentThoughtChunk(chunk) => {
                 self.measure_stream(&chunk);
+                if let Some(StreamItem::Assistant { streaming, markdown, .. }) = self.items.last_mut()
+                    && *streaming
+                    && !markdown.trim_matches('\n').is_empty()
+                {
+                    *streaming = false;
+                }
                 self.ensure_streaming_assistant();
                 if let Some(StreamItem::Assistant {
                     thought,
@@ -1953,7 +1997,8 @@ impl AppState {
                 }) = self.items.last_mut()
                 {
                     thought.push_str(&chunk);
-                    if let Some(start) = self.turn_started_at {
+                    if self.turn_active && self.turn_started_at.is_some() {
+                        let start = *self.thought_started_at.get_or_insert_with(Instant::now);
                         *thought_seconds = Some(start.elapsed().as_secs_f32());
                     }
                 }
@@ -2068,15 +2113,19 @@ impl AppState {
             AcpEvent::PromptFinished { stop_reason } => {
                 self.local_status = None;
                 self.turn_active = false;
+                self.thought_started_at = None;
                 self.turn_started_wall = None;
                 let elapsed = self.turn_started_at.map(|t| t.elapsed().as_secs_f32());
+                for item in &mut self.items {
+                    if let StreamItem::Assistant { streaming, .. } = item {
+                        *streaming = false;
+                    }
+                }
                 if let Some(StreamItem::Assistant {
-                    streaming,
                     elapsed_secs,
                     ..
                 }) = self.items.last_mut()
                 {
-                    *streaming = false;
                     *elapsed_secs = elapsed;
                 }
                 if matches!(stop_reason.as_str(), "cancelled" | "error") {
@@ -2102,8 +2151,11 @@ impl AppState {
                 if !is_auxiliary_rpc_error(&context) {
                     self.local_status = None;
                     self.turn_active = false;
-                    if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
-                        *streaming = false;
+                    self.thought_started_at = None;
+                    for item in &mut self.items {
+                        if let StreamItem::Assistant { streaming, .. } = item {
+                            *streaming = false;
+                        }
                     }
                     if matches!(self.items.last(), Some(StreamItem::User { .. })) {
                         self.mark_last_user_undelivered();
@@ -2124,6 +2176,7 @@ impl AppState {
                 self.opening_session_id = None;
                 self.local_status = None;
                 self.turn_active = false;
+                self.thought_started_at = None;
                 self.connection = ConnectionState::Error;
                 if matches!(self.items.last(), Some(StreamItem::User { .. })) {
                     self.mark_last_user_undelivered();
@@ -2161,12 +2214,15 @@ impl AppState {
                 self.pending_permission = None;
                 self.permission_queue.clear();
                 self.turn_active = false;
+                self.thought_started_at = None;
             }
             AcpEvent::PeerHistory { id, events, streaming } => {
                 if self.session_id.as_deref() == Some(&id) {
                     self.items.clear();
                     self.turn_changed_files.clear();
                     self.tools.clear();
+                    self.turn_active = false;
+                    self.thought_started_at = None;
                     for event in events {
                         self.handle_acp_event(event);
                     }
@@ -2291,6 +2347,9 @@ impl AppState {
                     duration_ms: None,
                     expanded: false,
                 });
+                if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
+                    *streaming = false;
+                }
                 self.items.push(StreamItem::ToolInline { tool_call_id: syn_id.clone() });
             }
             synthetic_parent_id = Some(syn_id.clone());
@@ -2350,6 +2409,9 @@ impl AppState {
             self.tools.push(rec);
             self.inspector_tool_index = self.tools.len().saturating_sub(1);
             if is_new {
+                if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
+                    *streaming = false;
+                }
                 self.items.push(StreamItem::ToolInline { tool_call_id: id });
             }
         }
@@ -2365,6 +2427,14 @@ impl AppState {
                 } else {
                     ToolCallStatus::Completed
                 };
+            }
+        }
+
+        if self.turn_active && self.turn_started_at.is_some() {
+            if self.tools.iter().any(|t| t.status.is_active()) {
+                self.thought_started_at = None;
+            } else {
+                self.thought_started_at = Some(Instant::now());
             }
         }
     }
@@ -2403,6 +2473,14 @@ impl AppState {
             .notice
             .filter(|n| n.level == crate::orbit::usage::UsageLevel::Limit)
             .map(|n| (n.title, n.body))
+    }
+}
+
+fn breaks_thought_group(item: &StreamItem) -> bool {
+    match item {
+        StreamItem::User { .. } | StreamItem::SystemNote { .. } => true,
+        StreamItem::Assistant { markdown, .. } => !markdown.trim_matches('\n').is_empty(),
+        StreamItem::ToolInline { .. } => false,
     }
 }
 
