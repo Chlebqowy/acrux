@@ -17,6 +17,7 @@ use std::time::Duration;
 mod auth;
 pub(crate) mod diagnostics;
 mod files;
+mod rc;
 mod pty;
 mod setup;
 mod sync;
@@ -153,6 +154,7 @@ struct Hosted {
     git: Arc<Mutex<()>>,
     /// What `bridge:pairing_info` answers.
     pairing: Arc<Value>,
+    rc: rc::RemoteControl,
     /// This connection comes from the computer itself.
     local: bool,
 }
@@ -480,7 +482,7 @@ async fn run_ws_session(
     cmd_tx: RemoteSender,
     hosted: Hosted,
 ) -> Result<()> {
-    let Hosted { bins, versions: version_cache, auth, git, pairing, local, .. } = hosted;
+    let Hosted { bins, versions: version_cache, auth, git, pairing, local, rc, .. } = hosted;
     let count = client_count.fetch_add(1, Ordering::Relaxed) + 1;
     cmd_tx.send(RemoteCommand::ClientCountChanged(count));
 
@@ -537,6 +539,10 @@ async fn run_ws_session(
             let _ = tx.send(setup::local_status(&ollama).await.to_string());
         });
     }
+
+    // This device's own view of Claude Remote Control, sent again whenever it changes.
+    let rc_client = rc.client(local);
+    let rc_updates = rc_client.forward(direct_tx.clone());
 
     let write = async move {
         loop {
@@ -787,6 +793,13 @@ async fn run_ws_session(
                                 // Only Termux's bridge can do this; sharing from Acrux is already on the LAN.
                                 reply(json!({ "type": "bridge:error", "message": "LAN hosting can only be enabled from the local Android Termux connection." }));
                             }
+                            "claude:rc_status" => reply(rc_client.status()),
+                            "claude:rc_start" => {
+                                let workspace = snapshot.lock().await.cwd.clone();
+                                let cwd = msg["cwd"].as_str().filter(|s| !s.is_empty()).unwrap_or(&workspace);
+                                reply(rc_client.start(std::path::PathBuf::from(cwd)).await);
+                            }
+                            "claude:rc_stop" => reply(rc_client.stop().await),
                             "permission:respond" => {
                                 let rpc_id = msg.get("rpcId").cloned().unwrap_or(Value::Null);
                                 let option_id = msg
@@ -841,6 +854,7 @@ async fn run_ws_session(
         () = write => {}
         () = read => {}
     }
+    rc_updates.abort();
     let remaining = client_count.fetch_sub(1, Ordering::Relaxed).saturating_sub(1);
     cmd_tx.send(RemoteCommand::ClientCountChanged(remaining));
     Ok(())
