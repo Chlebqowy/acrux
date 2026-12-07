@@ -53,6 +53,8 @@ pub enum Run {
     Usage,
     Editor,
     Hex,
+    /// Toasts the focused tab's folder.
+    Pwd,
     Terminal,
     /// The focused terminal tab's next shell or agent TUI.
     TerminalKind,
@@ -221,6 +223,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "New hex editor tab", "/hex", "", Run::Hex),
     cmd(GLOBAL, "New terminal tab", "/terminal", "f5", Run::Terminal),
     cmd(GLOBAL, "New files tab", "/files", "alt+f", Run::Files),
+    cmd(GLOBAL, "Show the current folder", "/pwd", "", Run::Pwd),
     cmd(GLOBAL, "New Antigravity tab", "/new-tab agy", "f7", Run::Tab),
     cmd(GLOBAL, "New Claude Code tab", "/new-tab claude", "f8", Run::Tab),
     cmd(GLOBAL, "New Codex tab", "/new-tab codex", "f9", Run::Tab),
@@ -451,7 +454,7 @@ pub fn find(line: &str) -> Option<&'static Command> {
         "/focus-sidebar" => "/sidebar-mode",
         "/focus-inspector" => "/inspector-mode",
         "/cd" => "/workspace",
-        "/edit" => "/editor",
+        "/edit" | "/open" => "/editor",
         "/shell" | "/term" => "/terminal",
         "/fm" => "/files",
         other => other,
@@ -481,10 +484,10 @@ fn has_argument(line: &str) -> bool {
     line.strip_prefix("/theme ").and_then(ThemeMode::parse).is_some()
         || settings_tab(line).is_some()
         || editor_arg(line).is_some()
+        || hex_arg(line).is_some()
         || rename_arg(line).is_some()
         || rc_arg(line).is_some()
         || files_arg(line).is_some()
-        || hex_arg(line).is_some()
         || shell_arg(line).is_some()
 }
 
@@ -496,6 +499,7 @@ fn shell_arg(line: &str) -> Option<terminal::Shell> {
 fn editor_arg(line: &str) -> Option<&str> {
     line.strip_prefix("/editor ")
         .or_else(|| line.strip_prefix("/edit "))
+        .or_else(|| line.strip_prefix("/open "))
         .map(str::trim)
         .filter(|s| !s.is_empty())
 }
@@ -900,6 +904,10 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::Usage => acrux.open_usage(&ctx),
         Run::Editor => acrux.open_editor(None, None),
         Run::Hex => acrux.open_editor_as(None, None, true),
+        Run::Pwd => {
+            let cwd = acrux.focused_cwd();
+            acrux.set_toast(if cwd.is_empty() { "(default workspace)".to_owned() } else { cwd });
+        }
         Run::Terminal => acrux.open_terminal(None, terminal::Shell::Default),
         Run::TerminalKind => acrux.cycle_terminal(),
         Run::Files => {
