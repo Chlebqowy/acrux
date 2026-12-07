@@ -8,6 +8,7 @@
 //! it.
 
 mod about;
+mod accounts;
 mod actions;
 mod agents;
 mod bridges;
@@ -33,7 +34,8 @@ use crate::ui::{Acrux, Overlay};
 use crate::orbit::state::AppState;
 use form::Form;
 pub(crate) use actions::{Ask, execute_tos_action};
-pub use actions::{Report, join_remote_control, open_remote_control, sign_in};
+pub use accounts::sign_in;
+pub use actions::{Report, join_remote_control, open_remote_control};
 
 const WIDTH: f32 = 760.0;
 const HEIGHT: f32 = 640.0;
@@ -108,11 +110,14 @@ pub struct SettingsState {
     query: String,
     /// The last sync's output, filled by a background thread.
     report: actions::Report,
+    /// Sign-ins and installs, which keep running while the window is closed.
+    accounts: accounts::Accounts,
 }
 
 /// Draws the window while `acrux.overlay` is [`Overlay::Settings`] (and while it leaves).
 /// `state` is the focused agent tab's, if it is one.
 pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &Env<'_>) {
+    accounts::poll(acrux);
     let open = acrux.overlay == Overlay::Settings;
     let scrim = fx::presence(ctx, Id::unique("acrux-settings-scrim"), open, Motion::Scrim);
     let p = fx::presence(ctx, Id::unique("acrux-settings-sheet"), open, Motion::Sheet);
@@ -202,7 +207,7 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                         SettingsTab::General => asked = general::general(ui, acrux, &t),
                         SettingsTab::Look => look::show(ui, acrux, &mut draft, &t),
                         SettingsTab::Agents => agents::defaults(ui, &mut draft, &t),
-                        SettingsTab::Accounts => asked = agents::accounts(ui, state, &t),
+                        SettingsTab::Accounts => asked = accounts::show(ui, &mut acrux.menus.form.accounts, state, &t),
                         SettingsTab::Bridges => {
                             asked = bridges::show(ui, &mut draft, state, &mut acrux.menus.form.error, &t);
                         }

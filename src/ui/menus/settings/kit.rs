@@ -357,11 +357,32 @@ pub fn colour_field_or(ui: &mut Ui, name: &str, value: &mut String, default: Opt
 
 /// `.tool-pre`: a code box.
 pub fn pre(ui: &mut Ui, text: &str, t: &Tokens) {
+    code_box(ui, t, |ui| code_text(ui, text, t));
+}
+
+/// [`pre`] for a growing log: at most `max_h` tall, scrolled to its end.
+pub fn pre_log(ui: &mut Ui, id: &str, text: &str, max_h: f32, t: &Tokens) {
+    code_box(ui, t, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt(id)
+            .max_height(max_h - 18.0)
+            .min_scrolled_height(max_h - 18.0)
+            .auto_shrink([false, true])
+            .stick_to_bottom(true)
+            .show(ui, |ui| code_text(ui, text, t));
+    });
+}
+
+fn code_text(ui: &mut Ui, text: &str, t: &Tokens) {
+    let g = CODE.galley_wrapped(ui, text, t.text2, ui.available_width());
+    text_block(ui, g, t.text2);
+}
+
+fn code_box(ui: &mut Ui, t: &Tokens, add: impl FnOnce(&mut Ui)) {
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(S3 as i8, S2 as i8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let g = CODE.galley_wrapped(ui, text, t.text2, ui.available_width());
-        text_block(ui, g, t.text2);
+        add(ui);
     });
     let r = inner.response.rect;
     let rad = t.surface.ctrl_radius;

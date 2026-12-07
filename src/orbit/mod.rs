@@ -6,6 +6,7 @@
 pub mod config_host;
 pub mod acp;
 pub mod agents;
+pub(crate) mod auth;
 pub mod backend;
 pub mod checkpoint;
 pub mod claude_models_api;

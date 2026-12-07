@@ -104,7 +104,7 @@ src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.r
                     queued commands from that sharing session.
                     `remote/` holds the hosted side of `agy-pocket/bridge/server.mjs`, one file per
                     area: files (messages and `GET /api/file`), diagnostics, pty (`/ws/tui` persistent PTYs and `cmd:exec`), auth
-                    (`auth:*` CLI sign-in over pipes), sync (`cloud:*`, `sync:*` on `orbit::{cloud,sync}`),
+                    (`auth:*`, re-exporting `orbit::auth`), sync (`cloud:*`, `sync:*` on `orbit::{cloud,sync}`),
                     setup (`setup:*`, `local:status`, pairing info), rc (`claude:rc_*` on
                     `orbit::claude_rc`; only the device that started a session and this computer see its link).
 src/orbit/usage/    per-agent usage & rate-limit fetching ported from Orbit mobile (`bridge/server.mjs`
@@ -192,8 +192,11 @@ src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings):
                     with a tab rail. mod (sheet, rail, Save/Cancel), kit (mobile's controls),
                     form (the draft of AppConfig + Prefs: agents, budgets, bridges, editor,
                     custom theme colours, sync), one file per tab (general+keys, look,
-                    agents+accounts+editor, bridges, sync, about), actions (save, terminal
-                    install/sign-in, bridge connect, background git sync). A peer's saved workspace
+                    agents+editor, accounts, bridges, sync, about), actions (save, bridge
+                    connect, background git sync). accounts installs and signs in inside the app:
+                    CLI sign-ins and installers run over pipes (`orbit::auth`, shared with the hosted
+                    bridge), events arriving on a broadcast channel; Ollama's installers need
+                    answers, so they run in a terminal tab. Demo runs only fake the events. A peer's saved workspace
                     is sent with new-session requests. The sidebar can hide peer addresses, and
                     the QR code uses the same Orbit link as Copy pairing link. General, theme,
                     agent colours, system font and effects apply at once. None uses solid fills
@@ -203,8 +206,8 @@ src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings):
                     Gemini and Codex with a selected base branch. Directional operations share
                     the background sync lock and branch conflicts stop the operation. Shown over the usage view
                     too (`menus::show_without_agent`)
-src/ui/system.rs    platform helpers for Settings: install/sign-in commands in a terminal window
-                    and reading the OS UI font
+src/ui/system.rs    platform helpers for Settings: the install/sign-in command constants and reading
+                    the OS UI font
 src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the keymap, the `/commands`
                     typed in the composer (`intercept`), the slash menu/sidebar list (`advertise`) and
                     the sidebar's keys pane all read it. `Run` = what it does. Add a row here for any new action

@@ -68,6 +68,8 @@ pub const BADGE: TextStyle = TextStyle::new(Sans, W600, 9.5);
 
 /// Code blocks, tool input/output, tool titles, slash commands, URLs.
 pub const CODE: TextStyle = TextStyle::new(Mono, W400, 12.0).line_height(1.5);
+/// Orbit mobile's one-time sign-in code.
+pub const DEVICE_CODE: TextStyle = TextStyle::new(Mono, W700, 16.0).tracking(0.08);
 /// One line of code-like text in a row (tool titles, commands, a URL field).
 pub const CODE_LINE: TextStyle = TextStyle::new(Mono, W400, 12.0);
 /// The name column of a menu row (slash commands, models).

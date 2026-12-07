@@ -1,10 +1,8 @@
-//! What Settings asks of the computer itself, per platform: a terminal window for commands the
-//! user has to answer (agent installs and sign-ins), and the system's UI font.
+//! What Settings asks of the computer itself, per platform: the official commands that install
+//! and sign in to the agents (constants, never user text), and the system's UI font.
 
 use std::path::PathBuf;
 use std::process::Command;
-#[cfg(not(windows))]
-use std::process::Stdio;
 
 use crate::orbit::backend::BackendKind;
 
@@ -46,70 +44,6 @@ pub fn sign_in_command(kind: BackendKind) -> Option<&'static str> {
         BackendKind::Codex => Some("codex login"),
         BackendKind::Local => None,
     }
-}
-
-/// The terminals to try on Linux and the BSDs, with the arguments that go before the command.
-#[cfg(not(windows))]
-const TERMINALS: [(&str, &[&str]); 12] = [
-    ("x-terminal-emulator", &["-e"]),
-    ("kitty", &[]),
-    ("foot", &[]),
-    ("alacritty", &["-e"]),
-    ("ghostty", &["-e"]),
-    ("wezterm", &["start", "--"]),
-    ("ptyxis", &["--"]),
-    ("kgx", &["--"]),
-    ("gnome-terminal", &["--"]),
-    ("konsole", &["-e"]),
-    ("xfce4-terminal", &["-x"]),
-    ("xterm", &["-e"]),
-];
-
-/// Runs `command` (one of the constants above, never user text) in a new terminal window that
-/// stays open until the user closes it.
-#[cfg(windows)]
-pub fn run_in_terminal(command: &str) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-
-    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    let mut child = Command::new("cmd.exe")
-        .args(["/D", "/K"])
-        .raw_arg(command)
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn run_in_terminal(command: &str) -> Result<(), String> {
-    let spawn = |program: &str, args: &[&str]| {
-        Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            // Reap it when it exits, without waiting here.
-            .map(|mut child| {
-                std::thread::spawn(move || child.wait());
-            })
-    };
-    if cfg!(target_os = "macos") {
-        let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{command}\"\nend tell");
-        return spawn("osascript", &["-e", &script]).map_err(|e| e.to_string());
-    }
-    let held = format!("{command}; echo; echo 'Done. Press Enter to close.'; read -r _");
-    let chosen = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
-    let candidates = chosen.iter().map(|t| (t.as_str(), &["-e"][..])).chain(TERMINALS);
-    for (program, before) in candidates {
-        let args: Vec<&str> = before.iter().copied().chain(["sh", "-c", &held]).collect();
-        if spawn(program, &args).is_ok() {
-            return Ok(());
-        }
-    }
-    Err("no terminal emulator found (set $TERMINAL)".to_owned())
 }
 
 fn font_path() -> Option<PathBuf> {

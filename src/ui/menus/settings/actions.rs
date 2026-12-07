@@ -1,10 +1,11 @@
 //! What Settings does outside the sheet: starting the draft, saving it, and the buttons that
-//! act (terminals, bridges, sync, links).
+//! act (accounts, bridges, sync, links).
 
 use std::sync::{Arc, Mutex};
 
 use egui::Context;
 
+use super::accounts;
 use super::form::{Form, pairing_link};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::{AppConfig, ThemeMode};
@@ -14,13 +15,17 @@ use crate::orbit::state::AppState;
 use crate::orbit::theme::{Theme, save_custom_colours};
 use crate::orbit::sync;
 use crate::ui::cloud as shared;
-use crate::ui::{Acrux, system};
+use crate::ui::Acrux;
 
 /// A button that acts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ask {
     Install(BackendKind, bool),
     SignIn(BackendKind),
+    /// A line for the running sign-in (the code its page showed).
+    Reply(String),
+    StopSignIn,
+    CopyText(String, &'static str),
     ReviewTos(crate::ui::tos::TosSubject),
     CheckAgents,
     Connect { url: String, token: String, workspace: String, fingerprint: Option<String> },
@@ -101,7 +106,13 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
                 crate::ui::tos::TosAction::ReviewOnly,
             );
         }
-        Ask::SignIn(kind) => sign_in(acrux, kind),
+        Ask::SignIn(kind) => accounts::sign_in(acrux, kind),
+        Ask::Reply(text) => accounts::reply(acrux, text),
+        Ask::StopSignIn => accounts::stop(acrux),
+        Ask::CopyText(text, what) => {
+            ctx.copy_text(text);
+            acrux.set_toast(format!("Copied the {what}"));
+        }
         Ask::CheckAgents => {
             acrux.send(Cmd::DetectAgents);
             acrux.set_toast("Checking the agents again");
@@ -194,14 +205,6 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
     false
 }
 
-/// Runs the agent's own sign-in command in a terminal (also `/login`).
-pub fn sign_in(acrux: &mut Acrux, kind: BackendKind) {
-    match system::sign_in_command(kind) {
-        Some(command) => terminal(acrux, Some(command)),
-        None => acrux.set_toast(format!("{} needs no sign-in", kind.label())),
-    }
-}
-
 /// Opens Settings on the Claude Remote Control part of Bridges (`/rc`).
 pub fn open_remote_control(acrux: &mut Acrux) {
     let state = acrux.active_state();
@@ -222,23 +225,11 @@ pub fn join_remote_control(ctx: &Context, link: &str) -> Result<(), &'static str
     Ok(())
 }
 
-fn terminal(acrux: &mut Acrux, command: Option<&str>) {
-    let Some(command) = command else { return };
-    if acrux.demo.is_some() {
-        acrux.set_toast(format!("Not in the demo: {command}"));
-        return;
-    }
-    match system::run_in_terminal(command) {
-        Ok(()) => acrux.set_toast("Opened a terminal. Press \"Check again\" when it is done"),
-        Err(e) => acrux.set_toast(format!("Run `{command}` yourself: {e}")),
-    }
-}
-
 /// Runs the action that was gated behind the Terms of Service consent modal.
 pub(crate) fn execute_tos_action(_ctx: &Context, acrux: &mut Acrux, action: crate::ui::tos::TosAction) {
     match action {
         crate::ui::tos::TosAction::InstallCli { backend, update } => {
-            terminal(acrux, system::install_command(backend, update));
+            accounts::install(acrux, backend, update);
         }
         crate::ui::tos::TosAction::EnableApi { provider } => {
             acrux.set_toast(format!("{} enabled", provider.label()));

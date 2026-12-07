@@ -2,14 +2,13 @@
 //! computer's pairing details (`bridge:pairing_info`), ported from
 //! `agy-pocket/bridge/server.mjs`. The bridge's Termux-only installers are left out.
 
-use super::auth::cli_command;
-use super::diagnostics::{self, RemoteBins, VersionCache, strip_terminal_escapes};
+use super::auth::{cli_command, run_piped};
+use super::diagnostics::{self, RemoteBins, VersionCache};
 use crate::orbit::agents::find_on_path;
 use serde_json::{Value, json};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast;
 
@@ -42,25 +41,7 @@ pub fn start(msg: &Value, bins: Arc<RemoteBins>, versions: VersionCache, everyon
     let update = msg["type"] == "setup:update";
     let _ = everyone.send(json!({ "type": "setup:started", "target": target, "update": update }).to_string());
     tokio::spawn(async move {
-        let log = |tx: &broadcast::Sender<String>, text: String| {
-            let _ = tx.send(json!({ "type": "setup:log", "text": text }).to_string());
-        };
-        let mut cmd = cli_command(&program, &args);
-        cmd.env("DISABLE_AUTOUPDATER", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let code = match cmd.spawn() {
-            Ok(mut child) => {
-                tokio::join!(forward(child.stdout.take(), &everyone), forward(child.stderr.take(), &everyone));
-                child.wait().await.ok().and_then(|s| s.code()).unwrap_or(1)
-            }
-            Err(err) => {
-                log(&everyone, format!("\nCould not run the setup: {err}\n"));
-                1
-            }
-        };
+        let code = run_piped(cli_command(&program, &args), &everyone).await;
         let bin = match target {
             "claude" => &bins.claude,
             "codex" => &bins.codex,
@@ -74,15 +55,6 @@ pub fn start(msg: &Value, bins: Arc<RemoteBins>, versions: VersionCache, everyon
         let _ = everyone.send(json!({ "type": "bridge:versions", "versionInfo": version_info }).to_string());
     });
     json!({ "type": "setup:accepted" })
-}
-
-async fn forward(pipe: Option<impl AsyncRead + Unpin>, everyone: &broadcast::Sender<String>) {
-    let Some(mut pipe) = pipe else { return };
-    let mut buf = [0u8; 4096];
-    while let Ok(n @ 1..) = pipe.read(&mut buf).await {
-        let text = strip_terminal_escapes(&String::from_utf8_lossy(&buf[..n]));
-        let _ = everyone.send(json!({ "type": "setup:log", "text": text }).to_string());
-    }
 }
 
 /// Ollama's installed models, or `None` when it doesn't answer.
