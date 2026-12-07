@@ -220,3 +220,5 @@ footer p { margin: 0 0 var(--s2); }
   .features { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .composer::before, .composer::after { animation: none; } }
+.ai-note { display: table; margin: 0 auto var(--s5); padding: var(--s2) var(--s4); border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--glass); color: var(--text-secondary); font-size: var(--fs-small); }
+.ai-note b { color: var(--warning); }

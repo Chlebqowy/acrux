@@ -302,3 +302,5 @@ pre .p { color: var(--success); user-select: none; }
     radial-gradient(1.3px 1.3px at 92% 40%, var(--text), transparent);
 }
 .shell { position: relative; z-index: 1; }
+.ai-note { margin: 0 0 16px; padding: 4px 0 4px 12px; border-left: 2px solid var(--warning); color: var(--muted); }
+.ai-note b { color: var(--warning); }
