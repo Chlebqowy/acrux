@@ -2349,6 +2349,8 @@ pub(crate) async fn handle_remote_command(
                 state.set_toast("agy-pocket phone disconnected");
             }
         }
+        // Or this tab's next save would undo what the phone just set.
+        RemoteCommand::ReloadConfig => state.config = crate::orbit::config::AppConfig::load(),
         RemoteCommand::Prompt { text } => {
             send_prompt_to_active_backend(text, state, client, remote_srv).await;
         }

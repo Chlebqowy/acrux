@@ -38,6 +38,8 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Debug)]
 pub enum RemoteCommand {
     ClientCountChanged(usize),
+    /// A phone changed the saved settings.
+    ReloadConfig,
     Prompt {
         text: String,
     },
@@ -754,6 +756,7 @@ async fn run_ws_session(
                                 let rid = req_id.clone();
                                 let tx = direct_tx.clone();
                                 let everyone = broadcast_tx.clone();
+                                let host = cmd_tx.clone();
                                 // Reading saved conversations needs no Git, so it doesn't queue.
                                 let git = (!matches!(kind, "cloud:list" | "cloud:load")).then(|| Arc::clone(&git));
                                 tokio::spawn(async move {
@@ -766,6 +769,9 @@ async fn run_ws_session(
                                         .unwrap_or_else(|err| Err(err.to_string()));
                                     let mut payload = match done {
                                         Ok(done) => {
+                                            if done.reply["type"] == "sync:configured" {
+                                                host.send(RemoteCommand::ReloadConfig);
+                                            }
                                             if let Some(event) = done.broadcast {
                                                 let _ = everyone.send(event.to_string());
                                             }
