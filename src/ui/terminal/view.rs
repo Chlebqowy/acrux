@@ -178,7 +178,7 @@ pub fn show(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn show_window(
+pub(crate) fn show_window(
     ui: &mut Ui,
     term: &mut TerminalState,
     t: &Tokens,

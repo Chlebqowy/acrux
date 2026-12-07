@@ -130,7 +130,9 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     `view.rs`, `mod.rs`). `commands.rs` is micro's command bar (Tab completes,
                     Up/Down history; micro action names also work; `term [cmd]` opens the shell bar (or runs cmd)).
                     Messages show in a glass info line above the status bar (cleared by the next key), not as toasts. Hex is its own tab (`EditorState::hex_tab`,
-                    `/hex [path]`, Ctrl+Shift+X, saved as kind "hex"), never a mode of a text tab:
+                    `/hex [path]`, Ctrl+Shift+X, saved as kind "hex"; "Hex" in the `Vis | View | Hex | Term` switch
+                    opens one), never a mode of a text tab. "Term" runs Settings > Editor's terminal editor inside
+                    the pane (`terminal::view::show_window`; keys go to it, quitting it reloads the file):
                     own keys (`hex::HEX_KEYS`) and hex commands (goto/find/insert/fill/delete/truncate).
                     A tab asks the app to open another via `pending_open` / `pending_term` (setup.rs)
 src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [command]`): another app's

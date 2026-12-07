@@ -23,6 +23,8 @@ use crate::ui::markdown;
 use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
 use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
 use crate::ui::style::Tokens;
+use crate::ui::terminal::TerminalStatus;
+use crate::ui::terminal::view::show_window;
 use crate::ui::typography::{CODE, CODE_LINE, COMMAND, CONTROL, META, PATH_VALUE, TEXT, TEXT_BOLD};
 
 const GAP: f32 = 8.0;
@@ -31,9 +33,13 @@ const FOOTER_H: f32 = 38.0;
 const FOOTER_PAD: egui::Vec2 = vec2(2.0, 4.0);
 const RADIUS_PILL: f32 = 999.0;
 
-/// Mobile's `.segmented` pill switch (`Visual | View`); hex has its own tab.
-fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode> {
-    let segments: &[(EditorMode, &str)] = &[(EditorMode::Visual, "Visual"), (EditorMode::Preview, "View")];
+/// Mobile's `Vis | [View |] Hex | Term` pill switch; picking Hex opens the file in a hex tab.
+fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode, can_preview: bool) -> Option<EditorMode> {
+    let mut segments = vec![(EditorMode::Visual, "Vis")];
+    if can_preview {
+        segments.push((EditorMode::Preview, "View"));
+    }
+    segments.extend([(EditorMode::Hex, "Hex"), (EditorMode::Terminal, "Term")]);
     let galleys = segments.iter().map(|(_, label)| CONTROL.galley(ui, label, Color32::WHITE));
     let galleys: Vec<_> = galleys.collect();
     let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 14.0;
@@ -46,7 +52,7 @@ fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode) -> Option<EditorMode
     p.rect_stroke(rect, RADIUS_PILL, Stroke::new(1.0, t.border), StrokeKind::Inside);
 
     let mut picked = None;
-    for (i, ((mode, label), g)) in segments.iter().copied().zip(galleys).enumerate() {
+    for (i, ((mode, label), g)) in segments.into_iter().zip(galleys).enumerate() {
         let b = Rect::from_min_size(
             pos2(rect.left() + 4.0 + i as f32 * (btn_w + 2.0), rect.top() + 4.0),
             vec2(btn_w, KEY_H - 8.0),
@@ -132,7 +138,9 @@ pub fn show(
     // Handle micro keyboard shortcuts before widgets consume them.
     let mut triggered: Vec<MicroAction> = Vec::new();
     let zoom_delta = ui.input(|i| i.zoom_delta());
-    if ed.active().mode != EditorMode::Preview && (zoom_delta - 1.0).abs() > 0.01 {
+    // The terminal editor gets every key and zoom itself.
+    let in_term = ed.active().mode == EditorMode::Terminal;
+    if !in_term && ed.active().mode != EditorMode::Preview && (zoom_delta - 1.0).abs() > 0.01 {
         ed.active_mut().zoom_scale(zoom_delta);
     }
 
@@ -141,7 +149,7 @@ pub fn show(
     let in_aux_bar = ed.cmd_bar.is_some() || ed.active().mode != EditorMode::Preview && ed.active().find_open && ui.ctx().memory(|m| {
         m.focused().is_some_and(|fid| fid == base_id.with("find-input"))
     });
-    if ed.keyboard {
+    if ed.keyboard && !in_term {
         ui.input_mut(|input| {
             let mut i = 0;
             while i < input.events.len() {
@@ -196,7 +204,8 @@ pub fn show(
     let dirty = ed.active().is_dirty();
     let locked = ed.active().unreadable;
     let hex = ed.active().mode == EditorMode::Hex;
-    let preview = ed.active().mode == EditorMode::Preview;
+    // No buffer to edit: rendered, or handed to the terminal editor.
+    let preview = matches!(ed.active().mode, EditorMode::Preview | EditorMode::Terminal);
     let can_preview = !ed.hex_tab && ed.open_path().is_some_and(is_previewable);
     let can_undo = ed.active().can_undo();
     let can_redo = ed.active().can_redo();
@@ -235,18 +244,22 @@ pub fn show(
             if TuiKey::new("Close", KeyLook::Tone(t.muted)).icon(Icon::Close, 12.0).show(ui, t).tip("Close pane / tab (Ctrl+Q)").clicked() {
                 want_close = true;
             }
-            if !ed.hex_tab && can_preview {
-                want_mode = mode_switch(ui, t, ed.active().mode);
+            if !ed.hex_tab && has_path {
+                match mode_switch(ui, t, ed.active().mode, can_preview) {
+                    Some(EditorMode::Hex) => want_switch_kind = true,
+                    picked => want_mode = picked,
+                }
             }
-            if TuiKey::new(if ed.hex_tab { "Text" } else { "Hex" }, KeyLook::Tone(t.info))
-                .enabled(has_path)
-                .show(ui, t)
-                .tip(if ed.hex_tab { "Open this file in a text tab (> text)" } else { "Open this file in a hex tab (> hex)" })
-                .clicked()
+            if ed.hex_tab
+                && TuiKey::new("Text", KeyLook::Tone(t.info))
+                    .enabled(has_path)
+                    .show(ui, t)
+                    .tip("Open this file in a text tab (> text)")
+                    .clicked()
             {
                 want_switch_kind = true;
             }
-            if TuiKey::new("Cmd", KeyLook::Tone(t.info)).show(ui, t).tip("Micro command bar (Ctrl+E)").clicked() {
+            if !in_term && TuiKey::new("Cmd", KeyLook::Tone(t.info)).show(ui, t).tip("Micro command bar (Ctrl+E)").clicked() {
                 want_cmd = true;
             }
             let badge = if dirty { format!("{file_name} ●") } else { file_name.clone() };
@@ -308,7 +321,7 @@ pub fn show(
             if !preview && TuiKey::new("A+", KeyLook::Tone(t.info)).show(ui, t).tip("Zoom in (Alt+Shift+=)").clicked() {
                 ed.active_mut().zoom_by(1.0);
             }
-            if TuiKey::new("Reload", KeyLook::Tone(t.warning)).enabled(has_path).show(ui, t).tip("Reload from disk (Ctrl+R)").clicked() {
+            if !in_term && TuiKey::new("Reload", KeyLook::Tone(t.warning)).enabled(has_path).show(ui, t).tip("Reload from disk (Ctrl+R)").clicked() {
                 want_reload = true;
             }
             if TuiKey::new("Keys", toggle(ed.help_open)).show(ui, t).tip("Micro keybindings (Ctrl+G)").clicked() {
@@ -329,6 +342,11 @@ pub fn show(
         toast = ed.run_bar_command(BarKind::Command, line, &ctx, demo);
     } else if want_cmd {
         ed.open_bar("");
+    } else if let Some(EditorMode::Terminal) = want_mode {
+        let preferred = ed.term_editor.clone();
+        if let Err(msg) = ed.active_mut().open_term(&preferred, demo, &ctx) {
+            toast = Some(msg);
+        }
     } else if let Some(mode) = want_mode {
         ed.active_mut().switch_text_mode(mode);
     } else if want_reload {
@@ -400,6 +418,7 @@ pub fn show(
         let is_active = idx == active_pane;
         let mut child = ui.new_child(UiBuilder::new().max_rect(pane_rect).id_salt((base_id, "pane", pane.id)));
         child.set_clip_rect(pane_rect.intersect(ui.clip_rect()));
+        let copy_on_select = ed.copy_on_select;
         if show_pane(
             &mut child,
             pane,
@@ -411,6 +430,7 @@ pub fn show(
             keyboard,
             pane_count > 1,
             &guide_cards,
+            copy_on_select,
         ) {
             clicked_pane = Some(idx);
         }
@@ -628,7 +648,25 @@ fn show_pane(
     keyboard: bool,
     multi_pane: bool,
     guide_cards: &[Rect],
+    copy_on_select: bool,
 ) -> bool {
+    if pane.mode == EditorMode::Terminal
+        && let Some(term) = pane.term.0.as_deref_mut()
+    {
+        term.poll(t.work.background, t.work.terminal_text);
+        if matches!(term.status, TerminalStatus::Exited(_)) {
+            // Quitting the editor returns to the buffer, with what it saved.
+            pane.switch_text_mode(EditorMode::Visual);
+        } else {
+            let running = matches!(term.status, TerminalStatus::Running);
+            let id = Id::unique(("acrux-ed-term", pane.id));
+            let keys = keyboard && is_active;
+            // Messages (copied text) are not worth the info bar here.
+            let _ = show_window(ui, term, t, frost, surface, id, running, copy_on_select, keys, guide_cards);
+            return ui.rect_contains_pointer(surface) && ui.input(|i| i.pointer.primary_pressed());
+        }
+    }
+
     let border = if multi_pane && is_active { t.line } else { t.fx.border };
     let fx_now = Fx::of(ui.ctx());
     let fit = crate::ui::mode::guide_fit(ui.ctx());

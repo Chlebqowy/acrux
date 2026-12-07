@@ -73,6 +73,8 @@ fn current(acrux: &Acrux, ctx: &egui::Context, focus: Option<Name>) -> Mode {
         return Mode::Inspector;
     }
     match tab {
+        // An editor handed to the terminal editor takes keys like a terminal.
+        Some(t) if t.editor().is_some_and(|ed| ed.active().mode == super::editor::EditorMode::Terminal) => Mode::Terminal,
         Some(t) if t.editor().is_some() => Mode::Editor,
         Some(t) if t.terminal().is_some() => Mode::Terminal,
         Some(t) if t.files().is_some() => Mode::Files,

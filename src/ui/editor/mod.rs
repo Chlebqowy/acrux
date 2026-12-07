@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Key, Modifiers};
 
+use crate::ui::terminal::{Shell, TerminalState};
+
 use config::{MicroAction, MicroBindings, MicroSettings};
 use hex::{HexEditorState, MAX_HEX_BYTES};
 use highlight::{
@@ -33,6 +35,24 @@ pub enum EditorMode {
     Visual,
     Preview,
     Hex,
+    /// The file in the terminal editor of Settings > Editor, running inside the pane.
+    Terminal,
+}
+
+/// A pane's terminal editor in [`EditorMode::Terminal`]. A copied pane starts without one.
+#[derive(Default)]
+pub struct PaneTerminal(pub(crate) Option<Box<TerminalState>>);
+
+impl Clone for PaneTerminal {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for PaneTerminal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "PaneTerminal(running)" } else { "PaneTerminal" })
+    }
 }
 
 /// Whether the editor can render `path` ([`EditorMode::Preview`]); such files open rendered from
@@ -74,6 +94,7 @@ pub struct EditorPane {
     pending_git_baseline: Option<PendingGitBaseline>,
     pub draft: String,
     pub hex: HexEditorState,
+    pub term: PaneTerminal,
     pub file_error: Option<String>,
     pub unreadable: bool,
     history: Vec<String>,
@@ -105,6 +126,7 @@ impl EditorPane {
             pending_git_baseline: None,
             draft: String::new(),
             hex: HexEditorState::default(),
+            term: PaneTerminal::default(),
             file_error: None,
             unreadable: false,
             history: vec![String::new()],
@@ -132,10 +154,44 @@ impl EditorPane {
         }
     }
 
-    /// Switches between the source and its rendering, keeping the draft.
+    /// Hands the file to the terminal editor `preferred`. Refused with unsaved changes.
+    pub fn open_term(&mut self, preferred: &str, demo: bool, ctx: &egui::Context) -> Result<(), String> {
+        if self.is_dirty() {
+            return Err("Save the current file before switching editors".into());
+        }
+        let Some(path) = self.open_path.clone() else {
+            return Err("Open a file first".into());
+        };
+        let term = if demo {
+            TerminalState::demo()
+        } else {
+            let line = u32::try_from(self.active_line).ok();
+            let launch = crate::ui::terminal::editor::launch(preferred, Path::new(&path), line)?;
+            let cwd = launch.cwd.as_ref().map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default();
+            let ctx = ctx.clone();
+            let wake = std::sync::Arc::new(move || ctx.request_repaint());
+            TerminalState::start(cwd, Shell::Default, Some(launch), wake)
+        };
+        self.term = PaneTerminal(Some(Box::new(term)));
+        self.mode = EditorMode::Terminal;
+        self.find_open = false;
+        Ok(())
+    }
+
+    /// Switches between the source and its rendering, keeping the draft. Leaving the terminal
+    /// editor closes it and reads the file again.
     pub fn switch_text_mode(&mut self, mode: EditorMode) -> bool {
-        if self.mode == EditorMode::Hex || mode == EditorMode::Hex {
+        if matches!(self.mode, EditorMode::Hex) || matches!(mode, EditorMode::Hex | EditorMode::Terminal) {
             return false;
+        }
+        if self.mode == EditorMode::Terminal {
+            self.term = PaneTerminal::default();
+            // The demo has no file behind its buffer.
+            if let Some(path) = self.open_path.clone()
+                && Path::new(&path).is_file()
+            {
+                self.load_file(Path::new(&path), mode);
+            }
         }
         self.mode = mode;
         self.focus_editor = mode == EditorMode::Visual;
@@ -406,6 +462,7 @@ impl EditorPane {
             mode
         };
         self.open_path = Some(path_str);
+        self.term = PaneTerminal::default();
         self.file_error = None;
         self.unreadable = false;
         self.extra_lines.clear();
@@ -430,7 +487,7 @@ impl EditorPane {
                     self.file_error = Some(format!("Could not read file: {e}"));
                 }
             },
-            EditorMode::Visual | EditorMode::Preview => match std::fs::read(path) {
+            EditorMode::Visual | EditorMode::Preview | EditorMode::Terminal => match std::fs::read(path) {
                 Ok(bytes) => match String::from_utf8(bytes) {
                     Ok(text) if !text.contains('\0') => {
                         let normalized = text.replace("\r\n", "\n");
@@ -469,6 +526,10 @@ impl EditorPane {
 
     /// Saves the buffer to disk. Returns `Ok(path)` or `Err(message)`.
     pub fn save_file(&mut self, demo: bool) -> Result<String, String> {
+        if self.mode == EditorMode::Terminal {
+            // The buffer is older than what the terminal editor may have written.
+            return Err("Save in the terminal editor".into());
+        }
         if self.unreadable {
             return Err(self.file_error.clone().unwrap_or_else(|| "File could not be read".into()));
         }
@@ -486,7 +547,7 @@ impl EditorPane {
         }
         let res = match self.mode {
             EditorMode::Hex => std::fs::write(&path, &self.hex.bytes),
-            EditorMode::Visual | EditorMode::Preview => std::fs::write(&path, &self.draft),
+            EditorMode::Visual | EditorMode::Preview | EditorMode::Terminal => std::fs::write(&path, &self.draft),
         };
         match res {
             Ok(()) => {
@@ -607,6 +668,9 @@ pub struct EditorState {
     pub want_close_tab: bool,
     /// Whether the app's focus is on this tab, so the hex grid may read keys.
     pub keyboard: bool,
+    /// The terminal editor of Settings > Editor, for [`EditorMode::Terminal`].
+    pub term_editor: String,
+    pub copy_on_select: bool,
     next_pane_id: u64,
 }
 
@@ -631,6 +695,8 @@ impl EditorState {
             cmd_history: Vec::new(),
             want_close_tab: false,
             keyboard: true,
+            term_editor: "auto".to_owned(),
+            copy_on_select: false,
             next_pane_id: 2,
         }
     }
@@ -1154,6 +1220,12 @@ mod tests {
         pane.draft = "# Draft".into();
         pane.record_edit("# Draft");
         assert!(pane.switch_text_mode(EditorMode::Preview));
+        let ctx = egui::Context::default();
+        let mut term = pane.clone();
+        term.draft.clone_from(&term.saved_content);
+        term.open_term("auto", true, &ctx).unwrap();
+        assert!(term.save_file(true).is_err());
+        assert!(term.switch_text_mode(EditorMode::Visual) && term.term.0.is_none());
         assert!(pane.is_dirty());
         editor.apply_action(MicroAction::Undo, &egui::Context::default(), true);
         let pane = editor.active_mut();

@@ -672,6 +672,8 @@ impl Acrux {
         if let Some(mode) = mode
             && let Some(pane) = self.focused_mut().and_then(Tab::editor_mut).map(|ed| ed.active_mut())
             && pane.mode != mode
+            // A running terminal editor may hold unsaved changes.
+            && pane.mode != editor::EditorMode::Terminal
             && !pane.unreadable
         {
             pane.switch_text_mode(mode);
