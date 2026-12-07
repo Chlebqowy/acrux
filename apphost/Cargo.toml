@@ -7,7 +7,7 @@ description = "Hosts other applications' windows inside an Acrux tab (Win32 repa
 publish = false
 
 # Its own crate because the platform calls need `unsafe`, which the app itself forbids. The
-# unsafe stays in `windows.rs` and `mac.rs`; `x11.rs` uses x11rb's safe protocol API.
+# unsafe stays in the Windows and macOS files; `x11.rs` uses x11rb's safe protocol API.
 
 [lib]
 name = "apphost"
@@ -33,7 +33,8 @@ x11rb = "0.13"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFString"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFMachPort", "CFRunLoop", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "NSWorkspace", "libc"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
 objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXError", "AXValue", "AXAttributeConstants", "AXActionConstants", "HIServices", "libc"] }

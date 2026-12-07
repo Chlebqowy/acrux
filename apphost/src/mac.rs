@@ -9,7 +9,10 @@ use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolic
 use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType, CGPoint, CGSize};
 
-use crate::{Parent, Place, WindowId, WindowInfo};
+use crate::{InputCapture, Parent, Place, WindowId, WindowInfo};
+
+#[path = "mac/capture.rs"]
+mod capture;
 
 const SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
@@ -21,6 +24,7 @@ pub struct Embedded {
     shown: bool,
     frame: Option<[f32; 4]>,
     before: Option<(CGPoint, CGSize)>,
+    capture: Option<capture::Capture>,
 }
 
 impl Embedded {
@@ -155,7 +159,7 @@ pub fn embed(_parent: Parent, id: WindowId) -> Result<Embedded, String> {
     let window = windows_of(pid).into_iter().nth(index).ok_or("That window is gone.")?;
     let before = value::<CGPoint>(&window, "AXPosition", AXValueType::CGPoint)
         .zip(value::<CGSize>(&window, "AXSize", AXValueType::CGSize));
-    Ok(Embedded { id, pid, window, shown: false, frame: None, before })
+    Ok(Embedded { id, pid, window, shown: false, frame: None, before, capture: None })
 }
 
 fn frame(window: &AXUIElement, origin: CGPoint, size: CGSize) {
@@ -172,6 +176,9 @@ fn frame(window: &AXUIElement, origin: CGPoint, size: CGSize) {
 }
 
 pub fn place(e: &mut Embedded, _parent: Parent, place: Option<Place>) {
+    if place.is_none() {
+        e.capture = None;
+    }
     match place.and_then(|p| p.screen) {
         Some(rect) => {
             if !e.shown && let Some(app) = app(e.pid) {
@@ -215,11 +222,30 @@ fn window_focused(app: &AXUIElement, window: &AXUIElement) -> bool {
 }
 
 pub fn has_keyboard_focus(e: &Embedded) -> bool {
-    if e.shown && NSWorkspace::sharedWorkspace().frontmostApplication().is_some_and(|app| app.processIdentifier() == e.pid) {
-        let app = unsafe { AXUIElement::new_application(e.pid) };
-        return window_focused(&app, &e.window);
+    e.shown && focused(e.pid, &e.window)
+}
+
+/// Whether `window` of the app `pid` has the keyboard.
+fn focused(pid: i32, window: &AXUIElement) -> bool {
+    if NSWorkspace::sharedWorkspace().frontmostApplication().is_none_or(|app| app.processIdentifier() != pid) {
+        return false;
     }
-    false
+    // SAFETY: an element for a pid; a wrong pid only makes later calls fail.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    window_focused(&app, window)
+}
+
+pub fn capture_input(e: &mut Embedded, parent: Parent, wake: impl Fn() + 'static) -> InputCapture {
+    if e.capture.is_none() {
+        e.capture = capture::Capture::new(e.pid, e.window.clone(), wake);
+    }
+    let focus = has_keyboard_focus(e);
+    // Without the tap nothing could release it, so it never counts as captured.
+    let input = e.capture.as_ref().map_or(InputCapture { ready: true, ..Default::default() }, |c| c.poll(focus));
+    if input.released && focus {
+        unfocus(parent);
+    }
+    input
 }
 
 pub fn needs_place(_: &Embedded) -> bool {

@@ -145,11 +145,14 @@ src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [
                     widgets). Starts on first show; hidden in background tabs (`hide_background`),
                     while an overlay is open and clear of the mode guide; started apps close with the
                     tab, taken-over windows are given back. The picker's app page is `tabs/apps.rs`
-                    Windows confines the pointer only while the hosted window has focus.
-                    The native hook reserves Ctrl+Alt+F12 to release capture and refocus Acrux.
+                    While the hosted window has the keyboard, `apphost` reserves one chord to
+                    release it and refocus Acrux: a low-level hook (Windows, which also confines
+                    the pointer), passive key grabs (X11) or an event tap (macOS). Linux adds Shift,
+                    since Ctrl+Alt+Fn switches virtual terminals (`apphost::RELEASE_CHORD`).
                     The release hint sits in the toolbar so capture does not resize the host.
-                    On Windows the toolbar can switch to a temporary one-leaf layout that fills
-                    Acrux's client area. Ctrl+Alt+F11 toggles it independently of input capture.
+                    The toolbar can switch to a temporary one-leaf layout that fills Acrux's
+                    client area; `FULLSCREEN_CHORD` toggles it independently of input capture.
+                    X11 check: `apphost/examples/x11_keys.rs` under `xvfb-run` (needs xterm, xdotool).
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),

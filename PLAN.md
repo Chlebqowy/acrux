@@ -9,7 +9,6 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 | [13](plan/13-pairing.md) | Pairing warnings and approval | large |
 | [14](plan/14-remote-client.md) | Meissa connecting like Acrux, full remote control | large |
 | [15](plan/15-accounts-apis.md) | In-app sign-in, direct APIs | large |
-| [16](plan/16-app-tabs.md) | App tab capture and fullscreen on Linux and macOS | medium |
 | [17](plan/17-release-sites.md) | Version tags, 1.0.0 prereleases, websites, packages | small |
 | [18](plan/18-meissa-parity.md) | Acrux's settings, modes and keybinds in Meissa | large |
 

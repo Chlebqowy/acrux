@@ -13,7 +13,10 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::{CURRENT_TIME, atom_manager};
 
-use crate::{Parent, Place, WindowId, WindowInfo};
+use crate::{InputCapture, Parent, Place, WindowId, WindowInfo};
+
+#[path = "x11/capture.rs"]
+mod capture;
 
 atom_manager! {
     Atoms: AtomsCookie {
@@ -51,6 +54,7 @@ fn x() -> Option<&'static X> {
 pub struct Embedded {
     window: Window,
     at: (i16, i16, u16, u16),
+    capture: Option<capture::Capture>,
 }
 
 impl Embedded {
@@ -167,7 +171,7 @@ pub fn embed(parent: Parent, id: WindowId) -> Result<Embedded, String> {
     x.conn.reparent_window(w, parent, 0, 0).map_err(|e| fail(&e))?;
     x.conn.map_window(w).map_err(|e| fail(&e))?;
     x.conn.get_input_focus().map_err(|e| fail(&e))?.reply().map_err(|e| fail(&e))?;
-    Ok(Embedded { window: w, at: (origin.dst_x, origin.dst_y, geometry.width, geometry.height) })
+    Ok(Embedded { window: w, at: (origin.dst_x, origin.dst_y, geometry.width, geometry.height), capture: None })
 }
 
 pub fn place(e: &mut Embedded, _parent: Parent, place: Option<Place>) {
@@ -177,7 +181,10 @@ pub fn place(e: &mut Embedded, _parent: Parent, place: Option<Place>) {
             let aux = ConfigureWindowAux::new().x(left).y(top).width(w.max(1) as u32).height(h.max(1) as u32);
             x.conn.configure_window(e.window, &aux).and_then(|_| x.conn.map_window(e.window))
         }
-        None => x.conn.unmap_window(e.window),
+        None => {
+            e.capture = None;
+            x.conn.unmap_window(e.window)
+        }
     };
     let _ = x.conn.flush();
 }
@@ -205,6 +212,19 @@ fn focused(conn: &RustConnection, window: Window) -> bool {
 
 pub fn has_keyboard_focus(e: &Embedded) -> bool {
     x().is_some_and(|x| focused(&x.conn, e.window))
+}
+
+pub fn capture_input(e: &mut Embedded, parent: Parent, wake: impl Fn() + Send + 'static) -> InputCapture {
+    if e.capture.is_none() {
+        e.capture = capture::Capture::new(e.window, wake);
+    }
+    let focus = has_keyboard_focus(e);
+    // Without the grabs nothing could release it, so it never counts as captured.
+    let input = e.capture.as_ref().map_or(InputCapture { ready: true, ..Default::default() }, |c| c.poll(focus));
+    if input.released && focus {
+        unfocus(parent);
+    }
+    input
 }
 
 pub fn needs_place(_: &Embedded) -> bool {

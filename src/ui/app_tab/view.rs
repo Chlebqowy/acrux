@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use apphost::{FULLSCREEN_CHORD, RELEASE_CHORD};
 use egui::{Id, Rect, Ui, pos2};
 
 use super::super::tip::Tip;
@@ -35,7 +36,8 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
     let close = TuiKey::new("Close tab", KeyLook::Tone(t.accent));
     let restartable = app.restartable() && matches!(phase, Phase::Shown | Phase::Closed | Phase::Failed(_));
     let stuck = !app.restartable() && matches!(phase, Phase::Closed | Phase::Failed(_));
-    let release = TuiKey::new("Ctrl+Alt+F12 releases input", KeyLook::Tone(t.accent));
+    let release_hint = format!("{RELEASE_CHORD} releases input");
+    let release = TuiKey::new(&release_hint, KeyLook::Tone(t.accent));
     let captured = app.input_capture.active && !covered;
     let fullscreen_available = app.can_fullscreen() && !covered;
     if fullscreen_available && Fullscreen::toggle_requested(ui, app) {
@@ -63,7 +65,7 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
                 release.static_label().show(ui, t);
             }
             if can_fullscreen
-                && fullscreen.show(ui, t).tip("Fill the Acrux window (Ctrl+Alt+F11)").clicked()
+                && fullscreen.show(ui, t).tip(format!("Fill the Acrux window ({FULLSCREEN_CHORD})")).clicked()
             {
                 actions.push(AppAction::Fullscreen);
             }

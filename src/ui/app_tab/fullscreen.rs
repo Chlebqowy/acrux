@@ -34,7 +34,7 @@ impl Fullscreen {
     }
 
     pub(crate) fn is_toggle_key(key: Key, mods: Modifiers) -> bool {
-        cfg!(windows) && key == Key::F11 && mods.ctrl && mods.alt && !mods.shift && !mods.mac_cmd
+        key == Key::F11 && mods.ctrl && mods.alt && mods.shift == apphost::SHORTCUT_SHIFT && !mods.mac_cmd
     }
 
     pub(super) fn toggle_requested(ui: &Ui, app: &mut AppTab) -> bool {

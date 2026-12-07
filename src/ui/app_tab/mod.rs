@@ -217,7 +217,7 @@ impl AppTab {
     }
 
     fn can_fullscreen(&self) -> bool {
-        cfg!(windows) && (self.demo || self.input_capture.ready)
+        self.demo || self.input_capture.ready
     }
 
     /// Whether its window is on screen now (clicks elsewhere take the keyboard back).

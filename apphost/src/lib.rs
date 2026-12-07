@@ -49,6 +49,28 @@ pub struct InputCapture {
     pub toggle_fullscreen: bool,
 }
 
+/// Whether the reserved shortcuts take Shift too (Linux: plain Ctrl+Alt+Fn switches virtual
+/// terminals).
+pub const SHORTCUT_SHIFT: bool = cfg!(not(any(windows, target_os = "macos")));
+
+/// Gives the keyboard back from a captured app, as shown to the user.
+pub const RELEASE_CHORD: &str = if cfg!(windows) {
+    "Ctrl+Alt+F12"
+} else if cfg!(target_os = "macos") {
+    "Control+Option+F12"
+} else {
+    "Ctrl+Alt+Shift+F12"
+};
+
+/// Toggles an app tab's fullscreen, as shown to the user.
+pub const FULLSCREEN_CHORD: &str = if cfg!(windows) {
+    "Ctrl+Alt+F11"
+} else if cfg!(target_os = "macos") {
+    "Control+Option+F11"
+} else {
+    "Ctrl+Alt+Shift+F11"
+};
+
 /// How long a launched app may take to show a window.
 const SEARCH_FOR: Duration = Duration::from_secs(30);
 /// How often to look for it meanwhile.
@@ -370,9 +392,9 @@ impl Hosted {
     }
 
     /// Updates the native capture for the visible window. The release chord returns focus to
-    /// the host without hiding the window. Cursor confinement is currently supported on Win32.
-    pub fn capture_input(&mut self, parent: Parent, wake: impl Fn() + 'static) -> InputCapture {
-        #[cfg(windows)]
+    /// the host without hiding the window. Only Win32 also confines the pointer.
+    pub fn capture_input(&mut self, parent: Parent, wake: impl Fn() + Send + 'static) -> InputCapture {
+        #[cfg(any(windows, all(unix, not(target_os = "android"))))]
         if self.applied.is_some_and(|(place, _)| place.is_some()) && let Some(window) = &mut self.window {
             return sys::capture_input(window, parent, wake);
         }
