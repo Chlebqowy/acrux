@@ -1,15 +1,10 @@
 # Plan
 
 Split by part of the code. Give one agent one part at a time, in this order, by sending it e.g.
-`Do plan/04-terminal.md`. Use a new conversation for each part, so it only reads what it needs.
+`Do plan/07-usage.md`. Use a new conversation for each part, so it only reads what it needs.
 
 | Part | What | Size |
 |---|---|---|
-| [01](plan/01-commit-leftovers.md) | Commit the finished work sitting in the working tree. **Do this first** | medium |
-| [02](plan/02-bridge-hosting.md) | Hosting the Orbit bridge from Acrux (half written, uncommitted) | large |
-| [03](plan/03-cloud-saving.md) | Unwanted cloud saves, queued messages in the saved format | small |
-| [04](plan/04-terminal.md) | Freeze on close, terminal modes, `acrux-edit` | medium |
-| [06](plan/06-chat.md) | Queued message button, thinking pill, agy steps on mobile | medium |
 | [07](plan/07-usage.md) | 5h / 7d limits, agy extra tokens | small |
 | [08](plan/08-menus-sidebar.md) | Hover box, sessions on every tab, slash commands | medium |
 | [09](plan/09-editor-files.md) | Focused line, Term mode, open file in Files | small |
@@ -33,8 +28,6 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
   (tool + start of its id). Its transcript is long, so only search it if the item isn't clear.
 - Items are in order. Commit and push each one when it's done, and delete it from the part's file in the
   same commit. When the file is empty, delete it and its row above.
-- Until parts 01 and 02 are done, other work is uncommitted in the tree: don't reset, stash or
-  `git add -A`, and check `git diff --cached --stat` before each commit.
 - If you find something that belongs to another part, add a line to that part instead of doing it.
 
 ## New, not sorted yet
