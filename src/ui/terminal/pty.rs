@@ -181,8 +181,9 @@ mod desktop {
     use super::{PtyMsg, Shell, shell_short_name};
 
     pub struct LocalPty {
-        master: Mutex<Box<dyn MasterPty + Send>>,
-        writer: Mutex<Box<dyn Write + Send>>,
+        /// `None` only while dropping: the closing thread owns them then.
+        master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+        writer: Mutex<Option<Box<dyn Write + Send>>>,
         child: Mutex<Box<dyn Child + Send + Sync>>,
         rx: mpsc::Receiver<PtyMsg>,
         shell: String,
@@ -243,9 +244,9 @@ mod desktop {
                             Ok(0) => break,
                             Ok(n) => {
                                 crate::terminal_log::record(&buf[..n]);
-                                if tx.send(PtyMsg::Output(buf[..n].to_vec())).is_err() {
-                                    break;
-                                }
+                                // Keep draining after the tab is gone: closing a ConPTY
+                                // waits for its output to be read.
+                                let _ = tx.send(PtyMsg::Output(buf[..n].to_vec()));
                                 wake();
                             }
                             Err(_) => break,
@@ -257,8 +258,8 @@ mod desktop {
                 .map_err(|e| format!("Failed to start PTY reader: {e}"))?;
 
             Ok(Self {
-                master: Mutex::new(pair.master),
-                writer: Mutex::new(writer),
+                master: Mutex::new(Some(pair.master)),
+                writer: Mutex::new(Some(writer)),
                 child: Mutex::new(child),
                 rx,
                 shell,
@@ -292,14 +293,18 @@ mod desktop {
             if data.is_empty() {
                 return;
             }
-            if let Ok(mut w) = self.writer.lock() {
+            if let Ok(mut w) = self.writer.lock()
+                && let Some(w) = w.as_mut()
+            {
                 let _ = w.write_all(data.as_bytes());
                 let _ = w.flush();
             }
         }
 
         pub fn resize(&self, cols: u16, rows: u16) {
-            if let Ok(m) = self.master.lock() {
+            if let Ok(m) = self.master.lock()
+                && let Some(m) = m.as_ref()
+            {
                 let _ = m.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
             }
         }
@@ -311,6 +316,19 @@ mod desktop {
                 let _ = child.kill();
                 let _ = child.try_wait();
             }
+            // `ClosePseudoConsole` can block on Windows, so never close on the UI thread.
+            let master = self.master.get_mut().ok().and_then(Option::take);
+            let writer = self.writer.get_mut().ok().and_then(Option::take);
+            let _ = std::thread::Builder::new().name("acrux-pty-close".to_owned()).spawn(move || {
+                if let Some(mut writer) = writer {
+                    // ConPTY may still be waiting for the answer to its cursor query.
+                    if cfg!(windows) {
+                        let _ = writer.write_all(b"\x1b[1;1R");
+                        let _ = writer.flush();
+                    }
+                }
+                drop(master);
+            });
         }
     }
 }
@@ -350,3 +368,19 @@ mod desktop {
 }
 
 pub use desktop::LocalPty;
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_live_pty_returns_at_once() {
+        let pty = LocalPty::spawn(80, 24, None, Shell::Default, None, std::sync::Arc::new(|| {})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let started = std::time::Instant::now();
+        drop(pty);
+        let took = started.elapsed();
+        println!("drop took {took:?}");
+        assert!(took < std::time::Duration::from_millis(200), "{took:?}");
+    }
+}
