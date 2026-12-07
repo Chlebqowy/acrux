@@ -46,7 +46,10 @@ fn show(mut tooltip: Tooltip<'_>, text: &str) {
     let Some(look) = Current::of(&ctx) else { return };
     let available = (ctx.content_rect().width() - 64.0).max(1.0);
     let max = ctx.global_style().spacing.tooltip_width.min(available);
-    tooltip.popup = tooltip.popup.frame(Frame::NONE).width(max);
+    // The popup is only as wide as its pill: egui places it by this width, and a full
+    // `tooltip_width` would push a short message away from a control near the window's edge.
+    let text_width = ctx.fonts_mut(|fonts| fonts.layout_job(TEXT.job(text, look.t.text, max)).size().x);
+    tooltip.popup = tooltip.popup.frame(Frame::NONE).width((text_width + 28.0).min(max));
     tooltip.show(|ui| {
         let p = fx::entry(&ctx, ui.layer_id().id, Motion::FloatToast);
         let galley = TEXT.galley_wrapped(ui, text, look.t.text, max);
