@@ -425,19 +425,19 @@ impl Component for Body {
                         let tab_id = tab.id;
                         let keyboard_active = cx.focused && acrux.overlay == Overlay::None;
                         let mut toast = None;
-                        let mut orbit_edit = None;
+                        let mut acrux_edit = None;
                         let agent = acrux.terminal_agent();
                         if let Some(term) = acrux.tabs.get_mut(index).and_then(|t| t.terminal_mut()) {
                             toast = terminal::show(ui, term, &t, frost, tab_id, copy_on_select, keyboard_active, agent);
                             if let Some(raw) = term.take_open_file() {
-                                orbit_edit = Some((term.cwd().to_owned(), term.shell, raw));
+                                acrux_edit = Some((term.cwd().to_owned(), term.shell, raw));
                             }
                         }
                         if let Some(msg) = toast {
                             acrux.set_toast(msg);
                         }
-                        if let Some((cwd, shell, raw)) = orbit_edit {
-                            acrux.open_from_orbit_edit(&cwd, shell, &raw);
+                        if let Some((cwd, shell, raw)) = acrux_edit {
+                            acrux.open_from_acrux_edit(&cwd, shell, &raw);
                             ctx.request_repaint();
                         }
                         menus::show_without_agent(ui, acrux);

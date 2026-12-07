@@ -39,7 +39,7 @@ pub(crate) struct TerminalEvents {
     pub(crate) running: bool,
     pub(crate) reply_colors: Option<(Color32, Color32)>,
     pub(crate) replies: String,
-    /// File the shell's `orbit-edit` (OSC 7777) asked to open in the visual editor.
+    /// File the shell's `acrux-edit` (OSC 7777) asked to open in the visual editor.
     pub(crate) open_file: Option<String>,
 }
 
@@ -49,7 +49,7 @@ impl vt100::Callbacks for TerminalEvents {
             [b"133", b"C", ..] => self.running = true,
             [b"133", b"A" | b"D", ..] => self.running = false,
             // The parser splits at `;`, which file names may contain.
-            [b"7777", b"orbit-edit", path @ ..] => {
+            [b"7777", b"acrux-edit" | b"meissa-edit", path @ ..] => {
                 if let Ok(path) = String::from_utf8(path.join(&b';'))
                     && !path.is_empty()
                     && !path.chars().any(char::is_control)
@@ -297,7 +297,7 @@ impl TerminalState {
         matches!(self.status, TerminalStatus::Running) && self.parser.callbacks().running
     }
 
-    /// Consumes the latest `orbit-edit` (`OSC 7777;orbit-edit;<path>`) request from an interactive
+    /// Consumes the latest `acrux-edit` (`OSC 7777;acrux-edit;<path>`) request from an interactive
     /// shell. Non-shell PTYs (editors, agent TUIs) are ignored and cleared so they cannot hijack
     /// the visual editor.
     pub fn take_open_file(&mut self) -> Option<String> {
@@ -380,9 +380,9 @@ impl TerminalState {
     }
 }
 
-/// Resolves a path emitted by `OSC 7777;orbit-edit;<path>` against `cwd`, translating WSL
+/// Resolves a path emitted by `OSC 7777;acrux-edit;<path>` against `cwd`, translating WSL
 /// (`/mnt/<drive>/...`) and Git Bash (`/c/...`) paths on Windows.
-pub fn resolve_orbit_edit_path(cwd: &str, shell: Shell, raw: &str) -> std::path::PathBuf {
+pub fn resolve_acrux_edit_path(cwd: &str, shell: Shell, raw: &str) -> std::path::PathBuf {
     let trimmed = raw.trim();
     #[cfg(windows)]
     {
@@ -475,34 +475,37 @@ mod tests {
     }
 
     #[test]
-    fn osc_7777_orbit_edit_captures_paths_with_semicolons_and_rejects_control_chars() {
+    fn osc_7777_acrux_edit_captures_paths_with_semicolons_and_rejects_control_chars() {
         let mut s = TerminalState::demo();
-        s.parser.process(b"\x1b]7777;orbit-edit;/tmp/a;b.rs\x07");
+        s.parser.process(b"\x1b]7777;acrux-edit;/tmp/a;b.rs\x07");
         assert_eq!(s.take_open_file().as_deref(), Some("/tmp/a;b.rs"));
         assert_eq!(s.take_open_file(), None);
 
-        s.parser.process(b"\x1b]7777;orbit-edit;\x07");
+        s.parser.process(b"\x1b]7777;meissa-edit;m.rs\x07");
+        assert_eq!(s.take_open_file().as_deref(), Some("m.rs"));
+        
+        s.parser.process(b"\x1b]7777;acrux-edit;\x07");
         assert_eq!(s.take_open_file(), None);
 
-        // Non-shell PTYs (editors) must not forward orbit-edit requests.
+        // Non-shell PTYs (editors) must not forward acrux-edit requests.
         s.editor = Some(apphost::Launch { program: "micro".into(), args: Vec::new(), cwd: None });
-        s.parser.process(b"\x1b]7777;orbit-edit;/tmp/other.rs\x07");
+        s.parser.process(b"\x1b]7777;acrux-edit;/tmp/other.rs\x07");
         assert_eq!(s.take_open_file(), None);
     }
 
     #[test]
-    fn resolve_orbit_edit_path_handles_wsl_msys_and_relative_paths() {
-        let resolved = resolve_orbit_edit_path("/work", Shell::Default, "src/main.rs");
+    fn resolve_acrux_edit_path_handles_wsl_msys_and_relative_paths() {
+        let resolved = resolve_acrux_edit_path("/work", Shell::Default, "src/main.rs");
         assert!(resolved.ends_with(std::path::Path::new("src/main.rs")));
 
         #[cfg(windows)]
         {
             assert_eq!(
-                resolve_orbit_edit_path(r"C:\work", Shell::Wsl, "/mnt/c/Users/test/a.rs"),
+                resolve_acrux_edit_path(r"C:\work", Shell::Wsl, "/mnt/c/Users/test/a.rs"),
                 std::path::PathBuf::from(r"C:\Users\test\a.rs")
             );
             assert_eq!(
-                resolve_orbit_edit_path(r"C:\work", Shell::GitBash, "/d/proj/b.rs"),
+                resolve_acrux_edit_path(r"C:\work", Shell::GitBash, "/d/proj/b.rs"),
                 std::path::PathBuf::from(r"D:\proj\b.rs")
             );
         }

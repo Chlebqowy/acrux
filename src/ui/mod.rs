@@ -635,13 +635,13 @@ impl Acrux {
     }
 
     /// Open a new editor tab (or focus an existing one already showing `path`).
-    /// Opens a file requested by a shell's `OSC 7777;orbit-edit;<path>` in the visual editor.
-    pub(crate) fn open_from_orbit_edit(&mut self, cwd: &str, shell: terminal::Shell, raw: &str) {
+    /// Opens a file requested by a shell's `OSC 7777;acrux-edit;<path>` in the visual editor.
+    pub(crate) fn open_from_acrux_edit(&mut self, cwd: &str, shell: terminal::Shell, raw: &str) {
         let (_, line) = files::split_location(raw);
         let path_part = files::split_location(raw).0;
-        let resolved = terminal::resolve_orbit_edit_path(cwd, shell, path_part);
+        let resolved = terminal::resolve_acrux_edit_path(cwd, shell, path_part);
         if self.demo.is_none() && !resolved.is_file() {
-            self.set_toast(format!("orbit-edit: {} doesn't exist", resolved.display()));
+            self.set_toast(format!("acrux-edit: {} doesn't exist", resolved.display()));
             return;
         }
         self.open_editor(Some(resolved), line.map(|n| n as usize));
@@ -1520,19 +1520,19 @@ impl Acrux {
         }
 
         // Drain all terminal tabs (including background ones) so scrollback stays bounded and
-        // `OSC 7777;orbit-edit;<path>` from any shell opens the file in the visual editor.
+        // `OSC 7777;acrux-edit;<path>` from any shell opens the file in the visual editor.
         let (term_bg, term_fg) = (self.tokens.work.background, self.tokens.work.terminal_text);
-        let mut orbit_edit_req: Option<(String, terminal::Shell, String)> = None;
+        let mut acrux_edit_req: Option<(String, terminal::Shell, String)> = None;
         for tab in &mut self.tabs {
             if let Some(term) = tab.terminal_mut() {
                 term.poll(term_bg, term_fg);
                 if let Some(raw) = term.take_open_file() {
-                    orbit_edit_req = Some((term.cwd().to_owned(), term.shell, raw));
+                    acrux_edit_req = Some((term.cwd().to_owned(), term.shell, raw));
                 }
             }
         }
-        if let Some((cwd, shell, raw)) = orbit_edit_req {
-            self.open_from_orbit_edit(&cwd, shell, &raw);
+        if let Some((cwd, shell, raw)) = acrux_edit_req {
+            self.open_from_acrux_edit(&cwd, shell, &raw);
             ctx.request_repaint();
         }
 

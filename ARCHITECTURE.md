@@ -147,7 +147,7 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
                     `fx::work_surface_notched` custom border routing around the floating mode guide
-                    popups, backed by `portable-pty` + `vt100`; handles `OSC 7777;orbit-edit;<path>`
+                    popups, backed by `portable-pty` + `vt100`; handles `OSC 7777;acrux-edit;<path>` (or `meissa-edit`)
                     (opens files in the visual editor from shell tabs) and `OSC 133` foreground
                     command shimmer (`133;C`..`133;A|D`); shells = `pty::Shell` (Windows: PowerShell,
                     cmd, Git Bash, WSL via the `+` menu or `/terminal cmd|bash|wsl|ps1`; elsewhere
