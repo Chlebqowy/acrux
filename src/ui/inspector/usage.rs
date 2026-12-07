@@ -72,7 +72,7 @@ fn agent_limits(
 ) {
     let view = describe_limits(kind, kind.label(), Some(lim), now);
     let (short, (p7, e7)) = effective_windows(kind, lim);
-    let (p5, e5) = display_5h_window(short, p7);
+    let short = display_5h_window(lim, short, p7);
 
     let block = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -83,8 +83,8 @@ fn agent_limits(
         if lim.limit_hit {
             put_right(p, TAG.galley(ui, "Limit reached", v.t.ink(Ink::Danger)), rect.right(), rect.center().y);
         }
-        window(ui, v, "5H", p5, e5, lim.resets_5h_at.filter(|r| *r > now), now);
-        window(ui, v, "7D", p7, e7, lim.resets_7d_at.filter(|r| *r > now), now);
+        window(ui, v, "5H", short.pct, short.label(), short.resets_at.filter(|r| *r > now), now);
+        window(ui, v, "7D", p7, format_window(p7, e7), lim.resets_7d_at.filter(|r| *r > now), now);
         if lim.limit_hit {
             let has_window_reset = lim.resets_5h_at.is_some_and(|r| r > now)
                 || lim.resets_7d_at.is_some_and(|r| r > now);
@@ -116,7 +116,7 @@ fn window(
     v: &View<'_>,
     span: &str,
     pct: Option<f64>,
-    exact: bool,
+    label: String,
     reset_at: Option<f64>,
     now: f64,
 ) {
@@ -125,7 +125,6 @@ fn window(
     let cy = rect.center().y;
     let p = ui.painter();
     put(p, KICKER.galley(ui, span, t.ink(Ink::Muted)), rect.left() + 12.0, cy);
-    let label = format_window(pct, exact);
     let label_col = match pct {
         Some(f) if f >= 0.70 => usage_colour(t.dark, f as f32),
         Some(_) => t.ink(Ink::Secondary),

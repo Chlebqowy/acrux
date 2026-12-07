@@ -49,6 +49,8 @@ struct RateWindowEntry {
 struct BackendWindows {
     five_hour: Option<RateWindowEntry>,
     seven_day: Option<RateWindowEntry>,
+    /// The last full reading had a weekly window and no 5-hour one.
+    no_five_hour: bool,
 }
 
 impl BackendWindows {
@@ -61,7 +63,10 @@ impl BackendWindows {
 
     fn set(&mut self, kind: WindowKind, entry: RateWindowEntry) {
         match kind {
-            WindowKind::FiveHour => self.five_hour = Some(entry),
+            WindowKind::FiveHour => {
+                self.five_hour = Some(entry);
+                self.no_five_hour = false;
+            }
             WindowKind::SevenDay => self.seven_day = Some(entry),
         }
     }
@@ -132,7 +137,7 @@ impl UsageTracker {
         let now = now_ms();
         for (name, bw) in parsed.rate_windows {
             let Some(backend) = backend_from_key(&name) else { continue };
-            let mut clean = BackendWindows::default();
+            let mut clean = BackendWindows { no_five_hour: bw.no_five_hour, ..Default::default() };
             for (kind, entry, max_age) in [
                 (WindowKind::FiveHour, bw.five_hour, FIVE_HOURS_MS),
                 (WindowKind::SevenDay, bw.seven_day, SEVEN_DAYS_MS),
@@ -251,6 +256,18 @@ impl UsageTracker {
         self.save_state();
     }
 
+    /// Call after noting one source's full reading: a weekly window without a 5-hour one means
+    /// the plan has no 5-hour limit.
+    fn note_missing_5h(&mut self, backend: BackendKind, kinds: impl Iterator<Item = WindowKind>) {
+        let kinds: Vec<_> = kinds.collect();
+        if kinds.contains(&WindowKind::SevenDay) && !kinds.contains(&WindowKind::FiveHour) {
+            let entry = self.rate_windows.entry(backend).or_default();
+            entry.five_hour = None;
+            entry.no_five_hour = true;
+            self.save_state();
+        }
+    }
+
     /// Claude Code `rate_limit_event.rate_limit_info` (1:1 with `noteClaudeRateLimit`).
     pub fn note_claude_rate_limit(&mut self, info: &Value) {
         let Some(obj) = info.as_object() else { return };
@@ -359,12 +376,21 @@ impl UsageTracker {
         let Some(bw) = self.rate_windows.get(&backend) else {
             return true;
         };
-        [bw.five_hour.as_ref(), bw.seven_day.as_ref()].into_iter().any(|w| {
+        let short = (!bw.no_five_hour).then_some(bw.five_hour.as_ref());
+        short.into_iter().chain([bw.seven_day.as_ref()]).any(|w| {
             let Some(w) = w else { return true };
             let missing_pct = w.pct.is_none_or(|p| !p.is_finite());
             let expired = w.resets_at.is_some_and(|r| r.is_finite() && r <= now);
             missing_pct || expired
         })
+    }
+
+    fn note_codex(&mut self) {
+        let readings = scan_codex_rate_limits();
+        for &(kind, pct, resets_at) in &readings {
+            self.note_rate_window(BackendKind::Codex, kind, Some(pct), resets_at, false);
+        }
+        self.note_missing_5h(BackendKind::Codex, readings.iter().map(|r| r.0));
     }
 
     /// Scans local transcripts, Codex rollouts, and (throttled) Claude OAuth + `agy usage --json`.
@@ -376,9 +402,7 @@ impl UsageTracker {
 
         let agy_tok = scan_agy_transcripts(cutoff_5h, cutoff_7d);
         let claude_tok = scan_claude_transcripts(cutoff_5h, cutoff_7d);
-        for (kind, pct, resets_at) in scan_codex_rate_limits() {
-            self.note_rate_window(BackendKind::Codex, kind, Some(pct), resets_at, false);
-        }
+        self.note_codex();
 
         let claude_due = force
             || now - self.claude_fetched_at >= EXTERNAL_POLL_MS
@@ -399,15 +423,17 @@ impl UsageTracker {
         });
         if claude_due {
             self.claude_fetched_at = now;
-            for (kind, pct, resets_at) in claude_res {
+            for &(kind, pct, resets_at) in &claude_res {
                 self.note_rate_window(BackendKind::Claude, kind, pct, resets_at, false);
             }
+            self.note_missing_5h(BackendKind::Claude, claude_res.iter().map(|r| r.0));
         }
         if agy_due {
             self.agy_fetched_at = now;
-            for (kind, pct, resets_at) in agy_res {
+            for &(kind, pct, resets_at) in &agy_res {
                 self.note_rate_window(BackendKind::Agy, kind, Some(pct), resets_at, false);
             }
+            self.note_missing_5h(BackendKind::Agy, agy_res.iter().map(|r| r.0));
         }
 
         self.build_snapshot(now, agy_tok, claude_tok, agy_cap_5h_cfg, agy_cap_7d_cfg)
@@ -418,9 +444,7 @@ impl UsageTracker {
         let now = now_ms();
         let agy_tok = scan_agy_transcripts(now - FIVE_HOURS_MS, now - SEVEN_DAYS_MS);
         let claude_tok = scan_claude_transcripts(now - FIVE_HOURS_MS, now - SEVEN_DAYS_MS);
-        for (kind, pct, resets_at) in scan_codex_rate_limits() {
-            self.note_rate_window(BackendKind::Codex, kind, Some(pct), resets_at, false);
-        }
+        self.note_codex();
         self.build_snapshot(now, agy_tok, claude_tok, agy_cap_5h_cfg, agy_cap_7d_cfg)
     }
 
@@ -558,8 +582,11 @@ impl UsageTracker {
         let full_7d = agy_ex == AgyExhausted::SevenDay;
         let unknown_window = agy_ex == AgyExhausted::UnknownWindow;
 
+        let no_5h = !full_5h && bw.is_some_and(|b| b.no_five_hour);
         let pct_5h = if full_5h {
             Some(1.0)
+        } else if no_5h {
+            None
         } else {
             f5.or(if unknown_window { None } else { est_5h.map(|v| v.clamp(0.0, 1.0)) })
         };
@@ -587,6 +614,7 @@ impl UsageTracker {
             limit_resets_at: lim.and_then(|l| l.resets_at),
             limit_message: lim.map(|l| l.message.clone()).filter(|m| !m.is_empty()),
             no_limits: false,
+            no_5h,
         }
     }
 }
@@ -915,6 +943,10 @@ fn parse_agy_usage_json(stdout: &str) -> Vec<(WindowKind, f64, Option<f64>)> {
             continue;
         };
         for b in buckets {
+            // A disabled bucket doesn't apply right now (it reports itself as untouched).
+            if b.get("disabled").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
             let Some(window) = b.get("window").and_then(Value::as_str) else {
                 continue;
             };

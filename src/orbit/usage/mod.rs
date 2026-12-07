@@ -64,6 +64,8 @@ pub struct AgentLimits {
     pub limit_resets_at: Option<f64>,
     pub limit_message: Option<String>,
     pub no_limits: bool,
+    /// The plan has a weekly limit but no 5-hour one.
+    pub no_5h: bool,
 }
 
 impl AgentLimits {
@@ -272,12 +274,32 @@ pub fn effective_windows(backend: BackendKind, lim: &AgentLimits) -> ((Option<f6
     ((p5, e5), (p7, e7))
 }
 
-/// A full weekly window leaves no usable 5-hour quota.
-pub fn display_5h_window(short: (Option<f64>, bool), weekly: Option<f64>) -> (Option<f64>, bool) {
+/// What the 5-hour row shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShortWindow {
+    pub pct: Option<f64>,
+    pub exact: bool,
+    /// Epoch milliseconds when quota is usable again on this row.
+    pub resets_at: Option<f64>,
+    /// There is no 5-hour limit to show.
+    pub unlimited: bool,
+}
+
+impl ShortWindow {
+    pub fn label(&self) -> String {
+        if self.unlimited { "No limit".to_owned() } else { format_window(self.pct, self.exact) }
+    }
+}
+
+/// A full weekly window leaves no usable 5-hour quota, so the 5-hour row then reads full and
+/// resets when the week does.
+pub fn display_5h_window(lim: &AgentLimits, short: (Option<f64>, bool), weekly: Option<f64>) -> ShortWindow {
     if weekly.is_some_and(|used| pct(used) == 100) {
-        (Some(1.0), true)
+        ShortWindow { pct: Some(1.0), exact: true, resets_at: lim.resets_7d_at, unlimited: false }
+    } else if lim.no_5h {
+        ShortWindow { pct: None, exact: true, resets_at: None, unlimited: true }
     } else {
-        short
+        ShortWindow { pct: short.0, exact: short.1, resets_at: lim.resets_5h_at, unlimited: false }
     }
 }
 
@@ -317,10 +339,10 @@ pub fn describe_limits(
         let full_7d = e7 && p7.is_some_and(|p| p >= 1.0);
         let limited = reported_limit || full_5h || full_7d;
         has_approx = (p5.is_some() && !e5) || (p7.is_some() && !e7);
-        let has_na = p5.is_none() || p7.is_none();
+        let has_na = (p5.is_none() && !lim.no_5h) || p7.is_none();
 
-        let (display_p5, display_e5) = display_5h_window((p5, e5), p7);
-        let w5 = format_window(display_p5, display_e5);
+        let short = display_5h_window(lim, (p5, e5), p7);
+        let w5 = short.label();
         let w7 = format_window(p7, e7);
         if p5.is_none() && p7.is_none() {
             parts.push(if limited { "Limit reached".into() } else { "Quota N/A".into() });
@@ -328,8 +350,8 @@ pub fn describe_limits(
             parts.push(format!("5h {w5} · 7d {w7}"));
         }
 
-        let reset5 = lim
-            .resets_5h_at
+        let reset5 = short
+            .resets_at
             .filter(|v| *v > now_ms)
             .map(|at| format!(", resets {}", format_reset(at, now_ms)))
             .unwrap_or_default();
@@ -480,9 +502,12 @@ mod tests {
     #[test]
     fn weekly_quota_displayed_as_full_also_displays_full_short_quota() {
         let short = (Some(0.42), true);
-        assert_eq!(display_5h_window(short, None), short);
-        assert_eq!(display_5h_window(short, Some(0.994)), short);
-        assert_eq!(display_5h_window(short, Some(0.995)), (Some(1.0), true));
+        let lim = AgentLimits { resets_5h_at: Some(1.0), resets_7d_at: Some(2.0), ..Default::default() };
+        assert_eq!(display_5h_window(&lim, short, Some(0.994)).resets_at, Some(1.0));
+        let full = display_5h_window(&lim, short, Some(0.995));
+        assert_eq!((full.pct, full.resets_at), (Some(1.0), Some(2.0)));
+        let none = AgentLimits { no_5h: true, ..Default::default() };
+        assert_eq!(display_5h_window(&none, (None, false), Some(0.5)).label(), "No limit");
 
         let limits = AgentLimits {
             pct_7d: Some(1.0),

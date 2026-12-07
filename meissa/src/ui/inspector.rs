@@ -365,6 +365,8 @@ fn render_limit_row(
     t: &crate::theme::Theme,
 ) -> Line<'static> {
     let ((p5_opt, e5), (p7_opt, e7)) = crate::usage::effective_windows(backend, stats);
+    let short = crate::usage::display_5h_window(stats, (p5_opt, e5), p7_opt);
+    let (p5_opt, e5) = (short.pct, short.exact);
     let bar5_w = 6usize;
     let bar7_w = 5usize;
     let alert = |p: Option<f64>| match p {
@@ -395,7 +397,8 @@ fn render_limit_row(
 
     let mut spans = vec![Span::styled(format!("  {label} "), Style::default().fg(t.text_secondary))];
     spans.extend(bar(bar5_w, p5_opt));
-    spans.push(Span::styled(format!("{} ", fmt_pct(p5_opt, e5)), Style::default().fg(t.text)));
+    let p5_text = if short.unlimited { "none".to_string() } else { fmt_pct(p5_opt, e5) };
+    spans.push(Span::styled(format!("{p5_text} "), Style::default().fg(t.text)));
     spans.extend(bar(bar7_w, p7_opt));
     spans.push(Span::styled(fmt_pct(p7_opt, e7), Style::default().fg(t.text_muted)));
     Line::from(spans)
