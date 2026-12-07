@@ -181,7 +181,7 @@ pub fn show(
 }
 
 /// What whoever holds the link can do; Orbit shows the same words.
-const PAIRING_WARNING: &str = "A paired device gets full control of this computer: it can run commands, read and     change files and use your signed-in agents. Pair only your own devices and keep the link private.";
+const PAIRING_WARNING: &str = "A paired device gets full control of this computer: it can run commands, read and change files and use your signed-in agents. Pair only your own devices and keep the link private.";
 
 /// This computer's request to be let in by another one.
 pub struct Joining {
