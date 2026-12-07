@@ -107,8 +107,8 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
                     Tab mode (Ctrl+Space, `tabs/mode.rs`) moves,
                     pins and closes tabs, and `R` renames the focused tab. Pinned tabs sort first
                     (`Acrux::order_pinned`). The picker (`tabs/new_tab.rs`) opens under the Tab mode
-                    cursor with `N` or under the `+` button when clicked. It shares the agent
-                    switcher's cards and includes each available terminal shell. Keys and
+                    cursor with `N` or under the `+` button when clicked. It shares the sidebar
+                    model selector's rows with `/backend` and `/` and lists each shell. Keys and
                     `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
                     No tiling yet (`Acrux::split` is unused by the UI)
 src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [path]`, F4, `+` menu):

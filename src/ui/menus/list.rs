@@ -1,10 +1,8 @@
 //! Orbit mobile's `.slash-menu` (`android-egui/src/composer.rs` `menu`, `menu_item`,
-//! `custom_row`, copied): floating glass above the composer with drifting blobs. The slash menu
-//! has plain rows (a mono name and a muted description). The pickers (model, mode, effort, agent,
-//! session, workspace, skills) look as mobile's model menu: a title with Close, every option a
-//! bordered card (name and description flowing together in the UI font, the current one in the
-//! agent colour) and, for models, a custom ID field under them. Desktop adds the keyboard row's
-//! ring. The sidebar's selectors open the same menu under their pill ([`Place::Below`]).
+//! `custom_row`, copied): floating glass with drifting blobs and rows with a mono name and a
+//! right-aligned description. Pickers can add a heading and a custom field. Desktop adds the
+//! keyboard row's ring. The sidebar's selectors open the same menu under their pill
+//! ([`Place::Below`]).
 
 use std::sync::Arc;
 
@@ -15,20 +13,16 @@ use super::super::fx::{self, Ease, Env, Floating, Presence};
 use super::super::icons::{Icon, paint_icon};
 use super::super::paint::path_tail;
 use super::super::style::{S1, S2, S3, Tokens};
-use super::super::typography::{CODE_LINE, COMMAND, CONTROL, INPUT, ITEM, PATH, TEXT};
+use super::super::typography::{CODE_LINE, COMMAND, CONTROL, INPUT, PATH, TEXT};
 use super::super::widgets::{DISABLED, focus_ring, secondary_fill};
 use crate::orbit::state::PickerKind;
 
 /// `.slash-menu` max-height, `.slash-item` min-height.
 const MENU_MAX_H: f32 = 300.0;
 pub(super) const ITEM_MIN_H: f32 = 40.0;
-/// A picker's title row, side padding, card gap and padding, and bottom padding.
+/// A picker's title row and side padding.
 const HEADER_H: f32 = 40.0;
 const SIDE: f32 = 14.0;
-const CARD_GAP: f32 = 8.0;
-const CARD_PAD: egui::Vec2 = vec2(12.0, 9.0);
-const CARD_MIN_H: f32 = 36.0;
-const BOTTOM: f32 = 12.0;
 /// `.model-custom-row`: margin-top 4 + border 1 + padding 8 + input 32 + padding 4.
 const CUSTOM_ROW_H: f32 = S1 + 1.0 + S2 + 32.0 + S1;
 
@@ -115,33 +109,6 @@ fn lay(ui: &Ui, rows: &[Row], text_w: f32, paths: bool) -> Vec<Laid> {
         .collect()
 }
 
-/// A picker card's text: the name, then the description flowing on from it. Folder rows put
-/// their path under the name, showing its end.
-fn lay_cards(ui: &Ui, t: &Tokens, rows: &[Row], text_w: f32, paths: bool) -> Vec<Card> {
-    rows.iter()
-        .map(|row| {
-            let ink = if row.selected { t.accent_strong } else { t.text };
-            let mut job = egui::text::LayoutJob::default();
-            job.wrap.max_width = text_w;
-            job.append(&row.name, 0.0, ITEM.format(ink));
-            let path = (paths && !row.desc.is_empty()).then(|| path_tail(ui, &row.desc, PATH, t.muted, text_w));
-            if path.is_none() && !row.desc.is_empty() {
-                job.append(&row.desc, S2, TEXT.format(t.muted));
-            }
-            let text = ui.fonts_mut(|f| f.layout_job(job));
-            let path_h = path.as_ref().map_or(0.0, |g| g.size().y + 2.0);
-            let h = (2.0 * CARD_PAD.y + text.size().y + path_h).max(CARD_MIN_H);
-            Card { text, path, h }
-        })
-        .collect()
-}
-
-struct Card {
-    text: Arc<egui::Galley>,
-    path: Option<Arc<egui::Galley>>,
-    h: f32,
-}
-
 /// Draws the menu `w` wide from `left`, hung at `place`. `salt` keeps two menus apart.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -158,23 +125,12 @@ pub fn show(
     let ctx = &ui.ctx().clone();
     // item width = menu - border - padding 4 x 2; text box = item - padding 12 x 2
     let paths = list.kind == Some(PickerKind::Workspace);
-    let picker = list.title.is_some();
-    let (laid, cards) = if picker {
-        (Vec::new(), lay_cards(ui, t, &list.rows, w - 2.0 - 2.0 * SIDE - 2.0 * CARD_PAD.x, paths))
-    } else {
-        (lay(ui, &list.rows, w - 2.0 - 2.0 * S1 - 2.0 * S3, paths), Vec::new())
-    };
-    let header = if picker { HEADER_H } else { S1 };
-    let footer = match (list.custom, picker) {
-        (true, true) => CUSTOM_ROW_H,
-        (true, false) => CUSTOM_ROW_H + S1,
-        (false, true) => BOTTOM,
-        (false, false) => S1,
-    };
+    let laid = lay(ui, &list.rows, w - 2.0 - 2.0 * S1 - 2.0 * S3, paths);
+    let header = if list.title.is_some() { HEADER_H } else { 0.0 };
+    let custom_h = if list.custom { CUSTOM_ROW_H } else { 0.0 };
+    let fixed_footer = if list.title.is_some() { custom_h } else { 0.0 };
     let content_h = if list.rows.is_empty() {
         ITEM_MIN_H
-    } else if picker {
-        cards.iter().map(|c| c.h + CARD_GAP).sum::<f32>() - CARD_GAP
     } else {
         laid.iter().map(|l| l.2).sum()
     };
@@ -184,7 +140,9 @@ pub fn show(
         Place::Below(top) => screen.bottom() - 8.0 - top,
     }
     .max(96.0);
-    let h = (header + content_h + footer + 2.0).min(list.max_height.unwrap_or(MENU_MAX_H)).min(avail);
+    let h = (header + content_h + custom_h + 2.0 * S1 + 2.0)
+        .min(list.max_height.unwrap_or(MENU_MAX_H))
+        .min(avail);
     let top = match place {
         Place::Above(bottom) => bottom - h,
         Place::Below(top) => top,
@@ -210,10 +168,11 @@ pub fn show(
             if let Some(title) = list.title {
                 out.close = title_row(ui, t, pr, title, area_id, !list.hide_close) && !p.exiting;
             }
-            // The title and the custom field stay put; the rows scroll between them.
+            // Titled menus keep their heading and custom field visible while the rows scroll.
+            let rows_top = pr.top() + header;
             let view = Rect::from_min_max(
-                pos2(pr.left(), pr.top() + if picker { HEADER_H } else { 0.0 }),
-                pos2(pr.right(), (pr.bottom() - if picker { footer } else { 0.0 }).max(pr.top())),
+                pos2(pr.left(), rows_top),
+                pos2(pr.right(), (pr.bottom() - fixed_footer).max(rows_top)),
             );
             let mut scroll_ui = ui.new_child(egui::UiBuilder::new().max_rect(view));
             scroll_ui.set_clip_rect(view);
@@ -223,34 +182,22 @@ pub fn show(
                 .auto_shrink([false, false])
                 .show(&mut scroll_ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    if !picker {
-                        ui.add_space(S1);
-                    }
+                    ui.add_space(S1);
                     if list.rows.is_empty() {
                         let (r, _) = ui.allocate_exact_size(vec2(view.width(), ITEM_MIN_H), Sense::hover());
                         let g = TEXT.galley(ui, "Nothing to choose yet", t.muted);
-                        ui.painter().galley(pos2(r.left() + SIDE, r.center().y - g.size().y / 2.0), g, t.muted);
+                        ui.painter().galley(pos2(r.left() + S1 + S3, r.center().y - g.size().y / 2.0), g, t.muted);
                     }
-                    for (i, row) in list.rows.iter().enumerate() {
-                        let item_h = if picker { cards[i].h } else { laid[i].2 };
-                        if picker && i > 0 {
-                            ui.add_space(CARD_GAP);
-                        }
-                        let (r, _) = ui.allocate_exact_size(vec2(view.width(), item_h), Sense::hover());
-                        let side = if picker { SIDE } else { S1 };
-                        let item = Rect::from_min_max(pos2(r.left() + side, r.top()), pos2(r.right() - side, r.bottom()));
+                    for (i, (row, (name, desc, item_h, restricted))) in list.rows.iter().zip(&laid).enumerate() {
+                        let (r, _) = ui.allocate_exact_size(vec2(view.width(), *item_h), Sense::hover());
+                        let item = Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom()));
                         let resp = ui.interact(item, area_id.with(("item", &row.key)), Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, row.selected, &row.name));
                         let lit = list.lit == Some(i);
                         if lit && reveal {
                             ui.scroll_to_rect(item, None);
                         }
-                        if picker {
-                            card_item(ui, t, item, row.selected, &cards[i], &resp);
-                        } else {
-                            let (name, desc, _, restricted) = &laid[i];
-                            menu_item(ui, t, item, row.selected || lit, *restricted, name.clone(), desc.clone(), &resp);
-                        }
+                        menu_item(ui, t, item, row.selected || lit, *restricted, name.clone(), desc.clone(), &resp);
                         if lit {
                             focus_ring(ui, item.shrink(2.0), fx::RADIUS_SM, t);
                         }
@@ -258,17 +205,15 @@ pub fn show(
                             out.clicked = Some(i);
                         }
                     }
-                    if list.custom && !picker {
+                    if list.custom && list.title.is_none() {
                         let (r, _) = ui.allocate_exact_size(vec2(view.width(), CUSTOM_ROW_H), Sense::hover());
                         let row = Rect::from_min_max(pos2(r.left() + S1, r.top()), pos2(r.right() - S1, r.bottom()));
                         out.custom = custom_row(ui, t, row, custom, list.custom_hint.unwrap_or("Other model ID…"));
                     }
-                    if !picker {
-                        ui.add_space(S1);
-                    }
+                    ui.add_space(S1);
                 });
-            if list.custom && picker {
-                let row = Rect::from_min_max(pos2(pr.left() + SIDE, view.bottom()), pos2(pr.right() - SIDE, view.bottom() + CUSTOM_ROW_H));
+            if fixed_footer > 0.0 {
+                let row = Rect::from_min_max(pos2(pr.left() + S1, view.bottom()), pos2(pr.right() - S1, view.bottom() + fixed_footer));
                 out.custom = custom_row(ui, t, row, custom, list.custom_hint.unwrap_or("Other model ID…"));
             }
         });
@@ -337,27 +282,6 @@ fn title_row(ui: &Ui, t: &Tokens, pr: Rect, title: &str, id: Id, show_close: boo
     let g = INPUT.galley_ellipsized(ui, title, t.text, (right - pr.left() - SIDE).max(10.0));
     painter.galley(pos2(pr.left() + SIDE, cy - g.size().y / 2.0), g, t.text);
     clicked
-}
-
-/// One picker option: a bordered rounded card, tinted in the agent colour when current.
-fn card_item(ui: &Ui, t: &Tokens, item: Rect, selected: bool, card: &Card, resp: &egui::Response) {
-    let painter = ui.painter();
-    let hot = resp.hovered() || resp.is_pointer_button_down_on();
-    let k = fx::tween(ui.ctx(), resp.id.with("active"), if hot { 1.0 } else { 0.0 }, 0.14, Ease::EASE);
-    let (fill, border) = if selected {
-        (t.soft[0], t.line)
-    } else {
-        (t.raised.lerp_to_gamma(t.hover, k), t.border.lerp_to_gamma(t.border_strong, k))
-    };
-    fx::fill_rrect(painter, item, fx::RADIUS_SM, fx::Fill::Solid(fill));
-    fx::ring(painter, item, fx::RADIUS_SM, 1.0, |_| border);
-    let path_h = card.path.as_ref().map_or(0.0, |g| g.size().y + 2.0);
-    let left = item.left() + CARD_PAD.x;
-    let top = item.center().y - (card.text.size().y + path_h) / 2.0;
-    painter.galley(pos2(left, top), card.text.clone(), t.text);
-    if let Some(path) = &card.path {
-        painter.galley(pos2(left, top + card.text.size().y + 2.0), path.clone(), t.muted);
-    }
 }
 
 /// `.model-custom-row` (copied from Orbit mobile's `composer.rs` `custom_row`): border-top,
