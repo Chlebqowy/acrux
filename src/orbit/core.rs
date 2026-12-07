@@ -314,12 +314,37 @@ impl Core {
         }
         self.publish();
 
+        let (persist_worker, mut persist_err_rx) = super::session_journal::PersistWorker::spawn();
         let mut ticker = tokio::time::interval(Duration::from_millis(120));
         let mut save_tick = tokio::time::interval(Duration::from_millis(600));
         save_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
+        'run: loop {
+            // Prioritize user commands over bursts of streaming events or periodic ticks so
+            // sending/queueing a message is never delayed behind incoming chunks.
+            while let Ok(cmd) = cmd_rx.try_recv() {
+                if matches!(cmd, Cmd::Shutdown) {
+                    break 'run;
+                }
+                self.handle_cmd(
+                    cmd,
+                    &persist_worker,
+                    &mut client,
+                    &mut sec_client,
+                    &mut remote_srv,
+                    &mut pending_agy_resume,
+                    &bins,
+                    &acp_tx,
+                    &sec_acp_tx,
+                    &remote_tx,
+                )
+                .await;
+            }
             tokio::select! {
-                _ = save_tick.tick(), if !self.demo => super::session_journal::flush_async(&mut self.state).await,
+                _ = save_tick.tick(), if !self.demo => persist_worker.enqueue_flush(&mut self.state),
+                Some(msg) = persist_err_rx.recv() => {
+                    self.state.set_toast(msg);
+                    self.changed();
+                }
                 _ = ticker.tick() => {
                     self.state.tick = self.state.tick.wrapping_add(1);
                     // Linked-mode hue target (as in Orbit Deck / the phone app): only while a phone is
@@ -379,10 +404,10 @@ impl Core {
                     self.changed();
                 }
                 Some(ev) = acp_rx.recv() => {
-                    self.on_acp_event(ev, &mut client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &mut last_auto_sync).await;
+                    self.on_acp_event(ev, &persist_worker, &mut client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &mut last_auto_sync).await;
                     self.notify();
                     self.changed();
-                    super::session_journal::flush_queue_async(&mut self.state).await;
+                    persist_worker.enqueue_queue(&mut self.state);
                 }
                 Some(rcmd) = remote_rx.recv() => {
                     if let Some(command) = rcmd.for_server(remote_srv.as_ref()) {
@@ -399,36 +424,37 @@ impl Core {
                             handle_remote_command(command, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
                             self.notify();
                             self.changed();
-                            super::session_journal::flush_queue_async(&mut self.state).await;
+                            persist_worker.enqueue_queue(&mut self.state);
+                            persist_worker.enqueue_flush(&mut self.state);
                         }
                     }
                 }
                 cmd = cmd_rx.recv() => {
-                    let Some(cmd) = cmd else { break };
+                    let Some(cmd) = cmd else { break 'run };
                     if matches!(cmd, Cmd::Shutdown) {
-                        break;
+                        break 'run;
                     }
-                    // A plain message sent mid-turn only queues; its disk writes wait until the
-                    // UI shows it. Everything else may switch sessions, so flush first.
-                    let queues_only = self.state.turn_active
-                        && matches!(&cmd, Cmd::Submit(t) if !t.trim_start().starts_with('/'));
-                    if !queues_only {
-                        super::session_journal::flush_async(&mut self.state).await;
-                    }
-                    self.preview_switch(&cmd);
-                    self.on_cmd(cmd, &mut client, &mut sec_client, &mut remote_srv, &mut pending_agy_resume, &bins, &acp_tx, &sec_acp_tx, &remote_tx).await;
-                    self.publish();
-                    super::session_journal::flush_queue_async(&mut self.state).await;
-                    if queues_only {
-                        super::session_journal::flush_async(&mut self.state).await;
-                    }
+                    self.handle_cmd(
+                        cmd,
+                        &persist_worker,
+                        &mut client,
+                        &mut sec_client,
+                        &mut remote_srv,
+                        &mut pending_agy_resume,
+                        &bins,
+                        &acp_tx,
+                        &sec_acp_tx,
+                        &remote_tx,
+                    )
+                    .await;
                 }
             }
         }
 
-        super::session_journal::flush(&mut self.state);
+        persist_worker.enqueue_flush(&mut self.state);
         super::session_journal::persist_queue(&mut self.state);
-        super::session_journal::persist_queue_now(&mut self.state);
+        persist_worker.enqueue_queue(&mut self.state);
+        persist_worker.finish().await;
         // Clean exit (Orbit Deck's shutdown path).
         if !self.demo && (self.state.config.auto_sync_cloud || self.state.config.auto_cloud()) && !self.state.items.is_empty() {
             let _ = cloud::save_current_conversation(&self.state, None, &self.state.config.active_location());
@@ -453,9 +479,59 @@ impl Core {
     }
 
     #[allow(clippy::too_many_arguments)]
+    async fn handle_cmd(
+        &mut self,
+        cmd: Cmd,
+        persist_worker: &super::session_journal::PersistWorker,
+        client: &mut Option<AgentClient>,
+        sec_client: &mut Option<AgentClient>,
+        remote_srv: &mut Option<RemoteServer>,
+        pending_agy_resume: &mut ResumeMode,
+        bins: &BinPaths,
+        acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+        sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+        remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
+    ) {
+        let needs_barrier = matches!(
+            &cmd,
+            Cmd::NewSession { .. }
+                | Cmd::LoadSession { .. }
+                | Cmd::DeleteSession { .. }
+                | Cmd::RenameSession { .. }
+                | Cmd::Pick(PickerKind::Session | PickerKind::Backend, _)
+                | Cmd::Palette(_)
+                | Cmd::Sidebar(_, _)
+                | Cmd::Connect { .. }
+        ) || matches!(&cmd, Cmd::Submit(t) if t.trim_start().starts_with(['/', '!']));
+        if needs_barrier {
+            persist_worker.enqueue_flush(&mut self.state);
+            persist_worker.enqueue_queue(&mut self.state);
+            persist_worker.barrier().await;
+        }
+        self.preview_switch(&cmd);
+        self.on_cmd(
+            cmd,
+            persist_worker,
+            client,
+            sec_client,
+            remote_srv,
+            pending_agy_resume,
+            bins,
+            acp_tx,
+            sec_acp_tx,
+            remote_tx,
+        )
+        .await;
+        self.publish();
+        persist_worker.enqueue_queue(&mut self.state);
+        persist_worker.enqueue_flush(&mut self.state);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn on_acp_event(
         &mut self,
         ev: AcpEvent,
+        persist_worker: &super::session_journal::PersistWorker,
         client: &mut Option<AgentClient>,
         remote_srv: &mut Option<RemoteServer>,
         pending_agy_resume: &mut ResumeMode,
@@ -582,7 +658,7 @@ impl Core {
         mirror_event_to_remote(&ev, state, remote_srv).await;
         state.handle_acp_event(ev);
         if prompt_done || got_session_ready {
-            super::session_journal::flush(state);
+            persist_worker.enqueue_flush(state);
         }
 
         if got_session_ready {
@@ -655,6 +731,7 @@ impl Core {
             && !state.queued_prompts.is_empty()
         {
             drain_queued_prompt(state, client, remote_srv).await;
+            persist_worker.enqueue_flush(state);
         }
 
         // Phase 2 of /rollover: handoff written -> stop old session and create a fresh one.
@@ -726,6 +803,7 @@ impl Core {
             && client.is_some()
         {
             drain_queued_prompt(state, client, remote_srv).await;
+            persist_worker.enqueue_flush(state);
             if let Some(srv) = remote_srv.as_ref() {
                 srv.update_snapshot(build_remote_snapshot(state)).await;
             }
@@ -782,6 +860,7 @@ impl Core {
     async fn on_cmd(
         &mut self,
         cmd: Cmd,
+        persist_worker: &super::session_journal::PersistWorker,
         client: &mut Option<AgentClient>,
         sec_client: &mut Option<AgentClient>,
         remote_srv: &mut Option<RemoteServer>,
@@ -893,9 +972,7 @@ impl Core {
                         && persist
                     {
                         let backend = state.backend;
-                        if let Err(error) = crate::orbit::session_meta::name_from_prompt(backend, &id, &title) {
-                            state.set_toast(error);
-                        }
+                        persist_worker.enqueue_name_from_prompt(backend, id.clone(), title.clone());
                         bins.sessions.send_modify(|saved| {
                             if let Some(row) = saved.iter_mut().find(|s| s.matches(backend, Some(&id))) {
                                 row.title = title;
@@ -908,7 +985,7 @@ impl Core {
                 }
             }
             Cmd::EditQueued { id, text } => {
-                if let Err(message) = edit_queued_prompt(&id, text, state, remote_srv).await {
+                if let Err(message) = edit_queued_prompt_with_persist(&id, text, state, remote_srv, Some(persist_worker)).await {
                     state.set_toast(message);
                 }
             }

@@ -65,9 +65,12 @@ fn atomic_write(path: &Path, value: &impl Serialize) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut out = options.open(&tmp)?;
-    serde_json::to_writer_pretty(&mut out, value).map_err(io::Error::other)?;
-    out.write_all(b"\n")?;
+    let out = options.open(&tmp)?;
+    let mut writer = io::BufWriter::new(out);
+    serde_json::to_writer_pretty(&mut writer, value).map_err(io::Error::other)?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
+    let out = writer.into_inner().map_err(io::IntoInnerError::into_error)?;
     out.sync_all()?;
     drop(out);
     fs::rename(tmp, path)

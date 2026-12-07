@@ -582,6 +582,16 @@ pub(crate) async fn broadcast_queue(state: &AppState, remote_srv: &Option<Remote
 pub(crate) async fn edit_queued_prompt(
     id: &str, text: String, state: &mut AppState, remote_srv: &Option<RemoteServer>,
 ) -> Result<(), &'static str> {
+    edit_queued_prompt_with_persist(id, text, state, remote_srv, None).await
+}
+
+pub(super) async fn edit_queued_prompt_with_persist(
+    id: &str,
+    text: String,
+    state: &mut AppState,
+    remote_srv: &Option<RemoteServer>,
+    persist: Option<&super::session_journal::PersistWorker>,
+) -> Result<(), &'static str> {
     if text.trim().is_empty() {
         return Err("Message cannot be blank");
     }
@@ -590,7 +600,11 @@ pub(crate) async fn edit_queued_prompt(
     };
     let original = std::mem::replace(&mut state.queued_prompts[index].text, text);
     super::session_journal::persist_queue(state);
-    if !super::session_journal::flush_queue_async(state).await {
+    let saved = match persist {
+        Some(worker) => worker.save_queue_and_wait(state).await,
+        None => super::session_journal::flush_queue_async(state).await,
+    };
+    if !saved {
         state.queued_prompts[index].text = original;
         super::session_journal::persist_queue(state);
         return Err("Couldn't save queued message");
@@ -750,7 +764,6 @@ async fn dispatch_prompt_now(
             state.turn_active = false;
         } else {
             super::session_journal::record(state, &AcpEvent::UserMessageChunk(text));
-            super::session_journal::flush(state);
         }
     } else {
         state.mark_last_user_undelivered();
@@ -803,7 +816,6 @@ pub(crate) async fn resend_unseen_messages(
         state.turn_active = false;
     } else {
         super::session_journal::record(state, &AcpEvent::UserMessageChunk(combined));
-        super::session_journal::flush(state);
         let n = indices.len();
         state.set_toast(format!(
             "Sent {} unseen message{}",
