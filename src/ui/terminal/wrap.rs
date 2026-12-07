@@ -4,7 +4,6 @@
 
 use egui::{Pos2, Rect, pos2};
 
-use super::prompt::PROMPT_PAD_X;
 use crate::ui::fx::NotchedSurface;
 
 /// Minimum usable columns for a visual row slot beside a floating guide card (matches
@@ -80,7 +79,7 @@ pub(super) fn build_slots(notched: &NotchedSurface, cell_w: f32, cell_h: f32, pa
         let picked = spans.into_iter().find_map(|(l, r)| {
             let left = l + pad;
             let right = r - pad;
-            let cols = ((right - left - PROMPT_PAD_X) / cell_w).floor().max(0.0) as usize;
+            let cols = ((right - left) / cell_w).floor().max(0.0) as usize;
             (cols >= MIN_SLOT_COLS).then_some(RowSlot { y, left, right, cols })
         });
         if let Some(slot) = picked {
@@ -411,8 +410,7 @@ impl WrappedLayout {
                     self.rows.last().expect("non-empty")
                 }
             });
-        let pad_x = if vr.is_prompt { PROMPT_PAD_X } else { 0.0 };
-        let target_vcol = ((pos.x - vr.slot.left - pad_x) / cell_w).floor().max(0.0) as u16;
+        let target_vcol = ((pos.x - vr.slot.left) / cell_w).floor().max(0.0) as u16;
         if let Some(&(_, r, c)) = vr.cells.iter().rev().find(|&&(vcol, _, _)| vcol <= target_vcol) {
             Some((r, c))
         } else {
@@ -449,7 +447,7 @@ impl WrappedLayout {
             )
             .intersect(win.shrink(2.0));
             let cursor_x = self.cursor.and_then(|(vr, vcol)| {
-                (active && vr >= start && vr <= i).then(|| left + PROMPT_PAD_X + (f32::from(vcol) + 0.5) * cell_w)
+                (active && vr >= start && vr <= i).then(|| left + (f32::from(vcol) + 0.5) * cell_w)
             });
             out.push((rect, active, cursor_x));
             i += 1;

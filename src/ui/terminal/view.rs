@@ -12,7 +12,7 @@ use egui::{
 };
 
 use super::prompt::{
-    PROMPT_BODY, PROMPT_CHEVRON, PROMPT_CONTEXT, PROMPT_PAD_X, active_prompt_line, is_prompt_separator,
+    PROMPT_BODY, PROMPT_CHEVRON, PROMPT_CONTEXT, active_prompt_line, is_prompt_separator,
     paint_prompt_separator, past_prompt_lines, prompt_band_rect,
 };
 use super::wrap;
@@ -242,7 +242,7 @@ fn show_window(
         (max_cols, wrap_slots.len().max(2) as u16)
     } else {
         (
-            ((host.width() - PROMPT_PAD_X) / cell_w).floor().max(1.0) as u16,
+            (host.width() / cell_w).floor().max(1.0) as u16,
             (host.height() / cell_h).floor().max(1.0) as u16,
         )
     };
@@ -283,14 +283,7 @@ fn show_window(
             }
         }
         let r = ((pos.y - host.top()) / cell_h).floor().clamp(0.0, f32::from(term.rows.saturating_sub(1))) as u16;
-        let pad = if !screen.alternate_screen()
-            && active_prompt_line(screen, true).is_some_and(|(s, e)| r >= s && r <= e)
-        {
-            PROMPT_PAD_X
-        } else {
-            0.0
-        };
-        let c = ((pos.x - host.left() - pad) / cell_w).floor().clamp(0.0, f32::from(term.cols.saturating_sub(1))) as u16;
+        let c = ((pos.x - host.left()) / cell_w).floor().clamp(0.0, f32::from(term.cols.saturating_sub(1))) as u16;
         (r, c)
     };
     if resp.drag_started_by(egui::PointerButton::Primary)
@@ -467,13 +460,12 @@ fn show_window(
             }
         }
         for vr in &wrapped.rows {
-            let pad_x = if shell_prompt && vr.is_prompt { PROMPT_PAD_X } else { 0.0 };
             paint_cells(
                 ui,
                 &clip,
                 screen,
                 vr.cells.iter().copied(),
-                pos2(vr.slot.left + pad_x, vr.slot.y),
+                pos2(vr.slot.left, vr.slot.y),
                 (cell_w, cell_h),
                 (&font, &bold),
                 t,
@@ -491,8 +483,7 @@ fn show_window(
             if fx_now.full() {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             }
-            let pad_x = if shell_prompt && vr.is_prompt { PROMPT_PAD_X } else { 0.0 };
-            let x = vr.slot.left + pad_x + f32::from(vcol) * cell_w;
+            let x = vr.slot.left + f32::from(vcol) * cell_w;
             if blink_on {
                 clip.rect_filled(Rect::from_min_size(pos2(x, vr.slot.y), vec2(1.5, cell_h)), 0.0, t.work.terminal_ansi[0]);
             }
@@ -507,19 +498,11 @@ fn show_window(
             }
             if let Some(rows) = active_rows {
                 let prompt_rect = prompt_band_rect(host, surface, rows, cell_h);
-                let cursor_x = host.left() + PROMPT_PAD_X + (f32::from(cur_c) + 0.5) * cell_w;
+                let cursor_x = host.left() + (f32::from(cur_c) + 0.5) * cell_w;
                 paint_selected_line_busy(&clip, prompt_rect, t.fx.agent, fx_now, Some(cursor_x), cmd_running);
                 fx_now.animate(ui.ctx());
             }
         }
-        let row_pad_x = |r: u16| -> f32 {
-            if shell_prompt && prompt_bands.iter().any(|&(s, e)| r >= s && r <= e) {
-                PROMPT_PAD_X
-            } else {
-                0.0
-            }
-        };
-
         for r in 0..s_rows {
             let y = host.top() + f32::from(r) * cell_h;
             if y + cell_h > notched.inner.bottom() {
@@ -530,7 +513,7 @@ fn show_window(
                 &clip,
                 screen,
                 (0..s_cols).map(|c| (c, r, c)),
-                pos2(host.left() + row_pad_x(r), y),
+                pos2(host.left(), y),
                 (cell_w, cell_h),
                 (&font, &bold),
                 t,
@@ -545,7 +528,7 @@ fn show_window(
             if fx_now.full() {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             }
-            let x = host.left() + row_pad_x(cur_r) + f32::from(cur_c) * cell_w;
+            let x = host.left() + f32::from(cur_c) * cell_w;
             let y = host.top() + f32::from(cur_r) * cell_h;
             if blink_on {
                 clip.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1.5, cell_h)), 0.0, t.work.terminal_ansi[0]);

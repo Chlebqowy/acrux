@@ -9,9 +9,6 @@ use egui::{Color32, Rect, Stroke, pos2};
 pub(super) const PROMPT_BODY: vt100::Color = vt100::Color::Rgb(222, 231, 248);
 pub(super) const PROMPT_CONTEXT: vt100::Color = vt100::Color::Rgb(180, 198, 235);
 pub(super) const PROMPT_CHEVRON: vt100::Color = vt100::Color::Rgb(111, 214, 244);
-/// Extra left inset for shell prompt rows so text clears the left orbital accent rail.
-pub(super) const PROMPT_PAD_X: f32 = 6.0;
-
 /// A segment separator (`·`) of a tagged Bash prompt. Every one of them is drawn as
 /// [`paint_prompt_separator`] instead of the font's dot.
 pub(super) fn is_prompt_separator(shell_prompt: bool, fg: vt100::Color, contents: &str) -> bool {
