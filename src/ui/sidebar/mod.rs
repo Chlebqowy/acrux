@@ -568,7 +568,7 @@ pub fn rename_current(acrux: &mut super::Acrux) -> bool {
     let Some(session) = current_session(acrux) else { return false };
     focus_section(acrux, Section::Sessions, false);
     let ctx = acrux.ctx.clone();
-    let _ = apply(acrux, Act::RenameStart(session.key(), session.title), &ctx);
+    apply(acrux, Act::RenameStart(session.key(), session.title), &ctx);
     true
 }
 
