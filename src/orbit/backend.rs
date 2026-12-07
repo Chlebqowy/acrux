@@ -400,6 +400,10 @@ impl ClaudeClient {
                 _ => None,
             }));
         let sid_store = Arc::clone(&claude_session_id);
+        let initial_session_id = match resume {
+            ResumeMode::ResumeId(id) => id.clone(),
+            _ => "claude-live".to_owned(),
+        };
         let suppress_disconnect = Arc::new(AtomicBool::new(false));
         let suppress_clone = Arc::clone(&suppress_disconnect);
         let initial_orbit_mode = orbit_mode.to_string();
@@ -451,7 +455,7 @@ impl ClaudeClient {
                 .map(|g| g.clone())
                 .unwrap_or_else(|_| claude_default_models());
             let _ = out_tx.send(AcpEvent::SessionReady {
-                session_id: "claude-live".to_string(),
+                session_id: initial_session_id,
                 modes: claude_default_modes(),
                 current_mode: Some(initial_orbit_mode),
                 models: initial_models,

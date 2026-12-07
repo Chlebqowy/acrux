@@ -18,6 +18,8 @@ pub struct Prefs {
     pub notify_system: bool,
     /// Reopen the tabs (and their sessions) from last time.
     pub restore_tabs: bool,
+    /// Continue interrupted turns when reopening the saved sessions.
+    pub autoresume: bool,
     pub show_sidebar: bool,
     pub show_inspector: bool,
     /// Keep the mode-switch shortcuts on screen, even while typing.
@@ -77,6 +79,8 @@ pub struct Prefs {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accepted_tos: Vec<String>,
     pub tabs: Vec<SavedTab>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parked_sessions: Vec<SavedTab>,
     pub active: usize,
 }
 
@@ -89,6 +93,7 @@ impl Default for Prefs {
             notify_timeout_secs: 10,
             notify_system: true,
             restore_tabs: true,
+            autoresume: false,
             show_sidebar: true,
             show_inspector: true,
             show_mode_tips: true,
@@ -117,6 +122,7 @@ impl Default for Prefs {
             terminal_log: false,
             accepted_tos: Vec::new(),
             tabs: Vec::new(),
+            parked_sessions: Vec::new(),
             active: 0,
         }
     }
@@ -148,6 +154,14 @@ pub struct SavedTab {
     pub path: Option<String>,
     pub title: Option<String>,
     pub pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peer_url: Option<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub draft: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stash: String,
+    pub interrupted: bool,
+    pub waiting_for_input: bool,
     /// Fallback queued prompts for tabs closed before receiving a real session ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued: Vec<String>,
@@ -219,6 +233,37 @@ impl Prefs {
                 let _ = done_rx.recv_timeout(std::time::Duration::from_secs(2));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_preferences_preserve_parked_conversations_and_load_older_files() {
+        let legacy: Prefs = toml::from_str("restore_tabs = true\nactive = 0").unwrap();
+        assert!(legacy.restore_tabs);
+        assert!(!legacy.autoresume);
+        assert!(legacy.parked_sessions.is_empty());
+
+        let saved = Prefs {
+            autoresume: true,
+            parked_sessions: vec![SavedTab {
+                kind: "agent".into(),
+                backend: "claude".into(),
+                session_id: Some("session-id".into()),
+                title: Some("Background work".into()),
+                draft: "come back to this".into(),
+                stash: "another draft".into(),
+                interrupted: true,
+                waiting_for_input: true,
+                ..Default::default()
+            }],
+            ..legacy
+        };
+        let restored: Prefs = toml::from_str(&toml::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(restored, saved);
     }
 }
 

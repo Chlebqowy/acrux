@@ -46,6 +46,9 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
     });
     section(ui, Category::Exec, Icon::Refresh, "Startup", "What Acrux opens with", t, |ui| {
         changed |= checkbox(ui, &mut acrux.prefs.restore_tabs, "Reopen last time's tabs and sessions", t);
+        ui.add_enabled_ui(acrux.prefs.restore_tabs, |ui| {
+            changed |= checkbox(ui, &mut acrux.prefs.autoresume, "Autoresume interrupted conversations", t);
+        });
         config_changed |= checkbox(ui, &mut acrux.config.persist_agent_mode, "Remember the last agent mode", t);
     });
     let prefs = &mut acrux.prefs;

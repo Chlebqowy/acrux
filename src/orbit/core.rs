@@ -114,18 +114,50 @@ impl TabHandle {
 
 /// Build the tab's initial state (like Orbit Deck's `main`) and start its task.
 pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, globals: Globals) -> TabHandle {
-    spawn_tab_with_settings(rt, spec, config, globals, None, Vec::new())
+    spawn_tab_with_settings(rt, spec, config, globals, None, TabStartup::default())
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) enum RestoredWork {
+    #[default]
+    Normal,
+    Continue(BackendKind, String),
+    Interrupted,
+    Waiting,
+}
+
+pub(crate) struct StartupPeer {
+    pub url: String,
+    pub credentials: Option<PeerCredentials>,
+}
+
+pub(crate) struct PeerCredentials {
+    pub token: String,
+    pub workspace: String,
+    pub fingerprint: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct TabStartup {
+    pub queued: Vec<String>,
+    pub work: RestoredWork,
+    pub peer: Option<StartupPeer>,
 }
 
 pub(crate) fn spawn_tab_with_settings(
     rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, globals: Globals,
-    settings: Option<(String, String)>, initial_queued: Vec<String>,
+    settings: Option<(String, String)>, startup: TabStartup,
 ) -> TabHandle {
     let mut state = AppState::new(spec.cwd.clone(), config);
     state.backend = spec.backend;
     state.session_journal = spec.demo.is_none().then(Default::default);
     state.new_session_settings = settings;
-    for text in initial_queued {
+    state.restored_work = startup.work;
+    if let Some(peer) = &startup.peer {
+        state.remote_peer = true;
+        state.peer_url.clone_from(&peer.url);
+    }
+    for text in startup.queued {
         if !text.trim().is_empty() {
             state.queued_prompts.push(crate::orbit::state::QueuedPrompt {
                 id: next_queue_id(),
@@ -165,12 +197,13 @@ pub(crate) fn spawn_tab_with_settings(
         alive: alive.clone(),
         globals,
         demo: spec.demo.is_some(),
+        restoring_peer_session: None,
         last_publish: Instant::now(),
         dirty: false,
         watch: crate::orbit::notify::Watch::default(),
         usage: UsageWatch::default(),
     };
-    rt.spawn(core.run(spec.resume, rx));
+    rt.spawn(core.run(spec.resume, startup.peer, rx));
     TabHandle { tx, snapshot, alive }
 }
 
@@ -180,6 +213,7 @@ struct Core {
     alive: Arc<std::sync::atomic::AtomicBool>,
     globals: Globals,
     demo: bool,
+    restoring_peer_session: Option<(BackendKind, String)>,
     last_publish: Instant,
     dirty: bool,
     /// Finished turns, approvals and questions, for desktop notifications.
@@ -268,7 +302,10 @@ impl Core {
         }
     }
 
-    async fn run(mut self, initial_resume: ResumeMode, mut cmd_rx: mpsc::UnboundedReceiver<Cmd>) {
+    async fn run(
+        mut self, initial_resume: ResumeMode, startup_peer: Option<StartupPeer>,
+        mut cmd_rx: mpsc::UnboundedReceiver<Cmd>,
+    ) {
         let bins = self.globals.bins.clone();
         let (acp_tx, mut acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
         let (sec_acp_tx, _sec_acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
@@ -283,7 +320,19 @@ impl Core {
         let mut agents_rx = bins.agents.subscribe();
         let mut last_auto_sync: Option<Instant> = None;
 
-        if !self.demo {
+        if let Some(StartupPeer { url, credentials }) = startup_peer {
+            if let Some(peer) = credentials {
+                if let ResumeMode::ResumeId(id) = initial_resume {
+                    self.restoring_peer_session = Some((self.state.backend, id));
+                }
+                connect_peer(&url, &peer.token, &peer.workspace, peer.fingerprint.as_deref(),
+                    &mut self.state, &mut client, &acp_tx).await;
+                self.state.peer_url = url;
+            } else {
+                self.state.connection = ConnectionState::Error;
+                self.state.error_banner = Some("Restore this connection in Settings → Bridges.".to_owned());
+            }
+        } else if !self.demo {
             self.state.update_saved_sessions(&sessions.borrow_and_update());
             self.state.agent_registry = agents_rx.borrow_and_update().clone();
             // Optional agents: if the backend isn't installed, pick the first available one.
@@ -508,6 +557,10 @@ impl Core {
             persist_worker.enqueue_queue(&mut self.state);
             persist_worker.barrier().await;
         }
+        if needs_barrier || matches!(&cmd, Cmd::Submit(_) | Cmd::Halt | Cmd::ResendUnseen | Cmd::CloudOpen(_)) {
+            self.state.restored_work = RestoredWork::Normal;
+            self.restoring_peer_session = None;
+        }
         self.preview_switch(&cmd);
         self.on_cmd(
             cmd,
@@ -597,7 +650,7 @@ impl Core {
             broadcast_queue(state, remote_srv).await;
         }
 
-        let agy_connected_now = matches!(ev, AcpEvent::Connected { .. }) && state.backend == BackendKind::Agy;
+        let agy_connected_now = matches!(ev, AcpEvent::Connected { .. }) && state.backend == BackendKind::Agy && !state.remote_peer;
         let got_session_list = matches!(ev, AcpEvent::SessionList(_));
         let got_session_ready = matches!(ev, AcpEvent::SessionReady { .. });
         let prompt_stop_reason = match &ev {
@@ -656,7 +709,21 @@ impl Core {
 
         super::session_journal::record(state, &ev);
         mirror_event_to_remote(&ev, state, remote_srv).await;
+        let got_peer_sessions = matches!(ev, AcpEvent::PeerSessions(_));
         state.handle_acp_event(ev);
+        if got_peer_sessions
+            && let Some((backend, id)) = self.restoring_peer_session.take()
+            && let Some(AgentClient::RemotePhone(peer)) = client.as_ref()
+        {
+            if let Some(session) = state.sessions.iter().find(|row| row.matches(backend, Some(&id))).cloned() {
+                match peer.session_history(&id) {
+                    Ok(()) => state.handle_acp_event(AcpEvent::PeerCreated(session)),
+                    Err(error) => state.set_toast(format!("Couldn't restore peer history: {error}")),
+                }
+            } else {
+                state.set_toast("The previous conversation is unavailable on this peer");
+            }
+        }
         if prompt_done || got_session_ready {
             persist_worker.enqueue_flush(state);
         }
@@ -793,16 +860,34 @@ impl Core {
                 }
             }
         }
-        // Auto-send queued messages restored from before a close once the session is ready.
+        // Continue a saved turn before its queued follow-ups, once the exact session is ready.
         if got_session_ready
             && !self.demo
             && !state.remote_peer
             && matches!(state.rollover, RolloverPhase::Idle)
             && !state.turn_active
-            && !state.queued_prompts.is_empty()
+            && state.pending_permission.is_none()
             && client.is_some()
         {
-            drain_queued_prompt(state, client, remote_srv).await;
+            match &state.restored_work {
+                RestoredWork::Continue(backend, id)
+                    if state.backend == *backend && state.session_id.as_deref() == Some(id.as_str()) =>
+                {
+                    state.restored_work = RestoredWork::Interrupted;
+                    dispatch_prompt_now(
+                        "Continue the interrupted work from where you left off.".to_owned(),
+                        state, client, remote_srv,
+                    ).await;
+                    if state.turn_active {
+                        state.restored_work = RestoredWork::Normal;
+                    }
+                }
+                RestoredWork::Continue(..) => state.restored_work = RestoredWork::Waiting,
+                RestoredWork::Normal if !state.queued_prompts.is_empty() => {
+                    drain_queued_prompt(state, client, remote_srv).await;
+                }
+                _ => {}
+            }
             persist_worker.enqueue_flush(state);
             if let Some(srv) = remote_srv.as_ref() {
                 srv.update_snapshot(build_remote_snapshot(state)).await;

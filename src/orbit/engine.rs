@@ -726,7 +726,7 @@ pub(crate) async fn send_prompt_to_active_backend(
     dispatch_prompt_now(text, state, client, remote_srv).await;
 }
 
-async fn dispatch_prompt_now(
+pub(crate) async fn dispatch_prompt_now(
     text: String,
     state: &mut AppState,
     client: &Option<AgentClient>,

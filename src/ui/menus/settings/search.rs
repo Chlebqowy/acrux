@@ -15,6 +15,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::General, "Around mode guide", "window morph shrink notch wrap terminal editor guide"),
     (SettingsTab::General, "Keep mode tips visible", "mode switch keyboard shortcuts guide always"),
     (SettingsTab::General, "Reopen last time's tabs and sessions", "startup restore"),
+    (SettingsTab::General, "Autoresume interrupted conversations", "startup continue restart background sessions"),
     (SettingsTab::General, "Copy on select", "selection clipboard"),
     (SettingsTab::General, "Cards for other tabs", "notifications notify alert finished approval question toast timeout fade dismiss seconds"),
     (SettingsTab::General, "Desktop notifications", "notify toast libnotify windows system alert"),

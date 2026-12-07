@@ -218,7 +218,12 @@ src/orbit/session_journal.rs  batches live transcript updates per tab, persists 
                     merges the catalog without dropping rows missing from an individual scan.
                     Tabs and /resume show the selected session first, then rows by update time.
                     Open and New reuse the current chat tab. Displaced work and drafts stay in Active
-                    Sessions. Phone tabs use the peer's session list broadcasts and history messages.
+                    Sessions. The desktop startup snapshot keeps parked conversations and drafts
+                    alongside the tab strip. Settings > General > Startup can opt in to continuing
+                    interrupted local turns after the matching backend session is ready. Restored
+                    turns waiting for input or approval keep their queued messages idle.
+                    Phone tabs reconnect using their saved bridge and select their previous
+                    conversation through the peer's session list and history messages.
                     Queued edits use runtime IDs in the desktop transcript and on PC links.
                     The engine changes the text in place and publishes the updated queue.
 src/orbit/history.rs  backfills older Claude and Codex transcripts from their JSONL files.
