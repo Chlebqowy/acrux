@@ -25,6 +25,11 @@ cargo run --example icon -- --meissa   # Meissa's icon (meissa/assets/meissa.png
 cargo run -p meissa          # the terminal sibling (meissa/)
 ```
 
+Build size: worktrees under `.claude/worktrees/` share `target-wt/` through the untracked
+`.claude/worktrees/.cargo/config.toml` (`[build] target-dir = "../../target-wt"`; recreate it if that
+folder is wiped). Old build units are deleted daily by the `cargo-prune` scheduled task
+(`~/.claude/tools/cargo_prune.py`).
+
 ## Desktop releases
 
 A `vX.Y.Z` tag must match the versions in `Cargo.toml` and `meissa/Cargo.toml`.
