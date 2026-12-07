@@ -343,8 +343,15 @@ impl RemoteServer {
         self.client_count.load(Ordering::Relaxed)
     }
 
-    pub async fn update_snapshot(&self, snap: RemoteSnapshot) {
-        *self.snapshot.lock().await = snap;
+    /// The history is the server's own (`push_history`): a snapshot of the same conversation
+    /// keeps it.
+    pub async fn update_snapshot(&self, mut snap: RemoteSnapshot) {
+        let mut current = self.snapshot.lock().await;
+        // "live" is the conversation before its agent named it.
+        if current.session_id == snap.session_id || current.session_id == "live" {
+            snap.history_events = std::mem::take(&mut current.history_events);
+        }
+        *current = snap;
     }
 
     pub async fn update_queue(&self, session_id: &str, queued: Vec<String>, edit_ids: Vec<Option<String>>) {
