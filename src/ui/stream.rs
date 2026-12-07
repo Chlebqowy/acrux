@@ -1124,6 +1124,7 @@ pub fn id(tab: u64) -> egui::Id {
 }
 
 /// Draw the conversation over all of `ui`. Returns commands and any clicked file open request.
+#[allow(clippy::too_many_arguments)]
 pub fn conversation(
     ui: &mut Ui,
     s: &AppState,
@@ -1132,6 +1133,7 @@ pub fn conversation(
     reading: &mut Reading,
     reading_mode: bool,
     fold: FoldDefaults,
+    show_inline_plan: bool,
 ) -> StreamOutput {
     let mut out = StreamOutput::default();
     let edit_state_id = follow_id.with("queue-edit");
@@ -1162,6 +1164,22 @@ pub fn conversation(
     let mut queue_top = None;
     let mut view_ui = ui.new_child(egui::UiBuilder::new().max_rect(view));
     view_ui.set_clip_rect(view.intersect(ui.clip_rect()));
+    if show_inline_plan && !s.plan.is_empty() {
+        let fx = Fx::at(view_ui.input(|i| i.time), Fx::mode(view_ui.ctx()));
+        egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: S3 as i8,
+                right: S3 as i8,
+                top: if below_guide || shrink_mode { S2 as i8 } else { S3 as i8 },
+                bottom: S2 as i8,
+            })
+            .show(&mut view_ui, |ui| {
+                ui.set_width(ui.available_width());
+                avoid_guide(ui, active_guide, |ui| {
+                    super::inspector::inline_steps(ui, &s.plan, t, fx, follow_id);
+                });
+            });
+    }
     egui::ScrollArea::vertical()
         .id_salt(follow_id)
         .auto_shrink([false, false])

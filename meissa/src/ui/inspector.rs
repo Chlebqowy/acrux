@@ -91,11 +91,13 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             let (sym, col) = match entry.status {
                 PlanStatus::Completed => (entry.status.symbol(), t.success),
                 PlanStatus::InProgress => (crate::ui::BUSY, t.accent_strong),
-                PlanStatus::Pending => (entry.status.symbol(), t.text_muted),
+                PlanStatus::Failed => (entry.status.symbol(), t.danger),
+                PlanStatus::Skipped | PlanStatus::Pending => (entry.status.symbol(), t.text_muted),
             };
             let text_col = match entry.status {
-                PlanStatus::Completed => t.text_muted,
+                PlanStatus::Completed | PlanStatus::Skipped => t.text_muted,
                 PlanStatus::InProgress => t.text,
+                PlanStatus::Failed => t.danger,
                 PlanStatus::Pending => t.text_secondary,
             };
             lines.push(Line::from(vec![

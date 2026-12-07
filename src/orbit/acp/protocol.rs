@@ -247,14 +247,29 @@ pub enum PlanStatus {
     Pending,
     InProgress,
     Completed,
+    Skipped,
+    Failed,
 }
 
 impl PlanStatus {
     pub fn from_str_opt(s: Option<&str>) -> Self {
         match s.unwrap_or_default().to_ascii_lowercase().as_str() {
-            "completed" | "done" => Self::Completed,
+            "completed" | "done" | "success" => Self::Completed,
             "in_progress" | "running" => Self::InProgress,
+            "skipped" => Self::Skipped,
+            "failed" | "error" | "cancelled" => Self::Failed,
             _ => Self::Pending,
+        }
+    }
+
+    /// Canonical lowercase ACP/Orbit plan status wire string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::InProgress => "in_progress",
+            Self::Completed => "completed",
+            Self::Skipped => "skipped",
+            Self::Failed => "failed",
         }
     }
 
@@ -263,14 +278,81 @@ impl PlanStatus {
             Self::Pending => "○",
             Self::InProgress => "●",
             Self::Completed => "✓",
+            Self::Skipped => "–",
+            Self::Failed => "×",
         }
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanEntry {
     pub content: String,
     pub status: PlanStatus,
+}
+
+/// Extracts plan checklist entries from a tool call's title/name and raw JSON input string
+/// (`agy`'s `update_steps`, Claude's `TodoWrite`, or Codex's `update_plan`).
+pub fn parse_plan_from_tool(title: Option<&str>, raw_input: Option<&str>) -> Option<Vec<PlanEntry>> {
+    let raw = raw_input?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let val: Value = serde_json::from_str(raw).ok()?;
+    parse_plan_from_tool_value(title, Some(&val))
+}
+
+/// Extracts plan checklist entries from a tool call's title/name and JSON `Value` input.
+pub fn parse_plan_from_tool_value(
+    title: Option<&str>,
+    raw_input: Option<&Value>,
+) -> Option<Vec<PlanEntry>> {
+    let name = title?.trim().to_ascii_lowercase();
+    let val = raw_input?;
+    let parsed_str;
+    let obj = match val {
+        Value::Object(map) => map,
+        Value::String(s) => {
+            parsed_str = serde_json::from_str::<Value>(s).ok()?;
+            parsed_str.as_object()?
+        }
+        _ => return None,
+    };
+
+    let key = if name == "update_steps"
+        || name == "run update_steps"
+        || name == "update steps"
+        || name.ends_with(" update_steps")
+    {
+        "steps"
+    } else if name == "todowrite" || name == "run todowrite" {
+        "todos"
+    } else if name == "update_plan" || name == "run update_plan" {
+        "plan"
+    } else {
+        return None;
+    };
+
+    let arr = obj.get(key)?.as_array()?;
+    let entries: Vec<PlanEntry> = arr
+        .iter()
+        .filter_map(|item| {
+            let content = item
+                .get("title")
+                .or_else(|| item.get("content"))
+                .or_else(|| item.get("step"))
+                .and_then(Value::as_str)?
+                .trim();
+            if content.is_empty() {
+                return None;
+            }
+            let status = PlanStatus::from_str_opt(item.get("status").and_then(Value::as_str));
+            Some(PlanEntry {
+                content: content.to_owned(),
+                status,
+            })
+        })
+        .collect();
+    (!entries.is_empty()).then_some(entries)
 }
 
 #[derive(Debug, Clone)]
@@ -370,4 +452,53 @@ pub fn pretty_json_compact(v: &Value) -> String {
         return s.to_string();
     }
     serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_agy_update_steps_all_statuses() {
+        let raw = json!({
+            "steps": [
+                { "title": "Inspect ACP stream", "status": "done" },
+                { "title": "Wire plan updates", "status": "in_progress" },
+                { "title": "Skip old shim", "status": "skipped" },
+                { "title": "Broken probe", "status": "failed" },
+                { "title": "Verify build", "status": "pending" }
+            ]
+        });
+        let entries = parse_plan_from_tool_value(Some("Run update_steps"), Some(&raw)).unwrap();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[0], PlanEntry { content: "Inspect ACP stream".into(), status: PlanStatus::Completed });
+        assert_eq!(entries[1], PlanEntry { content: "Wire plan updates".into(), status: PlanStatus::InProgress });
+        assert_eq!(entries[2], PlanEntry { content: "Skip old shim".into(), status: PlanStatus::Skipped });
+        assert_eq!(entries[3], PlanEntry { content: "Broken probe".into(), status: PlanStatus::Failed });
+        assert_eq!(entries[4], PlanEntry { content: "Verify build".into(), status: PlanStatus::Pending });
+
+        // Also parses JSON-stringified rawInput (as stored in sessions.json).
+        let as_str = serde_json::to_string_pretty(&raw).unwrap();
+        let from_str = parse_plan_from_tool(Some("update_steps"), Some(&as_str)).unwrap();
+        assert_eq!(from_str, entries);
+    }
+
+    #[test]
+    fn parses_todowrite_and_codex_update_plan_and_ignores_other_tools() {
+        let todo = json!({
+            "todos": [{ "content": "Run tests", "status": "completed" }]
+        });
+        let parsed = parse_plan_from_tool_value(Some("TodoWrite"), Some(&todo)).unwrap();
+        assert_eq!(parsed, vec![PlanEntry { content: "Run tests".into(), status: PlanStatus::Completed }]);
+
+        let codex = json!({
+            "plan": [{ "step": "Patch parser", "status": "in_progress" }]
+        });
+        let parsed = parse_plan_from_tool_value(Some("update_plan"), Some(&codex)).unwrap();
+        assert_eq!(parsed, vec![PlanEntry { content: "Patch parser".into(), status: PlanStatus::InProgress }]);
+
+        let other = json!({ "steps": [{ "title": "Nope", "status": "pending" }] });
+        assert!(parse_plan_from_tool_value(Some("read_file"), Some(&other)).is_none());
+    }
 }

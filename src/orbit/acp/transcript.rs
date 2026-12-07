@@ -56,11 +56,7 @@ pub(crate) fn encode(event: &AcpEvent) -> Option<Value> {
             "sessionUpdate": "plan",
             "entries": entries.iter().map(|entry| json!({
                 "content": entry.content,
-                "status": match entry.status {
-                    PlanStatus::Completed => "completed",
-                    PlanStatus::InProgress => "in_progress",
-                    PlanStatus::Pending => "pending",
-                },
+                "status": entry.status.as_str(),
             })).collect::<Vec<_>>(),
         }),
         AcpEvent::FilesChanged(files) => json!({

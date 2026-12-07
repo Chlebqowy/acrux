@@ -180,11 +180,7 @@ fn extract_recent_messages(items: &[StreamItem]) -> Vec<(String, String)> {
 }
 
 fn plan_status_str(s: PlanStatus) -> &'static str {
-    match s {
-        PlanStatus::Completed => "completed",
-        PlanStatus::InProgress => "in_progress",
-        PlanStatus::Pending => "pending",
-    }
+    s.as_str()
 }
 
 fn render_pause_handoff_md(saved_at: &str, panes: &[PausedPaneSnapshot]) -> String {

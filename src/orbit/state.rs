@@ -369,6 +369,12 @@ impl SecondaryPane {
                 });
             }
             AcpEvent::ToolCall(p) => {
+                if let Some(entries) = crate::orbit::acp::protocol::parse_plan_from_tool(
+                    p.title.as_deref(),
+                    p.raw_input.as_deref(),
+                ) {
+                    self.plan = entries;
+                }
                 let id = p.tool_call_id.clone();
                 self.tools.push(ToolCallRecord {
                     id: id.clone(),
@@ -389,11 +395,23 @@ impl SecondaryPane {
             }
             AcpEvent::ToolCallUpdate(p) => {
                 if let Some(tc) = self.tools.iter_mut().find(|t| t.id == p.tool_call_id) {
+                    if let Some(title) = p.title {
+                        tc.title = title;
+                    }
                     if let Some(s) = p.status {
                         tc.status = s;
                     }
+                    if let Some(inp) = p.raw_input {
+                        tc.raw_input = inp;
+                    }
                     if let Some(o) = p.raw_output {
                         tc.raw_output = o;
+                    }
+                    if let Some(entries) = crate::orbit::acp::protocol::parse_plan_from_tool(
+                        Some(&tc.title),
+                        Some(&tc.raw_input),
+                    ) {
+                        self.plan = entries;
                     }
                 }
             }
@@ -2386,17 +2404,31 @@ impl AppState {
             if !payload.locations.is_empty() {
                 existing.locations = payload.locations;
             }
+            if let Some(entries) = crate::orbit::acp::protocol::parse_plan_from_tool(
+                Some(&existing.title),
+                Some(&existing.raw_input),
+            ) {
+                self.plan = entries;
+            }
         } else {
             let id = payload.tool_call_id.clone();
             let status = payload.status.unwrap_or(ToolCallStatus::InProgress);
             let duration_ms =
                 matches!(status, ToolCallStatus::Completed | ToolCallStatus::Failed).then_some(0);
+            let title = payload.title.unwrap_or_else(|| "Tool call".to_string());
+            let raw_input = payload.raw_input.unwrap_or_default();
+            if let Some(entries) = crate::orbit::acp::protocol::parse_plan_from_tool(
+                Some(&title),
+                Some(&raw_input),
+            ) {
+                self.plan = entries;
+            }
             let rec = ToolCallRecord {
                 id: id.clone(),
-                title: payload.title.unwrap_or_else(|| "Tool call".to_string()),
+                title,
                 kind: payload.kind.unwrap_or(ToolCallKind::Other),
                 status,
-                raw_input: payload.raw_input.unwrap_or_default(),
+                raw_input,
                 raw_output: payload.raw_output.unwrap_or_default(),
                 diff_preview: payload.diff_preview,
                 locations: payload.locations,

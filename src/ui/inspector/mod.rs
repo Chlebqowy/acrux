@@ -16,6 +16,8 @@ mod sessions;
 mod steps;
 mod usage;
 
+pub(crate) use steps::inline_card as inline_steps;
+
 use std::sync::Arc;
 
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};

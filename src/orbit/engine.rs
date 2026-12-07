@@ -2291,11 +2291,7 @@ pub(crate) async fn mirror_event_to_remote(
                 "sessionUpdate": "plan",
                 "entries": entries.iter().map(|e| json!({
                     "content": e.content,
-                    "status": match e.status {
-                        crate::orbit::acp::PlanStatus::Completed => "completed",
-                        crate::orbit::acp::PlanStatus::InProgress => "in_progress",
-                        crate::orbit::acp::PlanStatus::Pending => "pending",
-                    }
+                    "status": e.status.as_str(),
                 })).collect::<Vec<_>>()
             });
             srv.push_history(upd.clone()).await;

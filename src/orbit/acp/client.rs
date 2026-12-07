@@ -506,7 +506,11 @@ async fn dispatch_incoming(
                     && let Some(update) = params.get("update")
                     && let Some(event) = super::transcript::decode(update)
                 {
+                    let extra_plan = extract_plan_event(update, &event);
                     history.push(event);
+                    if let Some(plan) = extra_plan {
+                        history.push(plan);
+                    }
                     return;
                 }
                 if let Some(tx) = sink.lock().unwrap_or_else(|p| p.into_inner()).tx.clone() {
@@ -711,12 +715,29 @@ fn emit_session_ready(
     });
 }
 
+fn extract_plan_event(update: &Value, event: &AcpEvent) -> Option<AcpEvent> {
+    let (AcpEvent::ToolCall(payload) | AcpEvent::ToolCallUpdate(payload)) = event else {
+        return None;
+    };
+    let name = update
+        .get("name")
+        .and_then(Value::as_str)
+        .or(payload.title.as_deref());
+    let entries = parse_plan_from_tool_value(name, update.get("rawInput"))
+        .or_else(|| parse_plan_from_tool(name, payload.raw_input.as_deref()))?;
+    Some(AcpEvent::PlanUpdate(entries))
+}
+
 fn handle_session_update(params: &Value, events_tx: &mpsc::UnboundedSender<AcpEvent>) {
     let Some(update) = params.get("update") else {
         return;
     };
     if let Some(event) = super::transcript::decode(update) {
+        let extra_plan = extract_plan_event(update, &event);
         let _ = events_tx.send(event);
+        if let Some(plan) = extra_plan {
+            let _ = events_tx.send(plan);
+        }
         return;
     }
     let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default();

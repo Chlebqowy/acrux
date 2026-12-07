@@ -297,7 +297,18 @@ impl Component for Body {
                             subagents_expanded: acrux.prefs.expand_subagents_by_default,
                             files_mode: acrux.prefs.files_fold_default,
                         };
-                        let stream_out = stream::conversation(&mut stream_ui, &state, &t, id, &mut acrux.reading, reading_mode, fold);
+                        let inspector_visible =
+                            acrux.prefs.show_inspector && ui.ctx().content_rect().width() >= inspector::MIN_WINDOW;
+                        let stream_out = stream::conversation(
+                            &mut stream_ui,
+                            &state,
+                            &t,
+                            id,
+                            &mut acrux.reading,
+                            reading_mode,
+                            fold,
+                            !inspector_visible,
+                        );
                         if stream_out.queue_edit_expired {
                             acrux.set_toast("Message is no longer editable");
                         }
