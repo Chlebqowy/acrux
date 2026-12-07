@@ -216,8 +216,7 @@ impl RemoteServer {
         let (broadcast_tx, _) = broadcast::channel::<String>(256);
         let snapshot = Arc::new(Mutex::new(initial_snapshot));
         let client_count = Arc::new(AtomicUsize::new(0));
-        let identity_pin = identity.fingerprint.clone();
-        let pairing = setup::pairing_info(&lan_url, port, &token, &identity_pin, &snapshot.lock().await.host);
+        let pairing = setup::pairing_info(&lan_url, port, &token, &fingerprint, &snapshot.lock().await.host);
         let hosted = Hosted { bins: Arc::new(bins), pairing: Arc::new(pairing), ..Hosted::default() };
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
 
