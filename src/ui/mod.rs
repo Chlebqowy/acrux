@@ -93,11 +93,15 @@ impl Shell {
         }
     }
 
+    fn saved_prefs(&self) -> Prefs {
+        if self.demo.is_some() { Prefs::demo() } else { Prefs::load() }
+    }
+
     /// Whether the inspector (right sidebar) is shown (before the first frame: the saved
     /// preference).
     pub fn inspector_shown(&self) -> bool {
         match self.cell.try_borrow() {
-            Ok(slot) => slot.as_ref().map_or_else(|| Prefs::load().show_inspector, |acrux| acrux.prefs.show_inspector),
+            Ok(slot) => slot.as_ref().map_or_else(|| self.saved_prefs().show_inspector, |acrux| acrux.prefs.show_inspector),
             Err(_) => true,
         }
     }
@@ -106,7 +110,7 @@ impl Shell {
     pub fn sidebar_shown(&self) -> bool {
         match self.cell.try_borrow() {
             Ok(slot) => slot.as_ref().map_or_else(
-                || Prefs::load().show_sidebar,
+                || self.saved_prefs().show_sidebar,
                 |acrux| acrux.prefs.show_sidebar,
             ),
             Err(_) => true,
@@ -354,7 +358,7 @@ impl Acrux {
             .build()
             .expect("tokio runtime");
         let config = AppConfig::load();
-        let prefs = Prefs::load();
+        let prefs = if demo.is_some() { Prefs::demo() } else { Prefs::load() };
         crate::orbit::notify::set_system_enabled(prefs.notify_system);
         dotfiles::set(&prefs.dotfiles);
         let repaint_ctx = ctx.clone();
@@ -1529,7 +1533,9 @@ impl Acrux {
         restart::poll(self, ctx);
         if crate::orbit::config_host::take_pulled() {
             self.config = AppConfig::load();
-            self.prefs = Prefs::load();
+            if self.demo.is_none() {
+                self.prefs = Prefs::load();
+            }
             crate::orbit::notify::set_system_enabled(self.prefs.notify_system);
             self.theme = Theme::load(self.config.theme_mode);
             dotfiles::set(&self.prefs.dotfiles);

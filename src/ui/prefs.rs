@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// Set by [`Prefs::demo`]; never stored.
+    #[serde(skip)]
+    pub ephemeral: bool,
     /// Accent colours and sky follow the active tab's engine; off = Acrux gold everywhere.
     pub per_agent_colors: bool,
     /// Selecting text copies it, like a terminal.
@@ -90,6 +93,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            ephemeral: false,
             per_agent_colors: true,
             copy_on_select: true,
             notify_in_app: true,
@@ -222,7 +226,15 @@ impl Prefs {
             .unwrap_or_default()
     }
 
+    /// Defaults that [`Prefs::save`] never writes: demo runs and tests leave the user's file alone.
+    pub fn demo() -> Self {
+        Self { ephemeral: true, ..Self::default() }
+    }
+
     pub fn save(&self) {
+        if self.ephemeral {
+            return;
+        }
         let Some(path) = Self::path() else { return };
         let Ok(text) = toml::to_string_pretty(self) else { return };
         if let Some(tx) = prefs_writer() {
