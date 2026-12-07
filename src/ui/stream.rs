@@ -24,9 +24,9 @@ use super::icons::{Icon, paint_icon};
 use super::look::{BubbleAlign, BubbleShape, BubbleStyle};
 use super::markdown;
 use super::paint::{fade, gradient_circle, mix, one_line, text_left};
-use super::style::{S1, S2, S3, S4, Tokens};
+use super::style::{S2, S3, S4, Tokens};
 use super::tool::{self, Category};
-use super::typography::{BODY, CONTROL, Ink, META, TEXT, TITLE};
+use super::typography::{BODY, CONTROL, Ink, META, TITLE};
 use super::widgets::focus_ring;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::core::Cmd;
@@ -477,12 +477,24 @@ fn part_ui(
             // Contiguous thinking between text, one block per gap (see `conversation::parts`).
             let (thought, thought_seconds) = s.thought_group(part.item);
             let label = thought_seconds.map_or_else(|| "Thinking".to_owned(), |secs| format!("Thought for {secs:.1}s"));
-            if fold_line(ui, fold_id, &label, *thought_expanded, t.ink(Ink::Muted)) {
+            // Mobile's `.thinking-block`: the fold pill, then the tinted box.
+            let tone = tool::tone(Category::Search, t).0;
+            if chat_fold::show_fold_pill_at(ui, fold_id, *thought_expanded, Icon::Spark, tone, &label) {
                 cmds.push(Cmd::ToggleThought(part.item));
             }
             if *thought_expanded {
-                ui.add_space(S1);
-                ui.add(egui::Label::new(TEXT.rich(thought).color(t.ink(Ink::Secondary))).wrap());
+                egui::Frame::new()
+                    .fill(fade(tone, 0.07))
+                    .corner_radius(fx::RADIUS_SM)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let style = TextStyle::new(Family::Sans, Weight::W400, TEXT_XS).line_height(1.5);
+                        let mut format = style.format(t.ink(Ink::Secondary));
+                        format.italics = true;
+                        let job = egui::text::LayoutJob::single_section(thought.to_string(), format);
+                        ui.add(egui::Label::new(job).wrap());
+                    });
             }
             None
         }

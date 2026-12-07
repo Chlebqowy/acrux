@@ -189,6 +189,7 @@ pub struct FoldBadge<'a> {
 #[allow(clippy::too_many_arguments)]
 fn show_section_pill(
     ui: &mut Ui,
+    id: Option<Id>,
     chevron: Option<bool>,
     icon: Icon,
     tone: Color32,
@@ -210,7 +211,10 @@ fn show_section_pill(
     let pill_w = natural_w.min(ui.available_width().max(48.0));
 
     let sense = if chevron.is_some() { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(vec2(pill_w, 28.0), sense);
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(pill_w, 28.0), sense);
+    if let Some(id) = id {
+        resp = ui.interact(rect, id, sense);
+    }
     if let Some(expanded) = chevron {
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
     } else {
@@ -269,7 +273,13 @@ pub fn show_fold_pill(
     badges: &[FoldBadge<'_>],
     pulse: Option<(Color32, Fx)>,
 ) -> bool {
-    show_section_pill(ui, Some(expanded), icon, tone, label, badges, pulse)
+    show_section_pill(ui, None, Some(expanded), icon, tone, label, badges, pulse)
+}
+
+/// [`show_fold_pill`] with a caller-owned click `id`, so the target stays put while the
+/// transcript around it redraws.
+pub fn show_fold_pill_at(ui: &mut Ui, id: Id, expanded: bool, icon: Icon, tone: Color32, label: &str) -> bool {
+    show_section_pill(ui, Some(id), Some(expanded), icon, tone, label, &[], None)
 }
 
 /// Renders a non-collapsible Orbit status pill sharing [`show_fold_pill`]'s geometry (used when a
@@ -283,7 +293,7 @@ pub fn show_status_pill(
     badges: &[FoldBadge<'_>],
     pulse: Option<(Color32, Fx)>,
 ) {
-    show_section_pill(ui, None, icon, tone, label, badges, pulse);
+    show_section_pill(ui, None, None, icon, tone, label, badges, pulse);
 }
 
 /// Renders a compact Orbit filter toggle pill (same 28pt height and pill radius as [`FoldPill`]).
