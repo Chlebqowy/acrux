@@ -3,13 +3,16 @@
 //! Launches the user's own default shell with no custom rice, prompt injection, or rc overrides.
 //! On Android preview builds, PTY spawning is stubbed out cleanly.
 
+use crate::orbit::backend::BackendKind;
+
 /// Messages from the background PTY reader thread to the UI thread.
 pub enum PtyMsg {
     Output(Vec<u8>),
     Exited(Option<i32>),
 }
 
-/// The shells a terminal tab can run. Windows offers four; elsewhere it is the user's own.
+/// What a terminal tab can run: an agent's own TUI, or a shell (Windows offers four; elsewhere
+/// it is the user's own).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Shell {
     /// PowerShell on Windows, `$SHELL` elsewhere.
@@ -18,10 +21,20 @@ pub enum Shell {
     Cmd,
     GitBash,
     Wsl,
+    /// The agent's CLI (Orbit's `tui:<backend>`).
+    Agent(BackendKind),
 }
 
 impl Shell {
-    pub const ALL: [Shell; 4] = [Shell::Default, Shell::Cmd, Shell::GitBash, Shell::Wsl];
+    pub const ALL: [Shell; 7] = [
+        Shell::Default,
+        Shell::Cmd,
+        Shell::GitBash,
+        Shell::Wsl,
+        Shell::Agent(BackendKind::Agy),
+        Shell::Agent(BackendKind::Claude),
+        Shell::Agent(BackendKind::Codex),
+    ];
 
     /// The name saved with a tab and typed after `/terminal`.
     pub fn id(self) -> &'static str {
@@ -31,6 +44,10 @@ impl Shell {
             Shell::Cmd => "cmd",
             Shell::GitBash => "bash",
             Shell::Wsl => "wsl",
+            Shell::Agent(BackendKind::Agy) => "tui:agy",
+            Shell::Agent(BackendKind::Claude) => "tui:claude",
+            Shell::Agent(BackendKind::Codex) => "tui:codex",
+            Shell::Agent(BackendKind::Local) => "tui:local",
         }
     }
 
@@ -45,16 +62,35 @@ impl Shell {
             Shell::Cmd => "Command Prompt",
             Shell::GitBash => "Git Bash",
             Shell::Wsl => "WSL",
+            Shell::Agent(BackendKind::Agy) => "agy TUI",
+            Shell::Agent(BackendKind::Claude) => "Claude TUI",
+            Shell::Agent(BackendKind::Codex) => "Codex TUI",
+            Shell::Agent(BackendKind::Local) => "Local TUI",
         }
     }
 
-    /// The ones this computer has.
+    /// The shells this computer has.
     pub fn available() -> Vec<Shell> {
-        Shell::ALL.into_iter().filter(|s| *s == Shell::Default || (cfg!(windows) && s.program().is_some())).collect()
+        Shell::ALL
+            .into_iter()
+            .filter(|s| !matches!(s, Shell::Agent(_)))
+            .filter(|s| *s == Shell::Default || (cfg!(windows) && s.program().is_some()))
+            .collect()
+    }
+
+    /// What a terminal tab cycles through: `agent`'s TUI, if installed, then the shells.
+    pub fn cycle_options(agent: BackendKind) -> Vec<Shell> {
+        let tui = Shell::Agent(agent);
+        let installed = agent != BackendKind::Local && tui.program().is_some();
+        installed.then_some(tui).into_iter().chain(Shell::available()).collect()
     }
 
     /// The program and its arguments, without custom rice or profile overrides.
-    pub fn program(self) -> Option<(String, &'static [&'static str])> {
+    pub fn program(self) -> Option<(String, Vec<String>)> {
+        if let Shell::Agent(agent) = self {
+            return agent_program(agent);
+        }
+        let args = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
         #[cfg(windows)]
         {
             let system = |name: &str| {
@@ -66,10 +102,11 @@ impl Shell {
                 Shell::Default => ["pwsh.exe", "powershell.exe"]
                     .into_iter()
                     .find(|p| command_in_path(p))
-                    .map(|p| (p.to_owned(), &[][..])),
-                Shell::Cmd => system("cmd.exe").map(|p| (p, &[][..])),
-                Shell::GitBash => git_bash().map(|p| (p, &["--login", "-i"][..])),
-                Shell::Wsl => system("wsl.exe").map(|p| (p, &[][..])),
+                    .map(|p| (p.to_owned(), Vec::new())),
+                Shell::Cmd => system("cmd.exe").map(|p| (p, Vec::new())),
+                Shell::GitBash => git_bash().map(|p| (p, args(&["--login", "-i"]))),
+                Shell::Wsl => system("wsl.exe").map(|p| (p, Vec::new())),
+                Shell::Agent(_) => None,
             }
         }
         #[cfg(not(windows))]
@@ -79,9 +116,28 @@ impl Shell {
                     .ok()
                     .filter(|s| !s.is_empty() && std::path::Path::new(s).exists())
                     .unwrap_or_else(|| "/bin/sh".to_owned());
-                (shell, &[][..])
+                (shell, args(&[]))
             })
         }
+    }
+}
+
+/// The agent's CLI on the PATH; a Windows `.cmd` shim runs through `cmd.exe`.
+fn agent_program(agent: BackendKind) -> Option<(String, Vec<String>)> {
+    let bin = match agent {
+        BackendKind::Agy => "agy",
+        BackendKind::Claude => "claude",
+        BackendKind::Codex => "codex",
+        BackendKind::Local => return None,
+    };
+    // Extensions first: npm also leaves an extensionless sh script Windows cannot run.
+    let names: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
+    let path = names.iter().find_map(|ext| crate::orbit::agents::find_on_path(&format!("{bin}{ext}")))?;
+    let path = path.to_string_lossy().into_owned();
+    if path.ends_with(".cmd") || path.ends_with(".bat") {
+        Some(("cmd.exe".to_owned(), vec!["/C".to_owned(), path]))
+    } else {
+        Some((path, Vec::new()))
     }
 }
 

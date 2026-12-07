@@ -426,8 +426,9 @@ impl Component for Body {
                         let keyboard_active = cx.focused && acrux.overlay == Overlay::None;
                         let mut toast = None;
                         let mut orbit_edit = None;
+                        let agent = acrux.terminal_agent();
                         if let Some(term) = acrux.tabs.get_mut(index).and_then(|t| t.terminal_mut()) {
-                            toast = terminal::show(ui, term, &t, frost, tab_id, copy_on_select, keyboard_active);
+                            toast = terminal::show(ui, term, &t, frost, tab_id, copy_on_select, keyboard_active, agent);
                             if let Some(raw) = term.take_open_file() {
                                 orbit_edit = Some((term.cwd().to_owned(), term.shell, raw));
                             }

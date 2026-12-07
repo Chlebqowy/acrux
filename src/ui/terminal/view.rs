@@ -22,6 +22,7 @@ use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line_busy
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::Icon;
 use crate::ui::menus::context::{self, Entry};
+use crate::orbit::backend::BackendKind;
 use crate::ui::paint::{fade, gradient_rect, lerp};
 use crate::ui::style::Tokens;
 use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
@@ -85,6 +86,7 @@ pub fn show(
     tab_id: u64,
     copy_on_select: bool,
     keyboard_active: bool,
+    agent: BackendKind,
 ) -> Option<String> {
     let mut toast: Option<String> = None;
     term.poll(t.work.background, t.work.terminal_text);
@@ -106,11 +108,17 @@ pub fn show(
         bar_w,
         restart_w,
         |ui| {
-            TuiKey::new(&shell_label, KeyLook::Agent)
-                .icon(Icon::Terminal, 13.0)
-                .static_label()
-                .show(ui, t)
-                .tip(term.cwd());
+            let kind = TuiKey::new(&shell_label, KeyLook::Agent).icon(Icon::Terminal, 13.0);
+            if term.editor.is_some() {
+                kind.static_label().show(ui, t).tip(term.cwd());
+            } else {
+                let tip = format!("{}\nNext shell or agent TUI (Alt+Shift+J)", term.cwd());
+                if kind.show(ui, t).tip(&tip).clicked() {
+                    let ctx = ui.ctx().clone();
+                    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
+                    term.cycle(agent, wake);
+                }
+            }
             if TuiKey::new("A−", KeyLook::Tone(t.info))
                 .show(ui, t)
                 .tip("Zoom out terminal text (Alt+Shift+-)")

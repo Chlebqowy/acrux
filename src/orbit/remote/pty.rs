@@ -647,7 +647,6 @@ fn build_pty_launch(
             .program()
             .ok_or_else(|| "No default shell found on host".to_owned())?;
         let label = crate::ui::terminal::pty::shell_short_name(&program);
-        let args = args.iter().map(|s| (*s).to_owned()).collect();
         return Ok((program, args, label, None));
     }
 

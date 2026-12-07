@@ -741,6 +741,20 @@ impl Acrux {
         self.add_terminal(cwd, shell, None, None);
     }
 
+    /// The agent whose TUI a terminal tab offers: the one last looked at.
+    pub(crate) fn terminal_agent(&self) -> BackendKind {
+        self.last_agent.unwrap_or(self.config.backend)
+    }
+
+    pub(crate) fn cycle_terminal(&mut self) {
+        let agent = self.terminal_agent();
+        let ctx = self.ctx.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
+        if let Some(term) = self.focused_mut().and_then(Tab::terminal_mut) {
+            term.cycle(agent, wake);
+        }
+    }
+
     pub(crate) fn open_terminal_editor(&mut self, path: &std::path::Path, line: Option<u32>) {
         if self.demo.is_some() {
             self.set_toast(format!("Open {} in terminal editor", path.display()));

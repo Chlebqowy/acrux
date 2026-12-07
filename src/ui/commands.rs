@@ -54,6 +54,8 @@ pub enum Run {
     Editor,
     Hex,
     Terminal,
+    /// The focused terminal tab's next shell or agent TUI.
+    TerminalKind,
     Files,
     /// A menu of `ui::menus` (which binds its own key).
     Menu(&'static str),
@@ -350,6 +352,7 @@ pub const COMMANDS: &[Command] = &[
     info(FILES, "New file / folder", "N / M"),
     info(FILES, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
     info(FILES, "Trash / refresh", "Del / R"),
+    cmd(TERM, "Next shell or agent TUI", "/terminal-next", "alt+shift+j", Run::TerminalKind),
     info(TERM, "Copy selection (or Ctrl+C) / paste", "Ctrl+Shift+C / V"),
     info(TERM, "Scroll back / forward", "Shift+PageUp / Down"),
     info(TERM, "Zoom text in / out / reset", "Alt+Shift+= - 0"),
@@ -897,6 +900,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::Editor => acrux.open_editor(None, None),
         Run::Hex => acrux.open_editor_as(None, None, true),
         Run::Terminal => acrux.open_terminal(None, terminal::Shell::Default),
+        Run::TerminalKind => acrux.cycle_terminal(),
         Run::Files => {
             acrux.overlay = Overlay::None;
             acrux.sidebar.open = None;

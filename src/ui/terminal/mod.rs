@@ -18,6 +18,8 @@ use egui::Color32;
 
 use pty::{LocalPty, PtyMsg};
 
+use crate::orbit::backend::BackendKind;
+
 pub const SCROLLBACK_LINES: usize = 1500;
 /// Default monospace font size in points (matches Orbit mobile's `FONT_SIZE`).
 pub const FONT_SIZE: f32 = 13.0;
@@ -99,6 +101,8 @@ pub struct TerminalState {
     pub rows: u16,
     pub cwd: String,
     pub shell: Shell,
+    /// The tab's other sessions, kept running while another kind is shown.
+    parked: Vec<TerminalState>,
     pub(crate) editor: Option<apphost::Launch>,
     pub(crate) scroll_pixels: f32,
     pub font_size: f32,
@@ -124,6 +128,7 @@ impl TerminalState {
             rows: 28,
             cwd,
             shell,
+            parked: Vec::new(),
             editor,
             scroll_pixels: 0.0,
             font_size: FONT_SIZE,
@@ -165,6 +170,7 @@ impl TerminalState {
             font_size: FONT_SIZE,
             has_output: true,
             shell: Shell::Default,
+            parked: Vec::new(),
             editor: None,
             demo: true,
             focus_requested: true,
@@ -199,7 +205,35 @@ impl TerminalState {
         self.spawn(wake);
     }
 
+    /// Shows the next of `agent`'s TUI and the shells, starting it the first time. The one
+    /// left behind keeps running. The new one's name, if it changed.
+    pub fn cycle(&mut self, agent: BackendKind, wake: Arc<dyn Fn() + Send + Sync>) -> Option<&'static str> {
+        if self.demo || self.editor.is_some() {
+            return None;
+        }
+        let options = Shell::cycle_options(agent);
+        let at = options.iter().position(|s| *s == self.shell);
+        let next = *options.get(at.map_or(0, |i| (i + 1) % options.len()))?;
+        if next == self.shell {
+            return None;
+        }
+        let mut parked = std::mem::take(&mut self.parked);
+        let mut other = match parked.iter().position(|p| p.shell == next) {
+            Some(i) => parked.remove(i),
+            None => Self::new(self.cwd.clone(), next, wake),
+        };
+        other.font_size = self.font_size;
+        other.focus_requested = true;
+        std::mem::swap(self, &mut other);
+        parked.push(other);
+        self.parked = parked;
+        Some(next.label())
+    }
+
     pub fn shell_name(&self) -> &str {
+        if let Shell::Agent(_) = self.shell {
+            return self.shell.label();
+        }
         if self.demo {
             return "shell";
         }
@@ -227,6 +261,11 @@ impl TerminalState {
     }
 
     pub fn poll(&mut self, bg: Color32, fg: Color32) {
+        for other in &mut self.parked {
+            other.poll(bg, fg);
+            // A hidden session must not switch to the editor later.
+            other.parser.callbacks_mut().open_file = None;
+        }
         let Some(pty) = &self.pty else { return };
         let msgs = pty.poll();
         if msgs.is_empty() {
@@ -263,7 +302,8 @@ impl TerminalState {
     /// the visual editor.
     pub fn take_open_file(&mut self) -> Option<String> {
         let path = self.parser.callbacks_mut().open_file.take();
-        self.editor.is_none().then_some(path).flatten()
+        let shell = self.editor.is_none() && !matches!(self.shell, Shell::Agent(_));
+        shell.then_some(path).flatten()
     }
 
     pub fn send(&mut self, data: &str) {
