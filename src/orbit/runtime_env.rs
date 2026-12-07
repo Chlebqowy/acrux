@@ -23,7 +23,9 @@ const CAPABILITIES_FILENAME: &str = "ACRUX_CAPABILITIES.md";
 
 const CAPABILITIES_MD: &str = r#"# Acrux Agent Capabilities & Runtime Reference
 
-You are running inside **Acrux** (`acrux-ai`), the desktop home for AI coding agents (`agy`, `claude`, `codex`, local models, and Direct HTTPS APIs).
+You are running inside **Acrux** (`acrux-ai`), the desktop home for AI coding agents (`agy`, `claude`, `codex`, local models).
+
+A user can instead point an agent at its provider's HTTPS API with their own key (Settings -> Accounts -> Direct APIs: Anthropic, OpenAI, Gemini or an OpenAI-compatible endpoint). Those chats are text only, without tools.
 
 ## Client Slash Commands
 

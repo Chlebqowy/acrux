@@ -9,7 +9,7 @@ use egui::{Sense, Stroke, StrokeKind, Ui, vec2};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::{self, error::RecvError};
 
-use super::Ask;
+use super::{Ask, direct_api};
 use super::kit::{Input, boxed, button, hint, input_w, label, note, pre_log, row, section};
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::auth::{AuthManager, run_piped};
@@ -147,6 +147,7 @@ pub struct Accounts {
     live: Arc<Mutex<Live>>,
     link: Option<Link>,
     reply: String,
+    pub(super) direct: direct_api::Direct,
 }
 
 impl std::fmt::Debug for Accounts {
@@ -188,6 +189,7 @@ fn link(acrux: &mut Acrux) -> Link {
 
 /// Checks the agents again after a sign-in or install finished.
 pub fn poll(acrux: &mut Acrux) {
+    direct_api::poll(acrux);
     let recheck = std::mem::take(&mut lock(&acrux.menus.form.accounts.live).recheck);
     if recheck {
         acrux.send(Cmd::DetectAgents);
@@ -386,6 +388,7 @@ pub fn show(ui: &mut Ui, accounts: &mut Accounts, state: Option<&AppState>, t: &
             asked = Some(Ask::CheckAgents);
         }
     });
+    direct_api::show(ui, &mut accounts.direct, &mut asked, t);
     // Keep revealing until the link is in, which makes the box taller.
     if live.reveal && (!live.url.is_empty() || !live.auth_running) {
         lock(&accounts.live).reveal = false;

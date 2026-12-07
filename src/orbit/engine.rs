@@ -120,6 +120,9 @@ async fn start_backend_session_inner(
     // Start / acquire the backend client FIRST so process boot and handshake overlap with
     // loading any saved transcript from disk.
     let client = match state.backend {
+        backend if crate::orbit::direct_chat::wants(backend, resume) => Some(AgentClient::Direct(
+            crate::orbit::direct_chat::DirectClient::start(backend, resume, initial_model.as_deref(), acp_tx),
+        )),
         BackendKind::Agy => {
             if let Some((c, init_info)) = bins.acp_pool.take(acp_tx.clone()).await {
                 bins.acp_pool.prewarm();
@@ -226,7 +229,8 @@ pub(crate) async fn switch_backend(
             }
         }
     }
-    let keep_local_slot = was_local && target == BackendKind::Local;
+    let keep_local_slot =
+        was_local && target == BackendKind::Local && !crate::orbit::direct_chat::wants(target, resume);
     if was_local && !keep_local_slot {
         let local_rt = bins.local_rt.clone();
         tokio::spawn(async move {
@@ -286,6 +290,9 @@ pub(crate) async fn open_secondary_tile(
     }
     let mut pane = SecondaryPane::new(backend, cwd.clone());
     let spawned = match backend {
+        backend if crate::orbit::direct_chat::wants(backend, resume) => Some(AgentClient::Direct(
+            crate::orbit::direct_chat::DirectClient::start(backend, resume, None, sec_acp_tx),
+        )),
         BackendKind::Agy => match AcpClient::spawn(&bins.agy, &cwd, sec_acp_tx) {
             Ok(c) => {
                 if let Err(e) = c.initialize().await {

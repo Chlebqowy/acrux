@@ -112,14 +112,14 @@ async fn fetch_models(api_key: &str, base_url: &str) -> Result<Vec<ModelOption>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct ParsedUrl {
-    https: bool,
-    host: String,
-    port: u16,
-    path_and_query: String,
+pub(crate) struct ParsedUrl {
+    pub https: bool,
+    pub host: String,
+    pub port: u16,
+    pub path_and_query: String,
 }
 
-fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
+pub(crate) fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
     let trimmed = raw.trim();
     let (https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
         (true, r)
@@ -158,7 +158,7 @@ fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
     Ok(ParsedUrl { https, host, port, path_and_query })
 }
 
-async fn execute_get<S>(
+pub(crate) async fn execute_get<S>(
     mut stream: S,
     parsed: &ParsedUrl,
     headers: &[(&str, &str)],

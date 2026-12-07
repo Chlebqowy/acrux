@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 use crate::orbit::backend::BackendKind;
+use crate::orbit::direct_settings::DirectApiSettings;
+use crate::ui::tos::ApiProvider;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -51,7 +53,7 @@ impl AgentRegistry {
             detect_codex(codex_bin),
             detect_local(ollama_addr, true),
         ];
-        Self { statuses }
+        Self { statuses }.with_direct_apis()
     }
 
     /// Non-network agent detection (skips the blocking Ollama TCP connect timeout) so the UI
@@ -63,7 +65,20 @@ impl AgentRegistry {
             detect_codex(codex_bin),
             detect_local(ollama_addr, false),
         ];
-        Self { statuses }
+        Self { statuses }.with_direct_apis()
+    }
+
+    /// An agent with its direct API on needs neither its CLI nor a sign-in.
+    fn with_direct_apis(mut self) -> Self {
+        let settings = DirectApiSettings::load();
+        for status in &mut self.statuses {
+            let provider = ApiProvider::from_backend(status.kind);
+            if settings.entry(provider).is_ready(provider) {
+                status.availability = AgentAvailability::Ready;
+                status.detail = format!("Direct API: {}", settings.entry(provider).effective_model(provider));
+            }
+        }
+        self
     }
 
     pub fn get(&self, kind: BackendKind) -> Option<&AgentStatus> {

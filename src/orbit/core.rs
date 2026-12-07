@@ -992,7 +992,9 @@ impl Core {
                 state.current_mode = normalized_mode.to_string();
                 state.new_session_settings = Some((model, normalized_mode.to_string()));
                 state.connection = ConnectionState::Connecting;
-                if let Some(AgentClient::Agy(c)) = client.as_ref() {
+                if let Some(AgentClient::Agy(c)) = client.as_ref()
+                    && !crate::orbit::direct_chat::wants(state.backend, &ResumeMode::Fresh)
+                {
                     let _ = c.session_new(&cwd).await;
                 } else {
                     switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
@@ -1020,6 +1022,7 @@ impl Core {
                 super::session_journal::restore_async(state, &session.id).await;
                 let resume = ResumeMode::ResumeId(session.id.clone());
                 if session.backend == BackendKind::Agy
+                    && !crate::orbit::direct_chat::is_direct_session(&session.id)
                     && let Some(AgentClient::Agy(c)) = client.as_ref()
                 {
                     let _ = c.session_load(&session.id, &cwd).await;

@@ -94,6 +94,13 @@ src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (`acp/pool.
                     bridge, usage, cloud sync; core.rs runs one tab on tokio and publishes AppState snapshots.
                     The tab accepts events only from its current primary worker, including across provider
                     switches and worker restarts.
+src/orbit/direct_*.rs     Direct HTTPS APIs (Orbit's `direct_api` / `direct_chat`): wire protocols and
+                    SSE (`direct_api`), keys in `direct_api_keys.toml` of the config folder, which no
+                    sync reads (`direct_settings`, not in AppConfig), and `AgentClient::Direct`
+                    (`direct_chat`). `direct_chat::wants` routes new sessions of an agent whose API
+                    is on, and every `direct-*` session, past its CLI; transcripts use the normal
+                    session store. UI: Settings > Accounts (`ui/menus/settings/direct_api.rs`),
+                    behind the Terms of Service modal. https only, except loopback
 src/orbit/local_coder.rs  Local LLM code mode: one `coder agent --json-stream` per message (prompt and
                     history over stdin; `.cmd` arguments can't hold line breaks). Tool events become
                     tool cards with diffs, approvals use the usual card, dropping the run closes stdin

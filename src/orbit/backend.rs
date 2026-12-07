@@ -77,6 +77,8 @@ pub enum AgentClient {
     Claude(ClaudeClient),
     Codex(CodexClient),
     Local(LocalClient),
+    /// The agent's provider API with the user's own key, no CLI.
+    Direct(crate::orbit::direct_chat::DirectClient),
     RemotePhone(RemotePhoneClient),
 }
 
@@ -84,7 +86,7 @@ impl AgentClient {
     pub async fn initialize(&self) -> Result<()> {
         match self {
             Self::Agy(c) => c.initialize().await,
-            Self::Claude(_) | Self::Codex(_) | Self::Local(_) | Self::RemotePhone(_) => Ok(()),
+            Self::Claude(_) | Self::Codex(_) | Self::Local(_) | Self::Direct(_) | Self::RemotePhone(_) => Ok(()),
         }
     }
 
@@ -100,6 +102,10 @@ impl AgentClient {
                 c.reset_session().await;
                 Ok(())
             }
+            Self::Direct(c) => {
+                c.reset_session();
+                Ok(())
+            }
             Self::RemotePhone(c) => c.session_new(cwd),
         }
     }
@@ -107,7 +113,7 @@ impl AgentClient {
     pub async fn session_list(&self, cwd: &str) -> Result<()> {
         match self {
             Self::Agy(c) => c.session_list(cwd).await,
-            Self::Claude(_) | Self::Codex(_) | Self::Local(_) | Self::RemotePhone(_) => Ok(()),
+            Self::Claude(_) | Self::Codex(_) | Self::Local(_) | Self::Direct(_) | Self::RemotePhone(_) => Ok(()),
         }
     }
 
@@ -120,6 +126,10 @@ impl AgentClient {
                 Ok(())
             }
             Self::Local(c) => c.load_chat(session_id).await,
+            Self::Direct(c) => {
+                c.load_chat(session_id);
+                Ok(())
+            }
         }
     }
 
@@ -129,6 +139,7 @@ impl AgentClient {
             Self::Claude(c) => c.send_user_message(text),
             Self::Codex(c) => c.send_prompt(text).await,
             Self::Local(c) => c.send_prompt(text).await,
+            Self::Direct(c) => c.send_prompt(text),
             Self::RemotePhone(c) => c.session_prompt(session_id, text),
         }
     }
@@ -142,6 +153,10 @@ impl AgentClient {
                 Ok(())
             }
             Self::Local(c) => {
+                c.cancel();
+                Ok(())
+            }
+            Self::Direct(c) => {
                 c.cancel();
                 Ok(())
             }
@@ -161,6 +176,7 @@ impl AgentClient {
                 c.set_mode(mode_id).await;
                 Ok(())
             }
+            Self::Direct(_) => Ok(()),
             Self::RemotePhone(c) => c.session_set_mode(session_id, mode_id),
         }
     }
@@ -177,6 +193,10 @@ impl AgentClient {
                 c.set_model(model_id).await;
                 Ok(())
             }
+            Self::Direct(c) => {
+                c.set_model(model_id);
+                Ok(())
+            }
             Self::RemotePhone(c) => c.session_set_model(session_id, model_id),
         }
     }
@@ -190,7 +210,7 @@ impl AgentClient {
         match self {
             Self::Agy(c) => c.respond_permission(rpc_id, option_id),
             Self::Claude(c) => c.respond_permission(rpc_id, option_id, raw_input),
-            Self::Codex(_) => Ok(()),
+            Self::Codex(_) | Self::Direct(_) => Ok(()),
             Self::Local(c) => {
                 c.approvals.respond(&rpc_id, option_id);
                 Ok(())
@@ -202,7 +222,7 @@ impl AgentClient {
     /// Whether the first prompt goes out without the inline `[Acrux runtime]` note: Claude has
     /// it in its system prompt, and the small local models only get confused by it.
     pub fn skips_inline_note(&self) -> bool {
-        matches!(self, Self::Claude(c) if c.runtime_note_in_system) || matches!(self, Self::Local(_))
+        matches!(self, Self::Claude(c) if c.runtime_note_in_system) || matches!(self, Self::Local(_) | Self::Direct(_))
     }
 
     pub async fn shutdown(&self) {
@@ -211,6 +231,7 @@ impl AgentClient {
             Self::Claude(c) => c.shutdown().await,
             Self::Codex(c) => c.cancel(),
             Self::Local(c) => c.cancel(),
+            Self::Direct(c) => c.cancel(),
             Self::RemotePhone(c) => c.shutdown(),
         }
     }
@@ -223,6 +244,7 @@ impl AgentClient {
             Self::Claude(c) => c.shutdown_quietly().await,
             Self::Codex(c) => c.cancel(),
             Self::Local(c) => c.cancel(),
+            Self::Direct(c) => c.cancel(),
             Self::RemotePhone(c) => c.shutdown(),
         }
     }

@@ -308,7 +308,7 @@ pub(super) fn local_context(id: &str) -> Option<(String, Vec<Value>)> {
     Some((row["model"].as_str()?.to_owned(), row["localHistory"].as_array()?.clone()))
 }
 
-fn local_messages(events: &[Value]) -> Vec<Value> {
+pub(super) fn local_messages(events: &[Value]) -> Vec<Value> {
     let mut messages: Vec<(bool, String)> = Vec::new();
     for event in events {
         let update = &event["update"];

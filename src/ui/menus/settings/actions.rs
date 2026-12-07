@@ -27,6 +27,7 @@ pub(crate) enum Ask {
     StopSignIn,
     CopyText(String, &'static str),
     ReviewTos(crate::ui::tos::TosSubject),
+    DirectApi(super::direct_api::DirectAsk),
     CheckAgents,
     Connect { url: String, token: String, workspace: String, fingerprint: Option<String> },
     Disconnect,
@@ -128,6 +129,11 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             acrux.set_toast("Reconnecting to this computer's agent");
         }
         Ask::ToggleShare => acrux.send(Cmd::ToggleRemote),
+        Ask::DirectApi(ask) => {
+            if let Some(action) = super::direct_api::perform(acrux, ask) {
+                execute_tos_action(ctx, acrux, action);
+            }
+        }
         Ask::CopyPairing => {
             if let Some(s) = acrux.active_state()
                 && let Some(url) = &s.remote_url
@@ -231,9 +237,7 @@ pub(crate) fn execute_tos_action(_ctx: &Context, acrux: &mut Acrux, action: crat
         crate::ui::tos::TosAction::InstallCli { backend, update } => {
             accounts::install(acrux, backend, update);
         }
-        crate::ui::tos::TosAction::EnableApi { provider } => {
-            acrux.set_toast(format!("{} enabled", provider.label()));
-        }
+        crate::ui::tos::TosAction::EnableApi { provider } => super::direct_api::enable(acrux, provider),
         crate::ui::tos::TosAction::ReviewOnly => {}
     }
 }

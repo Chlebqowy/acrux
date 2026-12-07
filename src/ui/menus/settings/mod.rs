@@ -12,6 +12,7 @@ mod accounts;
 mod actions;
 mod agents;
 mod bridges;
+mod direct_api;
 mod fonts_ui;
 mod form;
 mod general;
