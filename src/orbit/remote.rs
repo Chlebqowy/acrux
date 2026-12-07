@@ -18,6 +18,7 @@ mod auth;
 pub(crate) mod diagnostics;
 mod files;
 mod pty;
+mod setup;
 mod sync;
 mod transport;
 use auth::AuthManager;
@@ -150,6 +151,10 @@ struct Hosted {
     auth: AuthManager,
     /// One Git job at a time: `cloud:*` and `sync:*` share checkouts and the config file.
     git: Arc<Mutex<()>>,
+    /// What `bridge:pairing_info` answers.
+    pairing: Arc<Value>,
+    /// This connection comes from the computer itself.
+    local: bool,
 }
 
 pub struct RemoteServer {
@@ -207,7 +212,9 @@ impl RemoteServer {
         let (broadcast_tx, _) = broadcast::channel::<String>(256);
         let snapshot = Arc::new(Mutex::new(initial_snapshot));
         let client_count = Arc::new(AtomicUsize::new(0));
-        let hosted = Hosted { bins: Arc::new(bins), ..Hosted::default() };
+        let identity_pin = identity.fingerprint.clone();
+        let pairing = setup::pairing_info(&lan_url, port, &token, &identity_pin, &snapshot.lock().await.host);
+        let hosted = Hosted { bins: Arc::new(bins), pairing: Arc::new(pairing), ..Hosted::default() };
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
 
         let b_tx = broadcast_tx.clone();
@@ -225,7 +232,7 @@ impl RemoteServer {
                     _ = shutdown_rx.recv() => break,
                     _ = connections.join_next(), if !connections.is_empty() => {}
                     accept_res = listener.accept() => {
-                        let Ok((stream, _peer)) = accept_res else {
+                        let Ok((stream, peer)) = accept_res else {
                             continue;
                         };
                         // Bound concurrent handlers; drop the connection when saturated so a
@@ -239,7 +246,7 @@ impl RemoteServer {
                         let cmd_tx = cmd_tx.clone();
                         let tok = tok_clone.clone();
                         let acceptor = acceptor.clone();
-                        let hosted = shared.clone();
+                        let hosted = Hosted { local: peer.ip().is_loopback(), ..shared.clone() };
                         connections.spawn(async move {
                             let _permit = permit; // released when this connection ends
                             if let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
@@ -395,6 +402,9 @@ async fn handle_connection(
         return Ok(());
     }
 
+    // Like the bridge's `isLocalRequest`: a loopback peer that also asked for a loopback host.
+    let hosted = Hosted { local: hosted.local && is_loopback_host(headers.get("host")), ..hosted };
+
     // WebSocket upgrades on /ws (structured ACP/bridge) and /ws/tui (persistent PTYs)
     let is_upgrade = headers
         .get("upgrade")
@@ -470,7 +480,7 @@ async fn run_ws_session(
     cmd_tx: RemoteSender,
     hosted: Hosted,
 ) -> Result<()> {
-    let Hosted { bins, versions: version_cache, auth, git, .. } = hosted;
+    let Hosted { bins, versions: version_cache, auth, git, pairing, local, .. } = hosted;
     let count = client_count.fetch_add(1, Ordering::Relaxed) + 1;
     cmd_tx.send(RemoteCommand::ClientCountChanged(count));
 
@@ -517,6 +527,14 @@ async fn run_ws_session(
         tokio::spawn(async move {
             let auth_status = auth.refresh_status(&bins).await;
             let _ = tx.send(json!({ "type": "auth:status", "authStatus": auth_status }).to_string());
+        });
+    }
+
+    {
+        let tx = direct_tx.clone();
+        tokio::spawn(async move {
+            let ollama = crate::orbit::config::AppConfig::load().ollama_url;
+            let _ = tx.send(setup::local_status(&ollama).await.to_string());
         });
     }
 
@@ -755,6 +773,20 @@ async fn run_ws_session(
                                     let _ = tx.send(payload.to_string());
                                 });
                             }
+                            kind if kind.starts_with("setup:") => {
+                                reply(setup::start(&msg, Arc::clone(&bins), version_cache.clone(), broadcast_tx.clone()));
+                            }
+                            "bridge:pairing_info" => {
+                                reply(if local {
+                                    json!({ "type": "bridge:pairing_info", "pairing": *pairing })
+                                } else {
+                                    json!({ "type": "bridge:error", "message": "Pairing details are available on the host device." })
+                                });
+                            }
+                            "bridge:enable_lan" => {
+                                // Only Termux's bridge can do this; sharing from Acrux is already on the LAN.
+                                reply(json!({ "type": "bridge:error", "message": "LAN hosting can only be enabled from the local Android Termux connection." }));
+                            }
                             "permission:respond" => {
                                 let rpc_id = msg.get("rpcId").cloned().unwrap_or(Value::Null);
                                 let option_id = msg
@@ -970,6 +1002,15 @@ fn is_authorized(token: &str, headers: &HashMap<String, String>, query: &str) ->
         }
     }
     false
+}
+
+fn is_loopback_host(host: Option<&String>) -> bool {
+    let Some(host) = host else { return false };
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|local| name.eq_ignore_ascii_case(local))
 }
 
 /// A fresh 128-bit LAN bridge pairing token as 32 lowercase hex chars.

@@ -159,7 +159,7 @@ impl AuthManager {
         }
 
         tokio::spawn(async move {
-            let mut cmd = build_auth_command(&program, &args);
+            let mut cmd = cli_command(&program, &args);
             if cwd.is_dir() {
                 cmd.current_dir(&cwd);
             }
@@ -344,7 +344,7 @@ fn auth_command_spec(backend: &str, codex_device: bool, bins: &RemoteBins) -> (S
     }
 }
 
-fn build_auth_command(bin: &str, args: &[String]) -> Command {
+pub(super) fn cli_command(bin: &str, args: &[String]) -> Command {
     let resolved = find_on_path(bin)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| bin.to_owned());
@@ -392,7 +392,7 @@ fn check_auth_status_at(home: &Path, claude_cache: Option<bool>, codex_cache: Op
 
 async fn probe_claude_auth(bin: &str) -> Option<bool> {
     find_on_path(bin)?;
-    let mut cmd = build_auth_command(bin, &["auth".to_owned(), "status".to_owned()]);
+    let mut cmd = cli_command(bin, &["auth".to_owned(), "status".to_owned()]);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let child = cmd.spawn().ok()?;
     let out = tokio::time::timeout(Duration::from_secs(15), child.wait_with_output())
@@ -406,7 +406,7 @@ async fn probe_claude_auth(bin: &str) -> Option<bool> {
 
 async fn probe_codex_auth(bin: &str) -> Option<bool> {
     find_on_path(bin)?;
-    let mut cmd = build_auth_command(bin, &["login".to_owned(), "status".to_owned()]);
+    let mut cmd = cli_command(bin, &["login".to_owned(), "status".to_owned()]);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let child = cmd.spawn().ok()?;
     let out = tokio::time::timeout(Duration::from_secs(15), child.wait_with_output())
