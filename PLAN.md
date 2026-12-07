@@ -6,7 +6,6 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 | Part | What | Size |
 |---|---|---|
 | [12](plan/12-look.md) | Finish themes, font sets and bubbles | small |
-| [13](plan/13-pairing.md) | Pairing warnings and approval | large |
 | [14](plan/14-remote-client.md) | Meissa connecting like Acrux, full remote control | large |
 | [17](plan/17-release-sites.md) | Version tags, 1.0.0 prereleases, websites, packages | small |
 | [18](plan/18-meissa-parity.md) | Acrux's settings, modes and keybinds in Meissa | large |
@@ -24,3 +23,5 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 - If you find something that belongs to another part, add a line to that part instead of doing it.
 
 ## New, not sorted yet
+
+- `tests/modes.rs` `mode_menu_switches_the_mode_and_a_prompt_is_answered` fails at f44be64 (mode stays "plan").
