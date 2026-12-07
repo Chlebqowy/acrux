@@ -1,6 +1,7 @@
 [package]
 name = "acrux-apphost"
 version = "0.1.0"
+license = "MIT"
 edition = "2024"
 rust-version = "1.95"
 description = "Hosts other applications' windows inside an Acrux tab (Win32 reparenting, X11 reparenting, macOS Accessibility docking)"

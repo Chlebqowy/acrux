@@ -1,0 +1,26 @@
+Third-party notices for Acrux AI
+================================
+
+Acrux AI is released under the MIT licence (LICENSE). It contains the following third-party work.
+Regenerate this file after changing dependencies or fonts: bash packaging/licenses/generate.sh
+
+Fonts
+-----
+Inter, Space Grotesk, JetBrains Mono and Noto Emoji: SIL Open Font License 1.1.
+Nerd Fonts Symbols: MIT / SIL Open Font License 1.1.
+Their licence texts follow at the end of this file.
+
+Rust crates
+-----------
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+{{/each}}
