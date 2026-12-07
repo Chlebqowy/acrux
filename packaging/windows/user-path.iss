@@ -15,11 +15,32 @@ begin
     end;
 end;
 
+// A running program can't be overwritten, only renamed. Earlier ones go once they have exited.
+procedure MoveRunningProgram;
+var
+  Exe, Old: String;
+  I: Integer;
+begin
+  Exe := ExpandConstant('{app}\acrux-ai.exe');
+  DelTree(ExpandConstant('{app}\*.old'), False, True, False);
+  if not FileExists(Exe) then
+    Exit;
+  I := 0;
+  repeat
+    I := I + 1;
+    Old := Exe + '.' + IntToStr(I) + '.old';
+  until not FileExists(Old);
+  if not RenameFile(Exe, Old) then
+    Log('Could not rename the running program.');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Directory, UserPath, PreviousEntry: String;
   Entries: TArrayOfString;
 begin
+  if CurStep = ssInstall then
+    MoveRunningProgram;
   if CurStep <> ssPostInstall then
     Exit;
   Directory := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
@@ -40,7 +61,7 @@ begin
       RegDeleteValue(HKCU, InstallerKey, 'PathEntry')
     else
       RegWriteStringValue(HKCU, InstallerKey, 'PathEntry', PreviousEntry);
-    RaiseException('Could not add Acrux AI and Meissa to your PATH.');
+    RaiseException('Could not add Acrux AI to your PATH.');
   end;
 end;
 

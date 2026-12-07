@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 3 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ $# != 3 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
     echo 'Usage: appimage.sh VERSION BIN_DIR OUTPUT_DIR' >&2
     exit 2
 fi
@@ -48,16 +48,12 @@ make_image() {
     ln -s "$app.png" "$appdir/.DirIcon"
     sed "s@^Exec=/usr/bin/@Exec=@" "$here/$app.desktop" >"$appdir/$app.desktop"
     desktop-file-validate "$appdir/$app.desktop"
-    if [[ $app == meissa ]]; then
-        install -m755 "$here/meissa-apprun" "$appdir/AppRun"
-        install -Dm644 "$repo/meissa/LICENSE" "$appdir/usr/share/doc/meissa/LICENSE"
-    else
-        ln -s "usr/bin/$app" "$appdir/AppRun"
-    fi
+    ln -s "usr/bin/$app" "$appdir/AppRun"
+    install -Dm644 "$repo/LICENSE" "$appdir/usr/share/doc/$app/LICENSE"
+    install -Dm644 "$repo/THIRD_PARTY_NOTICES.txt" "$appdir/usr/share/doc/$app/THIRD_PARTY_NOTICES.txt"
     ARCH="$arch" VERSION="$version" "$work/appimagetool" --appimage-extract-and-run \
         --runtime-file "$work/runtime" "$appdir" "$image"
     "$image" --appimage-extract-and-run --help
 }
 
 make_image acrux-ai "$repo/assets/icon/acrux-ai.png"
-make_image meissa "$repo/meissa/assets/meissa.png"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 3 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ $# != 3 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
     echo 'Usage: build.sh VERSION BIN_DIR OUTPUT_DIR' >&2
     exit 2
 fi
@@ -37,8 +37,8 @@ make_app() {
     <key>CFBundleExecutable</key><string>$id</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>$version</string>
-    <key>CFBundleVersion</key><string>$version</string>
+    <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
+    <key>CFBundleVersion</key><string>${version%%-*}</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
@@ -47,14 +47,8 @@ EOF
 }
 
 make_app 'Acrux AI' acrux-ai "$bin_dir/acrux-ai" "$repo/assets/icon/acrux-ai.png"
-clang -fobjc-arc -framework Foundation "$here/meissa-launcher.m" -o "$work/meissa-launcher"
-make_app Meissa meissa "$work/meissa-launcher" "$repo/meissa/assets/meissa.png"
-meissa="$apps/Meissa.app/Contents"
-install -m755 "$bin_dir/meissa" "$meissa/MacOS/meissa-cli"
-install -m755 "$here/Meissa.command" "$meissa/Resources/Meissa.command"
-install -m644 "$repo/meissa/LICENSE" "$meissa/Resources/LICENSE"
-codesign --force --sign - "$meissa/MacOS/meissa-cli"
-
+resources="$apps/Acrux AI.app/Contents/Resources"
+install -m644 "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.txt" "$resources/"
 for app in "$apps/"*.app; do
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
@@ -62,15 +56,19 @@ done
 
 mkdir -p "$payload/usr/local/bin"
 ln -s '/Applications/Acrux AI.app/Contents/MacOS/acrux-ai' "$payload/usr/local/bin/acrux-ai"
-ln -s /Applications/Meissa.app/Contents/MacOS/meissa-cli "$payload/usr/local/bin/meissa"
 
 components="$work/components.plist"
 pkgbuild --analyze --root "$payload" "$components"
-# Upgrades should always replace the copies under /Applications.
-for index in 0 1; do
-    /usr/libexec/PlistBuddy -c "Set :$index:BundleIsRelocatable false" "$components"
-done
-package="$out/acrux-ai-meissa-$version-macos-$arch.pkg"
+# Upgrades always replace the copy under /Applications, also an older version number (4.x betas
+# to 1.0.0).
+/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$components"
+/usr/libexec/PlistBuddy -c 'Set :0:BundleIsVersionChecked false' "$components"
+mkdir -p "$work/scripts"
+install -m755 "$repo/packaging/restart-running.sh" "$work/scripts/restart-running.sh"
+printf '#!/bin/sh\n"$(dirname "$0")/restart-running.sh" /usr/local/bin/acrux-ai\n' >"$work/scripts/postinstall"
+chmod 755 "$work/scripts/postinstall"
+package="$out/acrux-ai-$version-macos-$arch.pkg"
 pkgbuild --root "$payload" --component-plist "$components" --install-location / \
-    --identifier io.github.chlebqowy.acrux-meissa --version "$version" "$package"
+    --scripts "$work/scripts" \
+    --identifier io.github.chlebqowy.acrux-ai --version "${version%%-*}" "$package"
 pkgutil --payload-files "$package"

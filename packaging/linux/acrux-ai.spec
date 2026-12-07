@@ -6,7 +6,7 @@ Name:           acrux-ai
 Version:        %{app_version}
 Release:        1%{?package_suffix}
 Summary:        Desktop workspace for coding agents
-License:        LicenseRef-Acrux
+License:        MIT
 URL:            https://github.com/Chlebqowy/acrux
 Source0:        %{name}-%{version}-%{_arch}.tar.gz
 ExclusiveArch:  x86_64 aarch64
@@ -20,28 +20,20 @@ Recommends:     xdg-desktop-portal
 %description
 A graphical workspace for Antigravity, Claude Code, Codex and local LLM agents.
 
-%package -n meissa
-Summary:        Terminal workspace for coding agents
-License:        MIT AND LicenseRef-Acrux
-
-%description -n meissa
-A terminal workspace for coding agents, powered by the Acrux engine.
-
 %install
 mkdir -p "%{buildroot}"
 tar -xzf "%{SOURCE0}" -C "%{buildroot}"
 
 %check
 desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
-desktop-file-validate "%{buildroot}%{_datadir}/applications/meissa.desktop"
+
+%post
+/usr/lib/acrux-ai/restart-running.sh
 
 %files
+%license %{_datadir}/doc/acrux-ai/LICENSE
+%doc %{_datadir}/doc/acrux-ai/THIRD_PARTY_NOTICES.txt
 %{_bindir}/acrux-ai
+/usr/lib/acrux-ai
 %{_datadir}/applications/acrux-ai.desktop
 %{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
-
-%files -n meissa
-%license %{_datadir}/doc/meissa/LICENSE
-%{_bindir}/meissa
-%{_datadir}/applications/meissa.desktop
-%{_datadir}/icons/hicolor/256x256/apps/meissa.png

@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Meissa
-Comment=Terminal workspace for coding agents
-Exec=/usr/bin/meissa
-Icon=meissa
-Terminal=true
-Categories=Development;
-Keywords=ai;agent;claude;codex;antigravity;ollama;
