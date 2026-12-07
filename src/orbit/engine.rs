@@ -916,9 +916,6 @@ pub(crate) async fn run_palette_action(
                     "halt_agent" => halt_active_agent(state, client, sec_client).await,
                     "resend_unseen" => resend_unseen_messages(state, client, remote_srv).await,
                     "sync_all" => {
-                        if (state.config.auto_sync_cloud || state.config.auto_cloud()) && !state.items.is_empty() {
-                            let _ = cloud::save_current_conversation(state, None, &state.config.active_location());
-                        }
                         let cfg = state.config.clone();
                         state.set_toast("Syncing Cloud, Claude & Gemini…");
                         if let Ok(rep) = tokio::task::spawn_blocking(move || sync::sync_all(&cfg)).await {
@@ -1781,9 +1778,6 @@ pub(crate) async fn execute_slash_command(
                     });
                 }
                 _ => {
-                    if (state.config.auto_sync_cloud || state.config.auto_cloud()) && !state.items.is_empty() {
-                        let _ = cloud::save_current_conversation(state, None, &state.config.active_location());
-                    }
                     let cfg = state.config.clone();
                     if let Ok(rep) = tokio::task::spawn_blocking(move || sync::sync_all(&cfg)).await {
                         state.items.push(StreamItem::SystemNote {

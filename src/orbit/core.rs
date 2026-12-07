@@ -504,10 +504,6 @@ impl Core {
         super::session_journal::persist_queue(&mut self.state);
         persist_worker.enqueue_queue(&mut self.state);
         persist_worker.finish().await;
-        // Clean exit (Orbit Deck's shutdown path).
-        if !self.demo && (self.state.config.auto_sync_cloud || self.state.config.auto_cloud()) && !self.state.items.is_empty() {
-            let _ = cloud::save_current_conversation(&self.state, None, &self.state.config.active_location());
-        }
         if let Some(srv) = remote_srv {
             srv.stop().await;
         }
@@ -825,7 +821,7 @@ impl Core {
             srv.update_snapshot(build_remote_snapshot(state)).await;
         }
         if prompt_done && (state.config.auto_sync_cloud || state.config.auto_cloud()) && !state.items.is_empty() {
-            let _ = cloud::save_current_conversation(state, None, &state.config.active_location());
+            // Syncs what was saved by hand; nothing saves a conversation by itself.
             let due = last_auto_sync.map(|t| t.elapsed().as_secs() >= 25).unwrap_or(true);
             if due {
                 *last_auto_sync = Some(Instant::now());
