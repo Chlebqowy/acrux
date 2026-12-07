@@ -1,4 +1,5 @@
-//! The local coder: one `coder agent --json-stream` run per message. The prompt and the earlier
+//! The local coder: one `coder agent --json-stream --review` run per message (it plans first and
+//! reviews its work). The prompt and the earlier
 //! conversation go in over stdin; tool calls, approval requests, status and the answer come back
 //! as JSON lines. Closing stdin (dropping the run) ends the process without stopping its model.
 
@@ -112,7 +113,7 @@ pub async fn run_coder_agent(
     tx: &mpsc::UnboundedSender<AcpEvent>,
 ) -> Result<String> {
     let mut child = coder_command()
-        .args(["agent", "--json-stream"])
+        .args(["agent", "--json-stream", "--review"])
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

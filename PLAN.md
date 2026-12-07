@@ -9,7 +9,6 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 | [02](plan/02-bridge-hosting.md) | Hosting the Orbit bridge from Acrux (half written, uncommitted) | large |
 | [03](plan/03-cloud-saving.md) | Unwanted cloud saves, queued messages in the saved format | small |
 | [04](plan/04-terminal.md) | Freeze on close, terminal modes, `acrux-edit` | medium |
-| [05](plan/05-local-coder.md) | Local coder | large |
 | [06](plan/06-chat.md) | Queued message button, thinking pill, agy steps on mobile | medium |
 | [07](plan/07-usage.md) | 5h / 7d limits, agy extra tokens | small |
 | [08](plan/08-menus-sidebar.md) | Hover box, sessions on every tab, slash commands | medium |
