@@ -16,6 +16,7 @@ pub mod core;
 pub mod demo;
 pub mod engine;
 mod history;
+pub mod local_coder;
 pub mod modes;
 pub mod notify;
 pub mod question;

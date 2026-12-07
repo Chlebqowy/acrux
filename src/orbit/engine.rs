@@ -6,7 +6,7 @@
 use crate::orbit::acp::{AcpClient, AcpEvent, AcpPool, SessionSummary};
 use crate::orbit::backend::{
     discover_agy_sessions, discover_claude_sessions, discover_codex_sessions,
-    discover_local_sessions, run_agy_subcommand, run_coder_cli, AgentClient, BackendKind,
+    discover_local_sessions, run_agy_subcommand, AgentClient, BackendKind,
     ClaudeClient, CodexClient, LocalClient, LocalRuntimeManager, ResumeMode,
 };
 use crate::orbit::checkpoint::{
@@ -750,7 +750,7 @@ pub(crate) async fn dispatch_prompt_now(
         // fresh local session without mutating the user's visible/persisted message.
         let use_inline_note = !state.remote_peer
             && !state.runtime_context_sent
-            && !c.uses_claude_system_prompt_note()
+            && !c.skips_inline_note()
             && state.items.len() <= 1;
         state.runtime_context_sent = true;
         let wire_text = if use_inline_note {
@@ -1691,46 +1691,14 @@ pub(crate) async fn execute_slash_command(
             }
         }
         "/coder" => {
-            let prompt = rest_args.join(" ");
-            if prompt.is_empty() {
-                switch_backend(
-                    BackendKind::Local,
-                    &ResumeMode::Fresh,
-                    state,
-                    client,
-                    bins,
-                    acp_tx,
-                )
-                .await;
-                apply_mode_selection("code", "Code", state, client, bins, acp_tx).await;
-                apply_model_selection("coder", "Qwen2.5-Coder 14B", state, client).await;
-            } else {
-                state.push_user_message(format!("/coder {prompt}"));
-                state.local_status = Some("Computing (coder verified)…".to_string());
-                match run_coder_cli(&state.cwd, &prompt).await {
-                    Ok(ans) => {
-                        state.local_status = None;
-                        state.items.push(StreamItem::Assistant {
-                            thought: String::new(),
-                            thought_expanded: false,
-                            thought_seconds: None,
-                            markdown: ans,
-                            streaming: false,
-                            elapsed_secs: None,
-                        });
-                        state.turn_active = false;
-                        state.stream_auto_follow = true;
-                    }
-                    Err(e) => {
-                        state.local_status = None;
-                        state.mark_last_user_undelivered();
-                        state.items.push(StreamItem::SystemNote {
-                            text: format!("Local coder failed: {e}"),
-                            is_error: true,
-                        });
-                        state.turn_active = false;
-                    }
-                }
+            if state.backend != BackendKind::Local {
+                switch_backend(BackendKind::Local, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+            }
+            apply_mode_selection("code", "Code", state, client, bins, acp_tx).await;
+            apply_model_selection("coder", "Qwen2.5-Coder 14B", state, client).await;
+            let prompt = cmd.trim_start()[head.len()..].trim();
+            if !prompt.is_empty() {
+                send_prompt_to_active_backend(prompt.to_owned(), state, client, remote_srv).await;
             }
         }
         "/connect-phone" | "/connect-pc" | "/connect" => {

@@ -71,7 +71,7 @@ pub fn local_orbit_modes() -> Vec<ModeOption> {
         ModeOption {
             id: "code".to_string(),
             name: "Code".to_string(),
-            description: "Local coder with anti-hallucination checks".to_string(),
+            description: "Local coder that reads, edits and runs, asking first".to_string(),
         },
         ModeOption {
             id: "chat".to_string(),

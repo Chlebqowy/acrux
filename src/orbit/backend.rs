@@ -5,6 +5,7 @@ use crate::orbit::acp::{
     PlanStatus, RawDirection, RawLogEntry, SessionSummary, SlashCommandInfo, ToolCallKind,
     ToolCallStatus,
 };
+use crate::orbit::local_coder::{coder_command, run_coder_agent, Approvals};
 use crate::orbit::modes;
 use crate::orbit::remote::RemotePhoneClient;
 use anyhow::{Context, Result};
@@ -189,13 +190,19 @@ impl AgentClient {
         match self {
             Self::Agy(c) => c.respond_permission(rpc_id, option_id),
             Self::Claude(c) => c.respond_permission(rpc_id, option_id, raw_input),
-            Self::Codex(_) | Self::Local(_) => Ok(()),
+            Self::Codex(_) => Ok(()),
+            Self::Local(c) => {
+                c.approvals.respond(&rpc_id, option_id);
+                Ok(())
+            }
             Self::RemotePhone(c) => c.respond_permission(rpc_id, option_id, raw_input),
         }
     }
 
-    pub fn uses_claude_system_prompt_note(&self) -> bool {
-        matches!(self, Self::Claude(c) if c.runtime_note_in_system)
+    /// Whether the first prompt goes out without the inline `[Acrux runtime]` note: Claude has
+    /// it in its system prompt, and the small local models only get confused by it.
+    pub fn skips_inline_note(&self) -> bool {
+        matches!(self, Self::Claude(c) if c.runtime_note_in_system) || matches!(self, Self::Local(_))
     }
 
     pub async fn shutdown(&self) {
@@ -2107,12 +2114,7 @@ impl LocalRuntimeManager {
 
     pub async fn shutdown_all_local(&self) {
         // 1. Stop `coder` (llama.cpp server) if installed
-        let coder_bin = if cfg!(target_os = "windows") {
-            "coder.cmd"
-        } else {
-            "coder"
-        };
-        let _ = Command::new(coder_bin)
+        let _ = coder_command()
             .arg("stop")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -2174,7 +2176,7 @@ async fn unload_ollama_model(addr: &str, model: &str) -> Result<()> {
 /// Local LLM / Local Coder client:
 /// - In `chat` mode: streams multi-turn conversations from Ollama (`127.0.0.1:11434/api/chat`, e.g. `gemma4:12b` or `coder`)
 ///   and auto-saves/resumes chats in `~/zimage/chats/<name>.json` (compatible with `aichat`).
-/// - In `coder-verify` mode: runs `coder ask "<prompt>" --raw` (Qwen2.5-Coder-14B with automatic anti-hallucination checks).
+/// - In `code` mode: runs the `coder` agent (Qwen2.5-Coder-14B with workspace tools, see `local_coder`).
 pub struct LocalClient {
     ollama_addr: String,
     cwd: String,
@@ -2184,6 +2186,7 @@ pub struct LocalClient {
     history: Arc<Mutex<Vec<Value>>>,
     events_tx: mpsc::UnboundedSender<AcpEvent>,
     active_task: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
+    approvals: Arc<Approvals>,
 }
 
 fn local_history_events(messages: &[Value]) -> Vec<AcpEvent> {
@@ -2263,11 +2266,13 @@ impl LocalClient {
             history: Arc::new(Mutex::new(initial_history)),
             events_tx,
             active_task: Arc::new(std::sync::Mutex::new(None)),
+            approvals: Arc::default(),
         }
     }
 
     pub async fn reset_session(&self) {
         self.cancel();
+        self.approvals.forget();
         let name = chrono::Local::now().format("%Y-%m-%d_%H%M%S%.9f").to_string();
         *self.session_name.lock().await = name.clone();
         self.history.lock().await.clear();
@@ -2282,6 +2287,7 @@ impl LocalClient {
 
     pub async fn load_chat(&self, name: &str) -> Result<()> {
         self.cancel();
+        self.approvals.forget();
         if let Some((model, messages)) = load_local_chat_file(name).or_else(|| super::session_store::local_context(name)) {
             *self.model.lock().await = model.clone();
             *self.session_name.lock().await = name.to_string();
@@ -2325,21 +2331,23 @@ impl LocalClient {
         let history_arc = Arc::clone(&self.history);
         let prompt_text = text.to_string();
 
-        history_arc
-            .lock()
-            .await
-            .push(json!({ "role": "user", "content": prompt_text }));
+        let approvals = Arc::clone(&self.approvals);
+        let earlier = {
+            let mut history = history_arc.lock().await;
+            let earlier = history.clone();
+            history.push(json!({ "role": "user", "content": prompt_text }));
+            earlier
+        };
 
         let handle = tokio::spawn(async move {
-            let _ = tx.send(AcpEvent::LocalStatus("Launching / loading model…".to_string()));
             if modes::is_local_code_mode(&mode, &model) {
-                let _ = tx.send(AcpEvent::LocalStatus("Computing (coder verified)…".to_string()));
+                let _ = tx.send(AcpEvent::LocalStatus("Starting local coder…".to_string()));
                 let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
                     timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                     direction: RawDirection::Tx,
-                    payload: format!("coder ask \"{}\" --raw", prompt_text),
+                    payload: format!("coder agent --json-stream: {prompt_text}"),
                 }));
-                let res = run_coder_cli(&cwd, &prompt_text).await;
+                let res = run_coder_agent(&cwd, &prompt_text, &earlier, &approvals, &tx).await;
                 let _ = tx.send(AcpEvent::LocalStatus(String::new()));
                 match res {
                     Ok(answer) => {
@@ -2364,7 +2372,7 @@ impl LocalClient {
             }
 
             // Stream from Ollama /api/chat over Tokio TCP
-            let _ = tx.send(AcpEvent::LocalStatus(format!("Computing ({model})…")));
+            let _ = tx.send(AcpEvent::LocalStatus(format!("Starting {model}…")));
             let msgs = history_arc.lock().await.clone();
             let mut full_msgs = vec![json!({
                 "role": "system",
@@ -2454,6 +2462,7 @@ async fn stream_ollama_chat(
 
     let mut leftover = String::from_utf8_lossy(&raw_buf[header_end..]).to_string();
     let mut full_reply = String::new();
+    let mut started = false;
 
     loop {
         while let Some(nl) = leftover.find('\n') {
@@ -2466,12 +2475,18 @@ async fn stream_ollama_chat(
                 if let Some(err) = v.get("error").and_then(Value::as_str) {
                     anyhow::bail!("{err}");
                 }
+                if !std::mem::replace(&mut started, true) {
+                    let _ = tx.send(AcpEvent::LocalStatus("Thinking…".to_string()));
+                }
                 if let Some(thinking) = v.pointer("/message/thinking").and_then(Value::as_str)
                     && !thinking.is_empty() {
                         let _ = tx.send(AcpEvent::AgentThoughtChunk(thinking.to_string()));
                     }
                 if let Some(piece) = v.pointer("/message/content").and_then(Value::as_str)
                     && !piece.is_empty() {
+                        if full_reply.is_empty() {
+                            let _ = tx.send(AcpEvent::LocalStatus(String::new()));
+                        }
                         full_reply.push_str(piece);
                         let _ = tx.send(AcpEvent::AgentMessageChunk(piece.to_string()));
                     }
@@ -2495,32 +2510,6 @@ async fn stream_ollama_chat(
     }
 
     Ok(full_reply)
-}
-
-pub async fn run_coder_cli(cwd: &str, prompt: &str) -> Result<String> {
-    let bin = if cfg!(target_os = "windows") {
-        "coder.cmd"
-    } else {
-        "coder"
-    };
-    let out = Command::new(bin)
-        .args(["ask", prompt, "--raw"])
-        .current_dir(cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .await
-        .with_context(|| format!("Failed to run `{bin} ask`"))?;
-
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    if !stdout.is_empty() {
-        Ok(stdout)
-    } else if !stderr.is_empty() {
-        anyhow::bail!("{stderr}")
-    } else {
-        anyhow::bail!("coder exited with code {}", out.status.code().unwrap_or(1))
-    }
 }
 
 pub fn local_default_models() -> Vec<ModelOption> {
