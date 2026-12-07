@@ -238,6 +238,11 @@ pub fn open(acrux: &mut Acrux, id: &str, location_id: &str) {
     if acrux.focused().and_then(super::Tab::agent).is_none() {
         acrux.new_tab(BackendKind::parse(&conversation.backend));
     }
+    // Waiting messages come back to the composer rather than being sent by themselves.
+    let queued = conversation.queued.join("\n");
+    if let Some(tab) = acrux.focused_mut().filter(|t| t.draft.trim().is_empty()) {
+        tab.draft = queued;
+    }
     acrux.send(Cmd::CloudOpen(Box::new(conversation)));
     acrux.focus_composer = true;
 }

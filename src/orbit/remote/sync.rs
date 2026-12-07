@@ -440,6 +440,15 @@ fn save_cloud_conversation(
         created_at,
         updated_at: now,
         messages,
+        queued: msg
+            .get("queued")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_owned)
+            .collect(),
     };
 
     let text = serde_json::to_string_pretty(&conv).map_err(|e| e.to_string())?;

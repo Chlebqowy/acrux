@@ -1861,7 +1861,15 @@ pub(crate) async fn execute_slash_command(
                 "open" | "load" => {
                     let q = rest_args.get(1).map(String::as_str).unwrap_or("");
                     match cloud::load_conversation(q, &state.config.locations()) {
-                        Some(conv) => show_cloud_conversation(state, &conv),
+                        Some(conv) => {
+                            show_cloud_conversation(state, &conv);
+                            if !conv.queued.is_empty() {
+                                state.items.push(StreamItem::SystemNote {
+                                    text: format!("Waiting messages, not sent:\n{}", conv.queued.join("\n")),
+                                    is_error: false,
+                                });
+                            }
+                        }
                         None => state.set_toast("No matching cloud conversation found"),
                     }
                 }

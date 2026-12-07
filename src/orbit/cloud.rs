@@ -63,6 +63,9 @@ pub struct CloudConversation {
     pub created_at: u64,
     pub updated_at: u64,
     pub messages: Vec<CloudMessage>,
+    /// Messages still waiting to be sent (absent in older files).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<String>,
 }
 
 impl Default for CloudConversation {
@@ -79,6 +82,7 @@ impl Default for CloudConversation {
             created_at: 0,
             updated_at: 0,
             messages: Vec::new(),
+            queued: Vec::new(),
         }
     }
 }
@@ -398,6 +402,7 @@ pub fn save_current_conversation(
         created_at,
         updated_at: now,
         messages,
+        queued: state.queued_prompts.iter().map(|q| q.text.clone()).collect(),
     };
 
     let json = serde_json::to_string_pretty(&conv).map_err(|e| e.to_string())?;
@@ -652,11 +657,13 @@ mod tests {
         });
         state.handle_acp_event(AcpEvent::AgentMessageChunk("Done.".into()));
 
+        state.queued_prompts.push(crate::orbit::state::QueuedPrompt { id: "q1".into(), text: "then test it".into(), steered: false });
         let saved = save_current_conversation(&state, None, &loc).unwrap();
         let raw = fs::read_to_string(dir.join("conversations/sess-1.json")).unwrap();
         let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
         assert_eq!(v["version"], 1);
+        assert_eq!(v["queued"], serde_json::json!(["then test it"]));
         assert_eq!(v["locationId"], "primary");
         assert_eq!(v["locationName"], "Primary");
         assert_eq!(v["messages"].as_array().unwrap().len(), 2);
