@@ -1,13 +1,14 @@
 # ARCHITECTURE.md
 
-**Purpose:** Acrux AI (called just "Acrux" inside the app), the desktop home for coding agents (Antigravity, Claude Code, Codex, local
+**Purpose:** Acrux AI (called just "Acrux" inside the app), the desktop home for coding agents (Antigravity, Claude Code, Codex, Kimi, local
 LLMs): tabs of agent sessions over an animated sky, plus usage tracking. Looks come from
 Orbit's egui app (`agy-pocket/android-egui`);
 see the rules at the top of `AGENTS.md`.
 
-Built from `~/Projects/egui-template` (eframe/egui 0.37). `AGENTS.md` holds the framework's
-mental model, "where to change what", recipes and invariants; this file only adds the parts
-specific to this machine and this app. Keep it short.
+Built from `~/Projects/egui-template` (eframe/egui 0.37). This is the main guide to the app:
+start here and follow its references into the relevant source. `docs/design/framework.md`
+holds the underlying framework's mental model, recipes and invariants; read it when changing
+the framework itself.
 
 ## Build, run, test
 
@@ -359,7 +360,7 @@ src/components/     Component trait + TextPanel
 src/palette.rs      user's chezmoi palette -> egui Visuals + Theme role keys (fallbacks)
 src/main.rs         CLI, panic capture, config + palette loading, window
 src/crash.rs        every panic -> crash.log in the state directory (mobile's crash.rs; Settings > About)
-src/*.rs, layout/, render/, error/   framework (see AGENTS.md "Mental model")
+src/*.rs, layout/, render/, error/   framework (see docs/design/framework.md)
 docs/design/        renderers.md (CSS-pseudocode spec of the inspector + tool cards),
                     typography.md (all text: faces, roles, where, colours)
 examples/screenshot.rs  headless PNG + .txt report for visual checks (dev-deps only)
@@ -381,7 +382,7 @@ Startup: `setup::config()` or `--config` file → `UserPalette::load_user(<pkg n
 each frame `App::ui` → `frame_ui` (the first pass installs the visuals and theme mode).
 Theme precedence: built-in `Theme::default()` < chezmoi palette < `theme` in the config.
 
-Frame and input flow: see `AGENTS.md` ("Mental model").
+Frame and input flow: see `docs/design/framework.md` ("Mental model").
 
 Acrux: one `ui::Shell` (`Rc<RefCell<Option<Acrux>>>`) is shared by `SkyPass` and every component;
 Acrux is built on the first frame (needs the egui context). Each frame `SkyPass::before` runs
