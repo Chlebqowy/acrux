@@ -165,7 +165,7 @@ pub(super) fn parse(msg: &Value) -> PeerInfo {
 
 /// Takes the agents a `usage:limits` map mentions.
 fn merge_limits(into: &mut LimitsSnapshot, limits: &Value) {
-    let slots = [("agy", &mut into.agy), ("claude", &mut into.claude), ("codex", &mut into.codex), ("local", &mut into.local)];
+    let slots = [("agy", &mut into.agy), ("claude", &mut into.claude), ("codex", &mut into.codex), ("kimi", &mut into.kimi), ("local", &mut into.local)];
     for (key, slot) in slots {
         if limits[key].is_object() {
             *slot = super::diagnostics::agent_limits_from_json(&limits[key]);

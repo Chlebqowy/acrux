@@ -278,7 +278,7 @@ mod desktop {
         let mut detect_times = Vec::new();
         for _ in 0..3 {
             let t0 = Instant::now();
-            let _ = AgentRegistry::detect("agy", "claude", "codex", "http://127.0.0.1:11434");
+            let _ = AgentRegistry::detect("agy", "claude", "codex", "kimi", "http://127.0.0.1:11434");
             detect_times.push(t0.elapsed());
         }
         stats("AgentRegistry::detect (bg only)", &detect_times, "");
@@ -286,7 +286,7 @@ mod desktop {
         let mut detect_fast_times = Vec::new();
         for _ in 0..10 {
             let t0 = Instant::now();
-            let _ = AgentRegistry::detect_fast("agy", "claude", "codex", "http://127.0.0.1:11434");
+            let _ = AgentRegistry::detect_fast("agy", "claude", "codex", "kimi", "http://127.0.0.1:11434");
             detect_fast_times.push(t0.elapsed());
         }
         stats("AgentRegistry::detect_fast (UI)", &detect_fast_times, "");

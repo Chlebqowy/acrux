@@ -83,8 +83,8 @@ notify-rust = "4"
 native-activity = ["eframe/android-native-activity"]
 
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 # No `strip = "symbols"`: crash.log's backtraces need the function names.
 # Must stay "unwind": panics inside components are caught and shown in the error popup.
 panic = "unwind"

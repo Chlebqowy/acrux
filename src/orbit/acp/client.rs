@@ -137,21 +137,40 @@ impl AcpClient {
         cwd: &str,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Result<Self> {
-        Self::spawn_inner(agy_bin, cwd, Some(events_tx))
+        Self::spawn_inner(agy_bin, &["acp", "--stdio"], cwd, Some(events_tx))
+    }
+
+    pub fn spawn_kimi(
+        kimi_bin: &str,
+        cwd: &str,
+        events_tx: mpsc::UnboundedSender<AcpEvent>,
+    ) -> Result<Self> {
+        Self::spawn_inner(kimi_bin, &["acp"], cwd, Some(events_tx))
     }
 
     /// Spawns a standby `agy acp --stdio` process with no attached event sink yet.
     pub fn spawn_standby(agy_bin: &str, cwd: &str) -> Result<Self> {
-        Self::spawn_inner(agy_bin, cwd, None)
+        Self::spawn_inner(agy_bin, &["acp", "--stdio"], cwd, None)
     }
 
     fn spawn_inner(
-        agy_bin: &str,
+        bin: &str,
+        args: &[&str],
         cwd: &str,
         events_tx: Option<mpsc::UnboundedSender<AcpEvent>>,
     ) -> Result<Self> {
-        let mut cmd = Command::new(agy_bin);
-        cmd.args(["acp", "--stdio"])
+        let resolved = crate::orbit::agents::find_on_path(bin)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| bin.to_owned());
+        let mut cmd = Command::new(&resolved);
+        #[cfg(windows)]
+        if resolved.to_ascii_lowercase().ends_with(".cmd")
+            || resolved.to_ascii_lowercase().ends_with(".bat")
+        {
+            cmd = Command::new("cmd");
+            cmd.arg("/C").arg(&resolved);
+        }
+        cmd.args(args)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -160,7 +179,7 @@ impl AcpClient {
 
         let mut child = cmd
             .spawn()
-            .with_context(|| format!("Failed to spawn `{agy_bin} acp --stdio`"))?;
+            .with_context(|| format!("Failed to spawn `{bin} {}`", args.join(" ")))?;
 
         let stdin = child.stdin.take().context("Missing ACP child stdin")?;
         let stdout = child.stdout.take().context("Missing ACP child stdout")?;

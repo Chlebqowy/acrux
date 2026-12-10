@@ -509,11 +509,13 @@ impl UsageTracker {
             false,
         );
         let codex = self.build_backend(BackendKind::Codex, now, None, None, 0, 0, false);
+        let kimi = self.build_backend(BackendKind::Kimi, now, None, None, 0, 0, false);
 
         LimitsSnapshot {
             agy,
             claude,
             codex,
+            kimi,
             local: LimitsSnapshot::default().local,
             updated_at: now,
         }

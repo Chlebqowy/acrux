@@ -360,6 +360,7 @@ pub fn limits_to_bridge_json(snap: &LimitsSnapshot) -> Value {
         "agy": agent_limits_to_json(&snap.agy),
         "claude": agent_limits_to_json(&snap.claude),
         "codex": agent_limits_to_json(&snap.codex),
+        "kimi": agent_limits_to_json(&snap.kimi),
         "local": {
             "pct5h": snap.local.pct_5h.unwrap_or(0.0),
             "pct7d": snap.local.pct_7d.unwrap_or(0.0),

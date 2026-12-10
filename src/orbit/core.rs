@@ -657,7 +657,9 @@ impl Core {
             broadcast_queue(state, remote_srv).await;
         }
 
-        let agy_connected_now = matches!(ev, AcpEvent::Connected { .. }) && state.backend == BackendKind::Agy && !state.remote_peer;
+        let acp_connected_now = matches!(ev, AcpEvent::Connected { .. })
+            && matches!(state.backend, BackendKind::Agy | BackendKind::Kimi)
+            && !state.remote_peer;
         let got_session_list = matches!(ev, AcpEvent::SessionList(_));
         let got_session_ready = matches!(ev, AcpEvent::SessionReady { .. });
         let prompt_stop_reason = match &ev {
@@ -907,7 +909,7 @@ impl Core {
                 srv.update_snapshot(build_remote_snapshot(state)).await;
             }
         }
-        if agy_connected_now {
+        if acp_connected_now {
             if let Some(c) = client.as_ref() {
                 match pending_agy_resume.clone() {
                     ResumeMode::Fresh => {
@@ -919,14 +921,14 @@ impl Core {
                     ResumeMode::ResumeId(sid) => {
                         *pending_agy_resume = ResumeMode::Fresh;
                         let _ = c.session_load(&sid, &state.cwd).await;
-                        state.set_toast(format!("Resuming agy session {sid}"));
+                        state.set_toast(format!("Resuming {} session {sid}", state.backend.label()));
                     }
                 }
             }
         } else if got_session_list && matches!(pending_agy_resume, ResumeMode::ContinueLatest) {
             *pending_agy_resume = ResumeMode::Fresh;
             if let Some(c) = client.as_ref() {
-                if let Some(latest) = state.sessions.iter().filter(|s| s.backend == BackendKind::Agy).max_by_key(|s| s.updated_ms).cloned() {
+                if let Some(latest) = state.sessions.iter().filter(|s| s.backend == state.backend).max_by_key(|s| s.updated_ms).cloned() {
                     let _ = c.session_load(&latest.id, &state.cwd).await;
                     state.set_toast(format!("Continued session: {}", latest.title));
                 } else {
@@ -1046,7 +1048,7 @@ impl Core {
                 {
                     let _ = c.session_load(&session.id, &cwd).await;
                 } else {
-                    if session.backend == BackendKind::Agy {
+                    if matches!(session.backend, BackendKind::Agy | BackendKind::Kimi) {
                         *pending_agy_resume = resume.clone();
                     }
                     switch_backend(session.backend, &resume, state, client, bins, acp_tx).await;
@@ -1157,9 +1159,10 @@ impl Core {
                 let agy = bins.agy.clone();
                 let claude = bins.claude.clone();
                 let codex = bins.codex.clone();
+                let kimi = bins.kimi.clone();
                 let ollama = state.config.ollama_url.clone();
                 if let Ok(registry) = tokio::task::spawn_blocking(move || {
-                    AgentRegistry::detect(&agy, &claude, &codex, &ollama)
+                    AgentRegistry::detect(&agy, &claude, &codex, &kimi, &ollama)
                 })
                 .await
                 {
@@ -1221,11 +1224,12 @@ pub fn start_globals(
         let agy = bins.agy.clone();
         let claude = bins.claude.clone();
         let codex = bins.codex.clone();
+        let kimi = bins.kimi.clone();
         let ollama = config.ollama_url.clone();
         let agents_tx = bins.agents.clone();
         rt.spawn(async move {
             if let Ok(registry) = tokio::task::spawn_blocking(move || {
-                AgentRegistry::detect(&agy, &claude, &codex, &ollama)
+                AgentRegistry::detect(&agy, &claude, &codex, &kimi, &ollama)
             })
             .await
             {

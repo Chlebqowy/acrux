@@ -7,6 +7,7 @@
 //!   Never fabricated from transcripts when missing (`None` -> `N/A`).
 //! * `codex`: `~/.codex/sessions` rollout `rate_limits` (`used_percent`, lapsed reset -> `0%`).
 //!   `None` (`N/A`) when unavailable.
+//! * `kimi`: monthly membership quota, shown only when the agent reports an exact reading.
 //! * `local`: `no_limits: true`.
 
 mod fetch;
@@ -113,6 +114,7 @@ pub struct LimitsSnapshot {
     pub agy: AgentLimits,
     pub claude: AgentLimits,
     pub codex: AgentLimits,
+    pub kimi: AgentLimits,
     pub local: AgentLimits,
     /// Epoch milliseconds when this snapshot was built.
     pub updated_at: f64,
@@ -124,6 +126,7 @@ impl Default for LimitsSnapshot {
             agy: AgentLimits::default(),
             claude: AgentLimits::default(),
             codex: AgentLimits::default(),
+            kimi: AgentLimits::default(),
             local: AgentLimits {
                 pct_5h: Some(0.0),
                 pct_7d: Some(0.0),
@@ -144,13 +147,14 @@ impl LimitsSnapshot {
             BackendKind::Agy => &self.agy,
             BackendKind::Claude => &self.claude,
             BackendKind::Codex => &self.codex,
-            BackendKind::Kimi | BackendKind::Local => &self.local,
+            BackendKind::Kimi => &self.kimi,
+            BackendKind::Local => &self.local,
         }
     }
 
     /// Mirrors `limitsNeedsFastRefresh` from `bridge/server.mjs`.
     pub fn needs_fast_refresh(&self, now_ms: f64) -> bool {
-        for lim in [&self.agy, &self.claude, &self.codex] {
+        for lim in [&self.agy, &self.claude, &self.codex, &self.kimi] {
             if lim.no_limits {
                 continue;
             }
@@ -269,8 +273,9 @@ pub fn format_reset(at_ms: f64, now_ms: f64) -> String {
 pub fn effective_windows(backend: BackendKind, lim: &AgentLimits) -> ((Option<f64>, bool), (Option<f64>, bool)) {
     let e5 = lim.is_5h_exact();
     let e7 = lim.is_7d_exact();
-    let p5 = lim.pct_5h.filter(|v| v.is_finite()).filter(|_| backend != BackendKind::Claude || e5);
-    let p7 = lim.pct_7d.filter(|v| v.is_finite()).filter(|_| backend != BackendKind::Claude || e7);
+    let exact_only = matches!(backend, BackendKind::Claude | BackendKind::Kimi);
+    let p5 = lim.pct_5h.filter(|v| v.is_finite()).filter(|_| !exact_only || e5);
+    let p7 = lim.pct_7d.filter(|v| v.is_finite()).filter(|_| !exact_only || e7);
     ((p5, e5), (p7, e7))
 }
 
@@ -344,10 +349,12 @@ pub fn describe_limits(
         let short = display_5h_window(lim, (p5, e5), p7);
         let w5 = short.label();
         let w7 = format_window(p7, e7);
+        let long_label = if backend == BackendKind::Kimi { "monthly" } else { "7d" };
+        let long_name = if backend == BackendKind::Kimi { "monthly" } else { "7-day" };
         if p5.is_none() && p7.is_none() {
             parts.push(if limited { "Limit reached".into() } else { "Quota N/A".into() });
         } else {
-            parts.push(format!("5h {w5} · 7d {w7}"));
+            parts.push(format!("5h {w5} · {long_label} {w7}"));
         }
 
         let reset5 = short
@@ -361,7 +368,10 @@ pub fn describe_limits(
             .map(|at| format!(", resets {}", format_reset(at, now_ms)))
             .unwrap_or_default();
         tips.push(format!("5-hour window: {w5}{reset5}"));
-        tips.push(format!("7-day window: {w7}{reset7}"));
+        tips.push(format!("{} window: {w7}{reset7}", if backend == BackendKind::Kimi { "Monthly" } else { "7-day" }));
+        if backend == BackendKind::Kimi {
+            tips.push("Kimi membership usage is monthly, not a 7-day window.".into());
+        }
 
         let tok5 = lim.tokens_5h;
         let tok7 = lim.tokens_7d;
@@ -380,7 +390,7 @@ pub fn describe_limits(
                     format_tokens(tok7),
                 ));
             }
-            if backend == BackendKind::Claude {
+            if matches!(backend, BackendKind::Claude | BackendKind::Kimi) {
                 tips.push(format!("{agent_name} quota isn't available locally until it reports a rate limit."));
             } else {
                 tips.push(format!("{agent_name} doesn't report its quota locally yet."));
@@ -427,9 +437,9 @@ pub fn describe_limits(
             });
         } else {
             let candidate = match (p5, p7) {
-                (Some(a), Some(b)) if b >= a => Some(("7d", b, e7, lim.resets_7d_at, "7-day")),
+                (Some(a), Some(b)) if b >= a => Some((long_label, b, e7, lim.resets_7d_at, long_name)),
                 (Some(a), _) => Some(("5h", a, e5, lim.resets_5h_at, "5-hour")),
-                (None, Some(b)) => Some(("7d", b, e7, lim.resets_7d_at, "7-day")),
+                (None, Some(b)) => Some((long_label, b, e7, lim.resets_7d_at, long_name)),
                 (None, None) => None,
             };
             if let Some((worst, worst_pct, worst_exact, reset_at, window_name)) = candidate
@@ -535,6 +545,27 @@ mod tests {
         assert!(view.notice.is_none());
         assert!(!view.has_approx);
         assert!(view.tooltip.contains("5-hour window: N/A"));
+    }
+
+    #[test]
+    fn kimi_uses_a_monthly_window_and_rejects_estimates() {
+        let approximate = AgentLimits {
+            pct_5h: Some(0.2),
+            pct_7d: Some(0.4),
+            ..Default::default()
+        };
+        let view = describe_limits(BackendKind::Kimi, "Kimi Code", Some(&approximate), 0.0);
+        assert_eq!(view.pill.as_deref(), Some("Quota N/A"));
+        assert!(view.tooltip.contains("Monthly window: N/A"));
+        assert!(view.tooltip.contains("monthly, not a 7-day window"));
+
+        let exact = AgentLimits {
+            pct_7d: Some(0.4),
+            exact: true,
+            ..Default::default()
+        };
+        let view = describe_limits(BackendKind::Kimi, "Kimi Code", Some(&exact), 0.0);
+        assert_eq!(view.pill.as_deref(), Some("5h N/A · monthly 40%"));
     }
 
     #[test]

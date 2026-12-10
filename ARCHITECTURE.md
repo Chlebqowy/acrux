@@ -90,8 +90,9 @@ apphost/            `acrux-apphost`: holds other apps' windows (Win32 `SetParent
                     the tab). Its own crate because those calls need `unsafe`, which acrux forbids
 src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
-src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (`acp/pool.rs` keeps warm
-                    `agy acp --stdio` processes and recycles idle ones across switches/new sessions),
+src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (Kimi uses `kimi acp`;
+                    `acp/pool.rs` keeps warm `agy acp --stdio` processes and recycles idle ones
+                    across switches/new sessions),
                     bridge, usage, cloud sync; core.rs runs one tab on tokio and publishes AppState snapshots.
                     The tab accepts events only from its current primary worker, including across provider
                     switches and worker restarts.
@@ -127,7 +128,8 @@ src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.r
 src/orbit/usage/    per-agent usage & rate-limit fetching ported from Orbit mobile (`bridge/server.mjs`
                     + `android-egui/src/usage.rs`): `agy usage --json` + auto-calibrated transcript
                     fallback, Claude `rate_limit_event` + OAuth `/api/oauth/usage` poll, Codex
-                    `~/.codex/sessions` rollout `rate_limits` (lapsed reset -> 0%), persisted state
+                    `~/.codex/sessions` rollout `rate_limits` (lapsed reset -> 0%), Kimi's exact
+                    monthly membership quota, persisted state
                     in the Acrux state directory, plus `describe_limits` (Warn / Limit notices)
 src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
 src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys, commands and the strip
@@ -237,7 +239,8 @@ src/ui/sidebar/     left sidebar: mod (keys, actions), top (agent tiles and grou
                     pane's other face: the key table; F1, `/keys`, B), foot (footer + folded rail)
 src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (component, keys,
                     header, scroll), card (mobile .steps-card shell, meters), steps, sessions,
-                    usage (Antigravity, Claude and Codex 5h/7d limits from `orbit::usage`, tooltips,
+                    usage (Antigravity, Claude and Codex 5h/7d limits plus Kimi's monthly limit
+                    from `orbit::usage`, tooltips,
                     reset countdowns and manual Refresh), remote; hidden under 1100 px
 src/ui/usage.rs     Orbit mobile's usage colour ramp and `.usage-notice` banner above the composer
                     (dismissible warnings at >= 90%, persistent limit errors). The banner, Active

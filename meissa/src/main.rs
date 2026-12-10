@@ -180,7 +180,7 @@ fn apply_cli_overlays(cli: &Cli, s: &mut AppState) {
 
 /// Headless frame: the demo state drawn directly (no engine task).
 fn screenshot(cli: &Cli, mut s: AppState, out: &std::path::Path) -> Result<()> {
-    s.agent_registry = AgentRegistry::detect("agy", "claude", "codex", &s.config.ollama_url);
+    s.agent_registry = AgentRegistry::detect("agy", "claude", "codex", "kimi", &s.config.ollama_url);
     if let Some(scenario) = cli.demo.as_deref().and_then(demo::DemoScenario::parse) {
         let backend = s.backend;
         demo::apply_demo(&mut s, scenario);

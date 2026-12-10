@@ -1,4 +1,4 @@
-//! Limits: Antigravity, Claude and Codex 5 h and 7 d windows, backed by Orbit mobile's usage
+//! Limits: Antigravity, Claude and Codex 5 h / 7 d windows and Kimi's monthly window, backed by Orbit mobile's usage
 //! fetching (`orbit::usage`) and colour ramp (`ui::usage::usage_colour`), with reset countdowns,
 //! exact / `~` / `N/A` states, limit-hit badges, tooltips, and manual refresh.
 
@@ -37,6 +37,7 @@ pub fn limits_card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             (BackendKind::Agy, "Antigravity", v.agent_ink[0], &v.limits.agy),
             (BackendKind::Claude, "Claude", v.agent_ink[1], &v.limits.claude),
             (BackendKind::Codex, "Codex", v.agent_ink[2], &v.limits.codex),
+            (BackendKind::Kimi, "Kimi", v.agent_ink[3], &v.limits.kimi),
         ];
         for (i, (kind, name, ink, lim)) in agents.into_iter().enumerate() {
             if i > 0 {
@@ -84,7 +85,7 @@ fn agent_limits(
             put_right(p, TAG.galley(ui, "Limit reached", v.t.ink(Ink::Danger)), rect.right(), rect.center().y);
         }
         window(ui, v, "5H", short.pct, short.label(), short.resets_at.filter(|r| *r > now), now);
-        window(ui, v, "7D", p7, format_window(p7, e7), lim.resets_7d_at.filter(|r| *r > now), now);
+        window(ui, v, if kind == BackendKind::Kimi { "MO" } else { "7D" }, p7, format_window(p7, e7), lim.resets_7d_at.filter(|r| *r > now), now);
         if lim.limit_hit {
             let has_window_reset = lim.resets_5h_at.is_some_and(|r| r > now)
                 || lim.resets_7d_at.is_some_and(|r| r > now);

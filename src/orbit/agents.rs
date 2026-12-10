@@ -46,12 +46,12 @@ pub struct AgentRegistry {
 }
 
 impl AgentRegistry {
-    pub fn detect(agy_bin: &str, claude_bin: &str, codex_bin: &str, ollama_addr: &str) -> Self {
+    pub fn detect(agy_bin: &str, claude_bin: &str, codex_bin: &str, kimi_bin: &str, ollama_addr: &str) -> Self {
         let statuses = vec![
             detect_agy(agy_bin),
             detect_claude(claude_bin),
             detect_codex(codex_bin),
-            detect_kimi(),
+            detect_kimi(kimi_bin),
             detect_local(ollama_addr, true),
         ];
         Self { statuses }.with_direct_apis()
@@ -59,12 +59,12 @@ impl AgentRegistry {
 
     /// Non-network agent detection (skips the blocking Ollama TCP connect timeout) so the UI
     /// thread never stalls on startup, new tabs, or session switches.
-    pub fn detect_fast(agy_bin: &str, claude_bin: &str, codex_bin: &str, ollama_addr: &str) -> Self {
+    pub fn detect_fast(agy_bin: &str, claude_bin: &str, codex_bin: &str, kimi_bin: &str, ollama_addr: &str) -> Self {
         let statuses = vec![
             detect_agy(agy_bin),
             detect_claude(claude_bin),
             detect_codex(codex_bin),
-            detect_kimi(),
+            detect_kimi(kimi_bin),
             detect_local(ollama_addr, false),
         ];
         Self { statuses }.with_direct_apis()
@@ -231,14 +231,29 @@ fn detect_codex(bin: &str) -> AgentStatus {
     }
 }
 
-fn detect_kimi() -> AgentStatus {
+fn detect_kimi(bin: &str) -> AgentStatus {
+    let found = find_on_path(bin);
+    let has_auth = std::env::var("KIMI_API_KEY").is_ok()
+        || dirs::home_dir()
+            .is_some_and(|home| home.join(".kimi-code").join("config.toml").exists());
+    let (availability, detail) = match found {
+        None => (
+            AgentAvailability::NotInstalled,
+            "Binary `kimi` not found on PATH".to_string(),
+        ),
+        Some(path) if has_auth => (AgentAvailability::Ready, path.to_string_lossy().into_owned()),
+        Some(path) => (
+            AgentAvailability::NeedsAuth,
+            format!("{} (open the Kimi TUI and run /login)", path.display()),
+        ),
+    };
     AgentStatus {
         kind: BackendKind::Kimi,
         binary_name: "kimi",
-        availability: AgentAvailability::NotInstalled,
-        detail: "Enable Moonshot Kimi in Settings > Accounts > Direct APIs".to_string(),
-        install_hint: "Configure a Moonshot API key in Settings > Accounts",
-        auth_hint: "Add your own Moonshot API key in Settings > Accounts",
+        availability,
+        detail,
+        install_hint: "npm install -g kimi-code",
+        auth_hint: "Open the Kimi TUI and run /login, or configure a direct API key",
     }
 }
 
@@ -295,7 +310,7 @@ pub fn run_interactive_auth(kind: BackendKind, agy_bin: &str, claude_bin: &str, 
         BackendKind::Agy => (agy_bin, vec!["acp", "--login"]),
         BackendKind::Claude => (claude_bin, vec!["auth", "login"]),
         BackendKind::Codex => (codex_bin, vec!["login"]),
-        BackendKind::Kimi => return "Kimi uses your Moonshot API key in Settings > Accounts".to_string(),
+        BackendKind::Kimi => ("kimi", vec![]),
         BackendKind::Local => ("ollama", vec!["pull", "gemma4:12b"]),
     };
 
@@ -358,7 +373,14 @@ pub fn run_interactive_install(kind: BackendKind) -> String {
             }
         }
         BackendKind::Kimi => {
-            return "Kimi needs no CLI; configure the Moonshot API in Settings > Accounts".to_string();
+            #[cfg(target_os = "windows")]
+            {
+                ("cmd", vec!["/C", "npm install -g kimi-code@latest"])
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                ("sh", vec!["-c", "npm install -g kimi-code@latest"])
+            }
         }
         BackendKind::Agy => {
             println!("\n[Orbit Deck] Antigravity (`agy`) must be installed from its official release package.");

@@ -32,6 +32,7 @@ pub struct BinPaths {
     pub agy: String,
     pub claude: String,
     pub codex: String,
+    pub kimi: String,
     pub remote_port: u16,
     pub remote_token: String,
     pub local_rt: std::sync::Arc<LocalRuntimeManager>,
@@ -43,11 +44,12 @@ pub struct BinPaths {
 impl BinPaths {
     /// Orbit Deck's CLI defaults (`--agy-bin agy`, `--claude-bin claude`, ...).
     pub fn defaults(ollama_url: &str) -> Self {
-        let agents = AgentRegistry::detect_fast("agy", "claude", "codex", ollama_url);
+        let agents = AgentRegistry::detect_fast("agy", "claude", "codex", "kimi", ollama_url);
         Self {
             agy: "agy".to_string(),
             claude: "claude".to_string(),
             codex: "codex".to_string(),
+            kimi: "kimi".to_string(),
             remote_port: 8787,
             remote_token: String::new(),
             local_rt: std::sync::Arc::new(LocalRuntimeManager::new(ollama_url.to_string())),
@@ -170,10 +172,23 @@ async fn start_backend_session_inner(
                 }
             }
         }
-        BackendKind::Kimi => {
-            state.connection = ConnectionState::Error;
-            state.error_banner = Some("Add your Moonshot API key and enable Kimi in Settings > Accounts > Direct APIs.".to_owned());
-            None
+        BackendKind::Kimi => match AcpClient::spawn_kimi(&bins.kimi, cwd, acp_tx) {
+            Ok(c) => {
+                if let Err(e) = c.initialize().await {
+                    state.connection = ConnectionState::Error;
+                    state.error_banner = Some(format!("Kimi ACP initialize failed: {e}"));
+                    None
+                } else {
+                    Some(AgentClient::Agy(c))
+                }
+            }
+            Err(e) => {
+                state.connection = ConnectionState::Error;
+                state.error_banner = Some(format!(
+                    "{e}. Install Kimi Code in Settings > Accounts, or enable its direct API."
+                ));
+                None
+            }
         }
         BackendKind::Codex => {
             let initial_model = initial_model.or_else(|| state.config.default_model_for(BackendKind::Codex));
@@ -228,7 +243,9 @@ pub(crate) async fn switch_backend(
         return;
     }
     let was_local = matches!(client.as_ref(), Some(AgentClient::Local(_)));
-    let can_recycle_agy = !state.turn_active && state.pending_permission.is_none();
+    let can_recycle_agy = state.backend == BackendKind::Agy
+        && !state.turn_active
+        && state.pending_permission.is_none();
     if let Some(old) = client.take() {
         match old {
             AgentClient::Agy(acp) if can_recycle_agy => {
@@ -334,10 +351,20 @@ pub(crate) async fn open_secondary_tile(
                 }
             }
         }
-        BackendKind::Kimi => {
-            pane.connection = ConnectionState::Error;
-            pane.error_banner = Some("Enable Kimi's direct API first.".to_owned());
-            None
+        BackendKind::Kimi => match AcpClient::spawn_kimi(&bins.kimi, &cwd, sec_acp_tx) {
+            Ok(c) => match c.initialize().await {
+                Ok(()) => Some(AgentClient::Agy(c)),
+                Err(e) => {
+                    pane.connection = ConnectionState::Error;
+                    pane.error_banner = Some(format!("Kimi ACP init failed: {e}"));
+                    None
+                }
+            },
+            Err(e) => {
+                pane.connection = ConnectionState::Error;
+                pane.error_banner = Some(e.to_string());
+                None
+            }
         }
         BackendKind::Codex => {
             let initial_model = state.config.default_model_for(BackendKind::Codex);
@@ -944,6 +971,7 @@ pub(crate) async fn run_palette_action(
                             &bins.agy,
                             &bins.claude,
                             &bins.codex,
+                            &bins.kimi,
                             &state.config.ollama_url,
                         );
                         state.show_setup = true;
@@ -1153,7 +1181,7 @@ async fn resume_listed_session(
         state.cwd = session.cwd;
     }
     let resume = ResumeMode::ResumeId(session.id);
-    if session.backend == BackendKind::Agy {
+    if matches!(session.backend, BackendKind::Agy | BackendKind::Kimi) {
         *pending_agy_resume = resume.clone();
     }
     switch_backend(session.backend, &resume, state, client, bins, acp_tx).await;
@@ -1736,6 +1764,7 @@ pub(crate) async fn execute_slash_command(
                 &bins.agy,
                 &bins.claude,
                 &bins.codex,
+                &bins.kimi,
                 &state.config.ollama_url,
             );
             state.show_setup = true;

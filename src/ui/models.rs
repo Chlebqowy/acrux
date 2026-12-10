@@ -226,9 +226,9 @@ pub(super) fn effort_options(state: &AppState) -> Vec<PickerOption> {
     }
     let model = models.live.iter().find(|model| model.id == state.current_model);
     let fallback = match state.backend {
-        BackendKind::Agy | BackendKind::Claude => &["low", "medium", "high", "xhigh", "max"][..],
+        BackendKind::Agy | BackendKind::Claude | BackendKind::Kimi => &["low", "medium", "high", "xhigh", "max"][..],
         BackendKind::Codex => &["low", "medium", "high"][..],
-        BackendKind::Kimi | BackendKind::Local => &[],
+        BackendKind::Local => &[],
     };
     let supported = model
         .map(|model| model.efforts.iter().map(String::as_str).collect::<Vec<_>>())
@@ -271,7 +271,7 @@ pub(super) fn effort_selection(
 
 pub(super) fn mode_options(state: &AppState) -> Vec<PickerOption> {
     let order: &[&[&str]] = match state.backend {
-        BackendKind::Agy | BackendKind::Claude => &[
+        BackendKind::Agy | BackendKind::Claude | BackendKind::Kimi => &[
             &["auto", "code"],
             &["manual", "default", "ask"],
             &["accept-edits", "acceptEdits"],
@@ -282,7 +282,6 @@ pub(super) fn mode_options(state: &AppState) -> Vec<PickerOption> {
             &["auto-edit", "workspace-write"],
             &["full-auto", "danger-full-access"],
         ],
-        BackendKind::Kimi => &[&["chat"]],
         BackendKind::Local => &[&["code", "coder-verify"], &["chat"]],
     };
     let mut rows: Vec<_> = state
