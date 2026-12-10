@@ -36,7 +36,8 @@ pub struct Layout {
 
 pub fn layout(inner: Rect) -> Layout {
     let head = Rect::from_min_size(pos2(inner.left(), inner.top() + 10.0), vec2(inner.width(), HEAD_H));
-    let tiles = Rect::from_min_size(pos2(inner.left(), head.bottom() + 10.0), vec2(inner.width(), 2.0 * TILE_H + GAP));
+    let rows = AGENTS.len().div_ceil(2) as f32;
+    let tiles = Rect::from_min_size(pos2(inner.left(), head.bottom() + 10.0), vec2(inner.width(), rows * TILE_H + (rows - 1.0) * GAP));
     let row = |y: f32| Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), CHIP_H));
     let workspace = row(tiles.bottom() + 12.0);
     let model = row(workspace.bottom() + GAP);
@@ -90,7 +91,7 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
         acts.push(Act::Collapse);
     }
 
-    // Agent tiles: 2 x 2.
+    // Agent tiles: two columns, with an extra row when needed.
     let s = v.state.as_deref();
     let tile_w = (l.tiles.width() - GAP) / 2.0;
     for (i, kind) in AGENTS.into_iter().enumerate() {
