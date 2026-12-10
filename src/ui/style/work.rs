@@ -62,6 +62,9 @@ impl WorkColors {
                     BackendKind::Codex => {
                         ([0xc084fc, 0xd946ef, 0xf43f5e], 0xe879f9, 0x86198f, 0x7d158a)
                     }
+                    BackendKind::Kimi => {
+                        ([0xf5d04a, 0xe8a82e, 0xd98b2b], 0xffdf70, 0x8a6000, 0x785000)
+                    }
                     BackendKind::Local => {
                         ([0x5eead4, 0x10b981, 0x0ea5e9], 0x6ee7b7, 0x0c6e52, 0x08684d)
                     }

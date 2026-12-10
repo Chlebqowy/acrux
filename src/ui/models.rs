@@ -115,6 +115,7 @@ fn fallback(backend: BackendKind) -> &'static [(&'static str, &'static str)] {
         BackendKind::Agy => crate::orbit::backend::AGY_MODELS,
         BackendKind::Claude => crate::orbit::backend::CLAUDE_MODELS,
         BackendKind::Codex => crate::orbit::backend::CODEX_MODELS,
+        BackendKind::Kimi => crate::ui::tos::ApiProvider::Kimi.preset_models(),
         BackendKind::Local => &[("coder", "Qwen2.5-Coder 14B"), ("gemma4:12b", "Gemma 4")],
     }
 }
@@ -227,7 +228,7 @@ pub(super) fn effort_options(state: &AppState) -> Vec<PickerOption> {
     let fallback = match state.backend {
         BackendKind::Agy | BackendKind::Claude => &["low", "medium", "high", "xhigh", "max"][..],
         BackendKind::Codex => &["low", "medium", "high"][..],
-        BackendKind::Local => &[],
+        BackendKind::Kimi | BackendKind::Local => &[],
     };
     let supported = model
         .map(|model| model.efforts.iter().map(String::as_str).collect::<Vec<_>>())
@@ -281,6 +282,7 @@ pub(super) fn mode_options(state: &AppState) -> Vec<PickerOption> {
             &["auto-edit", "workspace-write"],
             &["full-auto", "danger-full-access"],
         ],
+        BackendKind::Kimi => &[&["chat"]],
         BackendKind::Local => &[&["code", "coder-verify"], &["chat"]],
     };
     let mut rows: Vec<_> = state

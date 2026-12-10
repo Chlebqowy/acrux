@@ -26,8 +26,8 @@ const MEISSA_HUE: f32 = 200.0;
 const MEISSA_SAT: f32 = 0.5;
 
 /// The engines Meissa draws its icon for, and the file suffix of each.
-const MEISSA_ENGINES: [(BackendKind, &str); 4] =
-    [(BackendKind::Agy, "agy"), (BackendKind::Claude, "claude"), (BackendKind::Codex, "codex"), (BackendKind::Local, "local")];
+const MEISSA_ENGINES: [(BackendKind, &str); 5] =
+    [(BackendKind::Agy, "agy"), (BackendKind::Claude, "claude"), (BackendKind::Codex, "codex"), (BackendKind::Kimi, "kimi"), (BackendKind::Local, "local")];
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let meissa = std::env::args().any(|a| a == "--meissa");

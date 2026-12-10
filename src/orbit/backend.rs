@@ -27,6 +27,7 @@ pub enum BackendKind {
     Agy,
     Claude,
     Codex,
+    Kimi,
     Local,
 }
 
@@ -36,7 +37,8 @@ impl BackendKind {
         match self {
             Self::Agy => Self::Claude,
             Self::Claude => Self::Codex,
-            Self::Codex => Self::Local,
+            Self::Codex => Self::Kimi,
+            Self::Kimi => Self::Local,
             Self::Local => Self::Agy,
         }
     }
@@ -46,6 +48,7 @@ impl BackendKind {
             Self::Agy => "Antigravity",
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
+            Self::Kimi => "Kimi",
             Self::Local => "Local LLM",
         }
     }
@@ -55,6 +58,7 @@ impl BackendKind {
             Self::Agy => "agy",
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Kimi => "kimi",
             Self::Local => "local",
         }
     }
@@ -64,6 +68,7 @@ impl BackendKind {
             "agy" | "antigravity" => Some(Self::Agy),
             "claude" | "claude-code" | "cc" => Some(Self::Claude),
             "codex" | "openai" => Some(Self::Codex),
+            "kimi" | "moonshot" => Some(Self::Kimi),
             "local" | "ollama" | "coder" | "aichat" | "llm" => Some(Self::Local),
             _ => None,
         }

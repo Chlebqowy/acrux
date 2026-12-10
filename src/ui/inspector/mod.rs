@@ -171,7 +171,7 @@ pub struct View<'a> {
     /// The effects clock (pulses, glows, the selected-row shimmer).
     pub fx: Fx,
     /// Each agent's own colour (limits rows).
-    pub agent_ink: [egui::Color32; 4],
+    pub agent_ink: [egui::Color32; 5],
     /// Live limits snapshot (from the active agent tab or process-wide scanner).
     pub limits: crate::orbit::usage::LimitsSnapshot,
 }

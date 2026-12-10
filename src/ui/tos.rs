@@ -29,14 +29,16 @@ pub enum ApiProvider {
     Gemini,
     Anthropic,
     OpenAi,
+    Kimi,
     Custom,
 }
 
 impl ApiProvider {
-    pub const ALL: [ApiProvider; 4] = [
+    pub const ALL: [ApiProvider; 5] = [
         ApiProvider::Gemini,
         ApiProvider::Anthropic,
         ApiProvider::OpenAi,
+        ApiProvider::Kimi,
         ApiProvider::Custom,
     ];
 
@@ -45,6 +47,7 @@ impl ApiProvider {
             BackendKind::Agy => Self::Gemini,
             BackendKind::Claude => Self::Anthropic,
             BackendKind::Codex => Self::OpenAi,
+            BackendKind::Kimi => Self::Kimi,
             BackendKind::Local => Self::Custom,
         }
     }
@@ -54,6 +57,7 @@ impl ApiProvider {
             Self::Gemini => BackendKind::Agy,
             Self::Anthropic => BackendKind::Claude,
             Self::OpenAi => BackendKind::Codex,
+            Self::Kimi => BackendKind::Kimi,
             Self::Custom => BackendKind::Local,
         }
     }
@@ -63,6 +67,7 @@ impl ApiProvider {
             Self::Gemini => "gemini",
             Self::Anthropic => "anthropic",
             Self::OpenAi => "openai",
+            Self::Kimi => "kimi",
             Self::Custom => "custom",
         }
     }
@@ -72,6 +77,7 @@ impl ApiProvider {
             Self::Gemini => "Google Gemini API",
             Self::Anthropic => "Anthropic API",
             Self::OpenAi => "OpenAI API",
+            Self::Kimi => "Moonshot Kimi API",
             Self::Custom => "Custom OpenAI-compatible API",
         }
     }
@@ -99,10 +105,12 @@ impl TosSubject {
             Self::Cli(BackendKind::Agy) => "cli:agy",
             Self::Cli(BackendKind::Claude) => "cli:claude",
             Self::Cli(BackendKind::Codex) => "cli:codex",
+            Self::Cli(BackendKind::Kimi) => "cli:kimi",
             Self::Cli(BackendKind::Local) => "cli:local",
             Self::Api(ApiProvider::Gemini) => "api:gemini",
             Self::Api(ApiProvider::Anthropic) => "api:anthropic",
             Self::Api(ApiProvider::OpenAi) => "api:openai",
+            Self::Api(ApiProvider::Kimi) => "api:kimi",
             Self::Api(ApiProvider::Custom) => "api:custom",
         }
     }
@@ -112,10 +120,12 @@ impl TosSubject {
             Self::Cli(BackendKind::Agy) => "Antigravity CLI (Google)",
             Self::Cli(BackendKind::Claude) => "Claude Code (Anthropic)",
             Self::Cli(BackendKind::Codex) => "OpenAI Codex CLI",
+            Self::Cli(BackendKind::Kimi) => "Moonshot Kimi API",
             Self::Cli(BackendKind::Local) => "Local LLM",
             Self::Api(ApiProvider::Gemini) => "Google Gemini API",
             Self::Api(ApiProvider::Anthropic) => "Anthropic API",
             Self::Api(ApiProvider::OpenAi) => "OpenAI API",
+            Self::Api(ApiProvider::Kimi) => "Moonshot Kimi API",
             Self::Api(ApiProvider::Custom) => "Custom OpenAI-Compatible API",
         }
     }
@@ -125,6 +135,7 @@ impl TosSubject {
             Self::Cli(BackendKind::Agy) | Self::Api(ApiProvider::Gemini) => "Google",
             Self::Cli(BackendKind::Claude) | Self::Api(ApiProvider::Anthropic) => "Anthropic",
             Self::Cli(BackendKind::Codex) | Self::Api(ApiProvider::OpenAi) => "OpenAI",
+            Self::Cli(BackendKind::Kimi) | Self::Api(ApiProvider::Kimi) => "Moonshot AI",
             Self::Cli(BackendKind::Local) | Self::Api(ApiProvider::Custom) => "Third-party provider",
         }
     }
@@ -135,6 +146,7 @@ impl TosSubject {
             Self::Cli(BackendKind::Claude) => Some("https://www.anthropic.com/legal/consumer-terms"),
             Self::Cli(BackendKind::Codex) => Some("https://openai.com/policies/terms-of-use/"),
             Self::Cli(BackendKind::Local) => None,
+            Self::Cli(BackendKind::Kimi) | Self::Api(ApiProvider::Kimi) => Some("https://platform.moonshot.ai/docs/agreement/modeluse"),
             Self::Api(ApiProvider::Gemini) => Some("https://ai.google.dev/gemini-api/terms"),
             Self::Api(ApiProvider::Anthropic) => Some("https://www.anthropic.com/legal/commercial-terms"),
             Self::Api(ApiProvider::OpenAi) => Some("https://openai.com/policies/business-terms/"),
@@ -148,6 +160,7 @@ impl TosSubject {
             Self::Cli(BackendKind::Claude) => "Open Anthropic Terms of Service",
             Self::Cli(BackendKind::Codex) => "Open OpenAI Terms of Use",
             Self::Cli(BackendKind::Local) => "",
+            Self::Cli(BackendKind::Kimi) | Self::Api(ApiProvider::Kimi) => "Open Moonshot API Terms",
             Self::Api(ApiProvider::Gemini) => "Open Gemini API Terms",
             Self::Api(ApiProvider::Anthropic) => "Open Anthropic Commercial Terms",
             Self::Api(ApiProvider::OpenAi) => "Open OpenAI API Terms",
@@ -171,6 +184,11 @@ impl TosSubject {
                 "Installs OpenAI's official Codex CLI locally on your device.",
                 "Your usage and account are governed by OpenAI's Terms of Use and Usage Policies.",
                 "Acrux is an independent open-source client and is not affiliated with OpenAI.",
+            ],
+            Self::Cli(BackendKind::Kimi) | Self::Api(ApiProvider::Kimi) => &[
+                "Sends chat messages directly from Acrux to Moonshot's official Kimi API using your own API key.",
+                "Your API key is stored locally on this device and never sent to a third-party proxy or bridge.",
+                "API usage and billing are governed by Moonshot AI's Terms of Service.",
             ],
             Self::Cli(BackendKind::Local) => &[
                 "Connects to a local model runtime you manage on your own hardware.",
@@ -213,6 +231,7 @@ mod tests {
         assert_eq!(TosSubject::Api(ApiProvider::Gemini).key(), "api:gemini");
         assert_eq!(TosSubject::Api(ApiProvider::Anthropic).key(), "api:anthropic");
         assert_eq!(TosSubject::Api(ApiProvider::OpenAi).key(), "api:openai");
+        assert_eq!(TosSubject::Api(ApiProvider::Kimi).key(), "api:kimi");
         assert_eq!(TosSubject::Api(ApiProvider::Custom).key(), "api:custom");
         assert!(TosSubject::Cli(BackendKind::Claude).tos_url().is_some());
         assert!(TosSubject::Api(ApiProvider::Custom).tos_url().is_none());

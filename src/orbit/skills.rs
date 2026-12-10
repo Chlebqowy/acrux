@@ -28,7 +28,7 @@ fn roots(backend: BackendKind, home: &Path, cwd: &Path) -> Vec<(PathBuf, bool)> 
             &[".agents/skills", ".agent/skills"],
             &[".gemini/config/skills", ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/builtin/skills"],
         ),
-        BackendKind::Local => (&[], &[]),
+        BackendKind::Local | BackendKind::Kimi => (&[], &[]),
     };
     let mut roots: Vec<(PathBuf, bool)> = project.iter().map(|r| (cwd.join(r), true)).collect();
     roots.extend(user.iter().map(|r| (home.join(r), false)));

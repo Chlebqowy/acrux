@@ -201,7 +201,7 @@ fn id(kind: BackendKind) -> &'static str {
     match kind {
         BackendKind::Claude => "claude",
         BackendKind::Codex => "codex",
-        BackendKind::Agy | BackendKind::Local => "agy",
+        BackendKind::Agy | BackendKind::Local | BackendKind::Kimi => "agy",
     }
 }
 

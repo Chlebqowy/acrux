@@ -50,6 +50,7 @@ pub fn ramp_stops(world: Option<BackendKind>) -> [Rgb; 4] {
         Some(BackendKind::Agy) => [hex(0x7fe3ff), hex(0x36bdd8), hex(0x3f8cff), hex(0x6b6bff)],
         Some(BackendKind::Claude) => [hex(0xffd08a), hex(0xf0a35e), hex(0xef7a6b), hex(0xe0609a)],
         Some(BackendKind::Codex) => [hex(0xf0b3ff), hex(0xc084fc), hex(0xe879c9), hex(0xff8fb1)],
+        Some(BackendKind::Kimi) => [hex(0xffed9a), hex(0xf5d04a), hex(0xe8a82e), hex(0xd98b2b)],
         Some(BackendKind::Local) => [hex(0xa7f3d0), hex(0x34d399), hex(0x22c1c3), hex(0x3aa0d8)],
         // Acrux: the sun's corona, gold to ember.
         None => [hex(0xffe29a), hex(0xffc24b), hex(0xff9a3d), hex(0xff7a59)],
@@ -62,6 +63,7 @@ pub fn mesh_stops(world: Option<BackendKind>) -> [Rgb; 3] {
         Some(BackendKind::Agy) => [hex(0x0c1a3e), hex(0x07303f), hex(0x221358)],
         Some(BackendKind::Claude) => [hex(0x2c0f33), hex(0x3d1024), hex(0x1d1346)],
         Some(BackendKind::Codex) => [hex(0x261044), hex(0x3e0f35), hex(0x1b1036)],
+        Some(BackendKind::Kimi) => [hex(0x302508), hex(0x3a2b0a), hex(0x292008)],
         Some(BackendKind::Local) => [hex(0x062c2a), hex(0x08263f), hex(0x10204a)],
         None => [hex(0x2a1230), hex(0x33181a), hex(0x1a1840)],
     }
@@ -79,6 +81,7 @@ fn theme_mesh(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb
             Some(Claude) => [0x261f22, 0x292125, 0x27222b],
             Some(Local) => [0x1c2423, 0x1f2726, 0x20262b],
             Some(Codex) => [0x231e28, 0x28202b, 0x26202a],
+            Some(Kimi) => [0x29261c, 0x2d281d, 0x29251e],
             None => [0x25221f, 0x29241f, 0x27232a],
         }),
         ThemeMode::Light => three(match world {
@@ -86,6 +89,7 @@ fn theme_mesh(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb
             Some(Claude) => [0xffeedd, 0xffe3ea, 0xf1e4fb],
             Some(Local) => [0xdcf6ec, 0xdef0fb, 0xe8e9ff],
             Some(Codex) => [0xf1e3ff, 0xffe3f2, 0xffe6e8],
+            Some(Kimi) => [0xfff2cf, 0xffedc7, 0xffe8d4],
             None => [0xfff1dc, 0xffe6e0, 0xf3e6fb],
         }),
         ThemeMode::LightColor => three(match world {
@@ -93,6 +97,7 @@ fn theme_mesh(mode: ThemeMode, world: Option<BackendKind>, base: &Theme) -> [Rgb
             Some(Claude) => [0xffd8b8, 0xffc7dc, 0xe5c9ff],
             Some(Local) => [0xb8f2dc, 0xbde6ff, 0xcfd6ff],
             Some(Codex) => [0xe4c4ff, 0xffc4e4, 0xffd0d6],
+            Some(Kimi) => [0xffe3a3, 0xffd995, 0xffd0a8],
             None => [0xffe0b8, 0xffcfd2, 0xe8d2ff],
         }),
         // Paper (Chlebqowy/dotfiles Laptop): warm parchment #F3E6CA / #F3EADA, no agent hues.
@@ -187,6 +192,7 @@ fn fill_stops(mode: ThemeMode, world: Option<BackendKind>, ramp: [Rgb; 4]) -> [R
         Some(BackendKind::Agy) => [hex(0x17739f), hex(0x1f5fcc)],
         Some(BackendKind::Claude) => [hex(0xad5326), hex(0xb63d4e)],
         Some(BackendKind::Codex) => [hex(0x7e22ce), hex(0xa21caf)],
+        Some(BackendKind::Kimi) => [hex(0x9a6700), hex(0xa86416)],
         Some(BackendKind::Local) => [hex(0x0f766e), hex(0x0d8a61)],
         None => [ramp[1], ramp[2]],
     }

@@ -26,7 +26,7 @@ pub enum Shell {
 }
 
 impl Shell {
-    pub const ALL: [Shell; 7] = [
+    pub const ALL: [Shell; 8] = [
         Shell::Default,
         Shell::Cmd,
         Shell::GitBash,
@@ -34,6 +34,7 @@ impl Shell {
         Shell::Agent(BackendKind::Agy),
         Shell::Agent(BackendKind::Claude),
         Shell::Agent(BackendKind::Codex),
+        Shell::Agent(BackendKind::Kimi),
     ];
 
     /// The name saved with a tab and typed after `/terminal`.
@@ -47,6 +48,7 @@ impl Shell {
             Shell::Agent(BackendKind::Agy) => "tui:agy",
             Shell::Agent(BackendKind::Claude) => "tui:claude",
             Shell::Agent(BackendKind::Codex) => "tui:codex",
+            Shell::Agent(BackendKind::Kimi) => "tui:kimi",
             Shell::Agent(BackendKind::Local) => "tui:local",
         }
     }
@@ -65,6 +67,7 @@ impl Shell {
             Shell::Agent(BackendKind::Agy) => "agy TUI",
             Shell::Agent(BackendKind::Claude) => "Claude TUI",
             Shell::Agent(BackendKind::Codex) => "Codex TUI",
+            Shell::Agent(BackendKind::Kimi) => "Kimi TUI",
             Shell::Agent(BackendKind::Local) => "Local TUI",
         }
     }
@@ -128,6 +131,7 @@ fn agent_program(agent: BackendKind) -> Option<(String, Vec<String>)> {
         BackendKind::Agy => "agy",
         BackendKind::Claude => "claude",
         BackendKind::Codex => "codex",
+        BackendKind::Kimi => "kimi",
         BackendKind::Local => return None,
     };
     // Extensions first: npm also leaves an extensionless sh script Windows cannot run.

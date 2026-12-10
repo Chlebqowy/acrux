@@ -41,7 +41,7 @@ pub const RAIL: f32 = 52.0;
 /// Side padding inside the panel.
 const PAD: f32 = 14.0;
 /// The agents in tile order (Orbit's grid order).
-pub const AGENTS: [BackendKind; 4] = [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Local];
+pub const AGENTS: [BackendKind; 5] = [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Kimi, BackendKind::Local];
 
 /// The agent's name on tags (Orbit's `agentShort`).
 pub fn agent_short(kind: BackendKind) -> &'static str {
@@ -49,6 +49,7 @@ pub fn agent_short(kind: BackendKind) -> &'static str {
         BackendKind::Agy => "agy",
         BackendKind::Claude => "Claude",
         BackendKind::Codex => "Codex",
+        BackendKind::Kimi => "Kimi",
         BackendKind::Local => "Local",
     }
 }
@@ -187,7 +188,7 @@ pub struct View<'a> {
     pub hide_host_address: bool,
     pub hide_peer_address: bool,
     /// Each agent's own tokens (tiles keep their colour whichever agent is active).
-    pub worlds: [Tokens; 4],
+    pub worlds: [Tokens; 5],
     pub nav: &'a SidebarState,
     /// The sidebar has keyboard focus and the keyboard is in use.
     pub ring: bool,

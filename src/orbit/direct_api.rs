@@ -1,5 +1,5 @@
-//! Direct HTTPS streaming client for Anthropic, OpenAI, Google Gemini and OpenAI-compatible
-//! APIs, with the user's own key. The wire code is copied from Orbit mobile
+//! Direct HTTPS streaming client for Anthropic, OpenAI, Google Gemini, Moonshot Kimi and
+//! OpenAI-compatible APIs, with the user's own key. The wire code is copied from Orbit mobile
 //! (`agy-pocket/core/orbit-proto/src/direct_api.rs`). Keys and request headers are never logged.
 
 use rustls::pki_types::ServerName;
@@ -18,6 +18,7 @@ impl ApiProvider {
             Self::Gemini => "https://generativelanguage.googleapis.com",
             Self::Anthropic => "https://api.anthropic.com",
             Self::OpenAi => "https://api.openai.com/v1",
+            Self::Kimi => "https://api.moonshot.ai/v1",
             Self::Custom => "",
         }
     }
@@ -27,6 +28,7 @@ impl ApiProvider {
             Self::Gemini => "gemini-4-neon",
             Self::Anthropic => "claude-sonnet-5-5",
             Self::OpenAi => "gpt-6.2-sol",
+            Self::Kimi => "kimi-k3.1-pro",
             Self::Custom => "",
         }
     }
@@ -61,6 +63,11 @@ impl ApiProvider {
                 ("gpt-6.1-terra", "GPT-6.1 Terra"),
             ],
             Self::Custom => &[],
+            Self::Kimi => &[
+                ("kimi-k3.1-pro", "Kimi K3.1 Pro"),
+                ("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed"),
+                ("kimi-k3", "Kimi K3"),
+            ],
         }
     }
 }
@@ -194,7 +201,7 @@ fn build_models_url_and_headers(
                 ],
             ))
         }
-        ApiProvider::OpenAi | ApiProvider::Custom => {
+        ApiProvider::OpenAi | ApiProvider::Kimi | ApiProvider::Custom => {
             let root = base.strip_suffix("/chat/completions").unwrap_or(base);
             let mut headers = Vec::new();
             if !key.is_empty() {
@@ -228,7 +235,7 @@ fn parse_models_json(provider: ApiProvider, body: &str) -> Result<Vec<(String, S
                 }
             }
         }
-        ApiProvider::OpenAi | ApiProvider::Custom => {
+        ApiProvider::OpenAi | ApiProvider::Kimi | ApiProvider::Custom => {
             if let Some(arr) = v.get("data").and_then(Value::as_array) {
                 for item in arr {
                     let Some(id) = item.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
@@ -325,7 +332,7 @@ fn build_http_request(req: &ApiRequest) -> Result<BuiltHttp, String> {
                 body,
             })
         }
-        ApiProvider::OpenAi | ApiProvider::Custom => {
+        ApiProvider::OpenAi | ApiProvider::Kimi | ApiProvider::Custom => {
             let url = if base.ends_with("/chat/completions") {
                 base.to_owned()
             } else {
@@ -648,7 +655,7 @@ fn parse_sse_json(
                 _ => {}
             }
         }
-        ApiProvider::OpenAi | ApiProvider::Custom => {
+        ApiProvider::OpenAi | ApiProvider::Kimi | ApiProvider::Custom => {
             if let Some(err) = v.get("error") {
                 let msg = err
                     .get("message")
@@ -724,4 +731,55 @@ fn parse_sse_json(
         }
     }
     Ok(out)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kimi_request() -> ApiRequest {
+        ApiRequest {
+            provider: ApiProvider::Kimi,
+            api_key: "user-key".to_owned(),
+            base_url: String::new(),
+            model: String::new(),
+            messages: vec![ApiMessage { role: "user".to_owned(), text: "Hello".to_owned() }],
+        }
+    }
+
+    #[test]
+    fn kimi_uses_the_official_openai_compatible_api() {
+        let req = kimi_request();
+        let built = build_http_request(&req).unwrap();
+        assert_eq!(built.url, "https://api.moonshot.ai/v1/chat/completions");
+        assert_eq!(built.headers, [("Authorization".to_owned(), "Bearer user-key".to_owned())]);
+        let body: Value = serde_json::from_str(&built.body).unwrap();
+        assert_eq!(body["model"], "kimi-k3.1-pro");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["messages"][0]["content"], "Hello");
+
+        let (url, headers) = build_models_url_and_headers(ApiProvider::Kimi, "user-key", "").unwrap();
+        assert_eq!(url, "https://api.moonshot.ai/v1/models");
+        assert_eq!(headers[0].0, "Authorization");
+        let models = parse_models_json(ApiProvider::Kimi, r#"{"data":[{"id":"kimi-k3.1-pro"}]}"#).unwrap();
+        assert_eq!(models, [("kimi-k3.1-pro".to_owned(), "kimi-k3.1-pro".to_owned())]);
+    }
+
+    #[test]
+    fn kimi_streams_reasoning_text_and_usage() {
+        let mut usage = Usage::default();
+        let events = parse_sse_json(ApiProvider::Kimi, &json!({
+            "choices": [{"delta": {"reasoning_content": "Thinking", "content": "Answer"}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 4}
+        }), &mut usage).unwrap();
+        assert_eq!(events, [ApiEvent::ThoughtChunk("Thinking".to_owned()), ApiEvent::AgentChunk("Answer".to_owned())]);
+        assert_eq!(usage, Usage { input_tokens: 12, output_tokens: 4 });
+    }
+
+    #[test]
+    fn backend_names_accept_kimi_and_moonshot() {
+        assert_eq!(crate::orbit::backend::BackendKind::parse("kimi"), Some(crate::orbit::backend::BackendKind::Kimi));
+        assert_eq!(crate::orbit::backend::BackendKind::parse("Moonshot"), Some(crate::orbit::backend::BackendKind::Kimi));
+    }
 }

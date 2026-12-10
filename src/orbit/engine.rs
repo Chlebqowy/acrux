@@ -170,6 +170,11 @@ async fn start_backend_session_inner(
                 }
             }
         }
+        BackendKind::Kimi => {
+            state.connection = ConnectionState::Error;
+            state.error_banner = Some("Add your Moonshot API key and enable Kimi in Settings > Accounts > Direct APIs.".to_owned());
+            None
+        }
         BackendKind::Codex => {
             let initial_model = initial_model.or_else(|| state.config.default_model_for(BackendKind::Codex));
             let codex = CodexClient::start(
@@ -328,6 +333,11 @@ pub(crate) async fn open_secondary_tile(
                     None
                 }
             }
+        }
+        BackendKind::Kimi => {
+            pane.connection = ConnectionState::Error;
+            pane.error_banner = Some("Enable Kimi's direct API first.".to_owned());
+            None
         }
         BackendKind::Codex => {
             let initial_model = state.config.default_model_for(BackendKind::Codex);

@@ -16,10 +16,11 @@ pub const EFFORTS: [&str; 5] = ["Low", "Medium", "High", "XHigh", "Max"];
 /// The per-model effort that means "use the default".
 pub const INHERIT: &str = "Inherit";
 /// Deck's quick picks per agent, in `AGENTS` order.
-pub const MODEL_PICKS: [&[&str]; 4] = [
+pub const MODEL_PICKS: [&[&str]; 5] = [
     crate::orbit::backend::AGY_MODEL_IDS,
     crate::orbit::backend::CLAUDE_MODEL_IDS,
     crate::orbit::backend::CODEX_MODEL_IDS,
+    &["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"],
     &["gemma4:12b", "coder"],
 ];
 /// The smallest usage budget (Deck's).
@@ -34,9 +35,9 @@ pub struct Form {
     pub model: String,
     pub model_effort: String,
     /// Default model per agent, in `AGENTS` order (empty = the agent's own).
-    pub models: [String; 4],
+    pub models: [String; 5],
     /// Explicit default mode per agent, in `AGENTS` order.
-    pub startup_modes: [Option<String>; 4],
+    pub startup_modes: [Option<String>; 5],
     pub ollama_url: String,
     /// Token budgets: agy 5h, agy 7d, Claude 5h, Claude 7d (`25M`, `500k` or a number).
     pub caps: [String; 4],

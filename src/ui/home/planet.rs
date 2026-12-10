@@ -99,6 +99,14 @@ fn look(b: BackendKind) -> Look {
             ],
             warm_aura: false,
         },
+        BackendKind::Kimi => Look {
+            tilt: [-20.0, 24.0],
+            rings: [
+                Some(Ring::Border { inset: 0.12, width: 2.0, colour: rgba(255, 237, 154, 0.68), dashed: false, glow: Some((12.0, rgba(245, 208, 74, 0.42))), rz: 20.0, rx: 74.0 }),
+                None,
+            ],
+            warm_aura: true,
+        },
         BackendKind::Local => Look {
             tilt: [-8.0, 32.0],
             rings: [Some(Ring::Border { inset: 0.12, width: 2.5, colour: rgba(94, 234, 212, 0.62), dashed: false, glow: Some((12.0, rgba(16, 185, 129, 0.4))), rz: -8.0, rx: 76.0 }), None],
@@ -644,6 +652,14 @@ fn spec(b: BackendKind) -> PlanetSpec {
             surface: vec![
                 Layer::Conic(35.0, 0.42, 0.38, st![0.0 => c4(255, 255, 255, 0.24), 48.0 => T, 110.0 => c4(244, 63, 94, 0.28), 175.0 => T, 245.0 => c4(192, 132, 252, 0.3), 310.0 => T, 360.0 => c4(255, 255, 255, 0.24)]),
                 Layer::Linear(135.0, st![0.0 => c4(255, 255, 255, 0.2), 0.45 => T, 1.0 => c4(244, 63, 94, 0.24)]),
+            ],
+            surface_opacity: 1.0,
+        },
+        BackendKind::Kimi => PlanetSpec {
+            body: Layer::Circle(0.30, 0.26, st![0.0 => hex(0xfff3b0), 0.36 => hex(0xf5d04a), 0.70 => hex(0xd99a24), 1.0 => hex(0x5a3608)]),
+            surface: vec![
+                Layer::Ellipse(0.34, 0.22, 0.60, 0.60, st![0.0 => c4(255, 244, 180, 0.44), 0.72 => T]),
+                Layer::Conic(20.0, 0.42, 0.38, st![0.0 => c4(255, 255, 255, 0.20), 100.0 => T, 220.0 => c4(232, 168, 46, 0.28), 360.0 => c4(255, 255, 255, 0.20)]),
             ],
             surface_opacity: 1.0,
         },

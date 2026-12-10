@@ -171,6 +171,7 @@ fn adjust_setting_step(state: &mut AppState, forward: bool) {
                 BackendKind::Agy,
                 BackendKind::Claude,
                 BackendKind::Codex,
+                BackendKind::Kimi,
                 BackendKind::Local,
             ];
             let pos = order

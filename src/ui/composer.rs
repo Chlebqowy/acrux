@@ -210,6 +210,7 @@ fn agent_short(backend: BackendKind) -> &'static str {
         BackendKind::Agy => "agy",
         BackendKind::Claude => "Claude",
         BackendKind::Codex => "Codex",
+        BackendKind::Kimi => "Kimi",
         BackendKind::Local => "Local",
     }
 }

@@ -57,7 +57,7 @@ pub(super) fn transcript_path(backend: BackendKind, id: &str) -> Option<PathBuf>
                 .join("transcript.jsonl");
             p.is_file().then_some(p)
         }
-        BackendKind::Local => None,
+        BackendKind::Local | BackendKind::Kimi => None,
     }
 }
 
@@ -103,7 +103,7 @@ pub(super) fn load_from_reader_with_subagents<R: BufRead>(
             }
             BackendKind::Codex => parse_codex_row(&row, &mut events),
             BackendKind::Agy => parse_agy_row(&row, &mut agy_pending_tools, &mut events),
-            BackendKind::Local => {}
+            BackendKind::Local | BackendKind::Kimi => {}
         }
     }
     events

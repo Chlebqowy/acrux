@@ -22,6 +22,7 @@ fn icon_png(backend: BackendKind) -> &'static [u8] {
         BackendKind::Agy => include_bytes!("../assets/meissa-agy.png"),
         BackendKind::Claude => include_bytes!("../assets/meissa-claude.png"),
         BackendKind::Codex => include_bytes!("../assets/meissa-codex.png"),
+        BackendKind::Kimi => include_bytes!("../assets/meissa-kimi.png"),
         BackendKind::Local => include_bytes!("../assets/meissa-local.png"),
     }
 }

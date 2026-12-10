@@ -23,7 +23,7 @@ pub fn install_command(kind: BackendKind, update: bool) -> Option<&'static str> 
         BackendKind::Local if cfg!(windows) && update => Some("winget upgrade --id Ollama.Ollama -e"),
         BackendKind::Local if cfg!(windows) => Some("winget install --id Ollama.Ollama -e"),
         BackendKind::Local if cfg!(target_os = "linux") => Some("curl -fsSL https://ollama.com/install.sh | sh"),
-        BackendKind::Local | BackendKind::Agy => None,
+        BackendKind::Local | BackendKind::Kimi | BackendKind::Agy => None,
     }
 }
 
@@ -32,6 +32,7 @@ pub fn install_page(kind: BackendKind) -> Option<&'static str> {
         BackendKind::Agy => Some("https://antigravity.google/docs/getting-started/?tab=cli"),
         BackendKind::Local if cfg!(target_os = "macos") => Some("https://ollama.com/download/mac"),
         BackendKind::Local => Some("https://ollama.com/download"),
+        BackendKind::Kimi => Some("https://platform.moonshot.ai/console/api-keys"),
         BackendKind::Claude | BackendKind::Codex => None,
     }
 }
@@ -42,7 +43,7 @@ pub fn sign_in_command(kind: BackendKind) -> Option<&'static str> {
         BackendKind::Agy => Some("agy acp --login"),
         BackendKind::Claude => Some("claude auth login"),
         BackendKind::Codex => Some("codex login"),
-        BackendKind::Local => None,
+        BackendKind::Kimi | BackendKind::Local => None,
     }
 }
 

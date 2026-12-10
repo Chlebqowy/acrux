@@ -111,6 +111,7 @@ impl Icon {
             BackendKind::Agy => Icon::Orbit,
             BackendKind::Claude => Icon::Spark,
             BackendKind::Codex => Icon::Codex,
+            BackendKind::Kimi => Icon::Moon,
             BackendKind::Local => Icon::Cpu,
         }
     }

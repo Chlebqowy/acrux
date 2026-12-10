@@ -64,6 +64,7 @@ pub struct DirectApiSettings {
     pub gemini: DirectApiEntry,
     pub anthropic: DirectApiEntry,
     pub openai: DirectApiEntry,
+    pub kimi: DirectApiEntry,
     pub custom: DirectApiEntry,
 }
 
@@ -77,6 +78,7 @@ impl DirectApiSettings {
             ApiProvider::Gemini => &self.gemini,
             ApiProvider::Anthropic => &self.anthropic,
             ApiProvider::OpenAi => &self.openai,
+            ApiProvider::Kimi => &self.kimi,
             ApiProvider::Custom => &self.custom,
         }
     }
@@ -86,6 +88,7 @@ impl DirectApiSettings {
             ApiProvider::Gemini => &mut self.gemini,
             ApiProvider::Anthropic => &mut self.anthropic,
             ApiProvider::OpenAi => &mut self.openai,
+            ApiProvider::Kimi => &mut self.kimi,
             ApiProvider::Custom => &mut self.custom,
         }
     }

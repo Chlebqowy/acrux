@@ -270,6 +270,7 @@ pub fn save_current_conversation(
         BackendKind::Agy => "agy",
         BackendKind::Claude => "claude",
         BackendKind::Codex => "codex",
+        BackendKind::Kimi => "kimi",
         BackendKind::Local => "local",
     };
 

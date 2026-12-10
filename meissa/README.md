@@ -1,6 +1,6 @@
 # Meissa
 
-A light terminal home for coding agents: Antigravity, Claude Code, Codex and local LLMs.
+A light terminal home for coding agents: Antigravity, Claude Code, Codex, Kimi and local LLMs.
 Meissa is Acrux AI's terminal sibling: the same engine, one session, no tabs, in a ratatui TUI.
 It is named after λ Orionis, the head of Orion: a star smaller and dimmer than Acrux, inside a
 ring of dust.

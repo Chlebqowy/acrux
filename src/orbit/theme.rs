@@ -568,18 +568,22 @@ pub fn engine_ramp_stops(kind: BackendKind, mode: ThemeMode) -> (Rgb, Rgb, Rgb) 
         (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom, BackendKind::Claude) => two((0xF0, 0xA3, 0x5E), (0xEF, 0x7A, 0x6B)),
         (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom, BackendKind::Local) => two((0x34, 0xD3, 0x99), (0x22, 0xC1, 0xC3)),
         (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom, BackendKind::Codex) => two((0xC0, 0x84, 0xFC), (0xE8, 0x79, 0xC9)),
+        (ThemeMode::Dark | ThemeMode::BlackHole | ThemeMode::Slate | ThemeMode::Custom, BackendKind::Kimi) => two((0xF5, 0xD0, 0x4A), (0xE8, 0xA8, 0x2E)),
         (ThemeMode::Light, BackendKind::Agy) => two((0x0A, 0x66, 0x7A), (0x1F, 0x4F, 0xC0)),
         (ThemeMode::Light, BackendKind::Claude) => two((0x95, 0x4A, 0x08), (0xA8, 0x3A, 0x2C)),
         (ThemeMode::Light, BackendKind::Local) => two((0x0F, 0x6B, 0x3E), (0x0B, 0x68, 0x6E)),
         (ThemeMode::Light, BackendKind::Codex) => two((0x6D, 0x28, 0xD9), (0x9A, 0x22, 0xA8)),
+        (ThemeMode::Light, BackendKind::Kimi) => two((0x76, 0x50, 0x00), (0x7F, 0x56, 0x00)),
         (ThemeMode::LightColor, BackendKind::Agy) => two((0x06, 0x5A, 0x75), (0x17, 0x44, 0xB3)),
         (ThemeMode::LightColor, BackendKind::Claude) => two((0x8A, 0x3E, 0x05), (0x9C, 0x2C, 0x24)),
         (ThemeMode::LightColor, BackendKind::Local) => two((0x0B, 0x61, 0x36), (0x08, 0x5E, 0x66)),
         (ThemeMode::LightColor, BackendKind::Codex) => two((0x5F, 0x1F, 0xC4), (0x8D, 0x1A, 0x9B)),
+        (ThemeMode::LightColor, BackendKind::Kimi) => two((0x78, 0x50, 0x00), (0x8A, 0x5A, 0x00)),
         (ThemeMode::Laptop, BackendKind::Agy) => two((0x1A, 0x5D, 0x99), (0x32, 0x45, 0x9E)),
         (ThemeMode::Laptop, BackendKind::Claude) => two((0x8A, 0x45, 0x26), (0x96, 0x38, 0x38)),
         (ThemeMode::Laptop, BackendKind::Local) => two((0x1A, 0x60, 0x48), (0x1A, 0x5F, 0x68)),
         (ThemeMode::Laptop, BackendKind::Codex) => two((0x86, 0x2A, 0x86), (0x93, 0x30, 0x5E)),
+        (ThemeMode::Laptop, BackendKind::Kimi) => two((0x7A, 0x52, 0x00), (0x8A, 0x5A, 0x10)),
     }
 }
 
@@ -592,6 +596,7 @@ pub fn engine_mesh(kind: BackendKind, mode: ThemeMode) -> [Rgb; 3] {
             BackendKind::Claude => [h(0xffdfc2), h(0xffd2e2), h(0xead2ff)],
             BackendKind::Local => [h(0xc2f5e2), h(0xc8eaff), h(0xd6dcff)],
             BackendKind::Codex => [h(0xe8ccff), h(0xffcee8), h(0xffd6dc)],
+            BackendKind::Kimi => [h(0xffedb8), h(0xffe2ad), h(0xffd8bd)],
         }
     } else if mode.is_dark() {
         match kind {
@@ -599,6 +604,7 @@ pub fn engine_mesh(kind: BackendKind, mode: ThemeMode) -> [Rgb; 3] {
             BackendKind::Claude => [h(0x2c0f33), h(0x3d1024), h(0x1d1346)],
             BackendKind::Local => [h(0x062c2a), h(0x08263f), h(0x10204a)],
             BackendKind::Codex => [h(0x261044), h(0x3e0f35), h(0x1b1036)],
+            BackendKind::Kimi => [h(0x302508), h(0x3a2b0a), h(0x292008)],
         }
     } else {
         match kind {
@@ -606,6 +612,7 @@ pub fn engine_mesh(kind: BackendKind, mode: ThemeMode) -> [Rgb; 3] {
             BackendKind::Claude => [h(0xffeedd), h(0xffe3ea), h(0xf1e4fb)],
             BackendKind::Local => [h(0xdcf6ec), h(0xdef0fb), h(0xe8e9ff)],
             BackendKind::Codex => [h(0xf1e3ff), h(0xffe3f2), h(0xffe6e8)],
+            BackendKind::Kimi => [h(0xfff2cf), h(0xffedc7), h(0xffe8d4)],
         }
     }
 }
@@ -675,6 +682,7 @@ impl Theme {
                 BackendKind::Claude => 7.0,
                 BackendKind::Local => -16.0,
                 BackendKind::Codex => 13.0,
+                BackendKind::Kimi => 28.0,
             };
             (shift_hue(sf0, d), shift_hue(bg0, d * 0.8), shift_hue(sf0, d * 1.3))
         } else {
@@ -894,7 +902,7 @@ mod tests {
             let mode = base.mode;
             let bg = Theme::color_to_rgb(base.bg, (0, 0, 0));
             let surf = Theme::color_to_rgb(base.surface, (0, 0, 0));
-            for kind in [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Local] {
+            for kind in [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Kimi, BackendKind::Local] {
                 let t = base.for_engine(kind);
                 let bg = Theme::color_to_rgb(t.bg, (0, 0, 0));
                 let surf = Theme::color_to_rgb(t.surface, (0, 0, 0));
@@ -981,7 +989,7 @@ mod tests {
     fn engine_surfaces_keep_text_contrast() {
         let mut fails: Vec<String> = Vec::new();
         for base in themes() {
-            for kind in [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Local] {
+            for kind in [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Kimi, BackendKind::Local] {
                 let t = base.for_engine(kind);
                 let rgb = |c: Color| Theme::color_to_rgb(c, (0, 0, 0));
                 let surfaces = [
@@ -1066,13 +1074,13 @@ impl Theme {
 /// `AgentScheme`: agent-1..3, agent-ink, fill-1..3, bg-1..3). An empty entry keeps the default.
 pub type AgentScheme = [String; 10];
 /// The schemes of every agent, in [`scheme_index`] order.
-pub type Schemes = [AgentScheme; 4];
+pub type Schemes = [AgentScheme; 5];
 
 pub const SCHEME_LABELS: [&str; 10] =
     ["Accent 1", "Accent 2", "Accent 3", "Ink", "Fill 1", "Fill 2", "Fill 3", "Sky 1", "Sky 2", "Sky 3"];
 /// The agents with a scheme, in storage order, with their `custom-theme.toml` keys.
-pub const SCHEME_AGENTS: [(BackendKind, &str); 4] =
-    [(BackendKind::Agy, "agy"), (BackendKind::Claude, "claude"), (BackendKind::Codex, "codex"), (BackendKind::Local, "local")];
+pub const SCHEME_AGENTS: [(BackendKind, &str); 5] =
+    [(BackendKind::Agy, "agy"), (BackendKind::Claude, "claude"), (BackendKind::Codex, "codex"), (BackendKind::Kimi, "kimi"), (BackendKind::Local, "local")];
 
 pub fn scheme_index(kind: BackendKind) -> usize {
     SCHEME_AGENTS.iter().position(|(k, _)| *k == kind).unwrap_or(0)

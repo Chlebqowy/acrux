@@ -85,6 +85,11 @@ pub fn modes_for(backend: BackendKind) -> Vec<ModeOption> {
     match backend {
         BackendKind::Agy | BackendKind::Claude => standard_orbit_modes(),
         BackendKind::Codex => codex_orbit_modes(),
+        BackendKind::Kimi => vec![ModeOption {
+            id: "chat".to_string(),
+            name: "Chat".to_string(),
+            description: "Direct Moonshot API: replies only, no tools or file access".to_string(),
+        }],
         BackendKind::Local => local_orbit_modes(),
     }
 }
@@ -93,7 +98,7 @@ pub fn default_mode_for(backend: BackendKind) -> &'static str {
     match backend {
         BackendKind::Agy | BackendKind::Claude => "auto",
         BackendKind::Codex => "auto-edit",
-        BackendKind::Local => "chat",
+        BackendKind::Kimi | BackendKind::Local => "chat",
     }
 }
 
@@ -127,6 +132,7 @@ pub fn normalize_mode(backend: BackendKind, mode: &str) -> &'static str {
             "full-auto" | "danger-full-access" => "full-auto",
             _ => "auto-edit",
         },
+        BackendKind::Kimi => "chat",
         BackendKind::Local => match trimmed.to_ascii_lowercase().as_str() {
             "code" | "coder-verify" => "code",
             _ => "chat",

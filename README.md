@@ -5,7 +5,7 @@
 > mobile app (Android only; there is no iOS version). Acrux is for desktops: Linux, macOS and
 > Windows. It can still be controlled *from* Orbit (Settings > Bridges).
 
-The desktop home for coding agents (Antigravity, Claude Code, Codex and local LLMs), with tabs,
+The desktop home for coding agents (Antigravity, Claude Code, Codex, Kimi and local LLMs), with tabs,
 an animated sky and usage tracking. Named after Acrux (α Crucis), the brightest star of the
 Southern Cross. Settings live in the per-user config directory under `acrux-ai`.
 

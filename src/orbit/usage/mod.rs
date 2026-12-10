@@ -144,7 +144,7 @@ impl LimitsSnapshot {
             BackendKind::Agy => &self.agy,
             BackendKind::Claude => &self.claude,
             BackendKind::Codex => &self.codex,
-            BackendKind::Local => &self.local,
+            BackendKind::Kimi | BackendKind::Local => &self.local,
         }
     }
 

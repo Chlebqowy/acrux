@@ -51,6 +51,7 @@ impl AgentRegistry {
             detect_agy(agy_bin),
             detect_claude(claude_bin),
             detect_codex(codex_bin),
+            detect_kimi(),
             detect_local(ollama_addr, true),
         ];
         Self { statuses }.with_direct_apis()
@@ -63,6 +64,7 @@ impl AgentRegistry {
             detect_agy(agy_bin),
             detect_claude(claude_bin),
             detect_codex(codex_bin),
+            detect_kimi(),
             detect_local(ollama_addr, false),
         ];
         Self { statuses }.with_direct_apis()
@@ -229,6 +231,17 @@ fn detect_codex(bin: &str) -> AgentStatus {
     }
 }
 
+fn detect_kimi() -> AgentStatus {
+    AgentStatus {
+        kind: BackendKind::Kimi,
+        binary_name: "kimi",
+        availability: AgentAvailability::NotInstalled,
+        detail: "Enable Moonshot Kimi in Settings > Accounts > Direct APIs".to_string(),
+        install_hint: "Configure a Moonshot API key in Settings > Accounts",
+        auth_hint: "Add your own Moonshot API key in Settings > Accounts",
+    }
+}
+
 fn detect_local(ollama_addr: &str, probe_tcp: bool) -> AgentStatus {
     let ollama = find_on_path("ollama");
     let coder = find_on_path("coder");
@@ -282,6 +295,7 @@ pub fn run_interactive_auth(kind: BackendKind, agy_bin: &str, claude_bin: &str, 
         BackendKind::Agy => (agy_bin, vec!["acp", "--login"]),
         BackendKind::Claude => (claude_bin, vec!["auth", "login"]),
         BackendKind::Codex => (codex_bin, vec!["login"]),
+        BackendKind::Kimi => return "Kimi uses your Moonshot API key in Settings > Accounts".to_string(),
         BackendKind::Local => ("ollama", vec!["pull", "gemma4:12b"]),
     };
 
@@ -342,6 +356,9 @@ pub fn run_interactive_install(kind: BackendKind) -> String {
             {
                 ("sh", vec!["-c", "curl -fsSL https://ollama.com/install.sh | sh"])
             }
+        }
+        BackendKind::Kimi => {
+            return "Kimi needs no CLI; configure the Moonshot API in Settings > Accounts".to_string();
         }
         BackendKind::Agy => {
             println!("\n[Orbit Deck] Antigravity (`agy`) must be installed from its official release package.");

@@ -115,7 +115,7 @@ impl Transcript {
             BackendKind::Claude => self.claude_row(row),
             BackendKind::Codex => self.codex_row(row),
             BackendKind::Agy => self.agy_row(row),
-            BackendKind::Local => {}
+            BackendKind::Local | BackendKind::Kimi => {}
         }
     }
 

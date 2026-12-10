@@ -186,6 +186,7 @@ pub fn show(ui: &mut Ui, state: &mut Direct, asked: &mut Option<Ask>, t: &Tokens
                     ApiProvider::Gemini => "Gemini",
                     ApiProvider::Anthropic => "Anthropic",
                     ApiProvider::OpenAi => "OpenAI",
+                    ApiProvider::Kimi => "Kimi",
                     ApiProvider::Custom => "Custom",
                 };
                 let on = state.saved.entry(provider).is_ready(provider);
@@ -207,7 +208,8 @@ pub fn show(ui: &mut Ui, state: &mut Direct, asked: &mut Option<Ask>, t: &Tokens
             if live {
                 note(ui, &format!("{} · Active (Direct HTTPS)", provider.label()), t.success);
             } else {
-                note(ui, &format!("{} · Off (using the CLI)", provider.label()), t.text2);
+                let off = if provider == ApiProvider::Kimi { "add an API key to enable it" } else { "using the CLI" };
+                note(ui, &format!("{} · Off ({off})", provider.label()), t.text2);
             }
             let text = if custom { "API key (optional for local servers)" } else { "API key" };
             let empty = if custom { "Optional Bearer token…" } else { "Paste API key…" };

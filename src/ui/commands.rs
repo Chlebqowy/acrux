@@ -261,6 +261,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Claude Code", "/backend claude", "alt+2", Run::Agent(BackendKind::Claude)),
     cmd(CHAT, "Codex", "/backend codex", "alt+3", Run::Agent(BackendKind::Codex)),
     cmd(CHAT, "Local LLM", "/backend local", "alt+4", Run::Agent(BackendKind::Local)),
+    cmd(CHAT, "Kimi", "/backend kimi", "alt+9", Run::Agent(BackendKind::Kimi)),
     cmd(CHAT, "Check for agents again", "/check-agents", "shift+f5", Run::CheckAgents),
     cmd(CHAT, "Skills", "/skills", "ctrl+shift+s", Run::Skills),
     cmd(CHAT, "Model", "/model", "ctrl+m", Run::Menu(menus::MODEL)),

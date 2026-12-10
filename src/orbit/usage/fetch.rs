@@ -624,6 +624,7 @@ fn backend_key(backend: BackendKind) -> &'static str {
         BackendKind::Agy => "agy",
         BackendKind::Claude => "claude",
         BackendKind::Codex => "codex",
+        BackendKind::Kimi => "kimi",
         BackendKind::Local => "local",
     }
 }
@@ -633,6 +634,7 @@ fn backend_from_key(s: &str) -> Option<BackendKind> {
         "agy" => Some(BackendKind::Agy),
         "claude" => Some(BackendKind::Claude),
         "codex" => Some(BackendKind::Codex),
+        "kimi" => Some(BackendKind::Kimi),
         "local" => Some(BackendKind::Local),
         _ => None,
     }

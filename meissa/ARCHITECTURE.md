@@ -1,7 +1,7 @@
 # Meissa — Architecture
 
 **Purpose:** Meissa (λ Orionis: smaller and dimmer than Acrux) is Acrux's terminal sibling: a
-lighter ratatui TUI for coding agents (Antigravity, Claude Code, Codex, local LLMs). It started
+lighter ratatui TUI for coding agents (Antigravity, Claude Code, Codex, Kimi, local LLMs). It started
 as a copy of Orbit Deck (`~/Projects/agytui`) and runs Acrux's engine (`acrux::orbit`). One agent
 session, no tabs; every Deck navigation (sidebar, inspector, palette, pickers, settings, keys
 sheet, agent setup) is kept. The only animation is the composer hairline breathing while the

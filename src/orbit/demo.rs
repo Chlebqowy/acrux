@@ -5,6 +5,7 @@ use crate::orbit::acp::{
 use crate::orbit::state::{AppState, ConnectionState, StreamItem, SubagentTask, ToolCallRecord};
 use serde_json::json;
 use std::time::Instant;
+use crate::ui::tos::ApiProvider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DemoScenario {
@@ -47,6 +48,14 @@ pub fn show_as(state: &mut AppState, backend: crate::orbit::backend::BackendKind
         BackendKind::Agy => return,
         BackendKind::Claude => backend::claude_default_models(),
         BackendKind::Codex => backend::codex_default_models(),
+        BackendKind::Kimi => {
+            state.models = ApiProvider::Kimi.preset_models().iter().map(|&(id, name)| crate::orbit::acp::ModelOption {
+                id: id.to_owned(), name: name.to_owned(), description: "Direct API".to_owned(), ..Default::default()
+            }).collect();
+            state.current_model = ApiProvider::Kimi.default_model().to_owned();
+            state.agent_name = backend.label().to_string();
+            return;
+        }
         BackendKind::Local => backend::local_default_models(),
     };
     if let Some(first) = models.first() {
