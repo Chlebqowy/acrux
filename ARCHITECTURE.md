@@ -104,10 +104,14 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
-src/ui/stream.rs    the conversation, text only for now: prompts (accent), replies unformatted as
-                    they stream, "Thinking…" while waiting, notes and errors, over the whole
-                    section (no column, cards or markdown); thinking and tool cards are not
-                    shown yet (`ui::tool`, `ui::markdown` stay for later; the inspector lists tools)
+src/ui/stream.rs    the conversation: the two message kinds (`ui::chat`), "Thinking…" while
+                    waiting, notes and errors, over the whole section; thinking isn't shown
+src/ui/chat/        mobile's messages (copied): mod (agent avatar, name, line,
+                    markdown), user (right-aligned text of stackable `Part`s, no bubble), fold (section pills), activity (Tools / Sub-agents / Files folds;
+                    cards are `ui::tool::shell`, bodies are any mix of `Detail`s), files (file
+                    row), live (the folds' data from the reply's tool calls)
+src/ui/markdown.rs  mobile's markdown (copied): pulldown-cmark, syntect code blocks with Copy,
+                    links; parsed once per change, highlighted when the reply has finished
 src/ui/home/        a fresh agent's home screen (mobile `empty_chat`): mod (name, model pill,
                     suggestion pills that send their prompt, "needs setup" card with the install
                     hint and Check again = `Cmd::DetectAgents`), planet (mobile's `planet.rs`;

@@ -181,32 +181,47 @@ pub fn diff_job(text: &str, max: usize, style: super::fonts::TextStyle, wrap: f3
     job
 }
 
-/// The stream's tool card (mobile `.tool-item`): glass, left tone wash and 3 px strip, a 44 px
-/// header with the tone icon, the mono title (+ Deck's location), the duration and the status
-/// chip; click (when it has details) opens DIFF / INPUT / OUTPUT blocks. Returns the command
-/// for a click.
-pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd> {
-    let cat = category(tc);
-    let (tone_c, icon) = tone(cat, t);
-    let title = if tc.title.is_empty() { "Tool call" } else { &tc.title };
-    let has_details = tc.diff_preview.is_some() || !tc.raw_input.trim().is_empty() || !tc.raw_output.trim().is_empty();
-    let mut out = None;
+/// The header of a [`shell`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Face<'a> {
+    pub category: Category,
+    pub title: &'a str,
+    pub location: Option<&'a str>,
+    pub duration: &'a str,
+    pub status: ToolCallStatus,
+}
+
+/// Mobile's `.tool-item`: glass, left tone wash and 3 px strip, a 44 px header with the tone
+/// icon, the mono title (+ Deck's location), the duration and the status chip. `always` is
+/// drawn under the header (a subagent's own calls); `body` (any widgets) only while `open`,
+/// under a hairline. Returns whether the header was clicked.
+#[allow(clippy::too_many_arguments)]
+pub fn shell(
+    ui: &mut Ui,
+    face: Face<'_>,
+    expandable: bool,
+    open: bool,
+    t: &Tokens,
+    fx: Fx,
+    always: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui),
+) -> bool {
+    let (tone_c, icon) = tone(face.category, t);
+    let mut clicked = false;
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin { left: 3, right: 1, top: 1, bottom: 1 }).show(ui, |ui| {
         ui.set_width(ui.available_width().max(60.0));
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        let sense = if has_details { Sense::click() } else { Sense::hover() };
+        let sense = if expandable { Sense::click() } else { Sense::hover() };
         let (head, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), sense);
-        if has_details && resp.clicked() {
-            out = Some(Cmd::ToggleTool(tc.id.clone()));
-        }
-        if has_details && resp.hovered() {
+        clicked = expandable && resp.clicked();
+        if expandable && resp.hovered() {
             ui.painter().rect_filled(head, 0.0, t.hover);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let cy = head.center().y;
-        let chip = status_chip(ui, head.right() - 8.0, cy, tc.status, t, fx);
-        let dur = META.galley(ui, &tc.duration_label(), t.ink(Ink::Muted));
+        let chip = status_chip(ui, head.right() - 8.0, cy, face.status, t, fx);
+        let dur = META.galley(ui, face.duration, t.ink(Ink::Muted));
         let dur_x = chip.left() - 8.0 - dur.size().x;
         let p = ui.painter();
         p.galley(pos2(dur_x, cy - dur.size().y / 2.0), dur, t.ink(Ink::Muted));
@@ -214,29 +229,21 @@ pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd>
         tone_icon(p, icon_rect, icon, tone_c);
         let left = icon_rect.right() + 8.0;
         let right = (dur_x - 10.0).max(left + 12.0);
-        let mut job = CODE_LINE.job(title, t.ink(Ink::Primary), right - left);
-        if let Some(loc) = tc.locations.first() {
+        let mut job = CODE_LINE.job(face.title, t.ink(Ink::Primary), right - left);
+        if let Some(loc) = face.location {
             job.append(&format!("  {loc}"), 0.0, CODE_LINE.format(t.ink(Ink::Muted)));
         }
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let g = ui.fonts_mut(|f| f.layout_job(job));
         ui.painter().galley(pos2(left, cy - g.size().y / 2.0), g, t.text);
-        if tc.expanded && has_details {
+        always(ui);
+        if open && expandable {
             ui.painter().hline(head.x_range(), ui.cursor().top(), Stroke::new(1.0, t.fx.border));
             egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 12 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 8.0;
-                let w = ui.available_width() - 24.0;
-                if let Some(diff) = &tc.diff_preview {
-                    block(ui, "DIFF", tone_c, diff_job(diff, 60, CODE, w, t, t.ink(Ink::Secondary)), t);
-                }
-                for (name, value) in [("INPUT", &tc.raw_input), ("OUTPUT", &tc.raw_output)] {
-                    if !value.trim().is_empty() {
-                        let shown: String = value.lines().take(40).collect::<Vec<_>>().join("\n");
-                        block(ui, name, tone_c, CODE.job(&shown, t.ink(Ink::Secondary), w), t);
-                    }
-                }
+                body(ui);
             });
         }
     });
@@ -253,7 +260,36 @@ pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd>
             Shape::rect_filled(strip, CornerRadius { nw: RADIUS as u8, sw: RADIUS as u8, ne: 0, se: 0 }, tone_c),
         ]),
     );
-    out
+    clicked
+}
+
+/// A [`shell`] for one of Deck's tool calls; the body is its DIFF / INPUT / OUTPUT blocks.
+/// Returns the command for a click.
+pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd> {
+    let cat = category(tc);
+    let (tone_c, _) = tone(cat, t);
+    let has_details = tc.diff_preview.is_some() || !tc.raw_input.trim().is_empty() || !tc.raw_output.trim().is_empty();
+    let duration = tc.duration_label();
+    let face = Face {
+        category: cat,
+        title: if tc.title.is_empty() { "Tool call" } else { &tc.title },
+        location: tc.locations.first().map(String::as_str),
+        duration: &duration,
+        status: tc.status,
+    };
+    let clicked = shell(ui, face, has_details, tc.expanded, t, fx, |_| {}, |ui| {
+        let w = ui.available_width() - 24.0;
+        if let Some(diff) = &tc.diff_preview {
+            block(ui, "DIFF", tone_c, diff_job(diff, 60, CODE, w, t, t.ink(Ink::Secondary)), t);
+        }
+        for (name, value) in [("INPUT", &tc.raw_input), ("OUTPUT", &tc.raw_output)] {
+            if !value.trim().is_empty() {
+                let shown: String = value.lines().take(40).collect::<Vec<_>>().join("\n");
+                block(ui, name, tone_c, CODE.job(&shown, t.ink(Ink::Secondary), w), t);
+            }
+        }
+    });
+    clicked.then(|| Cmd::ToggleTool(tc.id.clone()))
 }
 
 /// A labelled code block (mobile `.tool-body`: KICKER label in the tone, `.tool-pre` box).

@@ -1,4 +1,4 @@
-//! The conversation view, headless: plain text only, over the whole section; and, ignored by
+//! The conversation view, headless: over the whole section, no centred column; and, ignored by
 //! default, a real exchange with Claude Code.
 
 use std::time::{Duration, Instant};
@@ -23,7 +23,7 @@ fn texts(shape: &Shape, clip: Rect, area: Rect, out: &mut Vec<(String, f32)>) {
 }
 
 #[test]
-fn the_conversation_is_plain_text_over_the_whole_section() {
+fn the_conversation_spans_the_whole_section() {
     let mut config = acrux::setup::config();
     config.app.log_errors = false;
     let mut app = acrux::setup::build_with(config, Shell::with_demo(Some("populated".to_owned())));
@@ -43,8 +43,8 @@ fn the_conversation_is_plain_text_over_the_whole_section() {
     assert!(app.shown_errors().is_empty());
     let body = app.layout().component(Name::new("body")).unwrap().inner;
     assert!(!painted.iter().any(|(t, _)| t == "You" || t.starts_with('◆')), "{painted:?}");
-    // Conversation text starts at the section's left edge, not in a centred column.
-    assert!(painted.iter().any(|(_, x)| *x - body.left() < 24.0), "{painted:?}");
+    // Replies start by the section's left edge (avatar, then name), not in a centred column.
+    assert!(painted.iter().any(|(_, x)| *x - body.left() < 64.0), "{painted:?}");
 }
 
 /// Needs a signed-in `claude` and spends a little of its quota:
