@@ -135,19 +135,19 @@ fn files_and_tools_pills_expand_filter_and_collapse() {
     assert!(!items.iter().any(|(t, _)| t == "client.rs"));
     assert!(!items.iter().any(|(t, _)| t == "mod.rs"));
 
-    // Click files pill: expands to show Changed only filter pill + both Read and Edited rows.
+    // The first expansion starts filtered to changed files.
     let items = run(click_events(files_pos));
     assert!(items.iter().any(|(t, _)| t == "Changed only"), "{items:?}");
-    assert!(items.iter().any(|(t, _)| t == "client.rs"), "{items:?}");
-    assert!(items.iter().any(|(t, _)| t == "Read"), "{items:?}");
+    assert!(!items.iter().any(|(t, _)| t == "client.rs"), "{items:?}");
     assert!(items.iter().any(|(t, _)| t == "mod.rs"), "{items:?}");
     assert!(items.iter().any(|(t, _)| t == "Edited"), "{items:?}");
     assert!(items.iter().any(|(t, _)| t == "Edit"), "{items:?}");
 
-    // Click "Changed only": hides read-only client.rs, keeps edited mod.rs.
+    // Turning off Changed only also reveals read-only files.
     let filter_pos = items.iter().find(|(t, _)| t == "Changed only").map(|(_, p)| *p).expect("filter pill");
     let items = run(click_events(filter_pos));
-    assert!(!items.iter().any(|(t, _)| t == "client.rs"), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t == "client.rs"), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t == "Read"), "{items:?}");
     assert!(items.iter().any(|(t, _)| t == "mod.rs"), "{items:?}");
 
     // Click main files pill again: collapses completely.

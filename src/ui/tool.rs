@@ -155,13 +155,23 @@ pub fn chip_width(ui: &Ui, label: &str, lead: Lead) -> f32 {
 
 /// A tool's status as a [`chip`] (Done, Failed, Running, Queued).
 pub fn status_chip(ui: &Ui, right: f32, cy: f32, status: ToolCallStatus, t: &Tokens, fx: Fx) -> Rect {
+    tool_status_chip(ui, right, cy, status, false, t, fx)
+}
+
+fn tool_status_chip(ui: &Ui, right: f32, cy: f32, status: ToolCallStatus, sub_agent: bool, t: &Tokens, fx: Fx) -> Rect {
+    let label = match (sub_agent, status) {
+        (true, ToolCallStatus::Pending) => "Idle",
+        (true, ToolCallStatus::InProgress) => "Active",
+        (true, ToolCallStatus::Completed) => "Finished",
+        _ => status_label(status),
+    };
     let lead = match status {
         ToolCallStatus::Completed => Lead::Check,
         ToolCallStatus::Failed => Lead::Alert,
         ToolCallStatus::InProgress => Lead::Pulse,
         ToolCallStatus::Pending => Lead::None,
     };
-    chip(ui, right, cy, status_label(status), status_ink(status), lead, t, fx)
+    chip(ui, right, cy, label, status_ink(status), lead, t, fx)
 }
 
 /// Lines of `text` coloured like a diff (`+` success, `-` danger, else `fallback`), at most
@@ -190,8 +200,8 @@ pub fn diff_job(text: &str, max: usize, style: super::fonts::TextStyle, wrap: f3
 /// for a click.
 pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd> {
     let calls = [tc];
-    let tree = [Vec::new(), vec![0]];
-    card_tree(ui, &calls, &tree, 0, t, fx).into_iter().next()
+    let split = chat_subagents::ToolPartition::partition(&calls, &[]);
+    card_tree(ui, &calls, &split, 0, t, fx).into_iter().next()
 }
 
 /// Recursive tool/sub-agent card matching Orbit mobile (`agy-pocket/android-egui/src/chat.rs:show_tool`):
@@ -200,19 +210,15 @@ pub fn card(ui: &mut Ui, tc: &ToolCallRecord, t: &Tokens, fx: Fx) -> Option<Cmd>
 pub fn card_tree(
     ui: &mut Ui,
     calls: &[&ToolCallRecord],
-    tree: &[Vec<usize>],
+    split: &chat_subagents::ToolPartition,
     index: usize,
     t: &Tokens,
     fx: Fx,
 ) -> Vec<Cmd> {
     let tc = calls[index];
-    let children = &tree[index];
+    let children = &split.tree[index];
     let sub_agent = tc.is_sub_agent();
-    let effective_status = if sub_agent && !tc.status.is_active() && chat_subagents::is_subtree_active(calls, tree, index) {
-        ToolCallStatus::InProgress
-    } else {
-        tc.status
-    };
+    let effective_status = split.status(index);
     let cat = category(tc);
     let (tone_c, icon) = tone(cat, t);
     let title = if tc.title.is_empty() { "Tool call" } else { &tc.title };
@@ -232,7 +238,7 @@ pub fn card_tree(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let cy = head.center().y;
-        let chip = status_chip(ui, head.right() - 8.0, cy, effective_status, t, fx);
+        let chip = tool_status_chip(ui, head.right() - 8.0, cy, effective_status, sub_agent, t, fx);
         let dur = META.galley(ui, &tc.duration_label(), t.ink(Ink::Muted));
         let dur_x = chip.left() - 8.0 - dur.size().x;
         let p = ui.painter();
@@ -258,10 +264,10 @@ pub fn card_tree(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width().max(40.0));
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    let split = chat_subagents::split_subagent_children(calls, children);
-                    if !split.earlier_finished.is_empty() {
+                    let children = chat_subagents::split_subagent_children(calls, children);
+                    if !children.earlier_finished.is_empty() {
                         ui.push_id(("subagent-children", index, &tc.id), |ui| {
-                            let earlier_summary = chat_fold::summarize_tool_indices(calls, &split.earlier_finished);
+                            let earlier_summary = chat_fold::summarize_tool_indices(calls, &children.earlier_finished);
                             let label = if earlier_summary.total == 1 {
                                 "1 earlier tool".to_owned()
                             } else {
@@ -283,14 +289,14 @@ pub fn card_tree(
                             }
                             .show(ui);
                             if show_earlier {
-                                for &child in &split.earlier_finished {
-                                    out.extend(card_tree(ui, calls, tree, child, t, fx));
+                                for &child in &children.earlier_finished {
+                                    out.extend(card_tree(ui, calls, split, child, t, fx));
                                 }
                             }
                         });
                     }
-                    for &child in &split.visible_direct {
-                        out.extend(card_tree(ui, calls, tree, child, t, fx));
+                    for &child in &children.visible_direct {
+                        out.extend(card_tree(ui, calls, split, child, t, fx));
                     }
                     if let Some(text) = tc.agent_text.as_deref().filter(|s| !s.is_empty()) {
                         let trimmed = trim_tail_chars(text, 600);

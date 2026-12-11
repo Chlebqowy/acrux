@@ -294,7 +294,7 @@ impl Component for Body {
                         let reading_mode = acrux.mode == Mode::Conversation;
                         let fold = chat_fold::FoldDefaults {
                             tools_expanded: acrux.prefs.expand_tools_by_default,
-                            subagents_expanded: acrux.prefs.expand_subagents_by_default,
+                            subagents: acrux.prefs.subagent_visibility,
                             files_mode: acrux.prefs.files_fold_default,
                         };
                         let inspector_visible =

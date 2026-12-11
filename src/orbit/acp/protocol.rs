@@ -201,7 +201,7 @@ pub enum ToolCallStatus {
 impl ToolCallStatus {
     pub fn from_str_opt(s: Option<&str>) -> Self {
         match s.unwrap_or_default().to_ascii_lowercase().as_str() {
-            "pending" => Self::Pending,
+            "pending" | "idle" | "waiting" => Self::Pending,
             "in_progress" | "running" => Self::InProgress,
             "completed" | "done" | "success" => Self::Completed,
             "failed" | "error" | "denied" | "cancelled" => Self::Failed,

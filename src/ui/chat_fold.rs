@@ -27,8 +27,10 @@ const TEXT_XS: f32 = 12.0;
 #[serde(rename_all = "kebab-case")]
 pub enum FilesFoldMode {
     /// Hide all file rows until tapped.
-    #[default]
     Collapsed,
+    /// Hide all file rows until tapped, then open with the changed-only filter.
+    #[default]
+    CollapsedChangedOnly,
     /// Partially collapsed: show only written, edited, or changed files, hiding read-only ones.
     ChangedOnly,
     /// Show every touched file, including read-only and referenced files.
@@ -39,16 +41,21 @@ impl FilesFoldMode {
     /// Whether any file row is visible for a list with the given `summary`.
     pub fn shows_any(self, summary: &FilesSummary) -> bool {
         match self {
-            Self::Collapsed => false,
+            Self::Collapsed | Self::CollapsedChangedOnly => false,
             Self::ChangedOnly => summary.modified > 0,
             Self::Expanded => summary.total > 0,
         }
     }
 
+    pub fn is_open(self, default_mode: Self, summary: &FilesSummary) -> bool {
+        self.shows_any(summary)
+            || (self == Self::ChangedOnly && default_mode == Self::CollapsedChangedOnly)
+    }
+
     /// Whether a specific touched file should be displayed in this mode.
     pub fn shows_file(self, file: &FileTouch) -> bool {
         match self {
-            Self::Collapsed => false,
+            Self::Collapsed | Self::CollapsedChangedOnly => false,
             Self::ChangedOnly => file.is_changed(),
             Self::Expanded => true,
         }
@@ -57,13 +64,14 @@ impl FilesFoldMode {
     /// Next mode when the user taps the main file-list pill.
     ///
     /// - If any files are currently visible, collapses completely.
-    /// - If no files are currently visible, opens to `default_mode` when it would show files
-    ///   (e.g. `ChangedOnly` when the user prefers changed-only and changed files exist),
-    ///   otherwise opens fully (`Expanded`).
+    /// - A list set to open with the changed-only filter can open to an empty result.
+    /// - Other lists open with their preferred filter when it has results, or show all files.
     pub fn toggle_main(self, default_mode: Self, summary: &FilesSummary) -> Self {
-        if self.shows_any(summary) {
+        if self.is_open(default_mode, summary) {
             Self::Collapsed
-        } else if default_mode == Self::ChangedOnly && summary.modified > 0 {
+        } else if default_mode == Self::CollapsedChangedOnly
+            || default_mode == Self::ChangedOnly && summary.modified > 0
+        {
             Self::ChangedOnly
         } else {
             Self::Expanded
@@ -74,7 +82,7 @@ impl FilesFoldMode {
     pub fn toggle_changed_only(self) -> Self {
         match self {
             Self::ChangedOnly => Self::Expanded,
-            Self::Collapsed | Self::Expanded => Self::ChangedOnly,
+            Self::Collapsed | Self::CollapsedChangedOnly | Self::Expanded => Self::ChangedOnly,
         }
     }
 }
@@ -90,7 +98,7 @@ impl<'de> Deserialize<'de> for FilesFoldMode {
             type Value = FilesFoldMode;
 
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a file fold mode (\"collapsed\", \"changed-only\", \"expanded\") or legacy boolean")
+                f.write_str("a file fold mode or legacy boolean")
             }
 
             fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
@@ -103,12 +111,14 @@ impl<'de> Deserialize<'de> for FilesFoldMode {
             {
                 if v.eq_ignore_ascii_case("collapsed") {
                     Ok(FilesFoldMode::Collapsed)
+                } else if v.eq_ignore_ascii_case("collapsed-changed-only") {
+                    Ok(FilesFoldMode::CollapsedChangedOnly)
                 } else if v.eq_ignore_ascii_case("changed-only") || v.eq_ignore_ascii_case("changed") {
                     Ok(FilesFoldMode::ChangedOnly)
                 } else if v.eq_ignore_ascii_case("expanded") {
                     Ok(FilesFoldMode::Expanded)
                 } else {
-                    Err(E::unknown_variant(v, &["collapsed", "changed-only", "expanded"]))
+                    Err(E::unknown_variant(v, &["collapsed", "collapsed-changed-only", "changed-only", "expanded"]))
                 }
             }
         }
@@ -121,7 +131,7 @@ impl<'de> Deserialize<'de> for FilesFoldMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FoldDefaults {
     pub tools_expanded: bool,
-    pub subagents_expanded: bool,
+    pub subagents: super::chat_subagents::SubagentVisibility,
     pub files_mode: FilesFoldMode,
 }
 
@@ -399,12 +409,14 @@ pub fn show_files_fold_header(
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        let any_visible = mode.shows_any(summary);
-        if show_fold_pill(ui, any_visible, icon, tone, &summary.label, &badges, None) {
+        let open = mode.is_open(default_mode, summary);
+        if show_fold_pill(ui, open, icon, tone, &summary.label, &badges, None) {
             mode = mode.toggle_main(default_mode, summary);
             set_files_fold_mode(ui.ctx(), id, default_mode, mode);
         }
-        if summary.has_mixed() && mode.shows_any(summary) {
+        let can_filter = summary.has_mixed()
+            || (default_mode == FilesFoldMode::CollapsedChangedOnly && summary.unchanged() > 0);
+        if can_filter && mode.is_open(default_mode, summary) {
             let active = mode == FilesFoldMode::ChangedOnly;
             if show_filter_pill(ui, t, active, tone, "Changed only") {
                 mode = mode.toggle_changed_only();
@@ -596,6 +608,12 @@ mod tests {
         assert!(!FilesFoldMode::ChangedOnly.shows_any(&read_only));
         assert_eq!(FilesFoldMode::ChangedOnly.toggle_main(FilesFoldMode::ChangedOnly, &read_only), FilesFoldMode::Expanded);
         assert_eq!(FilesFoldMode::Collapsed.toggle_main(FilesFoldMode::ChangedOnly, &read_only), FilesFoldMode::Expanded);
+        let default = FilesFoldMode::default();
+        assert_eq!(default, FilesFoldMode::CollapsedChangedOnly);
+        assert_eq!(default.toggle_main(default, &mixed), FilesFoldMode::ChangedOnly);
+        assert_eq!(default.toggle_main(default, &read_only), FilesFoldMode::ChangedOnly);
+        assert!(FilesFoldMode::ChangedOnly.is_open(default, &read_only));
+        assert_eq!(FilesFoldMode::ChangedOnly.toggle_main(default, &read_only), FilesFoldMode::Collapsed);
     }
 
     #[test]

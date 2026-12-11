@@ -3,7 +3,7 @@
 //! tabs in a side rail. Mobile's tabs (Accounts, Bridges, Editor, Look, Sync, About) plus the
 //! desktop's General, Agents and Keys.
 //!
-//! General and Look apply at once. Everything else is a draft ([`form::Form`]) written by "Save
+//! General, Look and Conversation UI apply at once. Everything else is a draft ([`form::Form`]) written by "Save
 //! settings"; buttons that act ([`Ask`]) run on what is shown, saving it first where they need
 //! it.
 
@@ -12,6 +12,7 @@ mod accounts;
 mod actions;
 mod agents;
 mod bridges;
+mod conversation_ui;
 mod direct_api;
 mod fonts_ui;
 mod form;
@@ -54,12 +55,13 @@ pub enum SettingsTab {
     General,
     Keys,
     Look,
+    ConversationUi,
     Sync,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 9] = [
+    pub const ALL: [SettingsTab; 10] = [
         Self::Accounts,
         Self::Agents,
         Self::Bridges,
@@ -67,6 +69,7 @@ impl SettingsTab {
         Self::General,
         Self::Keys,
         Self::Look,
+        Self::ConversationUi,
         Self::Sync,
         Self::About,
     ];
@@ -75,6 +78,7 @@ impl SettingsTab {
         match self {
             Self::General => "General",
             Self::Look => "Look",
+            Self::ConversationUi => "Conversation UI",
             Self::Agents => "Agents",
             Self::Accounts => "Accounts",
             Self::Bridges => "Bridges",
@@ -89,6 +93,7 @@ impl SettingsTab {
         match self {
             Self::General => Icon::Settings,
             Self::Look => Icon::Palette,
+            Self::ConversationUi => Icon::Chat,
             Self::Agents => Icon::Spark,
             Self::Accounts => Icon::Shield,
             Self::Bridges => Icon::Orbit,
@@ -193,7 +198,8 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
             let tab = acrux.menus.tab;
 
             let footer = Rect::from_min_max(pos2(rail.right(), rect.bottom() - FOOTER_H), rect.max);
-            let body = Rect::from_min_max(pos2(rail.right() + S4, header.bottom()), pos2(rect.right() - S2, footer.top()));
+            let body_bottom = if tab == SettingsTab::ConversationUi { rect.bottom() } else { footer.top() };
+            let body = Rect::from_min_max(pos2(rail.right() + S4, header.bottom()), pos2(rect.right() - S2, body_bottom));
             let mut body_ui = ui.new_child(UiBuilder::new().max_rect(body).id_salt("acrux-settings-body"));
             body_ui.set_clip_rect(body.intersect(ui.clip_rect()));
             egui::ScrollArea::vertical()
@@ -210,6 +216,7 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                     match tab {
                         SettingsTab::General => asked = general::general(ui, acrux, &t),
                         SettingsTab::Look => look::show(ui, acrux, &mut draft, &t),
+                        SettingsTab::ConversationUi => conversation_ui::show(ui, acrux, &t),
                         SettingsTab::Agents => agents::defaults(ui, &mut draft, &t),
                         SettingsTab::Accounts => asked = accounts::show(ui, &mut acrux.menus.form.accounts, state, &t),
                         SettingsTab::Bridges => {
@@ -236,7 +243,9 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                     }
                 });
 
-            (save, close) = footer_bar(ui, footer, close, &acrux.menus.form.error, &t);
+            if tab != SettingsTab::ConversationUi {
+                (save, close) = footer_bar(ui, footer, close, &acrux.menus.form.error, &t);
+            }
             if open {
                 focus_mark(ui, &t);
             }

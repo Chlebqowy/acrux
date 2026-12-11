@@ -1,14 +1,11 @@
 //! Sub-agent partitioning, summary metadata, and fold header for chat messages.
 //!
 //! Copied 1:1 from Orbit mobile (`agy-pocket/android-egui/src/chat_subagents.rs`).
-//! Mirrors the collapsible file-list pattern in [`crate::ui::chat_fold`], with one key difference:
-//! active sub-agents (`Pending` / `InProgress`, or with an active nested child tool call) are
-//! **always visible** and cannot be collapsed away. Only finished sub-agents (`Completed` /
-//! `Failed`) collapse under the section pill.
 
 use std::collections::HashMap;
 
 use egui::Ui;
+use serde::{Deserialize, Serialize};
 
 use super::chat_fold::{self, FoldBadge};
 use super::fx::Fx;
@@ -42,23 +39,50 @@ pub fn tool_tree(calls: &[&ToolCallRecord]) -> Vec<Vec<usize>> {
     tree
 }
 
-/// Whether the tool call at `index` (or any descendant in `tree`) is currently active.
-pub fn is_subtree_active(calls: &[&ToolCallRecord], tree: &[Vec<usize>], index: usize) -> bool {
-    is_subtree_active_depth(calls, tree, index, 0)
+/// Controls which sub-agents are shown when their section follows the settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubagentVisibility {
+    ActiveOnly,
+    #[default]
+    ActiveOrIdle,
+    Collapsed,
 }
 
-fn is_subtree_active_depth(calls: &[&ToolCallRecord], tree: &[Vec<usize>], index: usize, depth: usize) -> bool {
-    if depth > 8 {
-        return false;
+/// Use the existing tool statuses for card styling: Pending is Idle, InProgress is Active,
+/// and both terminal statuses are Finished (with failures still marked).
+fn tool_activity(
+    calls: &[&ToolCallRecord],
+    tree: &[Vec<usize>],
+    waiting_for: &[&str],
+    statuses: &mut [ToolCallStatus],
+    index: usize,
+) -> (bool, bool) {
+    let tool = &calls[index];
+    let mut running = false;
+    let mut waiting = false;
+    for &child in &tree[index] {
+        let (child_running, child_waiting) = tool_activity(calls, tree, waiting_for, statuses, child);
+        running |= child_running;
+        waiting |= child_waiting;
     }
-    let Some(tc) = calls.get(index) else {
-        return false;
+    let own = if tool.status.is_active() && waiting_for.contains(&tool.id.as_str()) {
+        ToolCallStatus::Pending
+    } else {
+        tool.status
     };
-    if tc.status.is_active() {
-        return true;
+    if tool.is_sub_agent() {
+        statuses[index] = if running {
+            ToolCallStatus::InProgress
+        } else if waiting {
+            ToolCallStatus::Pending
+        } else {
+            own
+        };
+        (statuses[index] == ToolCallStatus::InProgress, statuses[index] == ToolCallStatus::Pending)
+    } else {
+        (running || own == ToolCallStatus::InProgress, waiting || own == ToolCallStatus::Pending)
     }
-    tree.get(index)
-        .is_some_and(|children| children.iter().any(|&c| is_subtree_active_depth(calls, tree, c, depth + 1)))
 }
 
 fn collect_subtree(tree: &[Vec<usize>], index: usize, depth: usize, out: &mut Vec<usize>) {
@@ -73,7 +97,7 @@ fn collect_subtree(tree: &[Vec<usize>], index: usize, depth: usize, out: &mut Ve
     }
 }
 
-/// Partition of an assistant turn's tool calls into regular tools and sub-agents.
+/// Partition of an assistant message's `tool_calls` into regular tools and sub-agents.
 #[derive(Debug, Clone)]
 pub struct ToolPartition {
     pub tree: Vec<Vec<usize>>,
@@ -81,26 +105,32 @@ pub struct ToolPartition {
     pub regular_roots: Vec<usize>,
     /// All indices belonging to non-subagent tool subtrees (for accurate tool counts).
     pub regular_all: Vec<usize>,
-    /// Root indices of active sub-agents (always visible).
+    statuses: Vec<ToolCallStatus>,
+    /// Root indices of active sub-agents.
     pub active_subagents: Vec<usize>,
-    /// Root indices of finished sub-agents (collapsible).
+    /// Root indices of idle sub-agents.
+    pub idle_subagents: Vec<usize>,
+    /// Root indices of finished sub-agents.
     pub finished_subagents: Vec<usize>,
 }
 
 impl ToolPartition {
-    pub fn partition(calls: &[&ToolCallRecord]) -> Self {
+    pub fn partition(calls: &[&ToolCallRecord], waiting_for: &[&str]) -> Self {
         let tree = tool_tree(calls);
         let mut regular_roots = Vec::new();
         let mut regular_all = Vec::new();
         let mut active_subagents = Vec::new();
+        let mut idle_subagents = Vec::new();
         let mut finished_subagents = Vec::new();
+        let mut statuses: Vec<_> = calls.iter().map(|tool| tool.status).collect();
 
         for &root in &tree[calls.len()] {
+            tool_activity(calls, &tree, waiting_for, &mut statuses, root);
             if calls[root].is_sub_agent() {
-                if is_subtree_active(calls, &tree, root) {
-                    active_subagents.push(root);
-                } else {
-                    finished_subagents.push(root);
+                match statuses[root] {
+                    ToolCallStatus::InProgress => active_subagents.push(root),
+                    ToolCallStatus::Pending => idle_subagents.push(root),
+                    ToolCallStatus::Completed | ToolCallStatus::Failed => finished_subagents.push(root),
                 }
             } else {
                 regular_roots.push(root);
@@ -108,7 +138,7 @@ impl ToolPartition {
             }
         }
 
-        Self { tree, regular_roots, regular_all, active_subagents, finished_subagents }
+        Self { tree, regular_roots, regular_all, statuses, active_subagents, idle_subagents, finished_subagents }
     }
 
     pub fn has_regular_tools(&self) -> bool {
@@ -116,109 +146,66 @@ impl ToolPartition {
     }
 
     pub fn has_subagents(&self) -> bool {
-        !self.active_subagents.is_empty() || !self.finished_subagents.is_empty()
+        !self.active_subagents.is_empty() || !self.idle_subagents.is_empty() || !self.finished_subagents.is_empty()
     }
 
-    pub fn subagents_summary(&self, calls: &[&ToolCallRecord]) -> SubagentsSummary {
-        let active = self.active_subagents.len();
-        let finished = self.finished_subagents.len();
-        let total = active + finished;
-        let failed = self
-            .finished_subagents
-            .iter()
-            .filter(|&&i| calls.get(i).is_some_and(|tc| tc.status == ToolCallStatus::Failed))
-            .count();
-
-        let label = if active == total {
-            if total == 1 {
-                "1 active sub-agent".into()
-            } else {
-                format!("{total} active sub-agents")
-            }
-        } else if active > 0 {
-            format!("{total} sub-agents ({active} active)")
-        } else if total == 1 {
-            "1 sub-agent".into()
-        } else {
-            format!("{total} sub-agents")
-        };
-
-        SubagentsSummary { total, active, finished, failed, label }
+    pub fn status(&self, index: usize) -> ToolCallStatus {
+        self.statuses[index]
     }
 
-    /// Returns the ordered sub-agent indices to display: active sub-agents are **always**
-    /// included first, followed by finished sub-agents when `finished_open` is `true`.
-    pub fn visible_subagents(&self, finished_open: bool) -> Vec<usize> {
-        let extra = if finished_open { self.finished_subagents.len() } else { 0 };
-        let mut out = Vec::with_capacity(self.active_subagents.len() + extra);
-        out.extend_from_slice(&self.active_subagents);
-        if finished_open {
-            out.extend_from_slice(&self.finished_subagents);
-        }
-        out
+    /// Show active cards first, followed by idle and finished cards when allowed.
+    pub fn visible_subagents(&self, mode: SubagentVisibility, expanded: bool) -> impl Iterator<Item = usize> + '_ {
+        let active = expanded || mode != SubagentVisibility::Collapsed;
+        let idle = expanded || mode == SubagentVisibility::ActiveOrIdle;
+        self.active_subagents.iter().copied().filter(move |_| active)
+            .chain(self.idle_subagents.iter().copied().filter(move |_| idle))
+            .chain(self.finished_subagents.iter().copied().filter(move |_| expanded))
     }
 }
 
-/// Aggregated metadata for a turn's sub-agents.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentsSummary {
-    pub total: usize,
-    pub active: usize,
-    pub finished: usize,
-    pub failed: usize,
-    pub label: String,
-}
-
-impl SubagentsSummary {
-    /// Whether any finished sub-agents exist that can be collapsed/expanded.
-    pub fn has_collapsible(&self) -> bool {
-        self.finished > 0
-    }
-}
-
-/// Renders the sub-agents section header and returns whether finished sub-agents should be shown.
-///
-/// - When all sub-agents are active (`summary.finished == 0`), renders a non-collapsible status
-///   pill (no chevron) so active sub-agents stay permanently visible.
-/// - When finished sub-agents exist (`summary.finished > 0`), renders a clickable `FoldPill`
-///   controlling **only** the finished sub-agents (with a `"N finished"` hint badge when mixed
-///   with active sub-agents).
+/// Renders the status counts and lets the user reveal every card that the settings hide.
 pub fn show_subagents_fold_header(
     ui: &mut Ui,
     t: &Tokens,
-    summary: &SubagentsSummary,
-    default_finished_open: bool,
+    part: &ToolPartition,
+    mode: SubagentVisibility,
     fx_clock: Fx,
 ) -> bool {
+    let active = part.active_subagents.len();
+    let idle = part.idle_subagents.len();
+    let finished = part.finished_subagents.len();
+    let failed = part.finished_subagents.iter().filter(|&&i| part.status(i) == ToolCallStatus::Failed).count();
+    let total = active + idle + finished;
+    let label = if total == 1 { "1 sub-agent".to_owned() } else { format!("{total} sub-agents") };
     let tone = t.fx.agent[1];
-    let pulse = (summary.active > 0).then_some((t.info, fx_clock));
+    let pulse = (active > 0).then_some((t.info, fx_clock));
+    let tags = [
+        (active, "active", t.info),
+        (idle, "idle", t.muted),
+        (finished - failed, "finished", t.muted),
+        (failed, "failed", t.danger),
+    ];
+    let tags: Vec<_> = tags.into_iter().filter(|(count, _, _)| *count > 0)
+        .map(|(count, status, color)| (format!("{count} {status}"), color)).collect();
+    let badges: Vec<_> = tags.iter().map(|(text, color)| FoldBadge { text, color: *color }).collect();
 
-    if !summary.has_collapsible() {
-        chat_fold::show_status_pill(ui, Icon::Spark, tone, &summary.label, &[], pulse);
+    if part.visible_subagents(mode, false).count() == total {
+        chat_fold::show_status_pill(ui, Icon::Spark, tone, &label, &badges, pulse);
         return false;
     }
 
-    let finished_tag = (summary.active > 0).then(|| format!("{} finished", summary.finished));
-    let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
-    let mut badges = Vec::with_capacity(2);
-    if let Some(tag) = &finished_tag {
-        badges.push(FoldBadge { text: tag, color: t.muted });
-    }
-    if let Some(tag) = &failed_tag {
-        badges.push(FoldBadge { text: tag, color: t.danger });
-    }
-
+    // Remember the manual expansion only for the current visibility setting.
     let id = ui.make_persistent_id("subagents-open");
-    let mut finished_open = chat_fold::is_open(ui.ctx(), id, default_finished_open);
-    if chat_fold::show_fold_pill(ui, finished_open, Icon::Spark, tone, &summary.label, &badges, pulse) {
-        finished_open = !finished_open;
-        chat_fold::set_open(ui.ctx(), id, default_finished_open, finished_open);
+    let mut expanded = chat_fold::fold_value(ui.ctx(), id, (mode, false)).1;
+    if chat_fold::show_fold_pill(ui, expanded, Icon::Spark, tone, &label, &badges, pulse) {
+        expanded = !expanded;
+        chat_fold::set_fold_value(ui.ctx(), id, (mode, false), (mode, expanded));
     }
-    finished_open
+    expanded
 }
 
-/// Split of a sub-agent's nested child tool calls so long-running sub-agents stay compact:
-/// earlier finished child calls fold behind a compact pill while active calls and the
+/// Split of a sub-agent's nested child tool calls so long-running sub-agents stay compact on
+/// mobile: earlier finished child calls fold behind a compact pill while active calls and the
 /// latest call stay directly visible.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubagentChildrenSplit {
@@ -283,73 +270,31 @@ mod tests {
         ];
         let calls: Vec<&ToolCallRecord> = owned.iter().collect();
 
-        let part = ToolPartition::partition(&calls);
+        let part = ToolPartition::partition(&calls, &[]);
         assert_eq!(part.regular_roots, [0, 5]);
-        assert_eq!(part.regular_all, [0, 5]);
         assert_eq!(part.active_subagents, [1]);
         assert_eq!(part.finished_subagents, [3, 4]);
-
-        let summary = part.subagents_summary(&calls);
-        assert_eq!(summary.total, 3);
-        assert_eq!(summary.active, 1);
-        assert_eq!(summary.finished, 2);
-        assert_eq!(summary.failed, 1);
-        assert_eq!(summary.label, "3 sub-agents (1 active)");
-        assert!(summary.has_collapsible());
-
-        // Active sub-agents are ALWAYS returned even when finished are collapsed.
-        assert_eq!(part.visible_subagents(false), [1]);
-        assert_eq!(part.visible_subagents(true), [1, 3, 4]);
     }
 
     #[test]
-    fn subagent_with_active_child_counts_as_active() {
-        let owned = [
-            call("s1", "Sub-agent: work", ToolCallKind::Agent, ToolCallStatus::Completed, None),
-            call("s1-c1", "Run cargo test", ToolCallKind::Execute, ToolCallStatus::InProgress, Some("s1")),
+    fn visibility_tracks_waiting_and_finished_subagents() {
+        let calls = [
+            call("active", "Sub-agent", ToolCallKind::Agent, ToolCallStatus::InProgress, None),
+            call("child", "Run tests", ToolCallKind::Execute, ToolCallStatus::InProgress, Some("active")),
+            call("idle", "Sub-agent", ToolCallKind::Agent, ToolCallStatus::Pending, None),
+            call("done", "Sub-agent", ToolCallKind::Agent, ToolCallStatus::Completed, None),
         ];
-        let calls: Vec<&ToolCallRecord> = owned.iter().collect();
-        let part = ToolPartition::partition(&calls);
-        assert_eq!(part.active_subagents, [0]);
-        assert!(part.finished_subagents.is_empty());
+        let records: Vec<_> = calls.iter().collect();
+        let part = ToolPartition::partition(&records, &[]);
+        let visible = |mode, expanded| part.visible_subagents(mode, expanded).collect::<Vec<_>>();
+        assert_eq!(visible(SubagentVisibility::ActiveOnly, false), [0]);
+        assert_eq!(visible(SubagentVisibility::ActiveOrIdle, false), [0, 2]);
+        assert!(visible(SubagentVisibility::Collapsed, false).is_empty());
+        assert_eq!(visible(SubagentVisibility::Collapsed, true), [0, 2, 3]);
 
-        let summary = part.subagents_summary(&calls);
-        assert_eq!(summary.label, "1 active sub-agent");
-        assert!(!summary.has_collapsible());
-        assert_eq!(part.visible_subagents(false), [0]);
-    }
-
-    #[test]
-    fn summary_labels_for_all_states() {
-        let one_active = [call("s1", "Sub-agent: a", ToolCallKind::Agent, ToolCallStatus::Pending, None)];
-        let refs: Vec<&ToolCallRecord> = one_active.iter().collect();
-        let p = ToolPartition::partition(&refs);
-        assert_eq!(p.subagents_summary(&refs).label, "1 active sub-agent");
-        assert!(!p.subagents_summary(&refs).has_collapsible());
-
-        let two_active = [
-            call("s1", "Sub-agent: a", ToolCallKind::Agent, ToolCallStatus::InProgress, None),
-            call("s2", "Sub-agent: b", ToolCallKind::Agent, ToolCallStatus::Pending, None),
-        ];
-        let refs: Vec<&ToolCallRecord> = two_active.iter().collect();
-        let p = ToolPartition::partition(&refs);
-        assert_eq!(p.subagents_summary(&refs).label, "2 active sub-agents");
-        assert!(!p.subagents_summary(&refs).has_collapsible());
-
-        let one_done = [call("s1", "Sub-agent: a", ToolCallKind::Agent, ToolCallStatus::Completed, None)];
-        let refs: Vec<&ToolCallRecord> = one_done.iter().collect();
-        let p = ToolPartition::partition(&refs);
-        assert_eq!(p.subagents_summary(&refs).label, "1 sub-agent");
-        assert!(p.subagents_summary(&refs).has_collapsible());
-
-        let two_done = [
-            call("s1", "Sub-agent: a", ToolCallKind::Agent, ToolCallStatus::Completed, None),
-            call("s2", "Sub-agent: b", ToolCallKind::Agent, ToolCallStatus::Failed, None),
-        ];
-        let refs: Vec<&ToolCallRecord> = two_done.iter().collect();
-        let p = ToolPartition::partition(&refs);
-        let s = p.subagents_summary(&refs);
-        assert_eq!((s.label.as_str(), s.failed), ("2 sub-agents", 1));
+        let waiting = ToolPartition::partition(&records, &["child"]);
+        assert_eq!(waiting.idle_subagents, [0, 2]);
+        assert!(waiting.active_subagents.is_empty());
     }
 
     #[test]

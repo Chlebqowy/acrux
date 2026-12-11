@@ -7,15 +7,17 @@
 //! errors. Conversation mode's cursor rings one part and can open its text in a read-only field
 //! (`ui::conversation`). All text is selectable.
 
+mod file_row;
+
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use egui::text_selection::LabelSelectionState;
-use egui::{Align, Color32, CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align, Color32, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use super::chat_files::{self, FileTouch};
 use super::chat_fold::{self, FilesFoldMode, FoldBadge, FoldDefaults, FoldPill};
-use super::chat_subagents::{self, ToolPartition};
+use super::chat_subagents::{self, SubagentVisibility, ToolPartition};
 use super::conversation::{self, Kind, Part, Reading, parts, select_id};
 use super::fonts::{Family, TextStyle, Weight};
 use super::fx::{self, BoxShadow, Corners, Fill, Fx};
@@ -460,7 +462,7 @@ fn streaming_hint(ui: &mut Ui, t: &Tokens, fx: Fx, label: &str) {
 #[derive(Clone, Copy)]
 struct TurnTools<'a> {
     calls: &'a [&'a ToolCallRecord],
-    tree: &'a [Vec<usize>],
+    split: &'a ToolPartition,
 }
 
 /// One part, open or folded. True when a folded paragraph was clicked open.
@@ -538,7 +540,7 @@ fn part_ui(
             let tc = &s.tools[i];
             let nested = tools.and_then(|tt| tt.calls.iter().position(|c| std::ptr::eq(*c, tc)).map(|at| (tt, at)));
             match nested {
-                Some((tt, at)) => cmds.extend(tool::card_tree(ui, tt.calls, tt.tree, at, t, fx)),
+                Some((tt, at)) => cmds.extend(tool::card_tree(ui, tt.calls, tt.split, at, t, fx)),
                 None => cmds.extend(tool::card(ui, tc, t, fx)),
             }
             None
@@ -669,8 +671,7 @@ fn tools_block(
     }
 }
 
-/// Sub-agents section for an assistant turn: active sub-agents always stay visible, finished
-/// ones fold under the pill (copied 1:1 from Orbit mobile `chat.rs:subagents_block`).
+/// Sub-agent cards, with a pill to reveal cards hidden by the visibility preference.
 #[allow(clippy::too_many_arguments)]
 fn subagents_block(
     ui: &mut Ui,
@@ -685,17 +686,22 @@ fn subagents_block(
     reading: &mut Reading,
     reading_mode: bool,
     guide_cards: &[Rect],
-    default_finished_open: bool,
+    mode: SubagentVisibility,
     cmds: &mut Vec<Cmd>,
 ) {
-    let summary = split.subagents_summary(tools.calls);
-    let parts: Vec<usize> = split.finished_subagents.iter().map(|&i| tool_parts[i].0).collect();
-    reveal_into(ui, "subagents-open", &parts, cursor, reading, reading_mode, default_finished_open);
-    let finished_open = avoid_guide(ui, guide_cards, |ui| {
-        chat_subagents::show_subagents_fold_header(ui, t, &summary, default_finished_open, fx)
+    let visible_by_default: Vec<_> = split.visible_subagents(mode, false).collect();
+    if reading_mode && reading.reveal
+        && let Some(cursor) = cursor
+        && split.visible_subagents(mode, true).any(|i| tool_parts[i].0 == cursor && !visible_by_default.contains(&i))
+    {
+        let id = ui.make_persistent_id("subagents-open");
+        chat_fold::set_fold_value(ui.ctx(), id, (mode, false), (mode, true));
+    }
+    let expanded = avoid_guide(ui, guide_cards, |ui| {
+        chat_subagents::show_subagents_fold_header(ui, t, split, mode, fx)
     })
     .inner;
-    let visible = split.visible_subagents(finished_open);
+    let visible: Vec<_> = split.visible_subagents(mode, expanded).collect();
     if !visible.is_empty() {
         ui.add_space(8.0);
         tool_cards(ui, s, t, fx, tool_parts, tools, &visible, cursor, clicked, reading, reading_mode, guide_cards, cmds);
@@ -742,131 +748,22 @@ fn files_block(
     let mode = avoid_guide(ui, guide_cards, |ui| chat_fold::show_files_fold_header(ui, t, &summary, default_mode)).inner;
 
     let mut open_file = None;
+    if mode.is_open(default_mode, &summary) && !mode.shows_any(&summary) {
+        avoid_guide(ui, guide_cards, |ui| paragraph(ui, "No changed files", t.muted));
+    }
     if mode.shows_any(&summary) {
         ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
             for f in touched.iter().filter(|f| mode.shows_file(f)) {
-                if let Some(req) = avoid_guide(ui, guide_cards, |ui| file_row(ui, t, f)).inner {
+                if let Some(req) = avoid_guide(ui, guide_cards, |ui| file_row::file_row(ui, t, f)).inner {
                     open_file = Some(req);
                 }
             }
         });
     }
     open_file
-}
-
-/// `.file-row` (copied 1:1 from Orbit mobile `agy-pocket/android-egui/src/chat.rs:file_row`):
-/// badge + name/diff + path on left, Edit button on right.
-/// Scrolls horizontally inside the pill when the filename/path and action exceed available width.
-fn file_row(ui: &mut Ui, t: &Tokens, f: &FileTouch) -> Option<FileOpenRequest> {
-    let mut req = None;
-    let slot = ui.painter().add(Shape::Noop);
-    let inner = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let avail_w = ui.available_width().max(1.0);
-        let row_h = 44.0;
-
-        // Pre-measure text so the row can expand beyond `avail_w` inside a horizontal ScrollArea.
-        let (badge_bg, badge_fg) = match f.action {
-            "Written" => (fade(t.success, 0.14), t.success),
-            "Edited" | "Changed" => (fade(t.warning, 0.14), t.warning),
-            _ => (fade(t.info, 0.14), t.info),
-        };
-        let badge_g = TextStyle::new(Family::Sans, Weight::W600, 11.0).galley(ui, f.action, badge_fg);
-        let bw = badge_g.size().x + 14.0;
-        let bh = badge_g.size().y + 4.0;
-
-        let name_g = TextStyle::new(Family::Mono, Weight::W600, TEXT_XS).galley(ui, &f.name, t.text);
-        let added_g = (f.added > 0).then(|| TextStyle::new(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("+{}", f.added), t.success));
-        let removed_g = (f.removed > 0).then(|| TextStyle::new(Family::Mono, Weight::W600, 11.0).galley(ui, &format!("-{}", f.removed), t.danger));
-        let path_g = TextStyle::new(Family::Mono, Weight::W400, 11.0).galley(ui, &f.path, t.muted);
-
-        let mut top_w = name_g.size().x;
-        if let Some(ag) = &added_g {
-            top_w += 6.0 + ag.size().x;
-        }
-        if let Some(dg) = &removed_g {
-            top_w += if added_g.is_some() { 5.0 } else { 6.0 } + dg.size().x;
-        }
-        let meta_w = top_w.max(path_g.size().x);
-
-        let edit_w = 54.0;
-        let content_w = avail_w.max(10.0 + bw + 8.0 + meta_w + 10.0 + edit_w);
-
-        let (viewport, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(viewport));
-        egui::ScrollArea::horizontal()
-            .id_salt(("file-row-scroll", &f.path))
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .auto_shrink([false, true])
-            .show(&mut child, |ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::hover());
-
-                let edit_rect = Rect::from_min_max(pos2(rect.right() - edit_w, rect.top()), rect.max);
-                let open_rect = Rect::from_min_max(rect.min, pos2(edit_rect.left(), rect.bottom()));
-
-                let open_resp = ui.interact(open_rect, ui.scope_id().with(("file-open", &f.path)), Sense::click());
-                open_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &f.path));
-                let edit_resp = ui.interact(edit_rect, ui.scope_id().with(("file-vis", &f.path)), Sense::click());
-                edit_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Edit {}", f.name)));
-
-                let p = ui.painter();
-                let inner_r = (RADIUS_SM - 1.0) as u8;
-                if open_resp.hovered() {
-                    p.rect_filled(open_rect, CornerRadius { nw: inner_r, sw: inner_r, ne: 0, se: 0 }, t.fx.surface_raised);
-                }
-
-                // .file-badge
-                let brect = Rect::from_min_size(pos2(open_rect.left() + 10.0, open_rect.center().y - bh / 2.0), vec2(bw, bh));
-                p.rect_filled(brect, bh / 2.0, badge_bg);
-                p.galley(brect.center() - badge_g.size() / 2.0, badge_g, badge_fg);
-
-                // .file-meta: name + diffs on top line, path on bottom line
-                let meta_left = brect.right() + 8.0;
-                let top_y = open_rect.center().y - (name_g.size().y + path_g.size().y + 1.0) / 2.0;
-
-                p.galley(pos2(meta_left, top_y), name_g.clone(), t.text);
-                let mut dx = meta_left + name_g.size().x + 6.0;
-                if let Some(ag) = added_g {
-                    let aw = ag.size().x;
-                    let ah = ag.size().y;
-                    p.galley(pos2(dx, top_y + (name_g.size().y - ah) / 2.0), ag, t.success);
-                    dx += aw + 5.0;
-                }
-                if let Some(dg) = removed_g {
-                    let dh = dg.size().y;
-                    p.galley(pos2(dx, top_y + (name_g.size().y - dh) / 2.0), dg, t.danger);
-                }
-                p.galley(pos2(meta_left, top_y + name_g.size().y + 1.0), path_g, t.muted);
-
-                // Edit button (opens Editor tab)
-                let edit_bg = if edit_resp.hovered() { t.fx.surface_hover } else { mix(t.fx.agent[1], 0.14, t.fx.surface) };
-                p.rect_filled(edit_rect, CornerRadius { nw: 0, sw: 0, ne: inner_r, se: inner_r }, edit_bg);
-                p.vline(edit_rect.left(), edit_rect.y_range(), Stroke::new(1.0, t.line));
-                let eg = TextStyle::new(Family::Mono, Weight::W600, TEXT_XS).galley(ui, "Edit", t.accent);
-                p.galley(edit_rect.center() - eg.size() / 2.0, eg, t.accent);
-
-                if super::files::terminal_editor_menu(&open_resp.union(edit_resp.clone())) {
-                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Terminal });
-                } else if open_resp.clicked() {
-                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Default });
-                } else if edit_resp.clicked() {
-                    req = Some(FileOpenRequest { path: f.path.clone(), mode: FileOpenMode::Visual });
-                }
-            });
-    });
-
-    let rect = inner.response.rect;
-    ui.painter().set(
-        slot,
-        Shape::Vec(vec![
-            Shape::rect_filled(rect, CornerRadius::same(RADIUS_SM as u8), t.fx.surface),
-            Shape::rect_stroke(rect, CornerRadius::same(RADIUS_SM as u8), Stroke::new(1.0, t.fx.border), StrokeKind::Inside),
-        ]),
-    );
-    req
 }
 
 /// Cached per-turn derived structures (tool partition + extracted file touches with Myers diffs).
@@ -879,6 +776,7 @@ fn turn_content_hash(
     s: &AppState,
     turn: &[(usize, Part)],
     tool_parts: &[(usize, Part, &ToolCallRecord)],
+    waiting_for: &[&str],
 ) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.backend.hash(&mut h);
@@ -917,6 +815,7 @@ fn turn_content_hash(
     tool_parts.len().hash(&mut h);
     for &(_, _, tc) in tool_parts {
         tc.id.hash(&mut h);
+        waiting_for.contains(&tc.id.as_str()).hash(&mut h);
         tc.title.hash(&mut h);
         std::mem::discriminant(&tc.kind).hash(&mut h);
         std::mem::discriminant(&tc.status).hash(&mut h);
@@ -976,7 +875,10 @@ fn stream_parts(
     let clip = ui.clip_rect();
     let avail_w = ui.available_width();
     let avail_w_q = (avail_w * 2.0).round() as i32;
-    let fold_key = (fold.tools_expanded, fold.subagents_expanded, fold.files_mode as u8);
+    let fold_key = (fold.tools_expanded, fold.subagents as u8, fold.files_mode as u8);
+    let waiting_for: Vec<_> = s.pending_permission.iter().chain(&s.permission_queue)
+        .map(|req| req.tool_call_id.as_str())
+        .collect();
     let guide_sig = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for g in guide_cards {
@@ -1004,7 +906,7 @@ fn stream_parts(
             }
         }
 
-        let content_hash = turn_content_hash(s, &turn, &tool_parts);
+        let content_hash = turn_content_hash(s, &turn, &tool_parts, &waiting_for);
         let height_id = ui.scope_id().with(("turn-height", turn_idx));
         let top = ui.cursor().top();
         let height_key = (content_hash, avail_w_q, fold_key, t.dark, folded_bits, guide_sig);
@@ -1014,7 +916,7 @@ fn stream_parts(
         // rebuilding bubbles, shadows, markdown, tool cards, or file lists outside the viewport.
         if !is_live
             && let Some((cached_key, cached_h)) =
-                ui.data(|d| d.get_temp::<((u64, i32, (bool, bool, u8), bool, u64, u64), f32)>(height_id))
+                ui.data(|d| d.get_temp::<((u64, i32, (bool, u8, u8), bool, u64, u64), f32)>(height_id))
             && cached_key == height_key
             && cached_h > 0.0
         {
@@ -1074,7 +976,7 @@ fn stream_parts(
                     turn_markdown.push_str(markdown);
                 }
             }
-            let split = ToolPartition::partition(&records);
+            let split = ToolPartition::partition(&records, &waiting_for);
             let shell_changed = s
                 .turn_changed_files
                 .get(&turn_key)
@@ -1088,7 +990,7 @@ fn stream_parts(
         };
         let split = &derived.split;
         let touched = &derived.touched;
-        let tools = TurnTools { calls: &records, tree: &split.tree };
+        let tools = TurnTools { calls: &records, split };
 
         // Everything the agent did in the turn, under its avatar and name, along its line.
         let message = ui.push_id(("turn-message", turn_idx), |ui| {
@@ -1133,7 +1035,7 @@ fn stream_parts(
                             reading,
                             reading_mode,
                             guide_cards,
-                            fold.subagents_expanded,
+                            fold.subagents,
                             &mut out.cmds,
                         );
                     });

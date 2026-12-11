@@ -210,6 +210,10 @@ src/ui/menus/       floating menus copied from mobile: mod (keys, which is open,
                     modal; set in `setup::build_with`, framework popup until Acrux is built).
                     Model, mode and effort selections go to the active engine. "Always allow"
                     returns Claude's `permission_suggestions` (`orbit/backend.rs`).
+src/ui/stream/file_row.rs  Orbit-style conversation file row. Only the name and path scroll.
+                    File lists default to collapsed and open to changed files.
+src/ui/chat_subagents.rs  Active, idle and finished cards derived from tool status and approvals.
+                    Settings > Conversation UI sets the defaults for tools, sub-agents and files.
 src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings): mobile's sheet
                     with a tab rail. mod (sheet, rail, Save/Cancel), kit (mobile's controls),
                     form (the draft of AppConfig + Prefs: agents, budgets, bridges, editor,

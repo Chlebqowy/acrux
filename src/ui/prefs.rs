@@ -63,9 +63,9 @@ pub struct Prefs {
     pub effects: Option<super::fx::Effects>,
     /// Whether skills/tools used lists in chat messages start expanded (`true`) or collapsed (`false`).
     pub expand_tools_by_default: bool,
-    /// Whether finished sub-agents in chat messages start expanded (`true`) or collapsed (`false`).
-    pub expand_subagents_by_default: bool,
-    /// Default collapse mode for chat message file lists (`collapsed`, `changed-only`, `expanded`).
+    /// Which sub-agents are shown when their section follows the settings.
+    pub subagent_visibility: super::chat_subagents::SubagentVisibility,
+    /// Default collapse and filter for chat message file lists.
     pub files_fold_default: super::chat_fold::FilesFoldMode,
     /// The terminal editor for conversation files.
     pub editor: String,
@@ -124,8 +124,8 @@ impl Default for Prefs {
             fast_effects: false,
             effects: None,
             expand_tools_by_default: false,
-            expand_subagents_by_default: false,
-            files_fold_default: super::chat_fold::FilesFoldMode::Collapsed,
+            subagent_visibility: Default::default(),
+            files_fold_default: Default::default(),
             editor: "auto".to_owned(),
             shortcuts: Default::default(),
             peers: Vec::new(),
@@ -368,4 +368,22 @@ fn prefs_writer() -> Option<&'static std::sync::mpsc::Sender<SaveMsg>> {
             .map(|_| tx)
     })
     .as_ref()
+}
+
+#[cfg(test)]
+mod conversation_prefs_tests {
+    use super::*;
+    use crate::ui::{chat_fold::FilesFoldMode, chat_subagents::SubagentVisibility};
+
+    #[test]
+    fn conversation_preferences_round_trip_in_toml() {
+        let defaults: Prefs = toml::from_str("").unwrap();
+        assert_eq!(defaults.files_fold_default, FilesFoldMode::CollapsedChangedOnly);
+        assert_eq!(defaults.subagent_visibility, SubagentVisibility::ActiveOrIdle);
+
+        let saved: Prefs = toml::from_str("files_fold_default = \"expanded\"\nsubagent_visibility = \"active-only\"").unwrap();
+        let reloaded: Prefs = toml::from_str(&toml::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(reloaded.files_fold_default, FilesFoldMode::Expanded);
+        assert_eq!(reloaded.subagent_visibility, SubagentVisibility::ActiveOnly);
+    }
 }
