@@ -241,7 +241,7 @@ impl SecondaryPane {
             BackendKind::Agy => (crate::orbit::backend::AGY_DEFAULT_MODEL, "code"),
             BackendKind::Claude => (crate::orbit::backend::CLAUDE_DEFAULT_MODEL, "default"),
             BackendKind::Codex => (crate::orbit::backend::CODEX_DEFAULT_MODEL, "workspace-write"),
-            BackendKind::Kimi => ("kimi-k3.1-pro", "chat"),
+            BackendKind::Kimi => ("kimi-k3.1-pro", "manual"),
             BackendKind::Local => ("gemma4:12b", "chat"),
         };
         Self {

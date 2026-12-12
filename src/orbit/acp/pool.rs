@@ -58,6 +58,8 @@ impl AcpPool {
     /// skips cold start. Unhealthy or busy clients are shut down quietly instead.
     pub async fn recycle(&self, client: AcpClient) {
         if self.shutting_down.load(Ordering::Acquire)
+            // Kimi shares the client type; only `agy` processes may be reused.
+            || client.backend() != crate::orbit::backend::BackendKind::Agy
             || !client.is_alive()
             || !client.is_initialized()
             || client.has_pending().await

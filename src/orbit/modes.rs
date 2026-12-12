@@ -14,6 +14,9 @@
 //! - `codex` exposes `suggest`, `auto-edit`, `full-auto` (mapped to `--sandbox read-only` /
 //!   `workspace-write` / `danger-full-access`).
 //! - `local` exposes `code` (`coder` CLI) and `chat` (Ollama).
+//! - `kimi` (`kimi acp`) exposes `auto`, `manual` (ACP `default`), `yolo`, `plan`. Acrux only
+//!   auto-approves in `auto`: `yolo` still asks about sensitive actions. The direct Moonshot
+//!   API has the single mode `chat`.
 
 use serde_json::Value;
 
@@ -66,6 +69,31 @@ pub fn codex_orbit_modes() -> Vec<ModeOption> {
     ]
 }
 
+pub fn kimi_orbit_modes() -> Vec<ModeOption> {
+    vec![
+        ModeOption {
+            id: "auto".to_string(),
+            name: "Auto".to_string(),
+            description: "Run unattended, including sensitive operations".to_string(),
+        },
+        ModeOption {
+            id: "manual".to_string(),
+            name: "Manual".to_string(),
+            description: "Ask before edits and commands".to_string(),
+        },
+        ModeOption {
+            id: "yolo".to_string(),
+            name: "YOLO".to_string(),
+            description: "Approve routine operations automatically".to_string(),
+        },
+        ModeOption {
+            id: "plan".to_string(),
+            name: "Plan".to_string(),
+            description: "Read-only planning mode".to_string(),
+        },
+    ]
+}
+
 pub fn local_orbit_modes() -> Vec<ModeOption> {
     vec![
         ModeOption {
@@ -85,11 +113,7 @@ pub fn modes_for(backend: BackendKind) -> Vec<ModeOption> {
     match backend {
         BackendKind::Agy | BackendKind::Claude => standard_orbit_modes(),
         BackendKind::Codex => codex_orbit_modes(),
-        BackendKind::Kimi => vec![ModeOption {
-            id: "chat".to_string(),
-            name: "Chat".to_string(),
-            description: "Direct Moonshot API: replies only, no tools or file access".to_string(),
-        }],
+        BackendKind::Kimi => kimi_orbit_modes(),
         BackendKind::Local => local_orbit_modes(),
     }
 }
@@ -98,7 +122,8 @@ pub fn default_mode_for(backend: BackendKind) -> &'static str {
     match backend {
         BackendKind::Agy | BackendKind::Claude => "auto",
         BackendKind::Codex => "auto-edit",
-        BackendKind::Kimi | BackendKind::Local => "chat",
+        BackendKind::Kimi => "manual",
+        BackendKind::Local => "chat",
     }
 }
 
@@ -132,7 +157,14 @@ pub fn normalize_mode(backend: BackendKind, mode: &str) -> &'static str {
             "full-auto" | "danger-full-access" => "full-auto",
             _ => "auto-edit",
         },
-        BackendKind::Kimi => "chat",
+        BackendKind::Kimi => match trimmed.to_ascii_lowercase().as_str() {
+            "auto" => "auto",
+            "yolo" => "yolo",
+            "plan" => "plan",
+            // The direct API's only mode.
+            "chat" => "chat",
+            _ => "manual",
+        },
         BackendKind::Local => match trimmed.to_ascii_lowercase().as_str() {
             "code" | "coder-verify" => "code",
             _ => "chat",
@@ -146,7 +178,7 @@ pub fn mode_label(backend: BackendKind, mode: &str) -> String {
         .into_iter()
         .find(|m| m.id == norm)
         .map(|m| m.name)
-        .unwrap_or_else(|| norm.to_string())
+        .unwrap_or_else(|| if norm == "chat" { "Chat".to_string() } else { norm.to_string() })
 }
 
 /// Orbit mode -> `agy acp` `session/set_mode` `modeId` (`server.mjs` `mapAgyAcpMode`).
@@ -156,6 +188,16 @@ pub fn map_agy_acp_mode(mode: &str) -> &'static str {
     match normalize_orbit_mode(mode) {
         "plan" => "plan",
         "accept-edits" => "accept-edits",
+        _ => "default",
+    }
+}
+
+/// Orbit mode -> `kimi acp` `session/set_mode` `modeId` (`default`, `plan`, `auto`, `yolo`).
+pub fn map_kimi_acp_mode(mode: &str) -> &'static str {
+    match normalize_mode(BackendKind::Kimi, mode) {
+        "auto" => "auto",
+        "yolo" => "yolo",
+        "plan" => "plan",
         _ => "default",
     }
 }
@@ -217,6 +259,15 @@ pub fn is_auto_approve_mode(mode: &str) -> bool {
             m.as_str(),
             "auto" | "full-auto" | "yolo" | "bypass" | "bypasspermissions" | "danger-full-access"
         )
+}
+
+/// [`is_auto_approve_mode`] for one agent: Kimi's `yolo` only asks about sensitive actions, so
+/// whatever it does ask stays with the user.
+pub fn auto_approves(backend: BackendKind, mode: &str) -> bool {
+    match backend {
+        BackendKind::Kimi => normalize_mode(backend, mode) == "auto",
+        _ => is_auto_approve_mode(mode),
+    }
 }
 
 /// True when a permission request is actually an interactive user question

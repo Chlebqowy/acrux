@@ -296,7 +296,8 @@ impl AppConfig {
         }
         self.default_modes
             .get(kind.short_label())
-            .filter(|s| !s.trim().is_empty())
+            // `chat` is the direct API's mode (and was Kimi's only one before it had CLI modes).
+            .filter(|s| !s.trim().is_empty() && !(kind == BackendKind::Kimi && s.trim() == "chat"))
             .cloned()
     }
 

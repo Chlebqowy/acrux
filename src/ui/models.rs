@@ -274,7 +274,7 @@ pub(super) fn mode_options(state: &AppState) -> Vec<PickerOption> {
         BackendKind::Agy | BackendKind::Claude | BackendKind::Kimi => &[
             &["auto", "code"],
             &["manual", "default", "ask"],
-            &["accept-edits", "acceptEdits"],
+            &["accept-edits", "acceptEdits", "yolo"],
             &["plan"],
         ],
         BackendKind::Codex => &[

@@ -777,14 +777,16 @@ impl Core {
                 };
                 state.set_toast("Rollover 3/3: picking up handoff…");
                 send_prompt_to_active_backend(pickup_cmd, state, client, remote_srv).await;
-            // A linked computer keeps its own mode.
-            } else if !state.remote_peer {
+            // A linked computer keeps its own mode; the direct API has only `chat`.
+            } else if !state.remote_peer && !matches!(client, Some(AgentClient::Direct(_))) {
                 let fresh = AppConfig::load();
                 state.config.persist_agent_mode = fresh.persist_agent_mode;
                 state.config.default_modes = fresh.default_modes;
                 state.config.startup_modes = fresh.startup_modes;
                 let desired = state.new_session_settings.as_ref()
                     .map(|(_, mode)| mode.clone())
+                    // Carried over from a direct API session: not a Kimi CLI mode.
+                    .filter(|mode| state.backend != BackendKind::Kimi || mode != "chat")
                     .or_else(|| state.config.preferred_mode_for(state.backend))
                     .map(|m| crate::orbit::modes::normalize_mode(state.backend, &m))
                     .unwrap_or_else(|| crate::orbit::modes::normalize_mode(state.backend, &state.current_mode));
@@ -1045,6 +1047,7 @@ impl Core {
                 if session.backend == BackendKind::Agy
                     && !crate::orbit::direct_chat::is_direct_session(&session.id)
                     && let Some(AgentClient::Agy(c)) = client.as_ref()
+                    && c.backend() == BackendKind::Agy
                 {
                     let _ = c.session_load(&session.id, &cwd).await;
                 } else {

@@ -1351,7 +1351,7 @@ pub(crate) fn try_auto_approve_permission(
     state: &AppState,
     client: &Option<AgentClient>,
 ) -> bool {
-    if modes::is_question_permission(req) || !modes::is_auto_approve_mode(&state.current_mode) {
+    if modes::is_question_permission(req) || !modes::auto_approves(state.backend, &state.current_mode) {
         return false;
     }
     match client.as_ref() {
@@ -1376,7 +1376,7 @@ pub(crate) fn auto_approve_pending_permissions(
     state: &mut AppState,
     client: &Option<AgentClient>,
 ) {
-    if !modes::is_auto_approve_mode(&state.current_mode) {
+    if !modes::auto_approves(state.backend, &state.current_mode) {
         return;
     }
     let mut queued = std::collections::VecDeque::new();
@@ -1444,7 +1444,8 @@ pub(crate) async fn apply_mode_selection(
         mode_name.to_string()
     };
     state.current_mode = next_mode.to_string();
-    if state.config.persist_agent_mode {
+    // The direct API's `chat` must not become the CLI agent's saved mode.
+    if state.config.persist_agent_mode && !matches!(client.as_ref(), Some(AgentClient::Direct(_))) {
         state.config.set_saved_mode(state.backend, next_mode);
     }
     let claude_bypass_change = matches!(

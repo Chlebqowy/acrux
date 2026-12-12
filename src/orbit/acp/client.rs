@@ -109,6 +109,7 @@ enum PendingKind {
 struct SinkState {
     tx: Option<mpsc::UnboundedSender<AcpEvent>>,
     initialized: Option<(String, String)>,
+    backend: crate::orbit::backend::BackendKind,
 }
 
 type EventSink = Arc<std::sync::Mutex<SinkState>>;
@@ -129,6 +130,7 @@ pub struct AcpClient {
     child: Arc<Mutex<Option<Child>>>,
     alive: Arc<AtomicBool>,
     suppress_disconnect: Arc<AtomicBool>,
+    backend: crate::orbit::backend::BackendKind,
 }
 
 impl AcpClient {
@@ -137,7 +139,13 @@ impl AcpClient {
         cwd: &str,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Result<Self> {
-        Self::spawn_inner(agy_bin, &["acp", "--stdio"], cwd, Some(events_tx))
+        Self::spawn_inner(
+            agy_bin,
+            &["acp", "--stdio"],
+            cwd,
+            Some(events_tx),
+            crate::orbit::backend::BackendKind::Agy,
+        )
     }
 
     pub fn spawn_kimi(
@@ -145,12 +153,24 @@ impl AcpClient {
         cwd: &str,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Result<Self> {
-        Self::spawn_inner(kimi_bin, &["acp"], cwd, Some(events_tx))
+        Self::spawn_inner(
+            kimi_bin,
+            &["acp"],
+            cwd,
+            Some(events_tx),
+            crate::orbit::backend::BackendKind::Kimi,
+        )
     }
 
     /// Spawns a standby `agy acp --stdio` process with no attached event sink yet.
     pub fn spawn_standby(agy_bin: &str, cwd: &str) -> Result<Self> {
-        Self::spawn_inner(agy_bin, &["acp", "--stdio"], cwd, None)
+        Self::spawn_inner(
+            agy_bin,
+            &["acp", "--stdio"],
+            cwd,
+            None,
+            crate::orbit::backend::BackendKind::Agy,
+        )
     }
 
     fn spawn_inner(
@@ -158,6 +178,7 @@ impl AcpClient {
         args: &[&str],
         cwd: &str,
         events_tx: Option<mpsc::UnboundedSender<AcpEvent>>,
+        backend: crate::orbit::backend::BackendKind,
     ) -> Result<Self> {
         let resolved = crate::orbit::agents::find_on_path(bin)
             .map(|path| path.to_string_lossy().into_owned())
@@ -190,6 +211,7 @@ impl AcpClient {
         let sink: EventSink = Arc::new(std::sync::Mutex::new(SinkState {
             tx: events_tx,
             initialized: None,
+            backend,
         }));
         let alive = Arc::new(AtomicBool::new(true));
         let suppress_disconnect = Arc::new(AtomicBool::new(false));
@@ -277,7 +299,7 @@ impl AcpClient {
             if !suppress_clone.load(Ordering::Relaxed) {
                 emit(
                     &out_sink,
-                    AcpEvent::Disconnected("agy acp --stdio process exited".to_string()),
+                    AcpEvent::Disconnected(format!("{} ACP process exited", backend.short_label())),
                 );
             }
         });
@@ -290,6 +312,7 @@ impl AcpClient {
             child: Arc::new(Mutex::new(Some(child))),
             alive,
             suppress_disconnect,
+            backend,
         })
     }
 
@@ -437,13 +460,27 @@ impl AcpClient {
         Ok(())
     }
 
+    /// Which agent's ACP server this process is.
+    pub fn backend(&self) -> crate::orbit::backend::BackendKind {
+        self.backend
+    }
+
     pub fn session_cancel(&self, session_id: &str) -> Result<()> {
         self.send_notification("session/cancel", json!({ "sessionId": session_id }))
     }
 
     pub async fn session_set_mode(&self, session_id: &str, mode_id: &str) -> Result<()> {
-        let orbit_mode = crate::orbit::modes::normalize_orbit_mode(mode_id);
-        let acp_mode = crate::orbit::modes::map_agy_acp_mode(orbit_mode);
+        use crate::orbit::backend::BackendKind;
+        let (orbit_mode, acp_mode) = match self.backend {
+            BackendKind::Kimi => {
+                let mode = crate::orbit::modes::normalize_mode(BackendKind::Kimi, mode_id);
+                (mode, crate::orbit::modes::map_kimi_acp_mode(mode))
+            }
+            _ => {
+                let mode = crate::orbit::modes::normalize_orbit_mode(mode_id);
+                (mode, crate::orbit::modes::map_agy_acp_mode(mode))
+            }
+        };
         self.send_request(
             "session/set_mode",
             json!({
@@ -599,6 +636,7 @@ async fn dispatch_incoming(
             return;
         }
 
+        let backend = sink.lock().unwrap_or_else(|p| p.into_inner()).backend;
         let Some(events_tx) = sink.lock().unwrap_or_else(|p| p.into_inner()).tx.clone() else {
             return;
         };
@@ -607,11 +645,11 @@ async fn dispatch_incoming(
         match kind {
             Some(PendingKind::Initialize) => unreachable!(),
             Some(PendingKind::SessionNew) => {
-                emit_session_ready(None, result, events_tx);
+                emit_session_ready(None, result, events_tx, backend);
             }
             Some(PendingKind::SessionLoad { id, history }) => {
                 let _ = events_tx.send(AcpEvent::LocalHistory { id: id.clone(), events: history });
-                emit_session_ready(Some(id), result, events_tx);
+                emit_session_ready(Some(id), result, events_tx, backend);
             }
             Some(PendingKind::SessionList) => {
                 let mut sessions = Vec::new();
@@ -644,7 +682,7 @@ async fn dispatch_incoming(
                             .unwrap_or_default()
                             .to_string();
                         sessions.push(SessionSummary {
-                            backend: crate::orbit::backend::BackendKind::Agy,
+                            backend,
                             updated_ms: chrono::DateTime::parse_from_rfc3339(&updated_at)
                                 .map_or(0, |time| time.timestamp_millis()),
                             id,
@@ -679,7 +717,10 @@ fn emit_session_ready(
     fallback_id: Option<String>,
     result: &Value,
     events_tx: &mpsc::UnboundedSender<AcpEvent>,
+    backend: crate::orbit::backend::BackendKind,
 ) {
+    use crate::orbit::backend::BackendKind;
+
     let session_id = result
         .get("sessionId")
         .and_then(Value::as_str)
@@ -687,14 +728,41 @@ fn emit_session_ready(
         .or(fallback_id)
         .unwrap_or_else(|| "session".to_string());
 
-    // Orbit's standard four modes are the source of truth (same as agy-pocket/bridge/server.mjs):
-    // `agy` runs in `default` for both `auto` and `manual`, so raw ACP mode IDs must not overwrite
-    // the session's Orbit mode.
-    let modes = crate::orbit::modes::standard_orbit_modes();
-    let current_mode = None;
+    let (modes, current_mode) = if backend == BackendKind::Kimi {
+        let modes = result
+            .pointer("/modes/availableModes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|mode| {
+                Some(ModeOption {
+                    // Orbit's mode ids, so `current_mode` and saved modes match the list.
+                    id: crate::orbit::modes::normalize_mode(backend, mode.get("id")?.as_str()?).to_string(),
+                    name: mode.get("name")?.as_str()?.to_string(),
+                    description: mode
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let modes = if modes.is_empty() {
+            crate::orbit::modes::modes_for(backend)
+        } else {
+            modes
+        };
+        let current = result
+            .pointer("/modes/currentModeId")
+            .and_then(Value::as_str)
+            .map(|mode| crate::orbit::modes::normalize_mode(backend, mode).to_string());
+        (modes, current)
+    } else {
+        (crate::orbit::modes::standard_orbit_modes(), None)
+    };
 
     let mut models = Vec::new();
-    let current_model = result
+    let mut current_model = result
         .pointer("/models/currentModelId")
         .and_then(Value::as_str)
         .map(ToString::to_string);
@@ -726,6 +794,15 @@ fn emit_session_ready(
             });
         }
     }
+    if backend == BackendKind::Kimi {
+        let (config_models, config_current) = parse_config_models(result);
+        if !config_models.is_empty() {
+            models = config_models;
+        }
+        if config_current.is_some() {
+            current_model = config_current;
+        }
+    }
 
     let _ = events_tx.send(AcpEvent::SessionReady {
         session_id,
@@ -734,6 +811,42 @@ fn emit_session_ready(
         models,
         current_model,
     });
+}
+
+fn parse_config_models(result: &Value) -> (Vec<ModelOption>, Option<String>) {
+    let Some(option) = result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|option| option.get("category").and_then(Value::as_str) == Some("model"))
+    else {
+        return (Vec::new(), None);
+    };
+    let models = option
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| {
+            let id = model.get("value")?.as_str()?;
+            Some(ModelOption {
+                id: id.to_string(),
+                name: model.get("name").and_then(Value::as_str).unwrap_or(id).to_string(),
+                description: model
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                ..ModelOption::default()
+            })
+        })
+        .collect();
+    let current = option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    (models, current)
 }
 
 fn extract_plan_event(update: &Value, event: &AcpEvent) -> Option<AcpEvent> {

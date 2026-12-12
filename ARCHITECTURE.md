@@ -90,7 +90,8 @@ apphost/            `acrux-apphost`: holds other apps' windows (Win32 `SetParent
                     the tab). Its own crate because those calls need `unsafe`, which acrux forbids
 src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
-src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (Kimi uses `kimi acp`;
+src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (Kimi uses `kimi acp`, with
+                    its own modes in `modes.rs`: auto/manual/yolo/plan, auto-approving only in auto;
                     `acp/pool.rs` keeps warm `agy acp --stdio` processes and recycles idle ones
                     across switches/new sessions),
                     bridge, usage, cloud sync; core.rs runs one tab on tokio and publishes AppState snapshots.
