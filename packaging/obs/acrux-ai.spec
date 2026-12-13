@@ -1,0 +1,86 @@
+#
+# spec file for package acrux-ai (openSUSE Build Service)
+#
+# Built from source with vendored crates (vendor.tar.zst).
+#
+
+%global debug_package %{nil}
+
+Name:           acrux-ai
+Version:        1.0.0~pre
+Release:        1%{?dist}
+Summary:        Desktop workspace for coding agents
+License:        MIT
+URL:            https://github.com/Chlebqowy/acrux
+Source0:        %{name}-%{version}.tar.gz
+Source1:        vendor.tar.zst
+ExclusiveArch:  x86_64 aarch64
+
+BuildRequires:  cargo >= 1.95
+BuildRequires:  rust >= 1.95
+BuildRequires:  gcc
+BuildRequires:  gcc-c++
+BuildRequires:  pkg-config
+BuildRequires:  zstd
+BuildRequires:  desktop-file-utils
+BuildRequires:  hicolor-icon-theme
+BuildRequires:  pkgconfig(xkbcommon)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(x11)
+BuildRequires:  pkgconfig(xcursor)
+BuildRequires:  pkgconfig(xi)
+BuildRequires:  pkgconfig(xrandr)
+BuildRequires:  pkgconfig(fontconfig)
+
+# winit and wgpu load these at runtime. Resolve providers in the target distro.
+Requires:       libxkbcommon.so.0()(64bit), libwayland-client.so.0()(64bit)
+Requires:       libX11.so.6()(64bit), libXcursor.so.1()(64bit), libXi.so.6()(64bit), libXrandr.so.2()(64bit)
+Requires:       libGL.so.1()(64bit), libEGL.so.1()(64bit), libvulkan.so.1()(64bit)
+Requires:       hicolor-icon-theme
+Recommends:     xdg-desktop-portal
+
+%description
+Acrux AI is a desktop workspace for Antigravity, Claude Code, Codex, Kimi and
+local LLM coding agents, with tabs, an inspector, a code editor, built-in
+terminals, a file manager, usage analytics and embedded app tabs.
+
+%prep
+%autosetup -p1 -a1
+mkdir -p .cargo
+cat > .cargo/config.toml <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+
+%build
+export CARGO_PROFILE_RELEASE_LTO=false
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+export CARGO_PROFILE_RELEASE_STRIP=debuginfo
+cargo build --release --offline --locked -p acrux-ai --bins
+
+%install
+install -Dm755 target/release/acrux-ai "%{buildroot}%{_bindir}/acrux-ai"
+install -Dm644 packaging/linux/acrux-ai.desktop "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
+install -Dm644 assets/icon/acrux-ai.png "%{buildroot}%{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png"
+install -Dm755 packaging/restart-running.sh "%{buildroot}/usr/lib/acrux-ai/restart-running.sh"
+
+%check
+desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
+
+%post
+/usr/lib/acrux-ai/restart-running.sh
+
+%files
+%license LICENSE
+%doc THIRD_PARTY_NOTICES.txt
+%{_bindir}/acrux-ai
+/usr/lib/acrux-ai
+%{_datadir}/applications/acrux-ai.desktop
+%{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
+
+%changelog
+* Sun Dec 13 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.0.0~pre-1
+- Initial OBS package for Acrux AI 1.0.0-pre

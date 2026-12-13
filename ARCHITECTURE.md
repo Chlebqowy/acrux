@@ -49,6 +49,9 @@ builds the same artifacts for inspection.
   same spec and each distribution resolves the required shared-library providers.
 * `bash packaging/linux/appimage.sh VERSION target/release dist` produces one AppImage per
   app with pinned versions of appimagetool and the Type 2 runtime.
+* `bash packaging/obs/update.sh [OBS_PROJECT] [GIT_REF]` builds a source tarball and vendored
+  crate archive (`vendor.tar.zst`) and uploads `packaging/obs/acrux-ai.spec` + `_constraints` to
+  openSUSE Build Service (`home:Chlebqowy7/acrux-ai`).
 
 ## Android preview (`android/`)
 

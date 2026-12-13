@@ -5,7 +5,6 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 
 | Part | What | Size |
 |---|---|---|
-| [17](plan/17-release-sites.md) | Version tags, 1.0.0 prereleases, websites, packages | small |
 | [18](plan/18-meissa-parity.md) | Acrux's settings, modes and keybinds in Meissa | large |
 
 [plan/ideas.md](plan/ideas.md) has things that aren't decided yet. Don't start those without being asked.
