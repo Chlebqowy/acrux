@@ -143,13 +143,24 @@ Download the package for your system from [GitHub Releases](https://github.com/C
 | macOS | Open the `.pkg` for Apple Silicon (`arm64`) or Intel (`x86_64`). It installs both apps in Applications and both commands in `/usr/local/bin`. Meissa opens in Terminal. |
 | Ubuntu / Debian | Install the downloaded `amd64` or `arm64` packages with `sudo apt install ./acrux-ai_*.deb ./meissa_*.deb`. Ubuntu 22.04 is the build and test baseline. |
 | Fedora | Run `sudo dnf install ./*.fedora.*.rpm` with the downloaded packages for `x86_64` or `aarch64`. |
-| openSUSE Tumbleweed | Run `sudo zypper install --allow-unsigned-rpm ./*.opensuse.*.rpm` with the downloaded packages for `x86_64` or `aarch64`. |
+| openSUSE (OBS repo) | Add the [OBS repository](https://build.opensuse.org/package/show/home:Chlebqowy7/acrux-ai) (Tumbleweed, Slowroll, Leap 16.0) below and run `sudo zypper install acrux-ai`, or install the release `.opensuse.*.rpm` with `sudo zypper install --allow-unsigned-rpm`. |
 | Portable Linux | Download either app’s `.AppImage` for `x86_64` or `aarch64`, mark it executable, and run it. Use `--appimage-extract-and-run` if FUSE is unavailable. |
 
 Install either Linux package on its own by passing just that filename. The `.deb` and `.rpm`
 packages install commands on PATH and add entries to the desktop application menu. Windows installers
 are unsigned, and macOS packages are unsigned and
 unnotarized. Windows SmartScreen or macOS Gatekeeper may prompt or block installation.
+
+### openSUSE (OBS repository)
+
+Signed RPMs with automatic updates are built on [openSUSE Build Service](https://build.opensuse.org/package/show/home:Chlebqowy7/acrux-ai) (`home:Chlebqowy7/acrux-ai`):
+
+```sh
+# Tumbleweed (replace openSUSE_Tumbleweed with openSUSE_Slowroll or 16.0 for Leap 16.0)
+sudo zypper addrepo https://download.opensuse.org/repositories/home:/Chlebqowy7/openSUSE_Tumbleweed/home:Chlebqowy7.repo
+sudo zypper refresh
+sudo zypper install acrux-ai
+```
 
 ### Build and install from source
 

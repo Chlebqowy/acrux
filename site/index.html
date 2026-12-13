@@ -141,6 +141,13 @@
       </ul>
     </aside>
 
+    <h3 style="margin-top:var(--s6)">openSUSE (OBS repository)</h3>
+    <p>Install signed RPMs with automatic updates from the <a href="https://build.opensuse.org/package/show/home:Chlebqowy7/acrux-ai">openSUSE Build Service</a> (<code>home:Chlebqowy7/acrux-ai</code>):</p>
+<pre><span class="c"># openSUSE Tumbleweed (replace openSUSE_Tumbleweed with openSUSE_Slowroll or 16.0 for Leap 16.0)</span>
+<span class="p">$ </span>sudo zypper addrepo https://download.opensuse.org/repositories/home:/Chlebqowy7/openSUSE_Tumbleweed/home:Chlebqowy7.repo
+<span class="p">$ </span>sudo zypper refresh
+<span class="p">$ </span>sudo zypper install acrux-ai</pre>
+
     <h3 style="margin-top:var(--s6)">Or build from source</h3>
     <div class="install">
       <div>
