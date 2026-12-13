@@ -132,6 +132,10 @@ fn merged(mut remote: Prefs, local: &Prefs) -> Prefs {
     remote
 }
 
+fn parse_config(text: &str) -> Result<AppConfig, String> {
+    toml::from_str(text).map_err(|e| format!("Invalid config.toml: {e}"))
+}
+
 pub fn push(prefs: &Prefs, dotfiles: Option<PathBuf>) -> Result<String, String> {
     let config = crate::config_dir().ok_or("No config folder")?;
     let dir = checkout(&prefs.config_repo, &prefs.config_branch)?;
@@ -143,8 +147,7 @@ pub fn push(prefs: &Prefs, dotfiles: Option<PathBuf>) -> Result<String, String> 
             std::fs::write(dir.join(name), text).map_err(err)?;
         } else if name == "config.toml" && from.is_file() {
             // Rewritten, so fields this version dropped (an old bridge token) are not uploaded.
-            let cfg: AppConfig =
-                toml::from_str(&std::fs::read_to_string(&from).map_err(err)?).unwrap_or_default();
+            let cfg = parse_config(&std::fs::read_to_string(&from).map_err(err)?)?;
             let text = toml::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
             std::fs::write(dir.join(name), text).map_err(err)?;
         } else if from.is_file() {
@@ -175,6 +178,16 @@ pub fn pull(prefs: &Prefs, dotfiles: Option<PathBuf>) -> Result<String, String> 
         return Err("That branch holds no Acrux config yet: upload first".to_owned());
     }
     let err = |e: std::io::Error| e.to_string();
+    // Validate both documents before replacing any local files.
+    parse_config(&std::fs::read_to_string(dir.join("config.toml")).map_err(err)?)?;
+    let prefs_path = dir.join("prefs.toml");
+    let new_prefs = if prefs_path.is_file() {
+        let text = std::fs::read_to_string(prefs_path).map_err(err)?;
+        let remote: Prefs = toml::from_str(&text).map_err(|e| e.to_string())?;
+        Some(toml::to_string_pretty(&merged(remote, prefs)).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
     // `theme.toml` is chezmoi's here, so it is only filled in where missing.
     for name in FILES {
         let (from, to) = (dir.join(name), config.join(name));
@@ -185,10 +198,9 @@ pub fn pull(prefs: &Prefs, dotfiles: Option<PathBuf>) -> Result<String, String> 
             std::fs::copy(&to, config.join(format!("{name}.bak"))).map_err(err)?;
         }
         if name == "prefs.toml" {
-            let text = std::fs::read_to_string(&from).map_err(err)?;
-            let remote: Prefs = toml::from_str(&text).map_err(|e| e.to_string())?;
-            let text = toml::to_string_pretty(&merged(remote, prefs)).map_err(|e| e.to_string())?;
-            std::fs::write(&to, text).map_err(err)?;
+            if let Some(text) = &new_prefs {
+                std::fs::write(&to, text).map_err(err)?;
+            }
         } else {
             std::fs::copy(&from, &to).map_err(err)?;
         }
@@ -206,6 +218,11 @@ pub fn pull(prefs: &Prefs, dotfiles: Option<PathBuf>) -> Result<String, String> 
 mod tests {
     use super::*;
     use crate::ui::prefs::Peer;
+
+    #[test]
+    fn malformed_config_is_rejected_instead_of_syncing_defaults() {
+        assert!(parse_config("[invalid").is_err());
+    }
 
     #[test]
     fn tokens_stay_on_this_machine() {
