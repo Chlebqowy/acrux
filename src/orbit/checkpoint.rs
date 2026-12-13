@@ -6,7 +6,8 @@ use anyhow::Result;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PausedPaneSnapshot {
@@ -59,8 +60,17 @@ pub fn find_latest_handoff() -> Option<PathBuf> {
     best.map(|(p, _)| p)
 }
 
-/// Save complete state of all panes (messages, steps, tools, subagents, draft input, model/mode/effort)
-/// to `~/.config/agytui/paused-state.json` AND write a markdown handoff file in `~/.gemini/handoffs/`.
+fn write_snapshot(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path.parent().ok_or_else(|| anyhow::anyhow!("Missing checkpoint directory"))?;
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+/// Save the paused panes in the state directory and write a Markdown handoff.
 pub fn save_paused_state(state: &AppState) -> Result<PausedWorkspaceState> {
     let now = Local::now();
     let saved_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
@@ -96,30 +106,16 @@ pub fn save_paused_state(state: &AppState) -> Result<PausedWorkspaceState> {
         });
     }
 
-    let handoff_path = if let Some(hdir) = handoffs_dir() {
-        let _ = fs::create_dir_all(&hdir);
-        let p = hdir.join(&slug);
-        let md = render_pause_handoff_md(&saved_at, &panes);
-        let _ = fs::write(&p, md);
-        p.to_string_lossy().to_string()
-    } else {
-        String::new()
-    };
-
+    let path = paused_state_path().ok_or_else(|| anyhow::anyhow!("Missing state directory"))?;
+    let dir = handoffs_dir().ok_or_else(|| anyhow::anyhow!("Missing handoff directory"))?;
+    let handoff = dir.join(slug);
+    write_snapshot(&handoff, render_pause_handoff_md(&saved_at, &panes).as_bytes())?;
     let snapshot = PausedWorkspaceState {
         saved_at,
-        handoff_path,
+        handoff_path: handoff.to_string_lossy().into_owned(),
         panes,
     };
-
-    if let Some(path) = paused_state_path() {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let json_txt = serde_json::to_string_pretty(&snapshot)?;
-        fs::write(path, json_txt)?;
-    }
-
+    write_snapshot(&path, &serde_json::to_vec_pretty(&snapshot)?)?;
     Ok(snapshot)
 }
 
@@ -253,9 +249,6 @@ pub fn save_last_layout(state: &AppState) {
     let Some(path) = last_layout_path() else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
     let layout = LastWorkspaceLayout {
         primary: SavedPaneLayout {
             backend: state.backend,
@@ -273,7 +266,7 @@ pub fn save_last_layout(state: &AppState) {
         }),
     };
     if let Ok(txt) = serde_json::to_string_pretty(&layout) {
-        let _ = fs::write(path, txt);
+        let _ = write_snapshot(&path, txt.as_bytes());
     }
 }
 
@@ -296,5 +289,20 @@ pub fn mark_all_active_halted(
         if matches!(s.status, ToolCallStatus::InProgress | ToolCallStatus::Pending) {
             s.status = ToolCallStatus::Failed;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshots_replace_existing_files_and_report_invalid_destinations() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("nested/paused-state.json");
+        write_snapshot(&path, b"first").unwrap();
+        write_snapshot(&path, b"next").unwrap();
+        assert!(write_snapshot(&path.join("child"), b"invalid").is_err());
+        assert_eq!(fs::read(path).unwrap(), b"next");
     }
 }
