@@ -25,6 +25,32 @@ struct Conn {
     pending: Pending,
 }
 
+// A caller can drop its future before the host replies or the timeout fires.
+struct PendingCall<'a> {
+    pending: &'a Pending,
+    id: String,
+}
+
+impl Drop for PendingCall<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(&self.id);
+        }
+    }
+}
+
+impl Conn {
+    async fn request(&self, id: String, message: String) -> Result<Value, String> {
+        let (done, reply) = oneshot::channel();
+        self.pending.lock().map_err(|_| LOST.to_owned())?.insert(id.clone(), done);
+        let _call = PendingCall { pending: &self.pending, id };
+        self.tx.send(message).map_err(|_| LOST.to_owned())?;
+        tokio::time::timeout(TIMEOUT, reply).await
+            .map_err(|_| "The other computer didn't answer".to_owned())?
+            .map_err(|_| LOST.to_owned())
+    }
+}
+
 struct Shared {
     url: String,
     token: String,
@@ -113,16 +139,7 @@ impl PeerLink {
         let conn = self.connection().await?;
         let id = format!("link-{}", self.shared.next.fetch_add(1, Ordering::Relaxed));
         message["reqId"] = json!(id);
-        let (done, reply) = oneshot::channel();
-        if let Ok(mut pending) = conn.pending.lock() {
-            pending.insert(id.clone(), done);
-        }
-        conn.tx.send(message.to_string()).map_err(|_| LOST.to_owned())?;
-        let reply = tokio::time::timeout(TIMEOUT, reply).await;
-        if let Ok(mut pending) = conn.pending.lock() {
-            pending.remove(&id);
-        }
-        let reply = reply.map_err(|_| "The other computer didn't answer".to_owned())?.map_err(|_| LOST.to_owned())?;
+        let reply = conn.request(id, message.to_string()).await?;
         match reply["type"].as_str() {
             Some("bridge:error") => Err(reply["message"].as_str().unwrap_or("The other computer refused").to_owned()),
             _ => Ok(reply),
@@ -319,6 +336,20 @@ fn editor_tui_query(
 mod tests {
     use super::*;
     use crate::orbit::remote::pty::TuiRequest;
+
+    #[tokio::test]
+    async fn cancelled_and_unsent_requests_release_pending_entries() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let conn = Conn { tx, pending: Pending::default() };
+        tokio::select! {
+            _ = conn.request("one".into(), "request".into()) => panic!("unexpected reply"),
+            sent = rx.recv() => assert_eq!(sent.as_deref(), Some("request")),
+        }
+        assert!(conn.pending.lock().unwrap().is_empty());
+        drop(rx);
+        assert_eq!(conn.request("two".into(), String::new()).await.unwrap_err(), LOST);
+        assert!(conn.pending.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn editor_tui_query_matches_hosted_pty_parser() {
