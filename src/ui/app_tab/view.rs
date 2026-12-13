@@ -87,7 +87,7 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
     let top = area.top() + KEY_H + GAP;
     let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), area.bottom().max(top)));
     fx::work_surface(ui.painter(), win, t.work.background, t.fx.border, frost, Fx::of(ui.ctx()));
-    let host = clear_of(win.shrink(1.0 + 8.0), crate::ui::mode::guide_rect(ui.ctx()));
+    let host = crate::ui::mode::clear_of(win.shrink(1.0 + 8.0), crate::ui::mode::guide_rect(ui.ctx()));
     let ctx = ui.ctx().clone();
     let parent = crate::window::parent(&ctx);
     let place = (!covered && host.width() >= 1.0 && host.height() >= 1.0).then(|| place(&ctx, host));
@@ -126,15 +126,6 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
     actions
 }
 
-/// `host` without the part the mode guide covers: cut below it or beside it, whichever keeps
-/// more of the window.
-fn clear_of(host: Rect, guide: Option<Rect>) -> Rect {
-    let Some(guide) = guide.filter(|g| g.intersects(host)) else { return host };
-    let below = Rect::from_min_max(pos2(host.left(), (guide.bottom() + GAP).min(host.bottom())), host.max);
-    let beside = Rect::from_min_max(host.min, pos2((guide.left() - GAP).max(host.left()), host.bottom()));
-    if below.area() >= beside.area() { below } else { beside }
-}
-
 /// `rect` in the window's physical pixels, and on the screen in points (macOS docking).
 pub(super) fn place(ctx: &egui::Context, rect: Rect) -> apphost::Place {
     let ppp = ctx.pixels_per_point();
@@ -153,6 +144,7 @@ pub(super) fn place(ctx: &egui::Context, rect: Rect) -> apphost::Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::mode::clear_of;
     use egui::vec2;
 
     #[test]

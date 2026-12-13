@@ -4,7 +4,7 @@
 //! read where that part is drawn (the conversation's in `ui::conversation`). The tab strip hosts
 //! the single shared mode guide.
 
-use egui::{Align2, Id, Key, Ui, pos2, vec2};
+use egui::{Align2, Id, Key, Rect, Ui, pos2, vec2};
 
 use super::commands;
 use super::widgets::KeyCard;
@@ -162,6 +162,9 @@ const GUIDE_RECT: &str = "acrux-mode-guide-rect";
 const GUIDE_CARDS: &str = "acrux-mode-guide-cards";
 const GUIDE_FIT: &str = "acrux-mode-guide-fit";
 const STREAM_BOUNDS: &str = "acrux-mode-guide-stream-bounds";
+const GUIDE_ASIDE: &str = "acrux-mode-guide-aside";
+/// Least width Files mode keeps for its list beside the column of guide cards.
+const MIN_BESIDE_COLUMN: f32 = 240.0;
 /// Minimum height kept clear below the guide for the conversation (or shrunk/narrow pane)
 /// when the body cannot wrap beside the guide cards.
 const MIN_STREAM_BELOW: f32 = 130.0;
@@ -207,8 +210,26 @@ pub(super) fn set_stream_bounds(ctx: &egui::Context, stream: Id, bottom: f32, qu
     }
 }
 
+/// `host` without the part the mode guide covers: cut below it or beside it, whichever keeps
+/// more of it.
+pub(super) fn clear_of(host: Rect, guide: Option<Rect>) -> Rect {
+    let Some(guide) = guide.filter(|g| g.intersects(host)) else { return host };
+    let gap = 8.0;
+    let below = Rect::from_min_max(pos2(host.left(), (guide.bottom() + gap).min(host.bottom())), host.max);
+    let beside = Rect::from_min_max(host.min, pos2((guide.left() - gap).max(host.left()), host.bottom()));
+    if below.area() >= beside.area() { below } else { beside }
+}
+
+/// The part of the Files body to draw in: in Files mode the whole tab moves aside for the guide
+/// cards, so its surface stays a plain rectangle.
+pub(super) fn files_area(ctx: &egui::Context, body: Rect) -> Rect {
+    let aside = ctx.data(|d| d.get_temp::<bool>(Id::unique(GUIDE_ASIDE))).unwrap_or_default();
+    if aside { clear_of(body, guide_rect(ctx)) } else { body }
+}
+
 fn clear_guide(ctx: &egui::Context) {
     ctx.data_mut(|data| {
+        data.remove::<bool>(Id::unique(GUIDE_ASIDE));
         data.remove::<egui::Rect>(Id::unique(GUIDE_RECT));
         data.remove::<Vec<egui::Rect>>(Id::unique(GUIDE_CARDS));
     });
@@ -216,7 +237,7 @@ fn clear_guide(ctx: &egui::Context) {
 
 /// The switch card ("Change mode") stays visible while there is room above the queue/composer.
 /// Terminal, Files and Editor always show their mode card while active; other modes'
-/// cards follow keyboard entry. Narrow bodies stack the cards inside the body column instead of
+/// cards follow keyboard entry. Files mode stacks both in a column on the right. Narrow bodies stack the cards inside the body column instead of
 /// spilling over the sidebar, and short windows scroll the cards while leaving room for the
 /// conversation below when it cannot wrap beside them.
 pub fn guide(ui: &Ui, acrux: &Acrux) {
@@ -252,14 +273,16 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let t = &acrux.tokens;
     let body_w = strip.width().min(viewport.width());
     let pair_avail = ((body_w - gap) / 2.0).max(140.0);
-    let can_pair = !portrait && details && pair_avail >= 240.0;
+    // Files mode: one column on the right, with the file list beside it.
+    let column = acrux.mode == Mode::Files && details && body_w - pair_avail - gap >= MIN_BESIDE_COLUMN;
+    let can_pair = !column && !portrait && details && pair_avail >= 240.0;
     let two_col = acrux.mode == Mode::Terminal && fit == super::fx::GuideFit::Shrink;
-    let available = if can_pair { pair_avail } else { body_w.max(140.0) };
+    let available = if can_pair || column { pair_avail } else { body_w.max(140.0) };
     let switch_avail = if two_col && can_pair { ((body_w - gap) / 3.0).max(200.0) } else { available };
     let switches = commands::switch_guide();
     let rows: Vec<_> = switches.iter().map(|(key, title)| (key.as_str(), *title)).collect();
-    let switch = KeyCard::lay(ui, "Change mode", &rows, switch_avail, t);
-    let detail = details.then(|| {
+    let mut switch = KeyCard::lay(ui, "Change mode", &rows, switch_avail, t);
+    let mut detail = details.then(|| {
         let title = format!("{} mode", acrux.mode.label());
         let mut rows = commands::guide(acrux.mode);
         rows.push(("F1", "All keys and commands"));
@@ -270,6 +293,11 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
             KeyCard::lay(ui, &title, &rows, available, t)
         }
     });
+    if column && let Some(card) = &mut detail {
+        let width = card.size.x.max(switch.size.x);
+        card.size.x = width;
+        switch.size.x = width;
+    }
     let detail_width = detail.as_ref().map_or(0.0, |card| card.size.x);
     let switch_width = switch.size.x;
     let combined = detail_width + gap + switch_width;
@@ -277,7 +305,9 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let width = if beside { combined } else { detail_width.max(switch_width) };
     let right = strip.right().clamp(viewport.left() + width.min(viewport.width()), viewport.right());
     let guide_left = right - width;
-    let reserve_below = if agent_stream.is_some() {
+    let reserve_below = if column {
+        false
+    } else if agent_stream.is_some() {
         fit == super::fx::GuideFit::Shrink || !super::stream::fits_beside_guide(strip.left(), guide_left)
     } else {
         fit == super::fx::GuideFit::Shrink || guide_left - gap - strip.left() < 180.0
@@ -337,5 +367,6 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     ui.ctx().data_mut(|d| {
         d.insert_temp(Id::unique(GUIDE_RECT), area.response.rect);
         d.insert_temp(Id::unique(GUIDE_CARDS), cards);
+        d.insert_temp(Id::unique(GUIDE_ASIDE), acrux.mode == Mode::Files);
     });
 }

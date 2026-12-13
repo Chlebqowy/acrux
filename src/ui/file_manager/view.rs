@@ -56,6 +56,11 @@ pub fn show(
     tab_id: u64,
     keyboard_active: bool,
 ) -> Vec<FileAction> {
+    let area = crate::ui::mode::files_area(ui.ctx(), ui.available_rect_before_wrap());
+    let mut area_ui = ui.new_child(UiBuilder::new().max_rect(area));
+    area_ui.set_clip_rect(area.intersect(ui.clip_rect()));
+    let ui = &mut area_ui;
+
     let mut actions = Vec::new();
     if let Some(toast) = fm.poll() {
         actions.push(FileAction::Toast(toast));

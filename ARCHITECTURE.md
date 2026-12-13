@@ -202,6 +202,8 @@ src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`,
                     & folder-row buttons + `T`/`Shift+T`/`Alt+T`/`F5`), and full arrow-key
                     navigation (`↑`/`↓`/`←`/`→`/Enter/Bksp/Home/End/PgUp/PgDn + E/O/C/Del/N/R)
                     (`mod.rs`, `view.rs`, `ls_colors.rs`)
+                    In Files mode the guide cards stack in a right-hand column and the whole tab moves
+                    aside (`mode::files_area`; below the cards if too narrow) instead of notching its surface.
 src/ui/restart.rs   restart in place (`/restart`, `/restart now|cancel`): waits for running turns, approvals and
                     OSC 133 terminal commands; unsaved editor changes always block. `now` continues the cut-off
                     turns (`SavedTab::cut_off`). Agents and PTYs are children of the app, so none outlive it.
