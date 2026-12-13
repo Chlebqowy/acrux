@@ -231,7 +231,8 @@ src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings):
                     and drops decorative rendering. Save writes the
                     draft. Per-agent startup modes override the last-used mode for new sessions
                     and are saved separately from remembered modes. Config sync supports Claude,
-                    Gemini and Codex with a selected base branch. Directional operations share
+                    Gemini and Codex with a selected base branch, with built-in Claude → Gemini
+                    rules splitting under 22 KB (`orbit/sync/rules.rs`). Directional operations share
                     the background sync lock and branch conflicts stop the operation. Shown over the usage view
                     too (`menus::show_without_agent`)
 src/ui/system.rs    platform helpers for Settings: the install/sign-in command constants and reading
@@ -412,8 +413,9 @@ Nothing else (a saved `chezmoi` loads as Orbit). The choice is
 `orbit::theme::Theme::load(mode)` is loaded once into `Acrux::theme`; each frame
 `Tokens::build(&theme, world, hue, sat)` adds the agent (`for_engine` surfaces, the 4-stop ramp,
 the sky mesh from `theme_mesh`, nebula strength). `ThemeMode::agent_colors()` is false for
-Paper and Custom: they ignore the agent everywhere (tiles too), and the agent-colours
-switch lives only in Settings > Look. Editor, terminal and files keep the last agent's colours
+Paper and Custom: they ignore the agent everywhere (tiles too), except that in Custom an agent
+with its own scheme (`[agent]` in `custom-theme.toml`) takes those colours, applied in
+`Tokens::build_with_look`. The agent-colours switch lives only in Settings > Look. Editor, terminal and files keep the last agent's colours
 (`Acrux::last_agent`); their code surface is tinted by it. A change of theme or engine (incl. the agent-colours switch) doesn't snap:
 `fade::ColorFade` eases the shown `tokens` and the per-agent tile tokens from what is on screen
 to the new ones (`Tokens::lerp`; across dark/light the sky's glows and `detail`, and the text

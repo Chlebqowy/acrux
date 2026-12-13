@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
+mod rules;
 mod setup;
+pub use rules::{GEMINI_RULE_FILE_LIMIT, mirror_claude_to_gemini, read_gemini_rules, split_rules_by_section, write_gemini_rules};
 pub use setup::{BranchDirection, SetupAgent, SetupJob, config_sync};
 
 #[derive(Debug, Clone)]
@@ -21,6 +23,7 @@ const GEMINI_ALLOWLIST_GITIGNORE: &str = "\
 # Never tracked: antigravity-cli/brain transcripts, installation_id, logs, sandbox, handoffs, caches.
 /*
 !/.gitignore
+!/GEMINI.md
 !/sync-from-claude.ps1
 !/installed-tools.md
 !/projects-index.md
@@ -69,32 +72,8 @@ fn run_git(dir: &Path, args: &[&str]) -> (bool, String) {
     }
 }
 
-fn run_gemini_transform_script(gemini_dir: &Path) {
-    let script = gemini_dir.join("sync-from-claude.ps1");
-    if !script.is_file() {
-        return;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(&script)
-        .creation_flags(0x0800_0000);
-        let _ = cmd.output();
-    }
-    #[cfg(not(windows))]
-    {
-        let mut cmd = Command::new("pwsh");
-        cmd.args(["-NoProfile", "-NonInteractive", "-File"]).arg(&script);
-        let _ = cmd.output();
-    }
+fn run_gemini_transform_script(home: &Path, gemini_dir: &Path) {
+    rules::run_gemini_transform(home, gemini_dir);
 }
 
 /// Sync all configured repos in order (Cloud conversations -> Claude main -> Gemini forked branch).
@@ -303,8 +282,8 @@ fn sync_gemini_setup(cfg: &AppConfig, remote_url: Option<&str>) -> (bool, Option
         }
     }
 
-    // 1. Run Claude -> Gemini transform script so ~/.gemini stays in sync with ~/.claude
-    run_gemini_transform_script(&gemini_dir);
+    // 1. Run Claude -> Gemini transform (script or built-in split-rules mirror) so ~/.gemini stays in sync with ~/.claude
+    run_gemini_transform_script(&home, &gemini_dir);
 
     // 2. Fetch both origin/main (Claude) and origin/gemini
     let _ = run_git(&gemini_dir, &["fetch", "origin"]);
@@ -337,7 +316,7 @@ fn sync_gemini_setup(cfg: &AppConfig, remote_url: Option<&str>) -> (bool, Option
         if m_ok {
             merged_claude = true;
             // Re-run transform after pulling new Claude commits so plugin files match
-            run_gemini_transform_script(&gemini_dir);
+            run_gemini_transform_script(&home, &gemini_dir);
         } else {
             let _ = run_git(&gemini_dir, &["merge", "--abort"]);
         }
@@ -612,17 +591,23 @@ fn apply_portable_strip(root: &Path, is_gemini: bool, profile: PortableProfile) 
         remove_rel_path(root, "sync-from-claude.ps1");
     }
 
-    // Strip the `# Local AI tools` section from CLAUDE.md / AGENTS.md
-    let doc_rel = if is_gemini {
-        "config/plugins/claude-setup/rules/AGENTS.md"
+    // Strip the `# Local AI tools` section from CLAUDE.md or split Gemini plugin rules.
+    if is_gemini {
+        let content = rules::read_gemini_rules(root);
+        if !content.is_empty() {
+            let stripped = strip_local_ai_section(&content, profile);
+            let plugin_dir = root.join("config/plugins/claude-setup");
+            if stripped != content || plugin_dir.join("rules/AGENTS.md").is_file() {
+                let _ = rules::write_gemini_rules(&stripped, root, &plugin_dir);
+            }
+        }
     } else {
-        "CLAUDE.md"
-    };
-    let doc_path = root.join(doc_rel);
-    if let Ok(content) = fs::read_to_string(&doc_path) {
-        let stripped = strip_local_ai_section(&content, profile);
-        if stripped != content {
-            let _ = fs::write(&doc_path, stripped);
+        let doc_path = root.join("CLAUDE.md");
+        if let Ok(content) = fs::read_to_string(&doc_path) {
+            let stripped = strip_local_ai_section(&content, profile);
+            if stripped != content {
+                let _ = fs::write(&doc_path, stripped);
+            }
         }
     }
 }
@@ -680,5 +665,21 @@ mod tests {
         assert!(!phone.contains("zimage"));
         assert!(!phone.contains("LMMS"));
         assert!(phone.contains("# Installing tools"));
+    }
+
+    #[test]
+    fn portable_strip_updates_split_gemini_rules_below_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let plugin = root.join("config/plugins/claude-setup");
+        let sample = "# Local AI tools\n- **zimage**: GPU\n- **music**: LMMS\n\n# Core rules\nKeep it tidy.\n";
+        rules::write_gemini_rules(sample, root, &plugin).unwrap();
+
+        apply_portable_strip(root, true, PortableProfile::Phone);
+        let reassembled = rules::read_gemini_rules(root);
+        assert!(!reassembled.contains("zimage"));
+        assert!(!reassembled.contains("LMMS"));
+        assert!(reassembled.contains("# Core rules"));
+        assert!(plugin.join("rules/claude-01.md").is_file());
     }
 }

@@ -188,7 +188,7 @@ fn run_at(home: &Path, cfg: &AppConfig, job: SetupJob) -> SyncReport {
             ok &= agent != base;
             continue;
         }
-        match sync_target(&dir, &remote, agent, branch, base.branch(cfg), job) {
+        match sync_target(home, &dir, &remote, agent, branch, base, base.branch(cfg), job) {
             Ok(result) => details.push(format!("~/{0} ({branch}): {result}", agent.folder())),
             Err(error) => {
                 ok = false;
@@ -249,10 +249,12 @@ fn fetch(dir: &Path, remote: &str, branch: &str) -> Result<Option<String>, Strin
 }
 
 fn sync_target(
+    home: &Path,
     dir: &Path,
     remote: &str,
     agent: SetupAgent,
     branch: &str,
+    base_agent: SetupAgent,
     base: &str,
     job: SetupJob,
 ) -> Result<String, String> {
@@ -283,11 +285,17 @@ fn sync_target(
     if job == SetupJob::Pull {
         return Ok("Applied remote changes".to_owned());
     }
+    if agent != base_agent {
+        super::rules::mirror_base_instructions_to_target(home, base_agent, agent);
+    }
     if job == SetupJob::Both
         && branch != base
         && let Some(base_commit) = fetch(dir, remote, base)?
     {
         merge_local(dir, &base_commit)?;
+        if agent != base_agent {
+            super::rules::mirror_base_instructions_to_target(home, base_agent, agent);
+        }
     }
     stage_setup(dir, agent)?;
     let (clean, _) = run_git(dir, &["diff", "--cached", "--quiet"]);
@@ -578,5 +586,56 @@ mod tests {
         fs::write(dir.join("settings.json"), "{}").unwrap();
         stage_setup(&dir, SetupAgent::Claude).unwrap();
         assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]).unwrap(), "CLAUDE.md\nsettings.json");
+    }
+
+    #[test]
+    fn config_sync_mirrors_claude_rules_into_split_gemini_files() {
+        let home = tempfile::tempdir().unwrap();
+        let claude = home.path().join(".claude");
+        let gemini = home.path().join(".gemini");
+        fs::create_dir(&claude).unwrap();
+        fs::create_dir(&gemini).unwrap();
+        for (dir, branch) in [(&claude, "main"), (&gemini, "gemini")] {
+            git(dir, &["init", "--initial-branch", branch]).unwrap();
+            git(dir, &["config", "user.name", "Acrux Test"]).unwrap();
+            git(dir, &["config", "user.email", "acrux@example.invalid"]).unwrap();
+        }
+        let bare = home.path().join("remote.git");
+        git(home.path(), &["init", "--bare", bare.to_str().unwrap()]).unwrap();
+        let big = format!("# Section One\n{}\n# Section Two\nShort.\n", "line of rule text here.\n".repeat(1200));
+        fs::write(claude.join("CLAUDE.md"), big).unwrap();
+
+        let cfg = AppConfig {
+            setup_base_agent: SetupAgent::Claude,
+            sync_claude: true,
+            sync_gemini: true,
+            sync_codex: false,
+            setup_repo_url: bare.to_str().unwrap().to_owned(),
+            auto_publish_lite_branches: false,
+            ..AppConfig::default()
+        };
+        let rep = run_at(home.path(), &cfg, SetupJob::Push);
+        assert!(rep.ok, "{}", rep.details);
+
+        let rules_dir = gemini.join("config/plugins/claude-setup/rules");
+        let files: Vec<_> = fs::read_dir(&rules_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "md"))
+            .collect();
+        assert!(files.len() >= 3, "expected split files, got {}", files.len());
+        for path in &files {
+            assert!(
+                fs::metadata(path).unwrap().len() as usize <= super::super::GEMINI_RULE_FILE_LIMIT,
+                "{} exceeded 22 KB",
+                path.display()
+            );
+        }
+        assert!(
+            fs::read_to_string(gemini.join("GEMINI.md"))
+                .unwrap()
+                .contains("Global rules come from the claude-setup plugin")
+        );
     }
 }
