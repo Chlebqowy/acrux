@@ -2006,6 +2006,22 @@ pub fn discover_codex_sessions(limit: usize) -> Vec<SessionSummary> {
         .collect()
 }
 
+#[test]
+fn codex_session_summary_excludes_subagents_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout.jsonl");
+    for (payload, visible) in [
+        (serde_json::json!({"id":"legacy"}), true),
+        (serde_json::json!({"id":"parent","source":"exec"}), true),
+        (serde_json::json!({"id":"child","source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent"}}}}), false),
+    ] {
+        let row = serde_json::json!({"type":"session_meta","payload":payload});
+        std::fs::write(&path, row.to_string()).unwrap();
+        let summary = codex_session_summary(&path, std::time::UNIX_EPOCH);
+        assert_eq!(summary.is_some(), visible, "{row}");
+    }
+}
+
 fn codex_session_summary(path: &std::path::Path, mtime: std::time::SystemTime) -> Option<SessionSummary> {
     use std::io::BufRead;
 
@@ -2017,6 +2033,9 @@ fn codex_session_summary(path: &std::path::Path, mtime: std::time::SystemTime) -
         return None;
     }
     let payload = meta.get("payload")?;
+    if payload["source"].get("subagent").is_some() {
+        return None;
+    }
     let id = payload.get("id")?.as_str()?.to_owned();
     let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
     let title = rows.find_map(|row| {
