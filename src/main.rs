@@ -24,9 +24,9 @@ usage: acrux-ai [--config <file>] [--dump-config] [--restart]
 fn main() -> ExitCode {
     acrux::restart::remember_exe();
     let mut config_path = None;
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        match arg.to_string_lossy().as_ref() {
             "-h" | "--help" => {
                 println!("{HELP}");
                 return ExitCode::SUCCESS;
@@ -58,9 +58,9 @@ fn main() -> ExitCode {
                 };
             }
             "-c" | "--config" => match args.next() {
-                Some(path) => config_path = Some(path),
+                Some(path) => config_path = Some(std::path::PathBuf::from(path)),
                 None => {
-                    eprintln!("{arg} needs a file path\n\n{HELP}");
+                    eprintln!("{} needs a file path\n\n{HELP}", arg.to_string_lossy());
                     return ExitCode::from(2);
                 }
             },
@@ -99,7 +99,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(config_path: Option<&str>) -> Result<()> {
+fn run(config_path: Option<&std::path::Path>) -> Result<()> {
     let (mut config, load_error) = match config_path {
         None => (setup::config(), None),
         Some(path) => match Config::load(path) {
