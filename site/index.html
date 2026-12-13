@@ -58,19 +58,8 @@
     </ul>
     <ul class="shots shots-two">
       <li><figure><img src="shots/usage.webp" width="1440" height="900" loading="lazy" alt="Token analyser tab showing estimated API cost, total tokens, cache hit rate and per-model breakdowns across providers."><figcaption><b>Token analyser</b> across local transcripts</figcaption></figure></li>
-      <li><figure><img src="shots/app.webp" width="1440" height="900" loading="lazy" alt="App mode tab with a toolbar showing the hosted app and Fullscreen button, hosting another desktop application window inside Acrux."><figcaption><b>App mode</b> embeds another desktop window in a tab</figcaption></figure></li>
+      <li><figure><img src="shots/app.webp" width="1440" height="900" loading="lazy" alt="App mode tab hosting a live Firefox window inside Acrux, with the app toolbar (Fullscreen, Give back, Restart) alongside agent, editor and terminal tabs."><figcaption><b>App mode</b> embeds another desktop window in a tab</figcaption></figure></li>
     </ul>
-    <aside class="card callout" id="app-mode">
-      <span class="label vio">App mode docs</span>
-      <h3>Host docs, browsers or desktop tools right inside a tab</h3>
-      <p>App mode places another desktop application's native window inside an Acrux tab — handy for keeping API documentation, a browser preview, a database viewer or another editor next to your agent sessions.</p>
-      <ul>
-        <li><b>Open an app tab:</b> press <kbd>Ctrl+Space</kbd> then <kbd>N</kbd> → <b>App</b> (<kbd>P</kbd>), click <b>+</b> in the tab strip, or run <code>/new-tab app [command]</code>. Launch a new command or attach a window that is already open on your desktop.</li>
-        <li><b>Platforms:</b> Win32 child embedding on Windows, X11 / XWayland reparenting on Linux, and Accessibility docking on macOS.</li>
-        <li><b>Focus &amp; fullscreen:</b> click the frame to give the app keyboard input, press <kbd>Ctrl+Alt+F12</kbd> (<kbd>Ctrl+Alt+Shift+F12</kbd> on Linux) to release capture back to Acrux, and <kbd>Ctrl+Alt+F11</kbd> (or the toolbar <b>Fullscreen</b> button) to fill the Acrux window.</li>
-        <li><b>Clean handoff:</b> closing a tab closes apps Acrux started, while <b>Give back</b> hands an attached window back to the desktop untouched.</li>
-      </ul>
-    </aside>
   </section>
 
   <section id="features">
@@ -79,6 +68,8 @@
     <ul class="features">
       <li><h3>Five kinds of agent, one window</h3><p>Antigravity, Claude Code, Codex, Kimi and local LLMs, each through its own official tool (or optional direct HTTPS APIs) and your own sign-in. The window takes the colours of the agent you're looking at.</p></li>
       <li><h3>Tabs for everything</h3><p>Agent sessions, a code &amp; hex editor, VT100 terminals, a file manager, token usage analytics and embedded App tabs side by side. Pin, reorder, rename, and jump with <kbd>Ctrl+1…8</kbd>.</p></li>
+      <li><h3>App mode</h3><p>Embed another desktop app's native window — a browser preview, API docs, a database viewer or another editor — right inside an Acrux tab on Windows, Linux (X11/XWayland) and macOS, with fullscreen toggle and clean window handoff.</p></li>
+      <li><h3>Token usage &amp; cost analytics</h3><p>Inspect estimated API cost, total tokens, cache hit rate and per-model breakdowns across local Claude, Antigravity, Gemini and Codex transcripts with <kbd>F3</kbd>.</p></li>
       <li><h3>An inspector for what the agent is doing</h3><p>Plan steps with progress, active sessions, tool calls with diffs, sub-agents, and your 5-hour, 7-day and monthly usage limits.</p></li>
       <li><h3>A conversation made for reading</h3><p>Markdown with highlighted code, collapsible thinking, tools and skills used, and the files each turn changed, with exact diff line counts.</p></li>
       <li><h3>Keyboard first</h3><p>Every action is a command with a key and a <code>/name</code>. Modes for the composer, conversation, tabs, sidebar, inspector, files, terminal and editor, with their keys on screen.</p></li>

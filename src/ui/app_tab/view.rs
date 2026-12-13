@@ -29,12 +29,12 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
     let name = app.name();
 
     // 1. `.tui-toolbar`: the app's name, and what can be done with it on the right.
-    let shown = phase == Phase::Shown;
+    let shown = matches!(phase, Phase::Shown | Phase::Demo);
     let restart = TuiKey::new(if shown { "Restart" } else { "Start again" }, KeyLook::Tone(t.warning));
     let give_back = TuiKey::new("Give back", KeyLook::Tone(t.accent));
     let fullscreen = TuiKey::new("Fullscreen", KeyLook::Tone(t.accent));
     let close = TuiKey::new("Close tab", KeyLook::Tone(t.accent));
-    let restartable = app.restartable() && matches!(phase, Phase::Shown | Phase::Closed | Phase::Failed(_));
+    let restartable = matches!(phase, Phase::Demo) || (app.restartable() && matches!(phase, Phase::Shown | Phase::Closed | Phase::Failed(_)));
     let stuck = !app.restartable() && matches!(phase, Phase::Closed | Phase::Failed(_));
     let release_hint = format!("{RELEASE_CHORD} releases input");
     let release = TuiKey::new(&release_hint, KeyLook::Tone(t.accent));

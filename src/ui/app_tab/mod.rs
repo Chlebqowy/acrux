@@ -76,7 +76,11 @@ impl AppTab {
 
     /// For screenshots: shows the tab's frame, starts nothing.
     pub fn demo() -> Self {
-        let launch = Launch::parse("notepad").unwrap_or_default();
+        let cmd = std::env::var("ACRUX_DEMO_APP")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "notepad".to_owned());
+        let launch = Launch::parse(&cmd).unwrap_or_default();
         Self { demo: true, ..Self::launch(launch) }
     }
 
