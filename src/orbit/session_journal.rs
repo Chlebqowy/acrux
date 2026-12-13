@@ -159,6 +159,7 @@ impl PersistWorker {
 
 #[derive(Clone, Default)]
 pub(super) struct Journal {
+    pub(super) pending_title: Option<String>,
     pending: Vec<StoredEvent>,
     restored: Option<(BackendKind, String)>,
     queue_restored: Option<(BackendKind, String)>,
@@ -519,6 +520,36 @@ pub(super) fn restore(state: &mut AppState, id: &str, native: Vec<AcpEvent>) {
 mod tests {
     use super::*;
     use crate::orbit::config::AppConfig;
+
+    #[test]
+    fn first_prompt_follows_the_real_session_id() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.session_journal = Some(Journal::default());
+        state.session_id = Some("codex-live".into());
+        assert_eq!(state.name_session_from_prompt(Some("Fix the sidebar")), None);
+        assert_eq!(state.name_session_from_prompt(Some("Second prompt")), None);
+        state.handle_acp_event(AcpEvent::SessionReady {
+            session_id: "real-id".into(),
+            modes: vec![],
+            current_mode: None,
+            models: vec![],
+            current_model: None,
+        });
+        state.sessions[0].title = "[Acrux runtime] You are running inside Acrux".into();
+        let (id, title) = state.name_session_from_prompt(None).unwrap();
+        assert_eq!(id, "real-id");
+        assert_eq!(title, "Fix the sidebar");
+        assert_eq!(state.name_session_from_prompt(Some("Later")), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("metadata.json");
+        let mut meta = crate::orbit::session_meta::SessionMeta::default();
+        meta.rename(state.backend, &id, &title).unwrap();
+        meta.save_to(&file).unwrap();
+        state.sessions[0].title = "Codex session".into();
+        crate::orbit::session_meta::SessionMeta::load_from(&file).apply_all(&mut state.sessions);
+        assert_eq!(state.sessions[0].title, "Fix the sidebar");
+    }
 
     #[tokio::test]
     async fn persist_worker_barrier_and_finish_complete_without_blocking() {

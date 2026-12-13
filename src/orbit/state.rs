@@ -2295,17 +2295,31 @@ impl AppState {
     /// Orbit's automatic naming (`_runPrompt` in `agy-pocket/bridge/server.mjs`): a prompt names
     /// the current session while it still has a placeholder title. A phone's bridge names its own
     /// sessions. Returns the session id and its new title.
-    pub(crate) fn name_session_from_prompt(&mut self, prompt: &str) -> Option<(String, String)> {
+    pub(crate) fn name_session_from_prompt(&mut self, prompt: Option<&str>) -> Option<(String, String)> {
         if self.remote_peer {
             return None;
         }
-        let id = self.session_id.clone()?;
         let backend = self.backend;
-        let row = self.sessions.iter_mut().find(|row| row.matches(backend, Some(&id)))?;
-        let title = crate::orbit::session_meta::auto_title(prompt);
-        if title.is_empty() || !crate::orbit::session_meta::is_placeholder(&row.title, &row.cwd) {
+        let row = self.session_id.as_deref()
+            .filter(|id| !super::session_journal::is_placeholder_id(id))
+            .and_then(|id| self.sessions.iter_mut().find(|row| row.matches(backend, Some(id))));
+        let pending = self.session_journal.as_mut().map(|journal| &mut journal.pending_title);
+        let Some(row) = row else {
+            if let (Some(slot), Some(prompt)) = (pending, prompt) {
+                slot.get_or_insert_with(|| super::session_meta::auto_title(prompt));
+            }
+            return None;
+        };
+        let deferred = pending.and_then(Option::take);
+        let overlay_title = deferred.is_some() && row.title.starts_with("[Acrux runtime]");
+        if !overlay_title && !super::session_meta::is_placeholder(&row.title, &row.cwd) {
             return None;
         }
+        let title = deferred.or_else(|| prompt.map(super::session_meta::auto_title))?;
+        if title.is_empty() {
+            return None;
+        }
+        let id = row.id.clone();
         row.title.clone_from(&title);
         Some((id, title))
     }

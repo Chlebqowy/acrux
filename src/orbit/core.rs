@@ -20,6 +20,24 @@ use crate::orbit::session_usage::Transcript;
 use crate::orbit::state::{AppState, PickerKind, PickerOption, RolloverPhase, SidebarSection};
 use crate::orbit::usage::{AUTO_REFRESH_INTERVAL, IDLE_REFRESH_INTERVAL, LimitsSnapshot, UsageCommand, UsageTracker, now_ms};
 
+fn update_prompt_title(
+    state: &mut AppState,
+    prompt: Option<&str>,
+    persist: bool,
+    worker: &super::session_journal::PersistWorker,
+    bins: &BinPaths,
+) {
+    if let Some((id, title)) = state.name_session_from_prompt(prompt) && persist {
+        let backend = state.backend;
+        worker.enqueue_name_from_prompt(backend, id.clone(), title.clone());
+        bins.sessions.send_modify(|saved| {
+            if let Some(row) = saved.iter_mut().find(|row| row.matches(backend, Some(&id))) {
+                row.title = title;
+            }
+        });
+    }
+}
+
 /// What the UI asks a tab to do.
 #[derive(Debug, Clone)]
 pub enum Cmd {
@@ -744,6 +762,7 @@ impl Core {
         }
 
         if got_session_ready {
+            update_prompt_title(state, None, !self.demo, persist_worker, bins);
             if !self.demo && !state.remote_peer
                 && let Some(sid) = state.session_id.clone()
             {
@@ -1076,17 +1095,7 @@ impl Core {
                     )
                     .await;
                 } else {
-                    if let Some((id, title)) = state.name_session_from_prompt(&trimmed)
-                        && persist
-                    {
-                        let backend = state.backend;
-                        persist_worker.enqueue_name_from_prompt(backend, id.clone(), title.clone());
-                        bins.sessions.send_modify(|saved| {
-                            if let Some(row) = saved.iter_mut().find(|s| s.matches(backend, Some(&id))) {
-                                row.title = title;
-                            }
-                        });
-                    }
+                    update_prompt_title(state, Some(&trimmed), persist, persist_worker, bins);
                     state.randomize_thinking_anim();
                     state.fixed_turn_elapsed_secs = None;
                     send_prompt_to_active_backend(trimmed, state, client, remote_srv).await;
