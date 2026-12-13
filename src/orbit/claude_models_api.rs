@@ -119,6 +119,22 @@ pub(crate) struct ParsedUrl {
     pub path_and_query: String,
 }
 
+impl ParsedUrl {
+    pub(crate) fn host_header(&self) -> String {
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        let default_port = if self.https { 443 } else { 80 };
+        if self.port == default_port {
+            host
+        } else {
+            format!("{host}:{}", self.port)
+        }
+    }
+}
+
 pub(crate) fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
     let trimmed = raw.trim();
     let (https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
@@ -139,7 +155,8 @@ pub(crate) fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
         let (h, after) = rest_bracket.split_once(']').ok_or("Invalid IPv6 host.")?;
         let port = match after.strip_prefix(':') {
             Some(p) => p.parse::<u16>().map_err(|_| "Invalid port.")?,
-            None => if https { 443 } else { 80 },
+            None if after.is_empty() => if https { 443 } else { 80 },
+            None => return Err("Invalid IPv6 host suffix.".into()),
         };
         (h.to_owned(), port)
     } else if let Some((h, p)) = authority.rsplit_once(':') {
@@ -166,12 +183,7 @@ pub(crate) async fn execute_get<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let host_header = if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80)
-    {
-        parsed.host.clone()
-    } else {
-        format!("{}:{}", parsed.host, parsed.port)
-    };
+    let host_header = parsed.host_header();
     let mut head = format!(
         "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n",
         parsed.path_and_query, host_header
@@ -292,6 +304,15 @@ mod tests {
         assert_eq!(models[0].description, "Models API");
         assert_eq!(models[1].id, "claude-custom-preview");
         assert_eq!(models[1].name, "claude-custom-preview");
+    }
+
+    #[test]
+    fn ipv6_host_header_keeps_brackets_and_nondefault_port() {
+        let parsed = parse_url("http://[::1]:8080/v1/models").unwrap();
+        assert_eq!(parsed.host, "::1");
+        assert_eq!(parsed.host_header(), "[::1]:8080");
+        assert_eq!(parse_url("https://[::1]/").unwrap().host_header(), "[::1]");
+        assert!(parse_url("http://[::1]oops/").is_err());
     }
 
     #[test]

@@ -405,11 +405,7 @@ async fn execute_http<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let host_header = if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80) {
-        parsed.host.clone()
-    } else {
-        format!("{}:{}", parsed.host, parsed.port)
-    };
+    let host_header = parsed.host_header();
     let mut head = format!(
         "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n",
         parsed.path_and_query,
