@@ -278,7 +278,8 @@ src/orbit/session_store.rs  local transcripts and per-session queued prompts in 
                     store by `(mtime, len)`. Legacy title overrides and removals
                     move to `session-meta.json` with a `sessions.metadata-v0.json` backup.
 src/orbit/session_journal.rs  batches live transcript updates per tab, persists queued prompts on every queue change (with a `SavedTab.queued` fallback before a real session ID arrives), restores them as queued bubbles on reopen and auto-drains FIFO once the session is ready, and replays stored history
-                    through the same app state handlers. `acp/transcript.rs` encodes and decodes
+                    through the same app state handlers. Restore waits for native transcript backfill
+                    to finish before live events can append. `acp/transcript.rs` encodes and decodes
                     the Orbit update objects. The shared catalog scans native history and saved
                     rows on launch and once per minute. Every local tab, active or in the background,
                     merges the catalog without dropping rows missing from an individual scan.
