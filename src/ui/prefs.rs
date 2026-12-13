@@ -13,6 +13,8 @@ pub struct Prefs {
     pub ephemeral: bool,
     /// Accent colours and sky follow the active tab's engine; off = Acrux gold everywhere.
     pub per_agent_colors: bool,
+    /// Window and launcher icon, in any agent's colours.
+    pub app_icon: super::app_icon::AppIcon,
     /// Selecting text copies it, like a terminal.
     pub copy_on_select: bool,
     /// Cards in the conversation's corner when an agent in another tab finishes or waits.
@@ -102,6 +104,7 @@ impl Default for Prefs {
         Self {
             ephemeral: false,
             per_agent_colors: true,
+            app_icon: Default::default(),
             copy_on_select: true,
             notify_in_app: true,
             notify_timeout_secs: 10,

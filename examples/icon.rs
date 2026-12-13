@@ -2,7 +2,7 @@
 //! with the Acrux mark on top, clipped to a rounded square. Offscreen (wgpu), no window.
 //!
 //! ```sh
-//! cargo run --example icon     # writes assets/icon/acrux-ai.png (256 px) and acrux-ai.ico
+//! cargo run --example icon     # writes assets/icon/acrux-ai{,-<engine>}.png (256 px) and acrux-ai.ico
 //! cargo run --example icon -- --meissa   # Meissa's icon: meissa/assets/meissa.png
 //! ```
 //!

@@ -25,8 +25,8 @@ const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 const MEISSA_HUE: f32 = 200.0;
 const MEISSA_SAT: f32 = 0.5;
 
-/// The engines Meissa draws its icon for, and the file suffix of each.
-const MEISSA_ENGINES: [(BackendKind, &str); 5] =
+/// The engines the icons are drawn for, and the file suffix of each.
+const ENGINES: [(BackendKind, &str); 5] =
     [(BackendKind::Agy, "agy"), (BackendKind::Claude, "claude"), (BackendKind::Codex, "codex"), (BackendKind::Kimi, "kimi"), (BackendKind::Local, "local")];
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,7 +37,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("meissa/assets");
         let general = Tokens::build(&Theme::deep_space(), None, MEISSA_HUE, MEISSA_SAT);
         save_256(render(general, true)?, &dir.join("meissa.png"))?;
-        for (kind, name) in MEISSA_ENGINES {
+        for (kind, name) in ENGINES {
             let tokens = Tokens::build(&Theme::deep_space(), Some(kind), 0.0, MEISSA_SAT);
             save_256(render(tokens, true)?, &dir.join(format!("meissa-{name}.png")))?;
         }
@@ -48,6 +48,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icon");
     std::fs::create_dir_all(&dir)?;
     save_256(full.clone(), &dir.join("acrux-ai.png"))?;
+    // The same icon in each engine's colours (Settings -> Look -> App icon).
+    for (kind, name) in ENGINES {
+        let tokens = Tokens::build(&Theme::deep_space(), Some(kind), 0.0, 1.0);
+        save_256(render(tokens, false)?, &dir.join(format!("acrux-ai-{name}.png")))?;
+    }
 
     let frames = ICO_SIZES
         .iter()

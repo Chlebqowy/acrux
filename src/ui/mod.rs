@@ -1,6 +1,7 @@
 //! Acrux's shell: tabs (agent sessions and the usage view), the shared frame state, and the
 //! regions drawn by the template's components (`setup.rs` wires them into the layout).
 
+pub mod app_icon;
 pub mod app_tab;
 pub mod callout;
 pub mod chat_files;
@@ -356,6 +357,10 @@ impl Acrux {
         let prefs = if demo.is_some() { Prefs::demo() } else { Prefs::load() };
         crate::orbit::notify::set_system_enabled(prefs.notify_system);
         dotfiles::set(&prefs.dotfiles);
+        // The window starts with the default one; reinstalling resets the launcher's too.
+        if prefs.app_icon != app_icon::AppIcon::Default {
+            prefs.app_icon.apply(ctx);
+        }
         let repaint_ctx = ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || repaint_ctx.request_repaint());
         let (toast_tx, toast_rx) = mpsc::unbounded_channel();

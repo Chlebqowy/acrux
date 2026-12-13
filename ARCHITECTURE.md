@@ -181,6 +181,8 @@ src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [
                     The toolbar can switch to a temporary one-leaf layout that fills Acrux's
                     client area; `FULLSCREEN_CHORD` toggles it independently of input capture.
                     X11 check: `apphost/examples/x11_keys.rs` under `xvfb-run` (needs xterm, xdotool).
+src/ui/app_icon.rs  Settings -> Look -> App icon: the icon in any agent's colours (PNGs from
+                    `cargo run --example icon`), set on the window and, on Linux, in hicolor
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),

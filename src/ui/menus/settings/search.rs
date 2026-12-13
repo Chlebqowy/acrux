@@ -24,6 +24,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::Look, "Theme", "colour color dark light paper appearance shape"),
     (SettingsTab::Look, "Custom colours", "color background surface accent text"),
     (SettingsTab::Look, "Agent colours", "color gold per agent"),
+    (SettingsTab::Look, "App icon", "launcher window logo claude antigravity agy codex kimi local"),
     (SettingsTab::Look, "Quick accent override", "color accent rust cobalt gold cyan ember violet emerald"),
     (SettingsTab::Look, "Shapes, surfaces & backdrop", "corners sharp crisp rounded pill border weight glass solid framed sky flat zoom scale"),
     (SettingsTab::Look, "Speech bubble", "message prompt chat user bubble shape style alignment color colour"),

@@ -14,6 +14,7 @@ use crate::orbit::backend::BackendKind;
 use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::theme::{SCHEME_AGENTS, SCHEME_LABELS, Theme, scheme_index};
 use crate::ui::Acrux;
+use crate::ui::app_icon::AppIcon;
 use crate::ui::fx::Effects;
 use crate::ui::icons::Icon;
 use crate::ui::look::{
@@ -90,6 +91,21 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
                     "When off, every agent uses Acrux gold. Paper always keeps one accent; Custom does unless an agent has colours of its own.",
                     t,
                 );
+            });
+            field(ui, "App icon", t, |ui| {
+                row(ui, |ui| {
+                    for icon in AppIcon::ALL {
+                        let agent = icon.backend().map(Icon::agent);
+                        if pill(ui, agent, icon.label(), acrux.prefs.app_icon == icon, t)
+                            && acrux.prefs.app_icon != icon
+                        {
+                            acrux.prefs.app_icon = icon;
+                            prefs_changed = true;
+                            icon.apply(ui.ctx());
+                        }
+                    }
+                });
+                hint(ui, "The window and launcher icon in any agent's colours (Acrux is the default).", t);
             });
             field(ui, "Quick accent override", t, |ui| {
                 row(ui, |ui| {
