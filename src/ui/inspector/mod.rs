@@ -23,6 +23,7 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 
 use super::Shell;
+use super::panel_width::Panel;
 use super::fx::Fx;
 use super::glass::{self, Edge};
 use super::style::Tokens;
@@ -234,6 +235,7 @@ impl Component for Inspector {
                 limits,
             };
             acts.extend(draw(ui, rect, &view));
+            Panel::Inspector.resize(ui, acrux, cx.focused);
             acrux.inspector.reveal = false;
             if acts.iter().any(|act| matches!(act, Act::Leave | Act::SwitchTab(_))) {
                 cx.emit(Action::Focus(Name::from_static("body")));
@@ -249,9 +251,9 @@ impl Component for Inspector {
         true
     }
 
-    fn measure(&self, request: Measure, _cx: &MeasureCx<'_>) -> Option<f32> {
+    fn measure(&self, request: Measure, cx: &MeasureCx<'_>) -> Option<f32> {
         match request {
-            Measure::Width { .. } => Some(if self.shell.inspector_shown() { WIDTH } else { 0.0 }),
+            Measure::Width { .. } => Some(self.shell.panel_width(Panel::Inspector, cx.painter.ctx().content_rect().width())),
             Measure::Height { .. } => None,
         }
     }

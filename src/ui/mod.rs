@@ -31,6 +31,7 @@ pub mod notices;
 pub mod paint;
 pub mod prefs;
 pub mod restart;
+mod panel_width;
 pub mod sidebar;
 pub(crate) mod shortcuts;
 pub mod stream;
@@ -98,23 +99,13 @@ impl Shell {
         if self.demo.is_some() { Prefs::demo() } else { Prefs::load() }
     }
 
-    /// Whether the inspector (right sidebar) is shown (before the first frame: the saved
-    /// preference).
-    pub fn inspector_shown(&self) -> bool {
-        match self.cell.try_borrow() {
-            Ok(slot) => slot.as_ref().map_or_else(|| self.saved_prefs().show_inspector, |acrux| acrux.prefs.show_inspector),
-            Err(_) => true,
-        }
-    }
-
-    /// Whether the sidebar is expanded (before the first frame: the saved preference).
-    pub fn sidebar_shown(&self) -> bool {
+    fn panel_width(&self, panel: panel_width::Panel, window: f32) -> f32 {
         match self.cell.try_borrow() {
             Ok(slot) => slot.as_ref().map_or_else(
-                || self.saved_prefs().show_sidebar,
-                |acrux| acrux.prefs.show_sidebar,
+                || panel.measure(&self.saved_prefs(), window),
+                |acrux| panel.measure(&acrux.prefs, window),
             ),
-            Err(_) => true,
+            Err(_) => sidebar::WIDTH,
         }
     }
 }

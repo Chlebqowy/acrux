@@ -24,6 +24,7 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Rect, Ui, pos2};
 
 use super::Shell;
+use super::panel_width::Panel;
 use super::cloud::CloudState;
 use super::commands;
 use super::style::Tokens;
@@ -503,6 +504,7 @@ impl Component for Sidebar {
             glass::panel(ui, rect, view.t, Edge::Right, acrux.sky_clock, acrux.busy > 0.01);
             if acrux.prefs.show_sidebar {
                 acts.extend(draw(ui, rect, &view));
+                Panel::Sidebar.resize(ui, acrux, mine);
             } else {
                 acts.extend(foot::rail(ui, rect, &view));
             }
@@ -541,9 +543,9 @@ impl Component for Sidebar {
         true
     }
 
-    fn measure(&self, request: Measure, _cx: &MeasureCx<'_>) -> Option<f32> {
+    fn measure(&self, request: Measure, cx: &MeasureCx<'_>) -> Option<f32> {
         match request {
-            Measure::Width { .. } => Some(if self.shell.sidebar_shown() { WIDTH } else { RAIL }),
+            Measure::Width { .. } => Some(self.shell.panel_width(Panel::Sidebar, cx.painter.ctx().content_rect().width())),
             Measure::Height { .. } => None,
         }
     }

@@ -30,6 +30,8 @@ pub struct Prefs {
     pub restarting: bool,
     pub show_sidebar: bool,
     pub show_inspector: bool,
+    pub sidebar_width: f32,
+    pub inspector_width: f32,
     /// Keep the mode-switch shortcuts on screen, even while typing.
     pub show_mode_tips: bool,
     /// How panes adjust around floating mode-guide cards (`morph` or `shrink`).
@@ -109,6 +111,8 @@ impl Default for Prefs {
             restarting: false,
             show_sidebar: true,
             show_inspector: true,
+            sidebar_width: super::sidebar::WIDTH,
+            inspector_width: super::sidebar::WIDTH,
             show_mode_tips: true,
             guide_fit: super::fx::GuideFit::Morph,
             sidebar_split: 0.45,
