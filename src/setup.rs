@@ -326,7 +326,9 @@ impl Component for Body {
                         if let Some(req) = open_file {
                             let path = files::resolve(&state.cwd, &req.path);
                             if req.mode == stream::FileOpenMode::Terminal {
-                                acrux.open_terminal_editor(&path, files::split_location(&req.path).1);
+                                let (raw, line) = files::split_location(&req.path);
+                                let target = if state.remote_peer { std::path::PathBuf::from(raw) } else { path };
+                                acrux.open_terminal_editor(&target, line);
                             } else if acrux.demo.is_some() {
                                 let verb = if req.mode == stream::FileOpenMode::Visual { "Edit" } else { "Open" };
                                 acrux.set_toast(format!("{verb} {}", path.display()));

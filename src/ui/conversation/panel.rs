@@ -202,7 +202,11 @@ pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
     }
     if let Some(file) = edit_terminal {
         acrux.reading.panel = None;
-        acrux.open_terminal_editor(&files::resolve(&s.cwd, &file.path), file.line);
+        if s.remote_peer {
+            acrux.open_terminal_editor(std::path::Path::new(&file.path), file.line);
+        } else {
+            acrux.open_terminal_editor(&files::resolve(&s.cwd, &file.path), file.line);
+        }
     } else if let Some(file) = chosen {
         open_file(acrux, &s.cwd, &file, false);
     }

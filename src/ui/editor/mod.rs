@@ -166,10 +166,12 @@ impl EditorPane {
         let Some(path) = self.open_path.clone() else {
             return Err("Open a file first".into());
         };
-        if let Some(remote) = &self.remote {
-            return Err(format!("Open this file's terminal editor on {}", remote.link.name));
-        }
-        let term = if demo {
+        let term = if let Some(remote) = &self.remote {
+            let ctx = ctx.clone();
+            let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || ctx.request_repaint());
+            let link = remote.link.for_tab(remote.link.name.clone(), wake);
+            TerminalState::linked_editor(remote.base.clone(), link, path, preferred)
+        } else if demo {
             TerminalState::demo()
         } else {
             let line = u32::try_from(self.active_line).ok();
@@ -191,16 +193,20 @@ impl EditorPane {
         if matches!(self.mode, EditorMode::Hex) || matches!(mode, EditorMode::Hex | EditorMode::Terminal) {
             return false;
         }
-        if self.mode == EditorMode::Terminal {
+        let leaving_term = self.mode == EditorMode::Terminal;
+        if leaving_term {
             self.term = PaneTerminal::default();
-            // The demo has no file behind its buffer.
-            if let Some(path) = self.open_path.clone()
+        }
+        self.mode = mode;
+        if leaving_term {
+            if self.remote.is_some() {
+                self.read_remote();
+            } else if let Some(path) = self.open_path.clone()
                 && Path::new(&path).is_file()
             {
                 self.load_file(Path::new(&path), mode);
             }
         }
-        self.mode = mode;
         self.focus_editor = mode == EditorMode::Visual;
         true
     }
@@ -1262,6 +1268,30 @@ mod tests {
         pane.undo();
         assert_eq!(pane.draft, "# Saved");
         assert!(!pane.is_dirty());
+    }
+
+    #[test]
+    fn remote_pane_opens_bridge_terminal_editor_and_reloads_on_exit() {
+        let ctx = egui::Context::default();
+        let link = crate::orbit::remote::link::PeerLink::demo("https://studio-linux.local:8787");
+        let mut editor = EditorState::new();
+        editor.link(link, "/home/sam/projects/weather-station".to_owned());
+        editor.open_file(Path::new("src/main.rs"), None);
+        editor.poll_remote();
+        assert!(!editor.active().draft.is_empty());
+
+        editor.active_mut().open_term("micro", false, &ctx).unwrap();
+        assert_eq!(editor.active().mode, EditorMode::Terminal);
+        let term = editor.active().term.0.as_ref().expect("remote terminal editor");
+        assert_eq!(term.remote_editor.as_ref().and_then(|e| e.editor.as_deref()), Some("micro"));
+        assert!(term.remote_editor.as_ref().is_some_and(|e| e.file.ends_with("src/main.rs")));
+
+        assert!(editor.active_mut().switch_text_mode(EditorMode::Visual));
+        assert!(editor.active().term.0.is_none());
+        // Returning from remote terminal mode queues a remote reload and refreshes the buffer.
+        editor.poll_remote();
+        assert!(!editor.active().unreadable);
+        assert!(!editor.active().draft.is_empty());
     }
 
     #[test]

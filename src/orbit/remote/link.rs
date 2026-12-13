@@ -214,16 +214,29 @@ impl PeerLink {
     pub fn terminal(
         &self, id: &str, cwd: &str, cols: u16, rows: u16,
     ) -> (mpsc::UnboundedSender<Value>, std_mpsc::Receiver<Value>) {
+        let query = shell_tui_query(id, cwd, cols, rows);
+        self.open_tui(query)
+    }
+
+    /// A terminal editor on the other computer (`/ws/tui?cmd=editor&file=...`), matching Orbit
+    /// mobile's `orbit-proto/src/pty.rs`. Dropping the sender closes the socket.
+    pub fn terminal_editor(
+        &self,
+        cwd: &str,
+        file: &str,
+        editor: Option<&str>,
+        cols: u16,
+        rows: u16,
+        fresh: bool,
+    ) -> (mpsc::UnboundedSender<Value>, std_mpsc::Receiver<Value>) {
+        let query = editor_tui_query(cwd, file, editor, cols, rows, fresh);
+        self.open_tui(query)
+    }
+
+    fn open_tui(&self, query: String) -> (mpsc::UnboundedSender<Value>, std_mpsc::Receiver<Value>) {
         let (tx, mut input) = mpsc::unbounded_channel::<Value>();
         let (events, rx) = std_mpsc::channel();
         let Some(rt) = &self.shared.rt else { return (tx, rx) };
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("cmd", "shell")
-            .append_pair("shellId", id)
-            .append_pair("cwd", cwd)
-            .append_pair("cols", &cols.to_string())
-            .append_pair("rows", &rows.to_string())
-            .finish();
         let link = self.clone();
         rt.spawn(async move {
             let lost = |why: String| {
@@ -263,5 +276,66 @@ impl PeerLink {
             lost(LOST.to_owned());
         });
         (tx, rx)
+    }
+}
+
+fn shell_tui_query(id: &str, cwd: &str, cols: u16, rows: u16) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("cmd", "shell")
+        .append_pair("shellId", id)
+        .append_pair("cwd", cwd)
+        .append_pair("cols", &cols.max(20).to_string())
+        .append_pair("rows", &rows.max(2).to_string())
+        .finish()
+}
+
+fn editor_tui_query(
+    cwd: &str,
+    file: &str,
+    editor: Option<&str>,
+    cols: u16,
+    rows: u16,
+    fresh: bool,
+) -> String {
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    ser.append_pair("cmd", "editor")
+        .append_pair("file", file)
+        .append_pair("cols", &cols.max(20).to_string())
+        .append_pair("rows", &rows.max(2).to_string());
+    let cwd = cwd.trim();
+    if !cwd.is_empty() {
+        ser.append_pair("cwd", cwd);
+    }
+    if let Some(ed) = editor.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto")) {
+        ser.append_pair("editor", ed);
+    }
+    if fresh {
+        ser.append_pair("fresh", "1");
+    }
+    ser.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbit::remote::pty::TuiRequest;
+
+    #[test]
+    fn editor_tui_query_matches_hosted_pty_parser() {
+        let query = editor_tui_query("/tmp/proj", "src/main.rs", Some("micro"), 100, 32, true);
+        let req = TuiRequest::from_query(&query, std::path::Path::new("/tmp")).unwrap();
+        assert_eq!(req.kind, "editor");
+        assert_eq!(req.key, "editor");
+        assert_eq!(req.file, "src/main.rs");
+        assert_eq!(req.editor, "micro");
+        assert_eq!((req.cols, req.rows), (100, 32));
+        assert!(req.fresh);
+
+        let auto_query = editor_tui_query("/tmp/proj", "a b.rs", Some("auto"), 80, 24, false);
+        let auto_req = TuiRequest::from_query(&auto_query, std::path::Path::new("/tmp")).unwrap();
+        assert_eq!(auto_req.kind, "editor");
+        assert_eq!(auto_req.file, "a b.rs");
+        assert!(auto_req.editor.is_empty());
+        assert!(!auto_req.fresh);
     }
 }

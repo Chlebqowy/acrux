@@ -17,7 +17,8 @@ pub(super) enum Pty {
 pub(super) struct RemotePty {
     input: UnboundedSender<Value>,
     events: Receiver<Value>,
-    exited: std::cell::Cell<bool>,
+    exited: bool,
+    label: String,
 }
 
 impl Pty {
@@ -27,17 +28,35 @@ impl Pty {
         let _ = getrandom::fill(&mut random);
         let id = format!("acrux-{:x}", u64::from_le_bytes(random));
         let (input, events) = link.terminal(&id, cwd, cols, rows);
-        Self::Remote(RemotePty { input, events, exited: Default::default() })
+        Self::Remote(RemotePty { input, events, exited: false, label: "shell".to_owned() })
+    }
+
+    pub(super) fn remote_editor(
+        link: &PeerLink,
+        cwd: &str,
+        file: &str,
+        editor: Option<&str>,
+        cols: u16,
+        rows: u16,
+        fresh: bool,
+    ) -> Self {
+        let (input, events) = link.terminal_editor(cwd, file, editor, cols, rows, fresh);
+        let fallback = editor
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+            .unwrap_or("editor")
+            .to_owned();
+        Self::Remote(RemotePty { input, events, exited: false, label: fallback })
     }
 
     pub(super) fn shell_name(&self) -> &str {
         match self {
             Self::Local(pty) => pty.shell_name(),
-            Self::Remote(_) => "shell",
+            Self::Remote(pty) => &pty.label,
         }
     }
 
-    pub(super) fn poll(&self) -> Vec<PtyMsg> {
+    pub(super) fn poll(&mut self) -> Vec<PtyMsg> {
         let pty = match self {
             Self::Local(pty) => return pty.poll(),
             Self::Remote(pty) => pty,
@@ -45,16 +64,28 @@ impl Pty {
         let mut out = Vec::new();
         for event in pty.events.try_iter() {
             match event["type"].as_str() {
+                Some("tui:meta") => {
+                    if let Some(name) = event["editor"]
+                        .as_str()
+                        .or_else(|| event["label"].as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        pty.label = name.to_owned();
+                    }
+                }
                 Some("tui:output") => {
                     let data = event["data"].as_str().unwrap_or_default();
                     if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) {
                         out.push(PtyMsg::Output(bytes));
                     }
                 }
-                Some("tui:exit") if !pty.exited.replace(true) => {
+                Some("tui:exit") if !pty.exited => {
+                    pty.exited = true;
                     out.push(PtyMsg::Exited(event["code"].as_i64().map(|code| code as i32)));
                 }
-                Some("tui:lost") if !pty.exited.replace(true) => {
+                Some("tui:lost") if !pty.exited => {
+                    pty.exited = true;
                     let why = event["message"].as_str().unwrap_or_default();
                     out.push(PtyMsg::Output(format!("\r\n[{why}]\r\n").into_bytes()));
                     out.push(PtyMsg::Exited(None));

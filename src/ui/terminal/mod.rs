@@ -100,11 +100,20 @@ impl vt100::Callbacks for TerminalEvents {
     }
 }
 
+/// File and editor preference for a remote terminal editor (`/ws/tui?cmd=editor&file=...`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteEditor {
+    pub file: String,
+    pub editor: Option<String>,
+}
+
 pub struct TerminalState {
     pub(crate) parser: vt100::Parser<TerminalEvents>,
     pty: Option<Pty>,
     /// The shell runs on the linked computer; `cwd` is a folder of its own.
     pub remote: Option<PeerLink>,
+    /// When set alongside `remote`, `/ws/tui` opens a terminal editor for this file instead of a shell.
+    pub remote_editor: Option<RemoteEditor>,
     pub status: TerminalStatus,
     pub cols: u16,
     pub rows: u16,
@@ -133,6 +142,7 @@ impl TerminalState {
             parser: vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default()),
             pty: None,
             remote: None,
+            remote_editor: None,
             status: TerminalStatus::Idle,
             cols: 80,
             rows: 28,
@@ -148,7 +158,7 @@ impl TerminalState {
             selection: None,
             selecting: false,
         };
-        state.spawn(wake);
+        state.spawn(wake, false);
         state
     }
 
@@ -159,11 +169,35 @@ impl TerminalState {
         state.cwd = cwd;
         let demo = link.is_demo();
         state.remote = Some(link);
+        state.remote_editor = None;
         if demo {
             state.parser = vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default());
             state.parser.process(b"sam@studio-linux:~/projects/weather-station$ ");
         } else {
-            state.spawn(Arc::new(|| {}));
+            state.spawn(Arc::new(|| {}), false);
+        }
+        state
+    }
+
+    /// A terminal editor on the linked computer (`/ws/tui?cmd=editor&file=...`), matching Orbit mobile.
+    pub fn linked_editor(cwd: String, link: PeerLink, file: String, preferred: &str) -> Self {
+        let editor = {
+            let trimmed = preferred.trim();
+            (!trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto")).then(|| trimmed.to_owned())
+        };
+        let mut state = Self::demo();
+        state.demo = link.is_demo();
+        state.cwd = cwd;
+        let demo = link.is_demo();
+        let host = link.name.clone();
+        state.remote = Some(link);
+        state.remote_editor = Some(RemoteEditor { file: file.clone(), editor });
+        if demo {
+            state.parser = vt100::Parser::new_with_callbacks(28, 80, SCROLLBACK_LINES, TerminalEvents::default());
+            let banner = format!("[{host}] editing {file}\r\n");
+            state.parser.process(banner.as_bytes());
+        } else {
+            state.spawn(Arc::new(|| {}), false);
         }
         state
     }
@@ -187,6 +221,7 @@ impl TerminalState {
             parser,
             pty: None,
             remote: None,
+            remote_editor: None,
             status: TerminalStatus::Running,
             cols: 80,
             rows: 28,
@@ -206,7 +241,7 @@ impl TerminalState {
         }
     }
 
-    fn spawn(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+    fn spawn(&mut self, wake: Arc<dyn Fn() + Send + Sync>, fresh: bool) {
         self.pty = None;
         self.parser = vt100::Parser::new_with_callbacks(self.rows, self.cols, SCROLLBACK_LINES, TerminalEvents::default());
         self.scroll_pixels = 0.0;
@@ -214,9 +249,21 @@ impl TerminalState {
         self.selection = None;
         self.selecting = false;
         self.focus_requested = true;
-        let pty = match &self.remote {
-            Some(link) => Ok(Pty::remote(link, &self.cwd, self.cols, self.rows)),
-            None => LocalPty::spawn(self.cols, self.rows, Some(&self.cwd), self.shell, self.editor.as_ref(), wake).map(Pty::Local),
+        let pty = match (&self.remote, &self.remote_editor) {
+            (Some(link), Some(ed)) => Ok(Pty::remote_editor(
+                link,
+                &self.cwd,
+                &ed.file,
+                ed.editor.as_deref(),
+                self.cols,
+                self.rows,
+                fresh,
+            )),
+            (Some(link), None) => Ok(Pty::remote(link, &self.cwd, self.cols, self.rows)),
+            (None, _) => {
+                LocalPty::spawn(self.cols, self.rows, Some(&self.cwd), self.shell, self.editor.as_ref(), wake)
+                    .map(Pty::Local)
+            }
         };
         match pty {
             Ok(pty) => {
@@ -233,7 +280,7 @@ impl TerminalState {
         if self.demo {
             return;
         }
-        self.spawn(wake);
+        self.spawn(wake, true);
     }
 
     /// Shows the next of `agent`'s TUI and the shells, starting it the first time. The one
@@ -266,16 +313,25 @@ impl TerminalState {
             return self.shell.label();
         }
         if self.demo {
-            return "shell";
+            return if let Some(ed) = &self.remote_editor {
+                ed.editor.as_deref().unwrap_or("editor")
+            } else {
+                "shell"
+            };
         }
         self.pty.as_ref().map_or("shell", Pty::shell_name)
     }
 
     pub fn tab_label(&self) -> String {
-        let dir = self.cwd.rsplit(['/', '\\']).find(|s| !s.is_empty());
-        let label = match dir {
-            Some(name) => format!("Terminal · {name}"),
-            None => "Terminal".to_owned(),
+        let label = if let Some(ed) = &self.remote_editor {
+            let leaf = ed.file.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(&ed.file);
+            format!("Edit · {leaf}")
+        } else {
+            let dir = self.cwd.rsplit(['/', '\\']).find(|s| !s.is_empty());
+            match dir {
+                Some(name) => format!("Terminal · {name}"),
+                None => "Terminal".to_owned(),
+            }
         };
         match &self.remote {
             Some(link) => format!("{} · {label}", link.name),
@@ -301,7 +357,7 @@ impl TerminalState {
             // A hidden session must not switch to the editor later.
             other.parser.callbacks_mut().open_file = None;
         }
-        let Some(pty) = &self.pty else { return };
+        let Some(pty) = self.pty.as_mut() else { return };
         let msgs = pty.poll();
         if msgs.is_empty() {
             return;

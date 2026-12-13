@@ -866,8 +866,14 @@ impl Acrux {
             self.set_toast(format!("Open {} in terminal editor", path.display()));
             return;
         }
-        if self.active_state().is_some_and(|state| state.remote_peer) || !matches!(self.place(), Some(None)) {
-            self.set_toast("Open this file’s terminal editor on the peer computer.");
+        let Some(place) = self.place() else {
+            return;
+        };
+        if let Some((link, base)) = place {
+            let file = path.to_string_lossy().into_owned();
+            let title = Some(format!("{} · Edit · {}", link.name, editor::highlight::leaf_name(&file)));
+            let term = terminal::TerminalState::linked_editor(base, link, file, &self.prefs.editor);
+            self.push_terminal_tab(term, title);
             return;
         }
         if !path.is_file() {
@@ -882,6 +888,26 @@ impl Acrux {
             }
             Err(error) => self.set_toast(error),
         }
+    }
+
+    fn push_terminal_tab(&mut self, term: terminal::TerminalState, title: Option<String>) {
+        let id = self.take_id();
+        let tab = Tab {
+            id,
+            kind: TabKind::Terminal(Box::new(term)),
+            title,
+            draft: String::new(),
+            history_pos: None,
+            stash: String::new(),
+            seen_items: 0,
+            unread: false,
+            pinned: false,
+        };
+        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        self.tabs.insert(at, tab);
+        self.active = at;
+        self.focus_composer = false;
+        self.save_tabs();
     }
 
     fn add_terminal(
@@ -916,23 +942,7 @@ impl Acrux {
             let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
             terminal::TerminalState::start(dir, shell, editor, wake)
         };
-        let id = self.take_id();
-        let tab = Tab {
-            id,
-            kind: TabKind::Terminal(Box::new(term)),
-            title,
-            draft: String::new(),
-            history_pos: None,
-            stash: String::new(),
-            seen_items: 0,
-            unread: false,
-            pinned: false,
-        };
-        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
-        self.tabs.insert(at, tab);
-        self.active = at;
-        self.focus_composer = false;
-        self.save_tabs();
+        self.push_terminal_tab(term, title);
     }
 
     fn open_terminal_demo(&mut self) {
