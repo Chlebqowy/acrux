@@ -138,6 +138,13 @@ impl AgentClient {
         }
     }
 
+    /// Codex takes its effort with each turn; the other agents ignore this.
+    pub async fn set_codex_effort(&self, effort: Option<String>) {
+        if let Self::Codex(c) = self {
+            *c.effort.lock().await = effort;
+        }
+    }
+
     pub async fn session_prompt(&self, session_id: &str, text: &str) -> Result<()> {
         match self {
             Self::Agy(c) => c.session_prompt(session_id, text).await,
@@ -1566,6 +1573,7 @@ pub struct CodexClient {
     cwd: String,
     model: Arc<Mutex<String>>,
     mode: Arc<Mutex<String>>,
+    effort: Mutex<Option<String>>,
     thread_id: Arc<Mutex<Option<String>>>,
     events_tx: mpsc::UnboundedSender<AcpEvent>,
     active_task: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
@@ -1626,6 +1634,7 @@ impl CodexClient {
             cwd,
             model: Arc::new(Mutex::new(initial_model)),
             mode: Arc::new(Mutex::new(initial_mode)),
+            effort: Mutex::new(None),
             thread_id: Arc::new(Mutex::new(initial_thread)),
             events_tx,
             active_task: Arc::new(std::sync::Mutex::new(None)),
@@ -1669,6 +1678,7 @@ impl CodexClient {
         let cwd = self.cwd.clone();
         let model = self.model.lock().await.clone();
         let mode = self.mode.lock().await.clone();
+        let effort = self.effort.lock().await.clone();
         let tid_arc = Arc::clone(&self.thread_id);
         let existing_tid = tid_arc.lock().await.clone();
         let tx = self.events_tx.clone();
@@ -1690,6 +1700,9 @@ impl CodexClient {
             cmd.args(["--json", "--skip-git-repo-check"]);
             if !model.is_empty() && model != "default" {
                 cmd.args(["-m", &model]);
+            }
+            if let Some(effort) = &effort {
+                cmd.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
             }
             if sandbox_mode == "danger-full-access" {
                 cmd.args(["-c", "tools.web_search=true"]);

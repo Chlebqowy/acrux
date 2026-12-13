@@ -821,6 +821,7 @@ pub(crate) async fn dispatch_prompt_now(
         } else {
             text.clone()
         };
+        c.set_codex_effort(codex_effort(state)).await;
         if let Err(e) = c.session_prompt(sid, &wire_text).await {
             state.mark_last_user_undelivered();
             state.error_banner = Some(format!("Failed to send prompt: {e}"));
@@ -873,6 +874,7 @@ pub(crate) async fn resend_unseen_messages(
         }));
     }
 
+    c.set_codex_effort(codex_effort(state)).await;
     if let Err(e) = c.session_prompt(&sid, &combined).await {
         state.set_user_delivered(&indices, false);
         state.error_banner = Some(format!("Failed to resend: {e}"));
@@ -1241,6 +1243,18 @@ pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>,
             state.set_toast(e);
             false
         }
+    }
+}
+
+/// The effort a Codex turn runs with: the chosen one if the model supports it, else the middle
+/// level the selector shows. A model missing from the catalog only gets the common levels.
+fn codex_effort(state: &AppState) -> Option<String> {
+    let chosen = state.current_effort().to_ascii_lowercase();
+    let supported = state.models.iter().find(|m| m.id == state.current_model).map(|m| &m.efforts);
+    match supported.filter(|levels| !levels.is_empty()) {
+        Some(levels) if levels.contains(&chosen) => Some(chosen),
+        Some(levels) => levels.get((levels.len() - 1) / 2).cloned(),
+        None => ["low", "medium", "high"].contains(&chosen.as_str()).then_some(chosen),
     }
 }
 

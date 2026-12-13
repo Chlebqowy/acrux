@@ -658,7 +658,7 @@ impl AppState {
                 }
             }
 
-        let effort_levels = vec!["Low", "Medium", "High", "XHigh", "Max", "Minimal"];
+        let effort_levels = vec!["Low", "Medium", "High", "XHigh", "Max", "Minimal", "Ultra", "Persistent"];
         let effort_idx = effort_levels
             .iter()
             .position(|e| e.eq_ignore_ascii_case(&config.effort))

@@ -393,6 +393,21 @@ mod tests {
     }
 
     #[test]
+    fn every_codex_catalog_effort_can_be_chosen() {
+        let levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+        let mut state = codex_state("m", vec![ModelOption {
+            id: "m".into(),
+            efforts: levels.map(String::from).to_vec(),
+            ..Default::default()
+        }]);
+        for level in levels {
+            assert!(state.effort_levels.iter().any(|e| e.eq_ignore_ascii_case(level)), "{level}");
+        }
+        state.effort_idx = state.effort_levels.iter().position(|e| *e == "Persistent").unwrap();
+        assert!(effort_options(&state).iter().any(|o| o.id == "persistent" && o.active));
+    }
+
+    #[test]
     fn claude_aliases_resolve_to_latest_and_catalog_lists_all_available() {
         assert_eq!(resolve_claude_model("opus"), "claude-opus-5-5");
         assert_eq!(resolve_claude_model("claude-opus"), "claude-opus-5-5");
