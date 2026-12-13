@@ -117,10 +117,16 @@ fn wheel_scrolls_the_tab_body() {
 
 #[test]
 fn compact_settings_follow_selection_and_scroll_to_actions() {
+    for size in [vec2(320.0, 200.0), vec2(267.0, 167.0)] {
+        check_compact_actions(size);
+    }
+}
+
+fn check_compact_actions(size: Vec2) {
     let shell = Shell::with_demo(Some("empty".into()));
     let mut app = acrux::setup::build_with(acrux::setup::config(), shell.clone());
     let ctx = egui::Context::default();
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(320.0, 200.0));
+    let screen = Rect::from_min_size(Pos2::ZERO, size);
     let mut run = |events: Vec<Event>, frames: usize| {
         let mut visible = Vec::new();
         for events in std::iter::once(events).chain(std::iter::repeat_n(Vec::new(), frames)) {
@@ -145,7 +151,7 @@ fn compact_settings_follow_selection_and_scroll_to_actions() {
         let visible = run(vec![], 4);
         assert!(visible.iter().any(|s| s == tab.label()), "{tab:?}: {visible:?}");
     }
-    let visible = run(vec![Event::PointerMoved(Pos2::new(156.0, 148.0)), Event::MouseWheel {
+    let visible = run(vec![Event::PointerMoved(Pos2::new(size.x / 2.0, size.y - 36.0)), Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -9000.0),
         phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel,
         modifiers: Modifiers::NONE,

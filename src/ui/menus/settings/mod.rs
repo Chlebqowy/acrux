@@ -111,6 +111,8 @@ impl SettingsTab {
 pub struct SettingsState {
     /// The form being edited (while open).
     draft: Option<Form>,
+    /// A closing draft is only for painting the exit animation.
+    closing: bool,
     codex_models: Option<tokio::sync::watch::Receiver<Vec<String>>>,
     /// A pairing request this computer sent, waiting on both people.
     joining: Option<bridges::Joining>,
@@ -131,10 +133,14 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
     let open = acrux.overlay == Overlay::Settings;
     let scrim = fx::presence(ctx, Id::unique("acrux-settings-scrim"), open, Motion::Scrim);
     let p = fx::presence(ctx, Id::unique("acrux-settings-sheet"), open, Motion::Sheet);
-    if !p.mounted {
+    if !p.mounted || (open && acrux.menus.form.closing) {
+        acrux.menus.form.closing = false;
+        acrux.menus.form.query.clear();
         acrux.menus.form.draft = None;
         acrux.menus.form.joining = None;
         acrux.menus.form.error.clear();
+    }
+    if !p.mounted {
         return;
     }
     let mut draft = match acrux.menus.form.draft.take() {
@@ -314,11 +320,8 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
         }
     }
     acrux.menus.form.draft = Some(draft);
+    acrux.menus.form.closing = !open || close;
     if close && open {
-        acrux.menus.form.draft = None;
-        acrux.menus.form.joining = None;
-        acrux.menus.form.error.clear();
-        acrux.menus.form.query.clear();
         super::close(acrux);
         ctx.request_repaint();
     }
@@ -434,7 +437,7 @@ fn footer_bar(ui: &mut Ui, rect: Rect, close: bool, error: &str, t: &Tokens) -> 
         let g = crate::ui::typography::META.galley_ellipsized(ui, guide, t.muted, width);
         text_left(ui.painter(), g, rect.left() + S4, rect.center().y, t.muted);
     }
-    let row = rect.shrink2(vec2(S4, 0.0));
+    let row = rect.shrink2(vec2(if rect.width() < 240.0 { S2 } else { S4 }, 0.0));
     let mut ui = ui.new_child(
         UiBuilder::new()
             .max_rect(row)

@@ -374,6 +374,23 @@ impl Tokens {
         let raised = blend(r(theme.surface_raised), mesh[1], 0.25);
         // Accent-coloured text must read on every panel it sits on.
         let panels = [bg, side, alt, raised];
+        // Custom can be light or dark. Its fallback status colours come from a dark
+        // palette, so check the final linked colours against the actual surfaces.
+        let custom_panels = panels.map(|c| linked(c, hue, sat));
+        let foreground = |c: Rgb| {
+            if mode != ThemeMode::Custom {
+                return l(c);
+            }
+            let shifted = linked(c, hue, sat);
+            let adjusted = readable(shifted, &custom_panels, dark);
+            // Opposing surface colours may have no shared solution. Prefer the
+            // background over pushing an already readable colour past it.
+            if contrast_ratio(adjusted, custom_panels[0]) < 4.5 {
+                c32(readable(shifted, &custom_panels[..1], dark))
+            } else {
+                c32(adjusted)
+            }
+        };
         let accent = readable(ramp[1], &panels, dark);
         let accent_strong = readable(blend(ramp[0], ramp[1], 0.3), &panels, dark);
         let active = blend(r(theme.surface), ramp[1], 0.16);
@@ -453,22 +470,22 @@ impl Tokens {
             hover: with_alpha(l(blend(r(theme.surface_raised), ramp[1], 0.08)), 0.9),
             border: if mode == ThemeMode::Laptop { l(hex(0x6f6b60)) } else { l(blend(r(theme.border), ramp[2], 0.15)) },
             border_strong: if mode == ThemeMode::Laptop { l(hex(0xb25435)) } else { l(r(theme.border_strong)) },
-            text: l(r(theme.text)),
-            text2: l(r(theme.text_secondary)),
-            muted: l(r(theme.text_muted)),
+            text: foreground(r(theme.text)),
+            text2: foreground(r(theme.text_secondary)),
+            muted: foreground(r(theme.text_muted)),
             on_accent: l(on_accent),
-            accent: l(accent),
-            accent_strong: l(accent_strong),
+            accent: foreground(accent),
+            accent_strong: foreground(accent_strong),
             ramp: ramp.map(l),
             ramp_ink: ramp.map(|c| l(readable(c, &panels, dark))),
             bar_track: l(blend(r(theme.surface), ramp[2], 0.22)),
-            info: l(r(theme.info)),
-            success: l(r(theme.success)),
-            warning: l(r(theme.warning)),
-            danger: l(r(theme.danger)),
-            purple: l(r(theme.purple)),
-            violet: l(r(theme.violet)),
-            blue: l(r(theme.blue)),
+            info: foreground(r(theme.info)),
+            success: foreground(r(theme.success)),
+            warning: foreground(r(theme.warning)),
+            danger: foreground(r(theme.danger)),
+            purple: foreground(r(theme.purple)),
+            violet: foreground(r(theme.violet)),
+            blue: foreground(r(theme.blue)),
             diff_add: l(r(theme.diff_add_bg)),
             diff_del: l(r(theme.diff_del_bg)),
             warn_bg: l(r(theme.warn_bg)),
@@ -685,6 +702,26 @@ mod tests {
 
     fn rgb(c: Color32) -> Rgb {
         (c.r(), c.g(), c.b())
+    }
+
+    #[test]
+    fn custom_light_and_dark_text_survive_linked_hues() {
+        use crate::orbit::theme::rgb_color;
+        for (bg, surface) in [(0xfcf8f2, 0xfffefe), (0x06171c, 0x103139)] {
+            let mut theme = Theme::deep_space();
+            theme.mode = ThemeMode::Custom;
+            theme.bg = rgb_color(hex(bg));
+            theme.surface = rgb_color(hex(surface));
+            theme.surface_alt = theme.surface;
+            theme.surface_raised = theme.surface;
+            theme.text = theme.bg;
+            for hue in [0.0, 18.0, 36.0] {
+                let t = Tokens::build(&theme, None, hue, 1.14);
+                for ink in [t.text, t.text2, t.muted, t.accent, t.accent_strong, t.info, t.success, t.warning, t.danger] {
+                    assert!(contrast_ratio(rgb(ink), rgb(t.bg)) >= 4.5, "{ink:?} on {:?}", t.bg);
+                }
+            }
+        }
     }
 
     #[test]

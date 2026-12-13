@@ -1592,10 +1592,16 @@ impl Acrux {
         style::install_fonts_custom(ctx, report.loaded);
     }
 
+    /// Reload every role, even when only a text or semantic colour changed.
+    pub(crate) fn reload_theme(&mut self) {
+        self.theme = Theme::load(self.config.theme_mode);
+        self.tokens_cache = None;
+    }
+
     /// Switch the colour theme, save it (Deck's `theme_mode`) and say so.
     pub fn set_theme(&mut self, mode: ThemeMode) {
-        self.theme = Theme::load(mode);
         self.config.theme_mode = mode;
+        self.reload_theme();
         self.apply_config();
         self.set_toast(format!("Theme: {}", mode.label()));
     }
@@ -1645,7 +1651,7 @@ impl Acrux {
                 self.prefs = Prefs::load();
             }
             crate::orbit::notify::set_system_enabled(self.prefs.notify_system);
-            self.theme = Theme::load(self.config.theme_mode);
+            self.reload_theme();
             dotfiles::set(&self.prefs.dotfiles);
             self.install_fonts(ctx);
             self.apply_config();

@@ -342,10 +342,7 @@ pub fn inline_form(ui: &mut Ui, name: &str, value: &mut String, placeholder: &st
 
 /// `#rrggbb` to a colour.
 pub fn hex_colour(value: &str) -> Option<Color32> {
-    let hex = value.trim().strip_prefix('#')?;
-    (hex.len() == 6).then(|| u32::from_str_radix(hex, 16).ok()).flatten().map(|v| {
-        Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
-    })
+    crate::orbit::theme::parse_hex(value).map(|(r, g, b)| Color32::from_rgb(r, g, b))
 }
 
 /// `.color-field`: label, hex field and swatch.
@@ -360,7 +357,8 @@ pub fn colour_field_or(ui: &mut Ui, name: &str, value: &mut String, default: Opt
         ui.spacing_mut().item_spacing.x = S2;
         let (r, _) = ui.allocate_exact_size(vec2(84.0, FIELD_H), Sense::hover());
         text_left(ui.painter(), TEXT.galley(ui, name, t.text2), r.left(), r.center().y, t.text2);
-        input_w(ui, 110.0, name, value, default.unwrap_or("#rrggbb"), Input::Code, t);
+        let input_width = (ui.available_width() - 34.0 - S2).clamp(60.0, 110.0);
+        input_w(ui, input_width, name, value, default.unwrap_or("#rrggbb"), Input::Code, t);
         let (sw, _) = ui.allocate_exact_size(vec2(34.0, FIELD_H), Sense::hover());
         let sw = sw.shrink2(vec2(2.0, 5.0));
         let unset = value.trim().is_empty().then(|| default.and_then(hex_colour)).flatten();

@@ -101,7 +101,9 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
                         {
                             acrux.prefs.app_icon = icon;
                             prefs_changed = true;
-                            icon.apply(ui.ctx());
+                            if acrux.demo.is_none() {
+                                icon.apply(ui.ctx());
+                            }
                         }
                     }
                 });
@@ -341,3 +343,6 @@ fn scheme(ui: &mut Ui, form: &mut Form, theme: &Theme, t: &Tokens) {
         t,
     );
 }
+
+#[cfg(test)]
+mod tests;

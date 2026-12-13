@@ -114,12 +114,16 @@ impl Theme {
 
     /// User-customisable theme (`~/.config/acrux-ai/custom-theme.toml`, available to all users).
     pub fn load_custom() -> Self {
+        Self::custom_at(AppConfig::custom_theme_path())
+    }
+
+    fn custom_at(path: Option<std::path::PathBuf>) -> Self {
         let mut theme = Self::load_toml_theme(
             ThemeMode::Custom,
-            AppConfig::custom_theme_path(),
+            path.clone(),
             "custom (~/.config/acrux-ai/custom-theme.toml)",
         );
-        if let Some(text) = AppConfig::custom_theme_path().and_then(|p| fs::read_to_string(p).ok()) {
+        if let Some(text) = path.and_then(|p| fs::read_to_string(p).ok()) {
             theme.schemes = schemes_in(&text);
         }
         theme
@@ -810,7 +814,7 @@ pub fn rgb_color((r, g, b): (u8, u8, u8)) -> Color {
 
 pub fn parse_hex(s: &str) -> Option<(u8, u8, u8)> {
     let s = s.trim().strip_prefix('#')?;
-    if s.len() != 6 {
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&s[0..2], 16).ok()?;
@@ -890,7 +894,7 @@ mod tests {
             Theme::light_paper_slate(),
             Theme::light_color(),
             Theme::slate(),
-            Theme::load_custom(),
+            Theme::custom_at(None),
             Theme::laptop(),
         ]
     }
@@ -1035,7 +1039,7 @@ mod tests {
 
     #[test]
     fn dark_theme_contrast_passes_wcag_aa() {
-        let t = Theme::load_custom();
+        let t = Theme::custom_at(None);
         let bg = Theme::color_to_rgb(t.bg, (0, 0, 0));
         assert_ne!(bg, (0, 0, 0));
         for (name, c) in [
@@ -1155,17 +1159,68 @@ pub fn with_schemes(text: &str, schemes: &Schemes) -> Result<String, String> {
 
 pub fn save_custom_colours(colours: &[String; 4], schemes: &Schemes) -> Result<(), String> {
     let path = AppConfig::custom_theme_path().ok_or("no home folder")?;
-    let text = fs::read_to_string(&path).unwrap_or_default();
+    save_custom_at(&path, colours, schemes)
+}
+
+fn save_custom_at(path: &std::path::Path, colours: &[String; 4], schemes: &Schemes) -> Result<(), String> {
+    use std::io::Write;
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => String::new(),
+        Err(e) => return Err(e.to_string()),
+    };
     let new = with_schemes(&with_custom_colours(&text, colours)?, schemes)?;
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    fs::write(path, new).map_err(|e| e.to_string())
+    // Respect dotfile symlinks and never truncate the working theme on a failed write.
+    let write = || -> std::io::Result<()> {
+        let target = if path.is_symlink() { path.canonicalize()? } else { path.to_owned() };
+        let dir = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+        fs::create_dir_all(dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        temp.write_all(new.as_bytes())?;
+        temp.as_file().sync_all()?;
+        temp.persist(target)?;
+        Ok(())
+    };
+    write().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod custom_colour_tests {
     use super::*;
+
+    #[test]
+    fn custom_files_reload_all_roles_and_schemes_and_survive_invalid_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings/custom-theme.toml");
+        let mut schemes = Schemes::default();
+        for (i, scheme) in schemes.iter_mut().enumerate() {
+            for (j, value) in scheme.iter_mut().enumerate() {
+                *value = format!("#1{i}2{j}ff");
+            }
+        }
+        for palette in [
+            ["#06171c", "#103139", "#39efc5", "#f6f7f8"],
+            ["#fcf8f2", "#fffefe", "#005447", "#151832"],
+        ] {
+            let colours = palette.map(str::to_owned);
+            save_custom_at(&path, &colours, &schemes).unwrap();
+            let loaded = Theme::custom_at(Some(path.clone()));
+            assert_eq!(loaded.custom_colours(), colours);
+            assert_eq!(loaded.schemes, schemes);
+            let original = fs::read(&path).unwrap();
+            for bad in ["#aébbb", "#+abcde", "#123", "123456", "#ffggff", ""] {
+                let mut invalid = colours.clone();
+                invalid[0] = bad.into();
+                assert!(save_custom_at(&path, &invalid, &schemes).is_err());
+                assert_eq!(fs::read(&path).unwrap(), original);
+            }
+        }
+        for invalid in [b"role = [".as_slice(), &[0xff]] {
+            fs::write(&path, invalid).unwrap();
+            assert!(save_custom_at(&path, &["#000000".into(), "#111111".into(), "#222222".into(), "#333333".into()], &schemes).is_err());
+            assert_eq!(fs::read(&path).unwrap(), invalid);
+        }
+    }
 
     #[test]
     fn colours_are_written_and_the_rest_kept() {
