@@ -19,7 +19,7 @@ pub const INHERIT: &str = "Inherit";
 pub const MODEL_PICKS: [&[&str]; 5] = [
     crate::orbit::backend::AGY_MODEL_IDS,
     crate::orbit::backend::CLAUDE_MODEL_IDS,
-    crate::orbit::backend::CODEX_MODEL_IDS,
+    &[],
     &["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"],
     &["gemma4:12b", "coder"],
 ];

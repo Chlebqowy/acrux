@@ -19,7 +19,7 @@ fn pick(ui: &mut Ui, options: &[&str], value: &mut String, fallback: usize, t: &
     }
 }
 
-pub fn defaults(ui: &mut Ui, form: &mut Form, t: &Tokens) {
+pub fn defaults(ui: &mut Ui, form: &mut Form, codex: &[String], t: &Tokens) {
     section(ui, Category::Agent, Icon::Spark, "New sessions", "What a new session starts with", t, |ui| {
         field(ui, "Default agent", t, |ui| {
             let labels = AGENTS.map(BackendKind::label);
@@ -54,7 +54,9 @@ pub fn defaults(ui: &mut Ui, form: &mut Form, t: &Tokens) {
         }
     });
     section(ui, Category::Read, Icon::Bolt, "Default models", "Blank keeps the agent's own choice", t, |ui| {
+        let codex: Vec<_> = codex.iter().map(String::as_str).collect();
         for ((kind, model), picks) in AGENTS.into_iter().zip(&mut form.models).zip(MODEL_PICKS) {
+            let picks = if kind == BackendKind::Codex { &codex[..] } else { picks };
             field(ui, kind.label(), t, |ui| {
                 input(ui, &format!("{} model", kind.label()), model, "Agent default", Input::Code, t);
                 row(ui, |ui| {

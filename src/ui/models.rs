@@ -31,13 +31,12 @@ pub(super) fn agent_caption(
         .default_model_for(backend)
         .filter(|m| match backend {
             BackendKind::Agy => !crate::orbit::backend::is_legacy_agy_model(m),
-            BackendKind::Codex => !crate::orbit::backend::is_unsupported_codex_model(m),
             _ => true,
         });
     let id = match (backend, id.as_deref()) {
         (BackendKind::Claude, Some(m)) => crate::orbit::backend::resolve_claude_model(m),
         (_, Some(m)) => m,
-        (_, None) => options[0].0,
+        (_, None) => options.first().map_or("Codex default", |entry| entry.0),
     };
     let label = options
         .iter()
@@ -114,7 +113,7 @@ fn fallback(backend: BackendKind) -> &'static [(&'static str, &'static str)] {
     match backend {
         BackendKind::Agy => crate::orbit::backend::AGY_MODELS,
         BackendKind::Claude => crate::orbit::backend::CLAUDE_MODELS,
-        BackendKind::Codex => crate::orbit::backend::CODEX_MODELS,
+        BackendKind::Codex => &[],
         BackendKind::Kimi => crate::ui::tos::ApiProvider::Kimi.preset_models(),
         BackendKind::Local => &[("coder", "Qwen2.5-Coder 14B"), ("gemma4:12b", "Gemma 4")],
     }
@@ -161,7 +160,7 @@ impl<'a> Models<'a> {
 
 pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
     let models = Models::new(state);
-    if models.live.is_empty() {
+    if models.live.is_empty() && state.backend != BackendKind::Codex {
         return fallback(state.backend)
             .iter()
             .enumerate()
@@ -211,7 +210,12 @@ pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
         }
     }
     if !state.current_model.is_empty() && !rows.iter().any(|row| row.active) {
-        rows.push(option(&state.current_model, &state.current_model, "Custom", true));
+        let label = if state.backend == BackendKind::Codex && state.current_model == "default" {
+            "Codex default"
+        } else {
+            &state.current_model
+        };
+        rows.push(option(&state.current_model, label, "Custom", true));
     }
     rows
 }
@@ -300,7 +304,7 @@ mod tests {
     use super::*;
     use crate::orbit::backend::{
         AGY_DEFAULT_MODEL, AGY_MODELS, CLAUDE_DEFAULT_MODEL, CLAUDE_MODELS, CODEX_DEFAULT_MODEL,
-        CODEX_MODELS, agy_default_models, claude_default_models, codex_default_models,
+        agy_default_models, claude_default_models,
         merge_claude_live_models, resolve_claude_model,
     };
 
@@ -318,8 +322,6 @@ mod tests {
     fn default_models_are_up_to_date() {
         assert_eq!(AGY_DEFAULT_MODEL, "gemini-4-neon");
         assert_eq!(AGY_MODELS[0], ("gemini-4-neon", "Gemini 4 Neon"));
-        assert_eq!(CODEX_DEFAULT_MODEL, "gpt-6.2-sol");
-        assert_eq!(CODEX_MODELS[0], ("gpt-6.2-sol", "GPT-6.2 Sol"));
         assert_eq!(CLAUDE_DEFAULT_MODEL, "claude-sonnet-5-5");
         assert_eq!(CLAUDE_MODELS[0], ("claude-sonnet-5-5", "Sonnet (latest)"));
         assert_eq!(claude_default_models()[0].id, "claude-sonnet-5-5");
@@ -334,46 +336,20 @@ mod tests {
 
         let cfg = AppConfig::default();
         assert_eq!(agent_caption(&cfg, None, BackendKind::Agy), "Gemini 4 Neon");
-        assert_eq!(agent_caption(&cfg, None, BackendKind::Codex), "GPT-6.2 Sol");
+        assert_eq!(agent_caption(&cfg, None, BackendKind::Codex), "Codex default");
         assert_eq!(agent_caption(&cfg, None, BackendKind::Claude), "Sonnet");
     }
 
     #[test]
-    fn codex_models_match_mobile_modern_list_without_unsupported_legacy() {
-        let expected: Vec<(&str, &str)> = vec![
-            ("gpt-6.2-sol", "GPT-6.2 Sol"),
-            ("gpt-6.2-astra", "GPT-6.2 Astra"),
-            ("gpt-6.1-terra", "GPT-6.1 Terra"),
-            ("default", "Codex default"),
-        ];
-        assert_eq!(CODEX_MODELS, expected.as_slice());
-
-        let live = codex_default_models();
-        let pairs: Vec<(&str, &str)> = live.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
-        assert_eq!(pairs, expected);
-
-        for legacy in ["o4-mini", "o3", "gpt-5-codex"] {
-            assert!(!live.iter().any(|m| m.id == legacy), "unsupported model {legacy} should be removed");
-            assert!(!fallback(BackendKind::Codex).iter().any(|&(id, _)| id == legacy));
-        }
-    }
-
-    #[test]
-    fn codex_model_options_and_caption_default_and_modern_selection() {
-        let state = codex_state(CODEX_DEFAULT_MODEL, codex_default_models());
-        let opts = model_options(&state);
-        assert_eq!(opts.len(), 4);
-        assert!(opts[0].active && opts[0].id == "gpt-6.2-sol" && opts[0].label == "GPT-6.2 Sol");
-        assert_eq!(agent_caption(&AppConfig::default(), Some(&state), BackendKind::Codex), "GPT-6.2 Sol");
-
-        let selected = codex_state("default", codex_default_models());
-        let opts = model_options(&selected);
-        assert!(opts.iter().any(|o| o.id == "default" && o.active));
-        assert_eq!(agent_caption(&AppConfig::default(), Some(&selected), BackendKind::Codex), "Codex default");
-
-        let mut legacy_cfg = AppConfig::default();
-        legacy_cfg.default_models.insert("codex".into(), "o4-mini".into());
-        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Codex), "GPT-6.2 Sol");
+    fn codex_picker_uses_session_catalog_only() {
+        let state = codex_state("new-model", vec![ModelOption {
+            id: "new-model".into(), name: "New Model".into(), ..Default::default()
+        }]);
+        let rows = model_options(&state);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, "New Model");
+        assert!(rows[0].active);
+        assert!(model_options(&codex_state("", vec![])).is_empty());
     }
 
     #[test]
@@ -411,7 +387,7 @@ mod tests {
 
     #[test]
     fn codex_efforts_match_mobile() {
-        let state = codex_state(CODEX_DEFAULT_MODEL, codex_default_models());
+        let state = codex_state(CODEX_DEFAULT_MODEL, vec![]);
         let efforts: Vec<String> = effort_options(&state).into_iter().map(|o| o.id).collect();
         assert_eq!(efforts, ["low", "medium", "high"]);
     }

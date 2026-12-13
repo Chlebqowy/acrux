@@ -2,6 +2,7 @@
 //! `adjust_setting_step`), editing the view's config; `App::commit` sends the change on.
 
 use acrux::orbit::backend::BackendKind;
+use acrux::orbit::acp::ModelOption;
 use acrux::orbit::state::AppState;
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -19,7 +20,7 @@ fn parse_token_cap(s: &str) -> Option<u64> {
     t.parse::<u64>().ok()
 }
 
-pub fn key(key: KeyEvent, state: &mut AppState) {
+pub fn key(key: KeyEvent, state: &mut AppState, codex_models: &[ModelOption]) {
     
     if state.settings_editing {
         match key.code {
@@ -91,10 +92,10 @@ pub fn key(key: KeyEvent, state: &mut AppState) {
         }
         KeyCode::Left | KeyCode::Right => {
             let forward = key.code == KeyCode::Right;
-            adjust_setting_step(state, forward);
+            adjust_setting_step(state, forward, codex_models);
         }
         KeyCode::Enter => match state.settings_idx {
-            0 | 1 | 6 | 7 | 13 | 14 => adjust_setting_step(state, true),
+            0 | 1 | 6 | 7 | 13 | 14 => adjust_setting_step(state, true, codex_models),
             2 => {
                 state.settings_edit_buf = state
                     .config
@@ -150,7 +151,7 @@ pub fn key(key: KeyEvent, state: &mut AppState) {
     }
 }
 
-fn adjust_setting_step(state: &mut AppState, forward: bool) {
+fn adjust_setting_step(state: &mut AppState, forward: bool, codex_models: &[ModelOption]) {
     let cycle_list = |cur: &str, list: &[&str]| -> String {
         let pos = list
             .iter()
@@ -207,7 +208,11 @@ fn adjust_setting_step(state: &mut AppState, forward: bool) {
                 .config
                 .default_model_for(BackendKind::Codex)
                 .unwrap_or_else(|| crate::backend::CODEX_DEFAULT_MODEL.to_string());
-            let next = cycle_list(&cur, crate::backend::CODEX_MODEL_IDS);
+            let ids: Vec<_> = std::iter::once(crate::backend::CODEX_DEFAULT_MODEL)
+                .chain(codex_models.iter().map(|model| model.id.as_str()))
+                .collect();
+            if ids.len() == 1 { return; }
+            let next = cycle_list(&cur, &ids);
             state.config.set_default_model(BackendKind::Codex, next);
         }
         5 => {

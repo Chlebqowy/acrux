@@ -19,6 +19,7 @@ pub enum Effect {
 
 pub struct Keys<'a> {
     pub s: &'a mut AppState,
+    pub codex_models: &'a [acrux::orbit::acp::ModelOption],
     pub links: &'a mut Links,
     pub out: Vec<Effect>,
 }
@@ -552,7 +553,7 @@ impl Keys<'_> {
     }
 
     fn settings_key(&mut self, key: KeyEvent) {
-        crate::settings::key(key, self.s);
+        crate::settings::key(key, self.s, self.codex_models);
     }
 
     pub fn mouse(&mut self, kind: MouseEventKind) {

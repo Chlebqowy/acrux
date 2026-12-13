@@ -1595,7 +1595,7 @@ impl CodexClient {
         .to_string();
         let initial_model = model
             .map(str::trim)
-            .filter(|s| !s.is_empty() && !is_unsupported_codex_model(s))
+            .filter(|s| !s.is_empty())
             .unwrap_or(CODEX_DEFAULT_MODEL)
             .to_string();
 
@@ -1607,8 +1607,18 @@ impl CodexClient {
             session_id: sid_label,
             modes: codex_default_modes(),
             current_mode: Some(initial_mode.clone()),
-            models: codex_default_models(),
+            models: Vec::new(),
             current_model: Some(initial_model.clone()),
+        });
+
+        let catalog_bin = codex_bin.clone();
+        let catalog_cwd = cwd.clone();
+        let catalog_tx = events_tx.clone();
+        tokio::spawn(async move {
+            match codex_models(&catalog_bin, catalog_cwd.as_ref()).await {
+                Ok(models) => { let _ = catalog_tx.send(AcpEvent::ModelsUpdated(models)); }
+                Err(error) => eprintln!("Could not read Codex model catalog: {error}"),
+            }
         });
 
         Self {
@@ -1830,7 +1840,7 @@ async fn dispatch_codex_event(
                     session_id: tid.to_string(),
                     modes: codex_default_modes(),
                     current_mode: None,
-                    models: codex_default_models(),
+                    models: Vec::new(),
                     current_model: None,
                 });
             }
@@ -1931,44 +1941,33 @@ async fn dispatch_codex_event(
     }
 }
 
-/// Default Codex model id (`"gpt-6.2-sol"`), matching Orbit mobile
-/// `android-egui/src/composer.rs` `fallback_models_for(Backend::Codex)`.
-pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.2-sol";
+/// Sentinel used by the exec adapter to omit --model.
+pub const CODEX_DEFAULT_MODEL: &str = "default";
 
-/// Supported modern Codex models, matching Orbit mobile `android-egui/src/composer.rs`
-/// `fallback_models_for(Backend::Codex)` / `bridge/server.mjs` `CODEX_DEFAULT_MODELS`,
-/// with unsupported legacy models (`o4-mini`, `o3`, `gpt-5-codex`) removed.
-pub const CODEX_MODELS: &[(&str, &str)] = &[
-    ("gpt-6.2-sol", "GPT-6.2 Sol"),
-    ("gpt-6.2-astra", "GPT-6.2 Astra"),
-    ("gpt-6.1-terra", "GPT-6.1 Terra"),
-    ("default", "Codex default"),
-];
-
-/// Model ids matching [`CODEX_MODELS`], for settings pickers and cycling.
-pub const CODEX_MODEL_IDS: &[&str] = &[
-    "gpt-6.2-sol",
-    "gpt-6.2-astra",
-    "gpt-6.1-terra",
-    "default",
-];
-
-pub fn is_unsupported_codex_model(model: &str) -> bool {
-    model.eq_ignore_ascii_case("o4-mini")
-        || model.eq_ignore_ascii_case("o3")
-        || model.eq_ignore_ascii_case("gpt-5-codex")
+pub async fn codex_models(bin: &str, cwd: &std::path::Path) -> Result<Vec<ModelOption>> {
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        Command::new(bin).args(["debug", "models"]).current_dir(cwd).kill_on_drop(true).output(),
+    ).await??;
+    anyhow::ensure!(output.status.success(), "codex debug models exited with {}", output.status);
+    parse_codex_models(&output.stdout)
 }
 
-pub fn codex_default_models() -> Vec<ModelOption> {
-    CODEX_MODELS
-        .iter()
-        .map(|&(id, name)| ModelOption {
-            id: id.to_string(),
-            name: name.to_string(),
-            description: String::new(),
-            ..ModelOption::default()
+fn parse_codex_models(bytes: &[u8]) -> Result<Vec<ModelOption>> {
+    let catalog: Value = serde_json::from_slice(bytes)?;
+    let entries = catalog["models"].as_array().context("missing Codex models array")?;
+    Ok(entries.iter().filter(|row| row["visibility"] == "list").filter_map(|row| {
+        let id = row["slug"].as_str()?.trim();
+        if id.is_empty() { return None; }
+        Some(ModelOption {
+            id: id.to_owned(),
+            name: row["display_name"].as_str().unwrap_or(id).to_owned(),
+            description: row["description"].as_str().unwrap_or_default().to_owned(),
+            efforts: row["supported_reasoning_levels"].as_array().into_iter().flatten()
+                .filter_map(|level| level["effort"].as_str().map(str::to_owned)).collect(),
+            ..Default::default()
         })
-        .collect()
+    }).collect())
 }
 
 pub fn codex_default_modes() -> Vec<ModeOption> {
@@ -2691,6 +2690,24 @@ pub async fn run_agy_subcommand(agy_bin: &str, cwd: &str, args: &[String]) -> Re
 #[cfg(test)]
 mod codex_turn_tests {
     use super::*;
+
+    #[test]
+    fn codex_catalog_preserves_visible_models_and_efforts() {
+        let catalog = br#"{"models":[
+            {"slug":"new-astra","display_name":"New Astra","visibility":"list",
+             "supported_reasoning_levels":[{"effort":"high"}]},
+            {"slug":"internal","visibility":"hide"},
+            {"slug":"another","visibility":"list"}
+        ]}"#;
+        let models = parse_codex_models(catalog).unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].name, "New Astra");
+        assert_eq!(models[0].efforts, ["high"]);
+        assert_eq!(models[1].id, "another");
+        assert!(parse_codex_models(br#"{"models":[]}"#).unwrap().is_empty());
+        assert!(parse_codex_models(b"{}").is_err());
+        assert!(parse_codex_models(b"invalid").is_err());
+    }
 
     #[tokio::test]
     async fn codex_turn_can_complete_after_a_reconnect() {

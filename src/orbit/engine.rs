@@ -191,6 +191,7 @@ async fn start_backend_session_inner(
             }
         }
         BackendKind::Codex => {
+            state.models.clear();
             let initial_model = initial_model.or_else(|| state.config.default_model_for(BackendKind::Codex));
             let codex = CodexClient::start(
                 bins.codex.clone(),

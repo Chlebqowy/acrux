@@ -110,6 +110,7 @@ impl SettingsTab {
 pub struct SettingsState {
     /// The form being edited (while open).
     draft: Option<Form>,
+    codex_models: Option<tokio::sync::watch::Receiver<Vec<String>>>,
     /// A pairing request this computer sent, waiting on both people.
     joining: Option<bridges::Joining>,
     /// Why the form can't be saved, or what is wrong on the Bridges tab.
@@ -143,6 +144,19 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                 if let Some(id) = m.focused() {
                     m.surrender_focus(id);
                 }
+            });
+            let (tx, rx) = tokio::sync::watch::channel(Vec::new());
+            acrux.menus.form.codex_models = Some(rx);
+            let repaint = ctx.clone();
+            let bin = acrux.globals.bins.codex.clone();
+            let cwd = state.filter(|s| !s.remote_peer && std::path::Path::new(&s.cwd).is_dir())
+                .map_or_else(|| ".".into(), |s| s.cwd.clone());
+            acrux.rt.spawn(async move {
+                match crate::orbit::backend::codex_models(&bin, cwd.as_ref()).await {
+                    Ok(models) => { tx.send_replace(models.into_iter().map(|m| m.id).collect()); }
+                    Err(error) => eprintln!("Could not read Codex model catalog: {error}"),
+                }
+                repaint.request_repaint();
             });
             actions::draft(acrux, state)
         }
@@ -217,7 +231,10 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                         SettingsTab::General => asked = general::general(ui, acrux, &t),
                         SettingsTab::Look => look::show(ui, acrux, &mut draft, &t),
                         SettingsTab::ConversationUi => conversation_ui::show(ui, acrux, &t),
-                        SettingsTab::Agents => agents::defaults(ui, &mut draft, &t),
+                        SettingsTab::Agents => {
+                            let catalog = acrux.menus.form.codex_models.as_ref().map(|rx| rx.borrow());
+                            agents::defaults(ui, &mut draft, catalog.as_ref().map_or(&[], |v| v.as_slice()), &t);
+                        },
                         SettingsTab::Accounts => asked = accounts::show(ui, &mut acrux.menus.form.accounts, state, &t),
                         SettingsTab::Bridges => {
                             let form = &mut acrux.menus.form;

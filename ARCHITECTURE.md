@@ -382,6 +382,8 @@ install.sh, install.ps1, nix/default.nix  user installers for Linux, macOS, Wind
 config/example.ron  annotated config example
 ```
 
+Codex sessions and Settings query the local CLI with `codex debug models`. The picker follows visible catalog entries in CLI order. An unset model delegates selection to Codex.
+
 ## Data flow
 
 Startup: `setup::config()` or `--config` file → `UserPalette::load_user(<pkg name>)` →

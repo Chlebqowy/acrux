@@ -47,7 +47,12 @@ pub fn show_as(state: &mut AppState, backend: crate::orbit::backend::BackendKind
     let models = match backend {
         BackendKind::Agy => return,
         BackendKind::Claude => backend::claude_default_models(),
-        BackendKind::Codex => backend::codex_default_models(),
+        BackendKind::Codex => {
+            state.models.clear();
+            state.current_model = backend::CODEX_DEFAULT_MODEL.into();
+            state.agent_name = backend.label().into();
+            return;
+        }
         BackendKind::Kimi => {
             state.models = ApiProvider::Kimi.preset_models().iter().map(|&(id, name)| crate::orbit::acp::ModelOption {
                 id: id.to_owned(), name: name.to_owned(), description: "Direct API".to_owned(), ..Default::default()

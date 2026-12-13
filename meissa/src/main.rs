@@ -227,6 +227,11 @@ async fn run(
     mut wake: mpsc::UnboundedReceiver<()>,
     mut toasts: mpsc::UnboundedReceiver<String>,
 ) -> Result<()> {
+    let bin = app.globals.bins.codex.clone();
+    let cwd = app.view.cwd.clone();
+    let catalog = crate::backend::codex_models(&bin, cwd.as_ref());
+    tokio::pin!(catalog);
+    let mut codex_models = None;
     let mut events = EventStream::new();
     // Only the breathing hairline and toasts need frames without input.
     let mut ticker = tokio::time::interval(Duration::from_millis(100));
@@ -237,6 +242,9 @@ async fn run(
             return Ok(());
         }
         tokio::select! {
+            models = &mut catalog, if codex_models.is_none() => {
+                codex_models = Some(models.unwrap_or_default());
+            }
             _ = ticker.tick() => {}
             Some(()) = wake.recv() => while wake.try_recv().is_ok() {},
             Some(text) = toasts.recv() => {
@@ -244,7 +252,12 @@ async fn run(
                 app.commit();
             }
             Some(Ok(event)) = events.next() => {
-                let mut keys = Keys { s: &mut app.view, links: &mut app.links, out: Vec::new() };
+                let mut keys = Keys {
+                    codex_models: codex_models.as_deref().unwrap_or_default(),
+                    s: &mut app.view,
+                    links: &mut app.links,
+                    out: Vec::new(),
+                };
                 match event {
                     Event::Key(key) if key.kind == KeyEventKind::Press => keys.key(key),
                     Event::Mouse(mouse) => keys.mouse(mouse.kind),

@@ -2081,7 +2081,7 @@ impl AppState {
                 self.current_model = model_id;
             }
             AcpEvent::ModelsUpdated(models) => {
-                if !models.is_empty() {
+                if self.backend == BackendKind::Codex || !models.is_empty() {
                     self.models = models;
                 }
             }
@@ -2863,7 +2863,7 @@ mod turn_state_tests {
         let mut state = AppState::new(".".into(), AppConfig::default());
         state.set_backend(BackendKind::Codex);
         state.current_model = "codex-selection".into();
-        state.models = crate::orbit::backend::codex_default_models();
+        state.models = vec![ModelOption { id: "codex-selection".into(), ..Default::default() }];
         state.new_session_settings = Some(("pending-codex-model".into(), "default".into()));
 
         state.set_backend(BackendKind::Codex);
