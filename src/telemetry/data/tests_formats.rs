@@ -94,7 +94,12 @@ fn gemini_loads_legacy_and_append_only_records() {
 fn missing_roots_are_empty_without_scan_errors() {
     let dir = Fixture::new();
     let missing = dir.0.join("missing");
-    let data = load_sources(Some(&missing), Some(&missing), Some(&missing), &[missing.clone()]);
+    let data = load_sources(
+        Some(&missing),
+        Some(&missing),
+        Some(&missing),
+        std::slice::from_ref(&missing),
+    );
     assert!(data.calls.is_empty());
     assert_eq!(data.bad_files, 0);
     assert_eq!(data.bad_lines, 0);
