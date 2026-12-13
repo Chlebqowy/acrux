@@ -201,11 +201,11 @@ pub(super) fn persist_queue(state: &mut AppState) {
 }
 
 fn queue_job(state: &mut AppState) -> Option<session_store::QueueSave> {
-    let journal = state.session_journal.as_mut()?;
-    if !std::mem::take(&mut journal.queue_dirty) || state.remote_peer {
+    if state.remote_peer || !state.session_journal.as_ref()?.queue_dirty {
         return None;
     }
     let id = real_session_id(state)?.to_owned();
+    state.session_journal.as_mut()?.queue_dirty = false;
     let title = state
         .sessions
         .iter()
@@ -346,7 +346,7 @@ pub(super) async fn flush_async(state: &mut AppState) {
 
 /// Non-blocking transcript + queue restore for Tokio tasks: reads `sessions.json` once and
 /// falls back to the native CLI transcript (Claude, Codex, or Antigravity) on the blocking pool,
-/// then backfills `sessions.json` in the background without delaying the UI.
+/// then finishes backfilling before a live append can make the transcript appear populated.
 pub(super) async fn restore_async(state: &mut AppState, id: &str) {
     if state.remote_peer || is_placeholder_id(id) {
         return;
@@ -435,9 +435,15 @@ pub(super) async fn restore_async(state: &mut AppState, id: &str) {
         if !events.is_empty() {
             let snap = session_store::SessionMetaSnapshot::from_state(state, id);
             let id_owned = id.to_owned();
-            tokio::task::spawn_blocking(move || {
-                let _ = session_store::append_snapshot(&snap, &id_owned, &events, true);
-            });
+            let result = tokio::task::spawn_blocking(move || {
+                session_store::append_snapshot(&snap, &id_owned, &events, true)
+            })
+            .await
+            .map_err(std::io::Error::other)
+            .flatten();
+            if let Err(error) = result {
+                state.set_toast(format!("Couldn't backfill session history: {error}"));
+            }
         }
         super::history::apply(state, native);
     }
@@ -549,6 +555,21 @@ mod tests {
         state.sessions[0].title = "Codex session".into();
         crate::orbit::session_meta::SessionMeta::load_from(&file).apply_all(&mut state.sessions);
         assert_eq!(state.sessions[0].title, "Fix the sidebar");
+    }
+
+    #[test]
+    fn pending_queue_survives_placeholder_until_id_arrives() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.session_journal = Some(Journal::default());
+        state.session_id = Some("codex-live".into());
+        merge_restored_queue(&mut state.queued_prompts, vec!["later".into()]);
+        persist_queue(&mut state);
+        assert!(queue_job(&mut state).is_none());
+        state.session_id = Some("real-id".into());
+        let job = queue_job(&mut state).unwrap();
+        assert_eq!(job.id, "real-id");
+        assert_eq!(job.queued, ["later"]);
+        assert!(queue_job(&mut state).is_none());
     }
 
     #[tokio::test]
