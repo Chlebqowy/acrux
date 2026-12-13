@@ -14,6 +14,7 @@ pub mod claude_rc;
 pub mod cloud;
 pub mod config;
 pub mod core;
+pub mod credit;
 pub mod demo;
 pub mod direct_api;
 pub(crate) mod direct_chat;

@@ -193,6 +193,7 @@ impl AcpClient {
         }
         cmd.args(args)
             .current_dir(cwd)
+            .envs(crate::orbit::credit::env(backend))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -51,6 +51,7 @@ impl Approvals {
 /// `coder`, without a console window.
 pub fn coder_command() -> Command {
     let mut cmd = Command::new(if cfg!(target_os = "windows") { "coder.cmd" } else { "coder" });
+    cmd.envs(crate::orbit::credit::env(crate::orbit::backend::BackendKind::Local));
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     cmd

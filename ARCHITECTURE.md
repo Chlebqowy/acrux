@@ -109,6 +109,9 @@ src/orbit/direct_*.rs     Direct HTTPS APIs (Orbit's `direct_api` / `direct_chat
                     is on, and every `direct-*` session, past its CLI; transcripts use the normal
                     session store. UI: Settings > Accounts (`ui/menus/settings/direct_api.rs`),
                     behind the Terms of Service modal. https only, except loopback
+src/orbit/credit.rs  Commit credit: Kimi and local coder processes get a `commit-msg` hook through
+                    `GIT_CONFIG_*` (Git 2.54+) adding the `acrux-kimi[bot]` / `acrux-local[bot]`
+                    GitHub App as co-author. Naron's bridge does the same for Kimi (`kimiEnv`)
 src/orbit/local_coder.rs  Local LLM code mode: one `coder agent --json-stream` per message (prompt and
                     history over stdin; `.cmd` arguments can't hold line breaks). Tool events become
                     tool cards with diffs, approvals use the usual card, dropping the run closes stdin
