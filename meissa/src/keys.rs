@@ -9,6 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 
 use crate::clipboard::{clipboard_get, clipboard_set};
 use crate::links::{Links, Page};
+use crate::settings::{Action as SettingsAction, Page as SettingsPage, SettingsSheet};
 
 /// What a key asks for beyond editing the view.
 pub enum Effect {
@@ -21,6 +22,7 @@ pub struct Keys<'a> {
     pub s: &'a mut AppState,
     pub codex_models: &'a [acrux::orbit::acp::ModelOption],
     pub links: &'a mut Links,
+    pub settings: &'a mut SettingsSheet,
     pub out: Vec<Effect>,
 }
 
@@ -284,7 +286,9 @@ impl Keys<'_> {
                 let open = !self.s.show_settings;
                 self.close_modals();
                 self.s.show_settings = open;
-                self.s.settings_editing = false;
+                if open {
+                    self.settings.open(None);
+                }
             }
             KeyCode::Char('u') | KeyCode::Char('U') => {
                 let open = !self.s.show_setup;
@@ -384,6 +388,11 @@ impl Keys<'_> {
                 self.links.show(Page::Peers);
                 self.links.pair(link);
             }
+            (Some("/settings" | "/config"), arg) => {
+                self.close_modals();
+                self.s.show_settings = true;
+                self.settings.open(arg.and_then(SettingsPage::parse));
+            }
             (Some("/remote"), arg) => {
                 if matches!(arg, None | Some("on" | "start")) && self.s.remote_url.is_none() {
                     self.links.show(Page::Share);
@@ -458,7 +467,7 @@ impl Keys<'_> {
         match id {
             "open_settings" => {
                 self.s.show_settings = true;
-                self.s.settings_editing = false;
+                self.settings.open(None);
             }
             "show_keybinds" => {
                 self.s.show_keybinds = true;
@@ -553,7 +562,17 @@ impl Keys<'_> {
     }
 
     fn settings_key(&mut self, key: KeyEvent) {
-        crate::settings::key(key, self.s, self.codex_models);
+        if let Some(action) = self.settings.key(key, self.s, self.codex_models) {
+            match action {
+                SettingsAction::OpenSetup => {
+                    self.close_modals();
+                    self.s.show_setup = true;
+                    self.cmd(Cmd::DetectAgents);
+                }
+                SettingsAction::OpenLinks => self.open_links(),
+                SettingsAction::SyncNow => self.slash("/sync"),
+            }
+        }
     }
 
     pub fn mouse(&mut self, kind: MouseEventKind) {
@@ -574,7 +593,7 @@ impl Keys<'_> {
             }
         };
         if s.show_settings {
-            step(&mut s.settings_idx, crate::settings::ROWS);
+            self.settings.scroll(up, s);
         } else if s.show_keybinds {
             s.keybinds_scroll = if up { s.keybinds_scroll.saturating_sub(2) } else { s.keybinds_scroll.saturating_add(2) };
         } else if s.active_picker.is_some() {

@@ -42,6 +42,7 @@ use tokio::sync::mpsc;
 use crate::app::App;
 use crate::keys::{Effect, Keys};
 use crate::links::Links;
+use crate::settings::{Page as SettingsPage, SettingsSheet};
 
 const TITLE: &str = "Meissa";
 
@@ -81,6 +82,9 @@ struct Cli {
     /// Open Settings (screenshots)
     #[arg(long)]
     settings: bool,
+    /// Settings tab to show (general, look, conversation, agents, sync, about)
+    #[arg(long)]
+    settings_tab: Option<String>,
     /// Open the keybindings sheet (screenshots)
     #[arg(long)]
     keys: bool,
@@ -147,7 +151,13 @@ fn main() -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     terminal.clear()?;
 
-    let mut app = App::new(tab, globals, local, Links::new(cli.demo.is_some()));
+    let mut app = App::new(
+        tab,
+        globals,
+        local,
+        Links::new(cli.demo.is_some()),
+        SettingsSheet::new(cli.demo.is_some()),
+    );
     let result = rt.block_on(run(&mut terminal, &mut app, wake_rx, toast_rx));
 
     app.send(Cmd::Shutdown);
@@ -213,7 +223,12 @@ fn screenshot(cli: &Cli, mut s: AppState, out: &std::path::Path) -> Result<()> {
     if let Some(which) = cli.links.as_deref() {
         links.demo(which, &mut s);
     }
-    let issues = screenshot::render_to_png(&s, &links, cols, rows, out)?;
+    let mut settings = SettingsSheet::new(true);
+    if let Some(tab) = cli.settings_tab.as_deref().and_then(SettingsPage::parse) {
+        s.show_settings = true;
+        settings.open(Some(tab));
+    }
+    let issues = screenshot::render_to_png(&s, &links, &settings, cols, rows, out)?;
     println!("Saved {} ({cols}x{rows}, border issues: {})", out.display(), issues.len());
     for issue in issues {
         eprintln!("BORDER WARNING: {issue}");
@@ -237,7 +252,7 @@ async fn run(
     let mut ticker = tokio::time::interval(Duration::from_millis(100));
     loop {
         app.refresh();
-        terminal.draw(|frame| ui::render(frame, &app.view, &app.links))?;
+        terminal.draw(|frame| ui::render(frame, &app.view, &app.links, &app.settings))?;
         if app.view.should_quit {
             return Ok(());
         }
@@ -256,6 +271,7 @@ async fn run(
                     codex_models: codex_models.as_deref().unwrap_or_default(),
                     s: &mut app.view,
                     links: &mut app.links,
+                    settings: &mut app.settings,
                     out: Vec::new(),
                 };
                 match event {

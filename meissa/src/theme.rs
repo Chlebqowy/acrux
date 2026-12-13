@@ -126,7 +126,19 @@ impl Theme {
     }
 }
 
-/// The theme the UI draws `state` with: Meissa's chosen theme, coloured for its engine.
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static PER_AGENT_COLORS: AtomicBool = AtomicBool::new(true);
+
+pub fn set_per_agent_colors(on: bool) {
+    PER_AGENT_COLORS.store(on, Ordering::Relaxed);
+}
+
+/// The theme the UI draws `state` with: Meissa's chosen theme, coloured for its engine when enabled.
 pub fn of(state: &AppState) -> Theme {
-    Theme::new(state.theme.for_engine(state.backend))
+    if PER_AGENT_COLORS.load(Ordering::Relaxed) {
+        Theme::new(state.theme.for_engine(state.backend))
+    } else {
+        Theme::new(state.theme.clone())
+    }
 }

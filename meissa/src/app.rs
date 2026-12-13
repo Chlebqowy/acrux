@@ -16,6 +16,7 @@ use acrux::orbit::core::{Cmd, Globals, TabHandle, caps_of};
 use acrux::orbit::state::AppState;
 
 use crate::links::Links;
+use crate::settings::SettingsSheet;
 
 /// Copies Meissa's own UI fields from one state to another.
 macro_rules! ui_fields {
@@ -43,6 +44,8 @@ pub struct App {
     pub view: AppState,
     /// The Links sheet: sharing, saved peers and Claude Remote Control.
     pub links: Links,
+    /// The Settings sheet: Acrux's tabbed settings adapted for Meissa.
+    pub settings: SettingsSheet,
     /// A config Meissa changed and sent, shown until the engine's snapshot has it too.
     pending_config: Option<(AppConfig, String)>,
     /// Slash commands the engine itself knows (Acrux's UI commands are dropped from the list).
@@ -51,7 +54,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(tab: TabHandle, globals: Globals, mut local: AppState, links: Links) -> Self {
+    pub fn new(tab: TabHandle, globals: Globals, mut local: AppState, links: Links, settings: SettingsSheet) -> Self {
         let native = local.slash_commands.iter().map(|c| c.name.clone()).collect();
         let snap = tab.state();
         local.theme = acrux::orbit::theme::Theme::load(local.config.theme_mode);
@@ -62,6 +65,7 @@ impl App {
             prev: snap,
             local,
             links,
+            settings,
             pending_config: None,
             native,
             started: Instant::now(),
@@ -136,6 +140,7 @@ impl App {
         rising!(show_settings, show_keybinds, show_setup, show_palette);
         if snap.show_settings && !prev.show_settings {
             self.local.settings_editing = false;
+            self.settings.open(None);
         }
         if snap.active_picker.is_some() && snap.active_picker != prev.active_picker {
             self.local.active_picker = snap.active_picker;

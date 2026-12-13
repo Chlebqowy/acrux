@@ -13,7 +13,7 @@ agent works.
 cargo run -p meissa                       # from the acrux repo root
 cargo run -p meissa -- --backend claude --cwd <dir> [-c | -r <id>] [--theme slate]
 cargo build -p meissa && target/debug/meissa --demo populated --screenshot meissa/screenshots/x.png --size 140x44
-    [--palette | --picker model | --settings | --keys | --setup | --focus sidebar]
+    [--palette | --picker model | --settings [--settings-tab agents] | --keys | --setup | --focus sidebar]
     [--links share|pair|peers|join|rc]     # the Links sheet, with demo peers
     [--markdown meissa/assets/sample.md]   # append a reply (markdown checks)
 cargo test -p meissa                      # deliberately tiny (one frame, one size)
@@ -30,7 +30,9 @@ the Linux desktop entry start Meissa in a console, and the macOS app opens it in
 src/main.rs        CLI, terminal setup, the event loop (keys, mouse, engine wake-ups, 100 ms tick)
 src/app.rs         ★ App: the engine tab handle + Meissa's UI fields; refresh() / commit()
 src/keys.rs        Deck's key handlers on the merged view; engine work becomes `Cmd`s (Effect)
-src/settings.rs    Deck's Settings sheet keys (edits the view's config)
+src/settings.rs    Acrux's tabbed Settings sheet (General, Look, Conversation, Agents, Sync, About):
+                   edits shared `AppConfig` (`config.toml`) and applicable `Prefs` fields (`prefs.toml`
+                   via `Prefs::update`)
 src/links.rs       Links sheet state and keys (Ctrl+Y): sharing + pairing, saved peers, Claude RC
 src/theme.rs       Acrux's theme with ratatui colours (a mirror struct + wrapped helpers)
 src/icon.rs        the icon on the home screen via ratatui-image (thread-local picker + cache)
@@ -39,7 +41,7 @@ src/screenshot.rs  TestBackend -> PNG in the terminal font (JetBrainsMono Nerd F
 src/clipboard.rs   system clipboard through OS tools
 src/ui/            Deck's renderers: mod (shell, breakpoints, COLUMN, BUSY), sidebar, stream,
                    turn (skills / subagents / files modified under each turn), composer,
-                   inspector, statusbar, overlays (palette, pickers, setup, keys, settings), links (QR)
+                   inspector, statusbar, overlays (palette, pickers, setup, keys), settings, links (QR)
 assets/meissa.png  the icon (256 px; website, docs); meissa-<engine>.png one per engine, used in the TUI
 site/              the Meissa website (static, not deployed)
 ```

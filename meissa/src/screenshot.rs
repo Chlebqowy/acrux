@@ -16,10 +16,17 @@ const PAD_PX: u32 = 12;
 
 /// Render the current AppState headlessly at `(cols, rows)` into a crisp PNG file,
 /// and return any double-border audit findings.
-pub fn render_to_png(state: &AppState, links: &crate::links::Links, cols: u16, rows: u16, out_path: &Path) -> Result<Vec<String>> {
+pub fn render_to_png(
+    state: &AppState,
+    links: &crate::links::Links,
+    settings: &crate::settings::SettingsSheet,
+    cols: u16,
+    rows: u16,
+    out_path: &Path,
+) -> Result<Vec<String>> {
     let backend = TestBackend::new(cols, rows);
     let mut terminal = Terminal::new(backend)?;
-    terminal.draw(|frame| ui::render(frame, state, links))?;
+    terminal.draw(|frame| ui::render(frame, state, links, settings))?;
     let buf = terminal.backend().buffer().clone();
 
     let findings = audit_no_double_borders(&buf);
@@ -288,7 +295,14 @@ fn font_dirs() -> Vec<std::path::PathBuf> {
         dirs.push(home.join(".local/share/fonts"));
         dirs.push(home.join(".fonts"));
     }
-    for d in ["/usr/share/fonts/TTF", "/usr/share/fonts/truetype/jetbrains-mono", "/usr/share/fonts/truetype/dejavu"] {
+    for d in [
+        "/usr/share/fonts/TTF",
+        "/usr/share/fonts/truetype/jetbrains-mono",
+        "/usr/share/fonts/truetype/dejavu",
+        "/usr/share/fonts/dejavu-sans-mono-fonts",
+        "assets/fonts",
+        "../assets/fonts",
+    ] {
         dirs.push(d.into());
     }
     dirs
@@ -329,7 +343,8 @@ mod tests {
         state.set_theme(ThemeMode::Dark);
         apply_demo(&mut state, DemoScenario::Populated);
         let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
-        terminal.draw(|frame| ui::render(frame, &state, &Default::default())).unwrap();
+        let settings = crate::settings::SettingsSheet::new(true);
+        terminal.draw(|frame| ui::render(frame, &state, &Default::default(), &settings)).unwrap();
         let issues = audit_no_double_borders(terminal.backend().buffer());
         assert!(issues.is_empty(), "{issues:?}");
     }

@@ -264,19 +264,25 @@ impl Prefs {
         }
     }
 
-    /// Replaces only the peers in the stored file (for Meissa, which owns nothing else in it).
+    /// Read-modify-write helper for Meissa (and other callers that only own a slice of `prefs.toml`).
     /// A file that can't be read is left alone rather than overwritten with defaults.
-    pub fn save_peers(peers: &[Peer]) -> Result<(), String> {
+    pub fn update(f: impl FnOnce(&mut Self)) -> Result<(), String> {
         let path = Self::path().ok_or("No config folder")?;
         let mut prefs: Self = match std::fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).map_err(|e| format!("prefs.toml is not readable: {e}"))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(e) => return Err(format!("Could not read prefs.toml: {e}")),
         };
-        prefs.peers = peers.to_vec();
+        f(&mut prefs);
         prefs.write();
         Self::flush();
         Ok(())
+    }
+
+    /// Replaces only the peers in the stored file (for Meissa, which owns nothing else in it).
+    /// A file that can't be read is left alone rather than overwritten with defaults.
+    pub fn save_peers(peers: &[Peer]) -> Result<(), String> {
+        Self::update(|prefs| prefs.peers = peers.to_vec())
     }
 
     /// Waits for any queued background `prefs.toml` writes to finish (called on shutdown).

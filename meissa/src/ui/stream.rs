@@ -65,7 +65,7 @@ pub fn render_error_banner(frame: &mut Frame, area: Rect, state: &AppState) {
     );
 }
 
-pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
+pub fn render(frame: &mut Frame, area: Rect, state: &AppState, prefs: &acrux::ui::prefs::Prefs) {
     let themed = crate::theme::of(state);
     let t = &themed;
     let col = centered_column(area, crate::ui::COLUMN);
@@ -89,7 +89,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 if prev_was_tool {
                     lines.push(Line::from(""));
                 }
-                lines.extend(crate::ui::turn::summary(&turn, state, width, t));
+                lines.extend(crate::ui::turn::summary(&turn, state, prefs, width, t));
                 turn = crate::ui::turn::Turn::default();
             }
             turn.prompts.push(text);
@@ -319,7 +319,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     if prev_was_tool && !turn.is_empty() {
         lines.push(Line::from(""));
     }
-    lines.extend(crate::ui::turn::summary(&turn, state, width, t));
+    lines.extend(crate::ui::turn::summary(&turn, state, prefs, width, t));
 
     // If a turn is active before the first streaming assistant chunk arrives, show live activity right below the prompt
     let has_streaming_assistant = matches!(

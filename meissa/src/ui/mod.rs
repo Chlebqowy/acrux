@@ -2,6 +2,7 @@ pub mod composer;
 pub mod inspector;
 pub mod links;
 pub mod overlays;
+pub mod settings;
 pub mod sidebar;
 pub mod statusbar;
 pub mod stream;
@@ -22,8 +23,8 @@ pub const BUSY: &str = "◌";
 /// Top-level 3-region spacious shell:
 /// [Left Sidebar (optional)] │ [Center Stream + Composer] │ [Right Inspector (optional)]
 /// [1-line quiet Status Footer]
-pub fn render(frame: &mut Frame, state: &AppState, links: &crate::links::Links) {
-    render_inner(frame, state);
+pub fn render(frame: &mut Frame, state: &AppState, links: &crate::links::Links, settings: &crate::settings::SettingsSheet) {
+    render_inner(frame, state, settings);
     if links.open {
         links::render(frame, frame.area(), state, links);
     }
@@ -89,7 +90,7 @@ fn apply_bg_gradients(frame: &mut Frame, t: &crate::theme::Theme) {
     }
 }
 
-fn render_inner(frame: &mut Frame, state: &AppState) {
+fn render_inner(frame: &mut Frame, state: &AppState, settings: &crate::settings::SettingsSheet) {
     let canvas = crate::theme::of(state);
     let area = frame.area();
 
@@ -139,7 +140,7 @@ fn render_inner(frame: &mut Frame, state: &AppState) {
         inspector::render(frame, cols[col_idx], state);
     }
 
-    render_center(frame, center_area, state);
+    render_center(frame, center_area, state, settings);
 
     // Quiet 1-line status bar
     statusbar::render(frame, status_area, state);
@@ -178,11 +179,11 @@ fn render_inner(frame: &mut Frame, state: &AppState) {
 
     // Visual Settings & Defaults modal (Ctrl+, / /settings / /config)
     if state.show_settings {
-        overlays::render_settings_modal(frame, area, state);
+        settings::render(frame, area, state, settings);
     }
 }
 
-fn render_center(frame: &mut Frame, area: Rect, state: &AppState) {
+fn render_center(frame: &mut Frame, area: Rect, state: &AppState, settings: &crate::settings::SettingsSheet) {
     let input_rows = (state.input_lines.len() as u16).clamp(1, 5);
     let composer_h = input_rows + 3; // top hairline + 1 top pad + lines + 1 bottom pad
     let perm_h = if state.pending_permission.is_some() {
@@ -239,7 +240,7 @@ fn render_center(frame: &mut Frame, area: Rect, state: &AppState) {
     };
     let composer_area = rows[idx];
 
-    stream::render(frame, stream_area, state);
+    stream::render(frame, stream_area, state, &settings.prefs);
     if let Some(pa) = perm_area {
         stream::render_permission_prompt(frame, pa, state);
     }

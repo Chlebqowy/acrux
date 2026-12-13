@@ -101,10 +101,9 @@ pub fn clipboard_get() -> Option<String> {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
+            && out.status.success()
         {
-            if out.status.success() {
-                return Some(String::from_utf8_lossy(&out.stdout).to_string());
-            }
+            return Some(String::from_utf8_lossy(&out.stdout).to_string());
         }
     }
     None
