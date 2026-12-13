@@ -158,7 +158,8 @@ pub fn read_gemini_rules(gemini_dir: &Path) -> String {
                 is_split_rule_filename(&name).then_some(name)
             })
             .collect();
-        parts.sort();
+        // Numbering is padded to a minimum of two digits, so 100 sorts before 11 as text.
+        parts.sort_by_key(|name| name[7..name.len() - 3].parse::<usize>().unwrap_or(usize::MAX));
         if !parts.is_empty() {
             let mut joined = Vec::with_capacity(parts.len());
             for name in parts {
@@ -503,6 +504,15 @@ mod tests {
 
         let reassembled = read_gemini_rules(&gemini_dir);
         assert_eq!(reassembled, "# Rules A\nKeep it small.\n\n# Rules B\nKeep it clean.\n");
+    }
+
+    #[test]
+    fn three_digit_rules_keep_their_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plugin = tmp.path().join("config/plugins/claude-setup");
+        let text = (1..=101).map(|i| format!("# Rule {i}")).collect::<Vec<_>>().join("\n\n");
+        write_gemini_rules(&text, tmp.path(), &plugin).unwrap();
+        assert_eq!(read_gemini_rules(tmp.path()).trim_end(), text);
     }
 
     #[test]
