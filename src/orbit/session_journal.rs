@@ -256,7 +256,7 @@ pub(super) fn restore_queue(state: &mut AppState, id: &str) -> bool {
         Ok(saved) => saved,
         Err(error) => {
             state.set_toast(format!("Couldn't read queued messages: {error}"));
-            Vec::new()
+            return false;
         }
     };
     if let Some(journal) = state.session_journal.as_mut() {
@@ -344,6 +344,27 @@ pub(super) async fn flush_async(state: &mut AppState) {
     }
 }
 
+fn decode_history(saved: Vec<StoredEvent>) -> Vec<(AcpEvent, i64)> {
+    saved.into_iter()
+        .filter_map(|event| Some((transcript::decode(&event.update)?, event.ts)))
+        .collect()
+}
+
+fn replay_saved(state: &mut AppState, decoded: Vec<(AcpEvent, i64)>) {
+    for (event, ts) in decoded {
+        let is_user = matches!(event, AcpEvent::UserMessageChunk(_));
+        state.handle_acp_event(event);
+        if is_user
+            && ts > 0
+            && let Some(time) = chrono::DateTime::from_timestamp_millis(ts)
+            && let Some(StreamItem::User { timestamp, .. }) = state.items.last_mut()
+        {
+            *timestamp = time.with_timezone(&chrono::Local).format("%H:%M").to_string();
+        }
+    }
+    super::history::apply(state, Vec::new());
+}
+
 /// Non-blocking transcript + queue restore for Tokio tasks: reads `sessions.json` once and
 /// falls back to the native CLI transcript (Claude, Codex, or Antigravity) on the blocking pool,
 /// then finishes backfilling before a live append can make the transcript appear populated.
@@ -372,38 +393,38 @@ pub(super) async fn restore_async(state: &mut AppState, id: &str) {
     let backend = state.backend;
     let id_owned = id.to_owned();
     let loaded = tokio::task::spawn_blocking(move || {
-        let (saved_events, saved_queued) = match session_store::load_session(backend, &id_owned) {
-            Ok(pair) => (Ok(pair.0), pair.1),
-            Err(error) => (Err(error.to_string()), Vec::new()),
+        let saved = session_store::load_session(backend, &id_owned)
+            .map(|(events, queue)| (decode_history(events), queue));
+        let native = if saved.as_ref().is_ok_and(|(events, _)| !events.is_empty()) {
+            Vec::new()
+        } else {
+            super::history::load(backend, &id_owned)
         };
-        let native = match &saved_events {
-            Ok(events) if events.is_empty() => super::history::load(backend, &id_owned),
-            Err(_) => super::history::load(backend, &id_owned),
-            _ => Vec::new(),
-        };
-        (saved_events, saved_queued, native)
+        (saved, native)
     })
     .await;
 
-    let Ok((saved_events, saved_queued, native)) = loaded else {
-        return;
+    let (saved, native) = match loaded {
+        Ok(pair) => pair,
+        Err(error) => {
+            state.set_toast(format!("Couldn't read session history: {error}"));
+            return;
+        }
     };
-    let saved = match saved_events {
-        Ok(events) => events,
+    let decoded = match saved {
+        Ok((events, queue)) => {
+            if let Some(journal) = state.session_journal.as_mut() {
+                journal.queue_restored = Some((state.backend, id.to_owned()));
+            }
+            merge_restored_queue(&mut state.queued_prompts, queue);
+            events
+        }
         Err(error) => {
             state.set_toast(format!("Couldn't read session history: {error}"));
             Vec::new()
         }
     };
-    if let Some(journal) = state.session_journal.as_mut() {
-        journal.queue_restored = Some((state.backend, id.to_owned()));
-    }
-    merge_restored_queue(&mut state.queued_prompts, saved_queued);
-    let mut decoded = saved
-        .into_iter()
-        .filter_map(|event| Some((transcript::decode(&event.update)?, event.ts)))
-        .peekable();
-    if decoded.peek().is_none() && native.is_empty() {
+    if decoded.is_empty() && native.is_empty() {
         return;
     }
 
@@ -414,19 +435,8 @@ pub(super) async fn restore_async(state: &mut AppState, id: &str) {
     state.reset_usage();
     state.turn_started_at = None;
     state.fixed_turn_elapsed_secs = None;
-    if decoded.peek().is_some() {
-        for (event, ts) in decoded {
-            let is_user = matches!(event, AcpEvent::UserMessageChunk(_));
-            state.handle_acp_event(event);
-            if is_user
-                && ts > 0
-                && let Some(time) = chrono::DateTime::from_timestamp_millis(ts)
-                && let Some(StreamItem::User { timestamp, .. }) = state.items.last_mut()
-            {
-                *timestamp = time.with_timezone(&chrono::Local).format("%H:%M").to_string();
-            }
-        }
-        super::history::apply(state, Vec::new());
+    if !decoded.is_empty() {
+        replay_saved(state, decoded);
     } else {
         let events: Vec<_> = native
             .iter()
@@ -476,12 +486,9 @@ pub(super) fn restore(state: &mut AppState, id: &str, native: Vec<AcpEvent>) {
             Vec::new()
         }
     };
-    let mut decoded = saved
-        .into_iter()
-        .filter_map(|event| Some((transcript::decode(&event.update)?, event.ts)))
-        .peekable();
+    let decoded = decode_history(saved);
     restore_queue(state, id);
-    if decoded.peek().is_none() && native.is_empty() {
+    if decoded.is_empty() && native.is_empty() {
         return;
     }
 
@@ -492,19 +499,8 @@ pub(super) fn restore(state: &mut AppState, id: &str, native: Vec<AcpEvent>) {
     state.reset_usage();
     state.turn_started_at = None;
     state.fixed_turn_elapsed_secs = None;
-    if decoded.peek().is_some() {
-        for (event, ts) in decoded {
-            let is_user = matches!(event, AcpEvent::UserMessageChunk(_));
-            state.handle_acp_event(event);
-            if is_user
-                && ts > 0
-                && let Some(time) = chrono::DateTime::from_timestamp_millis(ts)
-                && let Some(StreamItem::User { timestamp, .. }) = state.items.last_mut()
-            {
-                *timestamp = time.with_timezone(&chrono::Local).format("%H:%M").to_string();
-            }
-        }
-        super::history::apply(state, Vec::new());
+    if !decoded.is_empty() {
+        replay_saved(state, decoded);
     } else {
         let events: Vec<_> = native
             .iter()
@@ -555,6 +551,15 @@ mod tests {
         state.sessions[0].title = "Codex session".into();
         crate::orbit::session_meta::SessionMeta::load_from(&file).apply_all(&mut state.sessions);
         assert_eq!(state.sessions[0].title, "Fix the sidebar");
+    }
+
+    #[test]
+    fn unknown_stored_events_do_not_count_as_replayable_history() {
+        let unknown = StoredEvent {
+            ts: 1,
+            update: serde_json::json!({"sessionUpdate": "future_kind"}),
+        };
+        assert!(decode_history(vec![unknown]).is_empty());
     }
 
     #[test]
