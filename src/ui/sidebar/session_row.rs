@@ -107,7 +107,7 @@ pub fn rename_row(ui: &mut Ui, rename: &SessionRename, selected: bool, kb: bool,
     let id = ui.make_persistent_id(("acrux-session-rename", &rename.id));
     let focused = ui.memory(|m| m.has_focus(id));
     if focused {
-        p.rect_stroke(input.expand(2.0), t.surface.ctrl_radius + 2.0, Stroke::new(2.0, t.soft[0]), StrokeKind::Inside);
+        p.rect_stroke(input.expand(2.0), crate::ui::fx::grow_radius(t.surface.ctrl_radius, 2.0), Stroke::new(2.0, t.soft[0]), StrokeKind::Inside);
     }
     p.rect(input, t.surface.ctrl_radius, t.code, Stroke::new(1.0, if focused { t.fx.agent[0] } else { t.line }), StrokeKind::Inside);
     if rename.focus || kb {

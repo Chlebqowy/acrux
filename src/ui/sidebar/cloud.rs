@@ -56,12 +56,12 @@ pub fn show(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
                     egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &location.name)
                 });
                 if selected {
-                    gradient_rect(ui.painter(), r, PILL_H / 2.0, &t.fill_grad());
+                    gradient_rect(ui.painter(), r, t.surface.pill_radius(PILL_H), &t.fill_grad());
                 } else {
                     if resp.hovered() {
-                        ui.painter().rect_filled(r, PILL_H / 2.0, t.hover);
+                        ui.painter().rect_filled(r, t.surface.pill_radius(PILL_H), t.hover);
                     }
-                    ui.painter().rect_stroke(r, PILL_H / 2.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
+                    ui.painter().rect_stroke(r, t.surface.pill_radius(PILL_H), Stroke::new(1.0, t.border), StrokeKind::Inside);
                 }
                 text_left(ui.painter(), g, r.left() + 9.0, r.center().y, fg);
                 if resp.clicked() && !selected {

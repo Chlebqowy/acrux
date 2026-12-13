@@ -515,6 +515,11 @@ impl Tokens {
 // Geometry: rounded rects as convex polygons, clipping
 // ------------------------------------------------------------------------------------------
 
+/// Expanding an outline keeps square corners square.
+pub(crate) fn grow_radius(r: f32, d: f32) -> f32 {
+    if r > 0.0 { (r + d).max(0.0) } else { 0.0 }
+}
+
 /// Corner radii (CSS `border-radius`: top-left, top-right, bottom-right, bottom-left).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Corners {
@@ -537,7 +542,7 @@ impl Corners {
     }
     /// Radii grown (or shrunk) by `d`, never below 0 (offset outlines, padding boxes).
     pub fn grow(self, d: f32) -> Self {
-        let f = |r: f32| if r > 0.0 { (r + d).max(0.0) } else { 0.0 };
+        let f = |r| grow_radius(r, d);
         Self { nw: f(self.nw), ne: f(self.ne), se: f(self.se), sw: f(self.sw) }
     }
     fn fit(self, rect: Rect) -> Self {
@@ -1908,8 +1913,8 @@ pub fn composer(painter: &Painter, rect: Rect, env: &Env<'_>, focus_line: Option
     if shape.glass_strength > 0.05 {
         ribbons(painter, pr, pc, t.agent, t.fx.ribbon, busy, fx);
         sheen(painter, pr, pc, t.agent, &t.fx, false);
-        edge_ring(painter, rect.expand(1.0), r + 1.0, 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
-        ring_glint(painter, rect.expand(1.0), r + 1.0, 1.5, t.agent[0], busy, fx);
+        edge_ring(painter, rect.expand(1.0), grow_radius(r, 1.0), 1.5, t.agent, if focused { 1.0 } else { 0.75 }, busy, fx);
+        ring_glint(painter, rect.expand(1.0), grow_radius(r, 1.0), 1.5, t.agent[0], busy, fx);
     } else if shape.paper_trim && (focused || busy) {
         // Paper/dotfiles top accent strip when focused or streaming.
         let strip = Rect::from_min_max(pos2(pr.left(), pr.top()), pos2(pr.right(), pr.top() + 2.5));

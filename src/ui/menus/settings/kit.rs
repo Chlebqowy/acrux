@@ -143,7 +143,7 @@ pub fn selection_surface(ui: &Ui, rect: Rect, resp: &Response, selected: bool, o
     let p = ui.painter();
     let radius = t.surface.pill_radius(rect.height());
     if resp.has_focus() {
-        p.rect_stroke(rect.expand(1.5), radius + 1.5, Stroke::new(1.5, t.accent_strong), StrokeKind::Outside);
+        p.rect_stroke(rect.expand(1.5), crate::ui::fx::grow_radius(radius, 1.5), Stroke::new(1.5, t.accent_strong), StrokeKind::Outside);
     }
     if selected {
         let shadow = if let Some(tint) = t.surface.shadow_tint {

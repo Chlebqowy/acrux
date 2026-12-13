@@ -109,7 +109,7 @@ fn heading(ui: &mut Ui, s: &AppState, t: &Tokens) {
         let h = (model.size().y + 6.0).max(24.0);
         let (chip, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
         let p = ui.painter();
-        p.rect(chip, h / 2.0, t.soft[0], Stroke::new(1.0, t.line), StrokeKind::Inside);
+        p.rect(chip, t.surface.pill_radius(h), t.soft[0], Stroke::new(1.0, t.line), StrokeKind::Inside);
         paint_icon(p, Icon::Bolt, pos2(chip.left() + 17.5, chip.center().y), 11.0, t.accent);
         p.galley(pos2(chip.left() + 28.0, chip.center().y - model.size().y / 2.0), model, t.text);
     });
@@ -155,18 +155,19 @@ fn card(ui: &Ui, rect: Rect, name: &str, title: std::sync::Arc<egui::Galley>, to
     let r = widgets::interact(ui, rect, name, name, true, None).on_hover_cursor(CursorIcon::PointingHand);
     let draw = if r.is_pointer_button_down_on() { rect.shrink2(rect.size() * 0.02) } else { rect };
     let p = ui.painter();
-    p.rect_filled(draw, CARD_H / 2.0, t.fx.glass);
+    let radius = t.surface.pill_radius(draw.height());
+    p.rect_filled(draw, radius, t.fx.glass);
     let clear = Color32::TRANSPARENT;
     let wash = Gradient::new(90.0, &[(0.0, fade(tone, 0.14)), (0.80, clear), (1.0, clear)]);
-    gradient_rect(p, draw, CARD_H / 2.0, &wash);
+    gradient_rect(p, draw, radius, &wash);
     let edge = if r.hovered() { 0.65 } else { 0.32 };
-    p.rect_stroke(draw, CARD_H / 2.0, Stroke::new(1.0, fade(tone, edge)), StrokeKind::Inside);
+    p.rect_stroke(draw, radius, Stroke::new(1.0, fade(tone, edge)), StrokeKind::Inside);
     let icon_c = pos2(draw.left() + 20.0, draw.center().y);
     p.circle_filled(icon_c, 14.0, fade(tone, 0.18));
     paint_icon(p, icon, icon_c, 14.0, tone);
     p.galley(pos2(draw.left() + 42.0, draw.center().y - title.size().y / 2.0), title, t.text);
     if r.has_focus() {
-        widgets::focus_ring(ui, draw, CARD_H / 2.0, t);
+        widgets::focus_ring(ui, draw, radius, t);
     }
     r.clicked()
 }

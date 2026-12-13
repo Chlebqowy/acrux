@@ -198,7 +198,7 @@ fn agent_tile(ui: &Ui, rect: Rect, kind: BackendKind, selected: bool, kb: bool, 
         let width = 12.0 + icon_width + g.size().x;
         let height = g.size().y.max(10.0) + 4.0;
         let badge = Rect::from_center_size(pos2(inner.right() - width / 2.0, top_c), vec2(width, height));
-        p.rect(badge, height / 2.0, bg.gamma_multiply(o), egui::Stroke::new(1.0, border.gamma_multiply(o)), egui::StrokeKind::Inside);
+        p.rect(badge, v.t.surface.pill_radius(height), bg.gamma_multiply(o), egui::Stroke::new(1.0, border.gamma_multiply(o)), egui::StrokeKind::Inside);
         if let Some(icon) = icon {
             paint_icon(p, icon, pos2(badge.left() + 11.0, top_c), 10.0, ink.gamma_multiply(o));
         }

@@ -191,7 +191,7 @@ fn draw_rows(ui: &mut Ui, plan: &[PlanEntry], t: &Tokens, fx: Fx, v: Option<&Vie
         if let Some(g) = now {
             let size = vec2(g.size().x + 16.0, g.size().y + 4.0);
             let pill = Rect::from_min_size(pos2(rect.right() - size.x, rect.center().y - size.y / 2.0), size);
-            p.rect_filled(pill, size.y / 2.0, t.soft[0]);
+            p.rect_filled(pill, t.surface.pill_radius(size.y), t.soft[0]);
             p.galley(pill.center() - g.size() / 2.0, g, t.accent_strong);
         }
     }

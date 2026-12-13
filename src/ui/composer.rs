@@ -28,8 +28,6 @@ use crate::orbit::state::{AppState, ConnectionState};
 
 /// Mobile's `CONTROL_H`: the send button and the one-line field.
 const CONTROL_H: f32 = 44.0;
-/// Mobile's `TEXTAREA_R`.
-const TEXTAREA_R: f32 = 14.0;
 /// The field scrolls past this many lines.
 const MAX_ROWS: usize = 8;
 /// Mobile's field padding around its text, above and below together.
@@ -341,7 +339,7 @@ fn input_surface(ui: &Ui, t: &Tokens, theme: ThemeMode, area: Rect, focus_line: 
     let r = if t.surface.composer_radius <= 8.0 {
         t.surface.ctrl_radius
     } else {
-        (t.surface.composer_radius - 6.0).clamp(2.0, TEXTAREA_R)
+        t.surface.composer_radius - 6.0
     };
     fx::fill_rrect(ui.painter(), area, r, fx::Fill::Solid(surface));
     if let Some(line) = focus_line {

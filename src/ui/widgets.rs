@@ -52,7 +52,7 @@ pub fn interact(
 
 /// Keyboard focus ring around `rect` (drawn when the control or row is the keyboard target).
 pub fn focus_ring(ui: &Ui, rect: Rect, radius: f32, t: &Tokens) {
-    ui.painter().rect_stroke(rect.expand(1.5), radius + 1.5, Stroke::new(1.5, t.accent_strong), StrokeKind::Outside);
+    ui.painter().rect_stroke(rect.expand(1.5), crate::ui::fx::grow_radius(radius, 1.5), Stroke::new(1.5, t.accent_strong), StrokeKind::Outside);
 }
 
 /// A ghost icon button: hover raised, `text2` until hovered.

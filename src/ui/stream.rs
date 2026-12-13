@@ -297,7 +297,8 @@ pub fn show_user_bubble(ui: &mut Ui, text: &str, t: &Tokens, interactive: bool) 
     };
     let bubble = Rect::from_min_size(pos2(bx, row_rect.top()), vec2(bubble_w, bubble_h));
     let corners = match shape {
-        BubbleShape::Theme | BubbleShape::Chat => match align {
+        BubbleShape::Theme => Corners::from(surface.card_radius),
+        BubbleShape::Chat => match align {
             BubbleAlign::Right => Corners { nw: 18.0, ne: 18.0, se: 6.0, sw: 18.0 },
             BubbleAlign::Left => Corners { nw: 18.0, ne: 18.0, se: 18.0, sw: 6.0 },
             BubbleAlign::Full => Corners::from(14.0),

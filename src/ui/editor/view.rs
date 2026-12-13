@@ -1411,7 +1411,7 @@ fn status_pill(ui: &mut Ui, text: &str, bg: Color32, fg: Color32, border: Option
     let style = TextStyle::new(if mono { fonts::Family::Mono } else { fonts::Family::Sans }, Weight::W600, 11.0);
     let g = style.galley(ui, text, fg);
     let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 22.0), Sense::hover());
-    let radius = rect.height() / 2.0;
+    let radius = crate::ui::fx::surface_style(ui.painter()).pill_radius(rect.height());
     ui.painter().rect_filled(rect, radius, bg);
     if let Some(bc) = border {
         ui.painter().rect_stroke(rect, radius, Stroke::new(1.0, bc), StrokeKind::Inside);
@@ -1434,7 +1434,7 @@ fn status_pill_button(
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let radius = rect.height() / 2.0;
+    let radius = crate::ui::fx::surface_style(ui.painter()).pill_radius(rect.height());
     let fill = if resp.hovered() { mix(fg, 0.14, bg) } else { bg };
     ui.painter().rect_filled(rect, radius, fill);
     if let Some(bc) = border {

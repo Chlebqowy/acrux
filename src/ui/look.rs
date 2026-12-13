@@ -20,11 +20,11 @@ pub enum CornerStyle {
     /// Follow the active theme's own shape profile.
     #[default]
     Theme,
-    /// Razor-sharp 2 px corners.
+    /// Square corners, including focus outlines.
     Sharp,
     /// Crisp 4 px corners (dotfiles Paper standard).
     Crisp,
-    /// Orbit's signature rounded glass (14 px cards, 20 px composer, full pills).
+    /// Orbit's signature rounded glass (14 px cards, 20 px composer, 8 px controls).
     Rounded,
     /// Extra-soft pill geometry (18 px cards, 24 px composer).
     Soft,
@@ -558,11 +558,11 @@ impl SurfaceStyle {
         match look.corners {
             CornerStyle::Theme => {}
             CornerStyle::Sharp => {
-                s.card_radius = 2.0;
-                s.ctrl_radius = 2.0;
-                s.composer_radius = 2.0;
+                s.card_radius = 0.0;
+                s.ctrl_radius = 0.0;
+                s.composer_radius = 0.0;
                 s.pill_roundness = 0.0;
-                s.sheet_radius = 4.0;
+                s.sheet_radius = 0.0;
             }
             CornerStyle::Crisp => {
                 s.card_radius = 4.0;
@@ -575,7 +575,7 @@ impl SurfaceStyle {
                 s.card_radius = 14.0;
                 s.ctrl_radius = 8.0;
                 s.composer_radius = 20.0;
-                s.pill_roundness = 1.0;
+                s.pill_roundness = 0.0;
                 s.sheet_radius = 22.0;
             }
             CornerStyle::Soft => {
@@ -630,6 +630,9 @@ impl SurfaceStyle {
         }
         if look.bubble.shape != BubbleShape::Theme {
             s.bubble_shape = look.bubble.shape;
+        } else if look.corners != CornerStyle::Theme {
+            // Let the bubble inherit the selected card corners.
+            s.bubble_shape = BubbleShape::Theme;
         }
         if look.bubble.style != BubbleStyle::Theme {
             s.bubble_style = look.bubble.style;
@@ -708,6 +711,20 @@ mod tests {
         assert_eq!(orbit.border_width, 1.0);
         assert!(!orbit.paper_trim);
         assert_eq!(orbit.bubble_shape, BubbleShape::Chat);
+    }
+
+    #[test]
+    fn corner_presets_reach_controls_and_panels() {
+        let resolve = |corners| SurfaceStyle::resolve(ThemeMode::Dark, &LookPrefs { corners, ..Default::default() });
+        let sharp = resolve(CornerStyle::Sharp);
+        assert_eq!([sharp.card_radius, sharp.ctrl_radius, sharp.composer_radius, sharp.sheet_radius, sharp.pill_radius(32.0)], [0.0; 5]);
+        assert_eq!(sharp.bubble_shape, BubbleShape::Theme);
+        let rounded = resolve(CornerStyle::Rounded);
+        let soft = resolve(CornerStyle::Soft);
+        assert_eq!(rounded.pill_radius(32.0), 8.0);
+        assert_eq!(soft.pill_radius(32.0), 16.0);
+        assert!(rounded.ctrl_radius < soft.ctrl_radius);
+        assert!(rounded.composer_radius < soft.composer_radius);
     }
 
     #[test]
