@@ -164,7 +164,7 @@ fn parse_iso_timestamp(text: &str) -> Option<f64> {
                     break;
                 }
             }
-            let candidate = &text[i..end];
+            let candidate = text[i..end].trim_end_matches('.');
             if let Ok(dt) = DateTime::parse_from_rfc3339(candidate) {
                 return Some(dt.timestamp_millis() as f64);
             }
@@ -220,7 +220,10 @@ fn parse_retry_seconds(text: &str, now_ms: f64) -> Option<f64> {
                 && secs.is_finite()
                 && secs > 0.0
             {
-                return Some(now_ms + secs * 1000.0);
+                let reset = now_ms + secs * 1000.0;
+                if reset.is_finite() {
+                    return Some(reset);
+                }
             }
         }
         i = i + pos + 5;
@@ -266,8 +269,9 @@ fn parse_relative_duration(text: &str, now_ms: f64) -> Option<f64> {
             total_ms += val * mult;
             rest = &after_num[unit_end..];
         }
-        if total_ms > 0.0 {
-            return Some(now_ms + total_ms);
+        let reset = now_ms + total_ms;
+        if total_ms > 0.0 && reset.is_finite() {
+            return Some(reset);
         }
     }
     None
@@ -422,6 +426,9 @@ mod tests {
         );
         let iso = parse_reset_time("Resets at 2026-12-05T18:27:05Z", now).unwrap();
         assert_eq!(iso, 1_796_495_225_000.0);
+        assert_eq!(parse_reset_time("Resets at 2026-12-05T18:27:05Z.", now), Some(iso));
+        assert_eq!(parse_reset_time(&format!("Resets in {}d", "9".repeat(400)), now), None);
+        assert_eq!(parse_reset_time(&format!("Retry after {}s", "9".repeat(307)), now), None);
     }
 
     #[test]
