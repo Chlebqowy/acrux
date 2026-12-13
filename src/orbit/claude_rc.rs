@@ -162,7 +162,7 @@ fn strip_ansi(text: &str) -> String {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\x1b' && chars.next_if_eq(&'[').is_some() {
-            while let Some(n) = chars.next() {
+            for n in chars.by_ref() {
                 if ('@'..='~').contains(&n) {
                     break;
                 }
