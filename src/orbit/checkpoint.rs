@@ -47,7 +47,7 @@ pub fn find_latest_handoff() -> Option<PathBuf> {
     let mut best: Option<(PathBuf, std::time::SystemTime)> = None;
     for e in entries.flatten() {
         let p = e.path();
-        if p.extension().and_then(|x| x.to_str()) == Some("md") {
+        if p.extension().and_then(|x| x.to_str()) == Some("md") && p.is_file() {
             let mtime = e
                 .metadata()
                 .and_then(|m| m.modified())
@@ -74,7 +74,7 @@ fn write_snapshot(path: &Path, bytes: &[u8]) -> Result<()> {
 pub fn save_paused_state(state: &AppState) -> Result<PausedWorkspaceState> {
     let now = Local::now();
     let saved_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
-    let slug = now.format("%Y-%m-%d-%H%M%S-agytui-paused.md").to_string();
+    let prefix = now.format("%Y-%m-%d-%H%M%S-").to_string();
 
     let mut panes = vec![snapshot_primary(state)];
     if let Some(sec) = &state.split_pane {
@@ -108,14 +108,35 @@ pub fn save_paused_state(state: &AppState) -> Result<PausedWorkspaceState> {
 
     let path = paused_state_path().ok_or_else(|| anyhow::anyhow!("Missing state directory"))?;
     let dir = handoffs_dir().ok_or_else(|| anyhow::anyhow!("Missing handoff directory"))?;
-    let handoff = dir.join(slug);
-    write_snapshot(&handoff, render_pause_handoff_md(&saved_at, &panes).as_bytes())?;
+    save_checkpoint(&path, &dir, &prefix, saved_at, panes)
+}
+
+fn save_checkpoint(
+    path: &Path,
+    dir: &Path,
+    prefix: &str,
+    saved_at: String,
+    panes: Vec<PausedPaneSnapshot>,
+) -> Result<PausedWorkspaceState> {
+    fs::create_dir_all(dir)?;
+    // A second pause in the same second must not replace the previous checkpoint's handoff.
+    let mut handoff = tempfile::Builder::new()
+        .prefix(prefix)
+        .suffix("-acrux-paused.md")
+        .tempfile_in(dir)?;
+    handoff.write_all(render_pause_handoff_md(&saved_at, &panes).as_bytes())?;
+    handoff.as_file().sync_all()?;
     let snapshot = PausedWorkspaceState {
         saved_at,
-        handoff_path: handoff.to_string_lossy().into_owned(),
+        handoff_path: handoff.path().to_string_lossy().into_owned(),
         panes,
     };
-    write_snapshot(&path, &serde_json::to_vec_pretty(&snapshot)?)?;
+    let bytes = serde_json::to_vec_pretty(&snapshot)?;
+    let (_, handoff_path) = handoff.keep()?;
+    if let Err(error) = write_snapshot(path, &bytes) {
+        let _ = fs::remove_file(handoff_path);
+        return Err(error);
+    }
     Ok(snapshot)
 }
 
@@ -295,6 +316,17 @@ pub fn mark_all_active_halted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_checkpoint_leaves_only_the_previous_handoff() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("handoffs");
+        let path = root.path().join("paused.json");
+        let first = save_checkpoint(&path, &dir, "same-", "first".into(), vec![]).unwrap();
+        assert!(save_checkpoint(&path.join("bad"), &dir, "same-", "second".into(), vec![]).is_err());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        assert!(fs::read_to_string(first.handoff_path).unwrap().contains("first"));
+    }
 
     #[test]
     fn snapshots_replace_existing_files_and_report_invalid_destinations() {
