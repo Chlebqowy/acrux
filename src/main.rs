@@ -6,6 +6,7 @@
 //! cargo run -- --dump-config         # print the built-in config as a starting point
 //! ```
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use acrux::config::Config;
@@ -58,7 +59,7 @@ fn main() -> ExitCode {
                 };
             }
             "-c" | "--config" => match args.next() {
-                Some(path) => config_path = Some(std::path::PathBuf::from(path)),
+                Some(path) => config_path = Some(PathBuf::from(path)),
                 None => {
                     eprintln!("{} needs a file path\n\n{HELP}", arg.to_string_lossy());
                     return ExitCode::from(2);
@@ -86,11 +87,13 @@ fn main() -> ExitCode {
     for report in panic::drain() {
         eprintln!("{report}");
     }
-    if let Err(error) = acrux::restart::relaunch_if_asked() {
+    let restart = acrux::restart::relaunch_if_asked();
+    if let Err(error) = &restart {
         eprintln!("error: couldn't restart: {error}");
     }
     match outcome {
-        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Ok(())) if restart.is_ok() => ExitCode::SUCCESS,
+        Ok(Ok(())) => ExitCode::FAILURE,
         Ok(Err(error)) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE
@@ -99,7 +102,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(config_path: Option<&std::path::Path>) -> Result<()> {
+fn run(config_path: Option<&Path>) -> Result<()> {
     let (mut config, load_error) = match config_path {
         None => (setup::config(), None),
         Some(path) => match Config::load(path) {

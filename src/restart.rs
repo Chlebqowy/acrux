@@ -2,7 +2,8 @@
 //! the installers after replacing the program) and starting the new copy once the window closed.
 //! When it may happen is `ui::restart`.
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
@@ -23,14 +24,13 @@ pub fn remember_exe() {
 }
 
 /// Ask every running Acrux to restart when it is idle.
-pub fn request() -> std::io::Result<()> {
-    let path = request_file().ok_or_else(|| std::io::Error::other("no state directory"))?;
+pub fn request() -> io::Result<()> {
+    let path = request_file().ok_or_else(|| io::Error::other("no state directory"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     // With content: Windows keeps the modification time when an empty file is rewritten empty.
-    std::fs::write(path, "restart
-")
+    std::fs::write(path, "restart\n")
 }
 
 /// When the last [`request`] was made.
@@ -44,11 +44,30 @@ pub fn relaunch_on_exit() {
 }
 
 /// Called last by `main`, with every tab saved and every child process gone.
-pub fn relaunch_if_asked() -> std::io::Result<()> {
-    if RELAUNCH.load(Ordering::SeqCst)
-        && let Some(exe) = EXE.get()
-    {
-        std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()?;
+pub fn relaunch_if_asked() -> io::Result<()> {
+    if !RELAUNCH.load(Ordering::SeqCst) {
+        return Ok(());
     }
+    relaunch(EXE.get().map(PathBuf::as_path))
+}
+
+fn relaunch(exe: Option<&Path>) -> io::Result<()> {
+    let exe = exe.ok_or_else(|| io::Error::other("startup executable path unavailable"))?;
+    std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_reports_missing_executable() {
+        assert!(relaunch(None).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            relaunch(Some(&dir.path().join("missing"))).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
 }
