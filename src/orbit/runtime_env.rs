@@ -177,7 +177,7 @@ pub fn changed_files_since(cwd: &str, since: SystemTime, commands: &[String]) ->
     if let Some(top_str) = git_paths(cwd_path, &["rev-parse", "--show-toplevel"])
         .and_then(|mut v| (!v.is_empty()).then(|| v.remove(0)))
     {
-        let top = PathBuf::from(top_str.trim());
+        let top = PathBuf::from(top_str);
         let since_secs = since
             .duration_since(UNIX_EPOCH)
             .unwrap_or(Duration::ZERO)
@@ -186,7 +186,7 @@ pub fn changed_files_since(cwd: &str, since: SystemTime, commands: &[String]) ->
         for args in [
             vec!["ls-files", "-z", "--modified", "--others", "--exclude-standard"],
             vec!["diff", "-z", "--name-only", "--cached"],
-            vec!["log", &since_arg, "--name-only", "--pretty=format:"],
+            vec!["log", "-z", &since_arg, "--name-only", "--pretty=format:"],
         ] {
             if let Some(paths) = git_paths(&top, &args) {
                 for rel in paths {
@@ -279,13 +279,16 @@ fn git_paths(cwd: &Path, args: &[&str]) -> Option<Vec<String>> {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    Some(
-        text.split(['\0', '\n'])
-            .map(|s| s.trim_end_matches('\r'))
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .collect(),
-    )
+    Some(parse_git_paths(&text, args.contains(&"-z")))
+}
+
+fn parse_git_paths(text: &str, nul_terminated: bool) -> Vec<String> {
+    // Only rev-parse emits a single line. Git paths can themselves contain newlines.
+    if nul_terminated {
+        return text.split('\0').filter(|s| !s.is_empty()).map(ToOwned::to_owned).collect();
+    }
+    let root = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).unwrap_or(text);
+    if root.is_empty() { Vec::new() } else { vec![root.to_owned()] }
 }
 
 fn walk_files(root: &Path, limit: usize, max_depth: usize) -> Vec<PathBuf> {
@@ -332,6 +335,16 @@ mod tests {
         let note = runtime_note();
         assert!(note.starts_with("[Acrux runtime]"));
         assert!(note.contains(CAPABILITIES_FILENAME));
+    }
+
+    #[test]
+    fn git_paths_preserve_unicode_and_embedded_newlines() {
+        assert_eq!(
+            parse_git_paths("test\nfile\0\0źródło.rs\0", true),
+            ["test\nfile", "źródło.rs"]
+        );
+        assert_eq!(parse_git_paths("/tmp/project name \r\n", false), ["/tmp/project name "]);
+        assert!(parse_git_paths("", true).is_empty());
     }
 
     #[test]
