@@ -7,7 +7,8 @@
 
 use crate::orbit::backend::BackendKind;
 
-/// Bot name, bot user id, and the self-credit lines the bot's trailer replaces.
+/// Bot name, bot user id, and the self-credit lines the bot's trailer replaces. That includes the
+/// other app's bot, which a model copies from the log.
 fn bot(kind: BackendKind) -> Option<(&'static str, u64, &'static str)> {
     match kind {
         BackendKind::Kimi => Some(("acrux-kimi", 368684305, "[Kk]imi|[Mm]oonshot")),
@@ -19,7 +20,7 @@ fn bot(kind: BackendKind) -> Option<(&'static str, u64, &'static str)> {
 /// The hook's shell command. Git appends the message file as its argument.
 fn hook(name: &str, id: u64, own: &str) -> String {
     format!(
-        "f() {{ sed -i.bak -E '/\\[bot\\]/!{{/^[Cc]o-[Aa]uthored-[Bb]y:.*({own})/d;}}' \"$1\" && rm -f \"$1.bak\" && \
+        "f() {{ sed -i.bak -E '/^[Cc]o-[Aa]uthored-[Bb]y:.*({own})/d' \"$1\" && rm -f \"$1.bak\" && \
          git interpret-trailers --in-place --if-exists addIfDifferent \
          --trailer 'Co-authored-by: {name}[bot] <{id}+{name}[bot]@users.noreply.github.com>' \"$1\"; }}; f"
     )
@@ -75,7 +76,7 @@ mod tests {
         let mut parts = version.trim().trim_start_matches("git version ").split('.').map(|p| p.parse().unwrap_or(0));
         if (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (2, 54) {
             git(&["init", "-q"]);
-            git(&["commit", "-q", "--allow-empty", "-m", "Fix it", "-m", "Co-Authored-By: Kimi <noreply@moonshot.cn>"]);
+            git(&["commit", "-q", "--allow-empty", "-m", "Fix it", "-m", "Co-Authored-By: Kimi <noreply@moonshot.cn>\nCo-authored-by: naron-kimi[bot] <1+naron-kimi[bot]@users.noreply.github.com>"]);
             git(&["commit", "-q", "--amend", "--allow-empty", "--no-edit"]);
             let message = git(&["log", "-1", "--format=%B"]);
             assert_eq!(
