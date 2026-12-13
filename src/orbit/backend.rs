@@ -2373,7 +2373,12 @@ impl LocalClient {
                     direction: RawDirection::Tx,
                     payload: format!("coder agent --json-stream: {prompt_text}"),
                 }));
-                let res = run_coder_agent(&cwd, &prompt_text, &earlier, &approvals, &tx).await;
+                // The small local models get no standing note: only say who they are when it matters.
+                let sent = match crate::orbit::credit::note(BackendKind::Local) {
+                    Some(me) if prompt_text.to_lowercase().contains("author") => format!("{prompt_text}\n\n({me})"),
+                    _ => prompt_text.clone(),
+                };
+                let res = run_coder_agent(&cwd, &sent, &earlier, &approvals, &tx).await;
                 let _ = tx.send(AcpEvent::LocalStatus(String::new()));
                 match res {
                     Ok(answer) => {

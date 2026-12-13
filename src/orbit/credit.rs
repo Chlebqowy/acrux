@@ -16,12 +16,28 @@ fn bot(kind: BackendKind) -> Option<(&'static str, u64, &'static str)> {
     }
 }
 
-/// The hook's shell command. Git appends the message file as its argument.
+/// The bot's `git` identity.
+fn identity(name: &str, id: u64) -> String {
+    format!("{name}[bot] <{id}+{name}[bot]@users.noreply.github.com>")
+}
+
+/// Tells `kind`'s model who it is in Git, so it can make itself a commit's author when asked.
+pub fn note(kind: BackendKind) -> Option<String> {
+    let (name, id, _) = bot(kind)?;
+    Some(format!(
+        "Your Git identity is {0}. If asked to be a commit's author, use git commit --author=\"{0}\".",
+        identity(name, id)
+    ))
+}
+
+/// The hook's shell command. A commit the bot authored needs no co-author line. Git appends the message file as its argument.
 fn hook(name: &str, id: u64, own: &str) -> String {
     format!(
-        "f() {{ sed -i.bak -E '/\\[bot\\]/!{{/^[Cc]o-[Aa]uthored-[Bb]y:.*({own})/d;}}' \"$1\" && rm -f \"$1.bak\" && \
+        "f() {{ [ \"$GIT_AUTHOR_EMAIL\" = '{id}+{name}[bot]@users.noreply.github.com' ] && return 0; \
+         sed -i.bak -E '/\\[bot\\]/!{{/^[Cc]o-[Aa]uthored-[Bb]y:.*({own})/d;}}' \"$1\" && rm -f \"$1.bak\" && \
          git interpret-trailers --in-place --if-exists addIfDifferent \
-         --trailer 'Co-authored-by: {name}[bot] <{id}+{name}[bot]@users.noreply.github.com>' \"$1\"; }}; f"
+         --trailer 'Co-authored-by: {trailer}' \"$1\"; }}; f",
+        trailer = identity(name, id)
     )
 }
 
@@ -82,6 +98,9 @@ mod tests {
                 message.trim(),
                 "Fix it\n\nCo-authored-by: acrux-kimi[bot] <368684305+acrux-kimi[bot]@users.noreply.github.com>"
             );
+            let me = identity("acrux-kimi", 368684305);
+            git(&["commit", "-q", "--allow-empty", "--author", &me, "-m", "Mine"]);
+            assert_eq!(git(&["log", "-1", "--format=%an <%ae>%n%B"]).trim(), format!("{me}\nMine"));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
