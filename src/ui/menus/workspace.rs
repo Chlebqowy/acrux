@@ -109,6 +109,8 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, recent: &[String], env: &Env<'_>)
         .show(ctx, |ui| {
             ctx.set_transform_layer(ui.layer_id(), p.transform(panel));
             ui.set_opacity(p.opacity);
+            // The manually positioned child does not size its parent for wheel hit-testing.
+            ui.set_min_size(panel.size());
             ui.interact(panel, Id::unique("acrux-workspace-hit"), Sense::click());
             fx::floating(ui.painter(), panel, Floating::WorkspacePopover, env);
             let mut child = ui.new_child(UiBuilder::new().max_rect(panel.shrink(14.0)));
