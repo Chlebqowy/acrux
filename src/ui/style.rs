@@ -11,7 +11,7 @@ use super::look::{AccentPreset, LookPrefs, SkyStyle, SurfaceStyle};
 use super::paint::{Gradient, fade, mix};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
-use crate::orbit::theme::{Theme, blend, contrast_ratio, shift_hue};
+use crate::orbit::theme::{Theme, blend, contrast_ratio, parse_hex, scheme_index, shift_hue};
 use crate::sky::{SkyPalette, mix_colors};
 
 mod work;
@@ -341,15 +341,29 @@ impl Tokens {
     /// Like [`Self::build`], with the user's visual customisation overrides (`LookPrefs`).
     pub fn build_with_look(base: &Theme, world: Option<BackendKind>, hue: f32, sat: f32, look: &LookPrefs) -> Self {
         let mode = base.mode;
-        let world = world.filter(|_| mode.agent_colors() && look.accent == AccentPreset::Theme);
+        // Custom keeps one accent, except for agents with a colour scheme of their own.
+        let world = world.filter(|k| {
+            look.accent == AccentPreset::Theme
+                && (mode.agent_colors() || (mode == ThemeMode::Custom && base.has_scheme(*k)))
+        });
+        let scheme = world.filter(|_| mode == ThemeMode::Custom).map(|k| &base.schemes[scheme_index(k)]);
         let theme = match world {
             Some(kind) => base.for_engine(kind),
             None => base.clone(),
         };
         let l = |c: Rgb| c32(linked(c, hue, sat));
         let r = |c: crate::orbit::theme::Color| c.rgb();
-        let ramp = look.accent.ramp().unwrap_or_else(|| theme_ramp(mode, world, &theme));
-        let mesh = theme_mesh(mode, world, &theme);
+        let mut ramp = look.accent.ramp().unwrap_or_else(|| theme_ramp(mode, world, &theme));
+        let mut mesh = theme_mesh(mode, world, &theme);
+        // The agent's own colours win, one by one (agent-1..3 = ramp 1..3, agent-ink = ramp 0,
+        // bg-1..3 = the sky mesh); empty entries keep the theme's.
+        let own = |i: usize| scheme.and_then(|s| parse_hex(&s[i]));
+        for (slot, i) in [(1, 0), (2, 1), (3, 2), (0, 3)] {
+            ramp[slot] = own(i).unwrap_or(ramp[slot]);
+        }
+        for (slot, i) in [(0, 7), (1, 8), (2, 9)] {
+            mesh[slot] = own(i).unwrap_or(mesh[slot]);
+        }
         let bg = r(theme.bg);
         let white = (0xf4, 0xf6, 0xfa);
         let dark = contrast_ratio(bg, white) > contrast_ratio(bg, (0, 0, 0));
@@ -365,11 +379,15 @@ impl Tokens {
         let active = blend(r(theme.surface), ramp[1], 0.16);
         let ink = (0x10, 0x12, 0x1a);
         let on_accent = if contrast_ratio(accent, ink) >= contrast_ratio(accent, white) { ink } else { white };
-        let fill_pair = if look.accent != AccentPreset::Theme {
+        let mut fill_pair = if look.accent != AccentPreset::Theme {
             [ramp[1], ramp[2]]
         } else {
             fill_stops(mode, world, ramp)
         };
+        // fill-1 and fill-2 are the control gradient's stops; fill-3 has no use on the desktop.
+        for (slot, i) in [(0, 4), (1, 5)] {
+            fill_pair[slot] = own(i).unwrap_or(fill_pair[slot]);
+        }
         let fill = |c: Rgb| c32(deepen(linked(c, hue, sat)));
         let star = match mode {
             _ if dark => (0xf4, 0xf7, 0xff),
@@ -667,6 +685,22 @@ mod tests {
 
     fn rgb(c: Color32) -> Rgb {
         (c.r(), c.g(), c.b())
+    }
+
+    #[test]
+    fn custom_agent_scheme_overrides_only_that_agent() {
+        let mut theme = Theme::deep_space();
+        theme.mode = ThemeMode::Custom;
+        theme.schemes[scheme_index(BackendKind::Local)][1] = "#102030".to_owned();
+        theme.schemes[scheme_index(BackendKind::Local)][8] = "#405060".to_owned();
+        let local = Tokens::build(&theme, Some(BackendKind::Local), 0.0, 1.0);
+        assert_eq!(rgb(local.ramp[2]), (0x10, 0x20, 0x30));
+        assert_eq!(rgb(local.sky.mesh[1]), (0x40, 0x50, 0x60));
+        // Other agents (Kimi too), and no agent, keep the theme's one accent.
+        let kimi = Tokens::build(&theme, Some(BackendKind::Kimi), 0.0, 1.0);
+        let none = Tokens::build(&theme, None, 0.0, 1.0);
+        assert_eq!(rgb(kimi.ramp[2]), rgb(none.ramp[2]));
+        assert_ne!(rgb(local.ramp[2]), rgb(none.ramp[2]));
     }
 
     /// Built-in themes only: Custom depends on the user's file.

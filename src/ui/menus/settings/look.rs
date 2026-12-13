@@ -287,7 +287,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
 fn scheme(ui: &mut Ui, form: &mut Form, theme: &Theme, t: &Tokens) {
     let names = SCHEME_AGENTS.map(|(kind, _)| kind.label());
     segmented(ui, &names, &mut form.scheme_agent, t);
-    let kind: BackendKind = SCHEME_AGENTS[form.scheme_agent.min(3)].0;
+    let kind: BackendKind = SCHEME_AGENTS[form.scheme_agent.min(SCHEME_AGENTS.len() - 1)].0;
     // What each empty field falls back to: the tokens without this agent's own colours.
     let mut unset = theme.clone();
     unset.schemes[scheme_index(kind)] = Default::default();

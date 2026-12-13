@@ -253,7 +253,7 @@ pub enum Overlay {
     Setup { index: usize },
 }
 
-type TokensCacheKey = (ThemeMode, Option<BackendKind>, u32, u32, [egui::Color32; 3], u64);
+type TokensCacheKey = (ThemeMode, Option<BackendKind>, u32, u32, [egui::Color32; 3], u64, u64);
 type TokensCache = (TokensCacheKey, Tokens, Vec<Tokens>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1733,7 +1733,7 @@ impl Acrux {
             self.prefs.look.hash(&mut h);
             h.finish()
         };
-        let cache_key = (self.theme.mode, world, self.hue.to_bits(), self.sat.to_bits(), custom_key, look_hash);
+        let cache_key = (self.theme.mode, world, self.hue.to_bits(), self.sat.to_bits(), custom_key, look_hash, self.theme.schemes_hash());
         let (target, agents) = match &self.tokens_cache {
             Some((k, t, a)) if *k == cache_key => (t.clone(), a.clone()),
             _ => {
