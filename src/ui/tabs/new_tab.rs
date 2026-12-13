@@ -37,7 +37,7 @@ fn choices() -> Vec<Choice> {
         name: shell.label(),
         shortcut: match shell {
             Shell::Default => Some((Key::T, "T")),
-            Shell::GitBash => Some((Key::B, "B")),
+            Shell::Bash => Some((Key::B, "B")),
             _ => None,
         },
         command: TabCmd::NewTerminal(shell),

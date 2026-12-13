@@ -24,16 +24,11 @@ pub fn enter(acrux: &mut Acrux) {
         }
     });
 }
-/// Git Bash on Windows; elsewhere the user's own shell.
-fn bash() -> Shell {
-    Shell::available().into_iter().find(|s| *s == Shell::GitBash).unwrap_or_default()
-}
-
 /// The command a one-key "new tab" shortcut stands for.
 fn new_tab(key: Key) -> Option<TabCmd> {
     Some(match key {
         Key::A => TabCmd::New(None),
-        Key::B => TabCmd::NewTerminal(bash()),
+        Key::B => TabCmd::NewTerminal(Shell::Bash),
         Key::F => TabCmd::NewFiles,
         _ => return None,
     })

@@ -181,7 +181,8 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
                     (opens files in the visual editor from shell tabs) and `OSC 133` foreground
                     command shimmer (`133;C`..`133;A|D`); shells = `pty::Shell` (Windows: PowerShell,
                     cmd, Git Bash, WSL via the `+` menu or `/terminal cmd|bash|wsl|ps1`; elsewhere
-                    `$SHELL`); the toolbar's first key and Alt+Shift+J cycle the agent's TUI and the shells,
+                    `$SHELL` or native Bash via `/terminal bash`). The PTY answers primary device
+                    attributes queries during interactive Fish startup; the toolbar's first key and Alt+Shift+J cycle the agent's TUI and the shells,
                     parked sessions keep running; a PTY is closed off the UI thread (`pty.rs`, `view.rs`, `mod.rs`)
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with

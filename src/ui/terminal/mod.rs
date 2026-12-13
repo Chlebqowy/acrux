@@ -85,14 +85,17 @@ impl vt100::Callbacks for TerminalEvents {
         params: &[&[u16]],
         ch: char,
     ) {
-        if self.reply_colors.is_some()
-            && first.is_none()
-            && second.is_none()
-            && ch == 'n'
-            && params == [&[6][..]]
-        {
-            let (row, col) = screen.cursor_position();
-            let _ = write!(self.replies, "\x1b[{};{}R", row + 1, (col + 1).min(screen.size().1));
+        if self.reply_colors.is_none() || first.is_some() || second.is_some() {
+            return;
+        }
+        match ch {
+            // Fish uses primary device attributes to mark the end of its startup probes.
+            'c' if params.is_empty() || params == [&[0][..]] => self.replies.push_str("\x1b[?1;0c"),
+            'n' if params == [&[6][..]] => {
+                let (row, col) = screen.cursor_position();
+                let _ = write!(self.replies, "\x1b[{};{}R", row + 1, (col + 1).min(screen.size().1));
+            }
+            _ => {}
         }
     }
 }
@@ -431,7 +434,7 @@ pub fn resolve_acrux_edit_path(cwd: &str, shell: Shell, raw: &str) -> std::path:
                 tail.replace('/', "\\")
             ));
         }
-        if shell == Shell::GitBash
+        if shell == Shell::Bash
             && let Some(rest) = trimmed.strip_prefix('/')
             && let Some((drive, tail)) = rest.split_once('/')
             && drive.len() == 1
@@ -461,6 +464,52 @@ mod tests {
         assert_eq!(screen.cell(0, 0).unwrap().fgcolor(), vt100::Color::Idx(2));
         assert_eq!(screen.cell(0, 6).unwrap().contents(), "w");
         assert_eq!(screen.cell(0, 6).unwrap().fgcolor(), vt100::Color::Default);
+    }
+
+    #[test]
+    fn replies_to_primary_device_queries_only() {
+        let mut s = TerminalState::demo();
+        s.parser.callbacks_mut().reply_colors = Some((Color32::BLACK, Color32::WHITE));
+        s.parser.process(b"\x1b[c\x1b[0");
+        s.parser.process(b"c\x1b[>0c\x1b[?1;0c");
+        assert_eq!(s.parser.callbacks().replies, "\x1b[?1;0c\x1b[?1;0c");
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    #[ignore = "requires SHELL pointing to fish and bash installed on PATH"]
+    fn interactive_fish_and_separate_bash() {
+        for (shell, command) in [
+            (Shell::Default, "echo (math 24680 + 13579) $version"),
+            (Shell::parse("bash").unwrap(), "echo $((24680 + 13579)) $BASH_VERSION"),
+        ] {
+            assert!(Shell::available().contains(&shell));
+            let mut term = TerminalState::new(String::new(), shell, Arc::new(|| {}));
+            assert_eq!(term.shell_name(), if shell == Shell::Default { "fish" } else { "bash" });
+            let started = std::time::Instant::now();
+            let mut sent = false;
+            loop {
+                term.poll(Color32::BLACK, Color32::WHITE);
+                if term.parser.screen().contents().contains("38259 ") {
+                    break;
+                }
+                if !sent && started.elapsed() > std::time::Duration::from_secs(1) {
+                    term.send(&format!("{command}\r"));
+                    sent = true;
+                }
+                assert!(started.elapsed() < std::time::Duration::from_secs(8), "{shell:?} failed to run input");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    #[ignore = "requires PATH with no bash executable"]
+    fn missing_bash_reports_launch_error() {
+        assert!(Shell::available().contains(&Shell::Bash));
+        let term = TerminalState::new(String::new(), Shell::Bash, Arc::new(|| {}));
+        assert!(matches!(term.status, TerminalStatus::Error(ref message) if message.contains("bash")));
     }
 
     #[test]
@@ -538,7 +587,7 @@ mod tests {
                 std::path::PathBuf::from(r"C:\Users\test\a.rs")
             );
             assert_eq!(
-                resolve_acrux_edit_path(r"C:\work", Shell::GitBash, "/d/proj/b.rs"),
+                resolve_acrux_edit_path(r"C:\work", Shell::Bash, "/d/proj/b.rs"),
                 std::path::PathBuf::from(r"D:\proj\b.rs")
             );
         }

@@ -11,15 +11,14 @@ pub enum PtyMsg {
     Exited(Option<i32>),
 }
 
-/// What a terminal tab can run: an agent's own TUI, or a shell (Windows offers four; elsewhere
-/// it is the user's own).
+/// An agent TUI or interactive shell for a local terminal tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Shell {
     /// PowerShell on Windows, `$SHELL` elsewhere.
     #[default]
     Default,
     Cmd,
-    GitBash,
+    Bash,
     Wsl,
     /// The agent's CLI (Orbit's `tui:<backend>`).
     Agent(BackendKind),
@@ -29,7 +28,7 @@ impl Shell {
     pub const ALL: [Shell; 8] = [
         Shell::Default,
         Shell::Cmd,
-        Shell::GitBash,
+        Shell::Bash,
         Shell::Wsl,
         Shell::Agent(BackendKind::Agy),
         Shell::Agent(BackendKind::Claude),
@@ -43,7 +42,7 @@ impl Shell {
             Shell::Default if cfg!(windows) => "ps1",
             Shell::Default => "shell",
             Shell::Cmd => "cmd",
-            Shell::GitBash => "bash",
+            Shell::Bash => "bash",
             Shell::Wsl => "wsl",
             Shell::Agent(BackendKind::Agy) => "tui:agy",
             Shell::Agent(BackendKind::Claude) => "tui:claude",
@@ -62,7 +61,8 @@ impl Shell {
             Shell::Default if cfg!(windows) => "PowerShell",
             Shell::Default => "Terminal",
             Shell::Cmd => "Command Prompt",
-            Shell::GitBash => "Git Bash",
+            Shell::Bash if cfg!(windows) => "Git Bash",
+            Shell::Bash => "Bash",
             Shell::Wsl => "WSL",
             Shell::Agent(BackendKind::Agy) => "agy TUI",
             Shell::Agent(BackendKind::Claude) => "Claude TUI",
@@ -72,12 +72,12 @@ impl Shell {
         }
     }
 
-    /// The shells this computer has.
+    /// Always offer the default shell and Bash, plus other installed platform shells.
     pub fn available() -> Vec<Shell> {
         Shell::ALL
             .into_iter()
             .filter(|s| !matches!(s, Shell::Agent(_)))
-            .filter(|s| *s == Shell::Default || (cfg!(windows) && s.program().is_some()))
+            .filter(|s| matches!(s, Shell::Default | Shell::Bash) || s.program().is_some())
             .collect()
     }
 
@@ -107,13 +107,16 @@ impl Shell {
                     .find(|p| command_in_path(p))
                     .map(|p| (p.to_owned(), Vec::new())),
                 Shell::Cmd => system("cmd.exe").map(|p| (p, Vec::new())),
-                Shell::GitBash => git_bash().map(|p| (p, args(&["--login", "-i"]))),
+                Shell::Bash => git_bash().map(|p| (p, args(&["--login", "-i"]))),
                 Shell::Wsl => system("wsl.exe").map(|p| (p, Vec::new())),
                 Shell::Agent(_) => None,
             }
         }
         #[cfg(not(windows))]
         {
+            if self == Shell::Bash {
+                return Some(("bash".to_owned(), Vec::new()));
+            }
             (self == Shell::Default).then(|| {
                 let shell = std::env::var("SHELL")
                     .ok()
@@ -183,7 +186,7 @@ fn use_dotfiles(cmd: &mut portable_pty::CommandBuilder, which: Shell, shell: &st
         cmd.env("MICRO_CONFIG_HOME", dir);
     }
     match (which, shell) {
-        (Shell::GitBash, _) | (Shell::Default, "bash") => {
+        (Shell::Bash, _) | (Shell::Default, "bash") => {
             if let Some(rc) = find(".bashrc") {
                 // A login shell would skip `--rcfile`.
                 cmd.get_argv_mut().truncate(1);
@@ -272,7 +275,7 @@ mod desktop {
                 let mut cmd = CommandBuilder::new(&program);
                 cmd.args(args);
                 super::use_dotfiles(&mut cmd, which, &shell);
-                if which == Shell::GitBash {
+                if cfg!(windows) && which == Shell::Bash {
                     // Start in the tab's folder, not in the home folder.
                     cmd.env("CHERE_INVOKING", "1");
                 }
