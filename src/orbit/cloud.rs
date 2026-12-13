@@ -213,6 +213,11 @@ fn host_name() -> String {
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> (bool, String) {
+    let (code, text) = git_status(dir, args);
+    (code == Some(0), text)
+}
+
+fn git_status(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .current_dir(dir)
@@ -232,9 +237,9 @@ fn run_git(dir: &Path, args: &[&str]) -> (bool, String) {
                 }
                 text.push_str(&err);
             }
-            (out.status.success(), text.trim().to_string())
+            (out.status.code(), text.trim().to_string())
         }
-        Err(e) => (false, format!("git error: {e}")),
+        Err(e) => (None, format!("git error: {e}")),
     }
 }
 
@@ -484,23 +489,41 @@ fn ensure_repo(location: &CloudLocation, logs: &mut Vec<String>) -> Result<PathB
     }
     if !repo.is_empty() {
         let (ok, current) = run_git(&root, &["remote", "get-url", "origin"]);
-        if !ok {
-            run_git(&root, &["remote", "add", "origin", repo]);
-        } else if current != repo {
-            run_git(&root, &["remote", "set-url", "origin", repo]);
+        if !ok || current != repo {
+            let action = if ok { "set-url" } else { "add" };
+            let (updated, out) = run_git(&root, &["remote", action, "origin", repo]);
+            if !updated {
+                return Err(out);
+            }
         }
     }
     fs::create_dir_all(root.join("conversations")).map_err(|e| format!("mkdir failed: {e}"))?;
     Ok(root)
 }
 
-fn commit(root: &Path, paths: &[&str], message: &str, logs: &mut Vec<String>) {
+fn commit(root: &Path, paths: &[&str], message: &str, logs: &mut Vec<String>) -> bool {
     let mut add = vec!["add"];
     add.extend(paths);
-    run_git(root, &add);
-    if !run_git(root, &["diff", "--cached", "--quiet"]).0 {
-        let (_, out) = run_git(root, &["commit", "-m", message]);
+    let (ok, out) = run_git(root, &add);
+    if !ok {
         logs.push(out);
+        return false;
+    }
+    let mut diff = vec!["diff", "--cached", "--quiet", "--"];
+    diff.extend(paths);
+    match git_status(root, &diff) {
+        (Some(0), _) => true,
+        (Some(1), _) => {
+            let mut args = vec!["commit", "--only", "-m", message, "--"];
+            args.extend(paths);
+            let (ok, out) = run_git(root, &args);
+            logs.push(out);
+            ok
+        }
+        (_, err) => {
+            logs.push(err);
+            false
+        }
     }
 }
 
@@ -522,11 +545,24 @@ pub fn sync_location(location: &CloudLocation) -> (bool, String) {
         Ok(root) => root,
         Err(e) => return (false, e),
     };
-    commit(&root, &["conversations"], &format!("orbit cloud sync ({})", host_name()), &mut logs);
+    if !commit(&root, &["conversations"], &format!("orbit cloud sync ({})", host_name()), &mut logs) {
+        return finish(false, logs, "Cloud commit failed.");
+    }
     let br = location.branch();
     // A new, empty remote has no branch to pull yet.
-    if run_git(&root, &["ls-remote", "--exit-code", "--heads", "origin", br]).0 {
-        logs.push(run_git(&root, &["pull", "--rebase", "--autostash", "origin", br]).1);
+    match git_status(&root, &["ls-remote", "--exit-code", "--heads", "origin", br]) {
+        (Some(0), _) => {
+            let (ok, out) = run_git(&root, &["pull", "--rebase", "--autostash", "origin", br]);
+            logs.push(out);
+            if !ok {
+                return finish(false, logs, "Cloud pull failed.");
+            }
+        }
+        (Some(2), _) => {}
+        (_, err) => {
+            logs.push(err);
+            return finish(false, logs, "Cloud branch lookup failed.");
+        }
     }
     let (ok, out) = run_git(&root, &["push", "-u", "origin", &format!("HEAD:{br}")]);
     logs.push(out);
@@ -551,10 +587,12 @@ pub fn init_location(location: &CloudLocation) -> (bool, String) {
         }
     }
     let keep = root.join("conversations/.gitkeep");
-    if !keep.exists() {
-        let _ = fs::write(keep, "");
+    if !keep.exists() && let Err(e) = fs::write(keep, "") {
+        return (false, format!("write failed: {e}"));
     }
-    commit(&root, &["README.md", "conversations"], &format!("Initialize Orbit cloud conversations ({})", location.name), &mut logs);
+    if !commit(&root, &["README.md", "conversations"], &format!("Initialize Orbit cloud conversations ({})", location.name), &mut logs) {
+        return finish(false, logs, "Cloud commit failed.");
+    }
     let mut ok = true;
     if !location.repo_url.trim().is_empty() {
         let (pushed, out) = run_git(&root, &["push", "-u", "origin", &format!("HEAD:{}", location.branch())]);
@@ -583,6 +621,34 @@ pub fn status_location(location: &CloudLocation) -> (bool, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_commit_leaves_unrelated_files_staged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(run_git(root, &["init"]).0);
+        fs::write(root.join("private.txt"), "local").unwrap();
+        assert!(run_git(root, &["add", "private.txt"]).0);
+        fs::create_dir(root.join("conversations")).unwrap();
+        fs::write(root.join("conversations/test.json"), "{}").unwrap();
+        let mut logs = Vec::new();
+        assert!(commit(root, &["conversations"], "sync", &mut logs), "{logs:?}");
+        assert_eq!(run_git(root, &["diff", "--cached", "--name-only"]).1, "private.txt");
+        assert!(!run_git(root, &["show", "HEAD:private.txt"]).0);
+    }
+
+    #[test]
+    fn cloud_init_reports_failed_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let loc = CloudLocation {
+            local_path: dir.path().to_string_lossy().into(),
+            ..CloudLocation::default()
+        };
+        assert!(run_git(dir.path(), &["init"]).0);
+        fs::write(dir.path().join(".git/index.lock"), "").unwrap();
+        let (ok, log) = init_location(&loc);
+        assert!(!ok && log.contains("index.lock"), "{log}");
+    }
 
     /// Two checkouts of one bare repository: what one saves, the other gets.
     #[test]
