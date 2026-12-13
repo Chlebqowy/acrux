@@ -412,6 +412,18 @@ pub(crate) async fn close_secondary_tile(
     save_last_layout(state);
 }
 
+fn cancel_permissions(
+    pending: &mut Option<PermissionRequest>,
+    queued: &mut std::collections::VecDeque<PermissionRequest>,
+    client: &Option<AgentClient>,
+) {
+    for req in pending.take().into_iter().chain(queued.drain(..)) {
+        if let Some(c) = client {
+            let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
+        }
+    }
+}
+
 pub(crate) async fn halt_active_agent(
     state: &mut AppState,
     client: &Option<AgentClient>,
@@ -422,10 +434,7 @@ pub(crate) async fn halt_active_agent(
             if let (Some(c), Some(sid)) = (sec_client.as_ref(), sec.session_id.as_deref()) {
                 let _ = c.session_cancel(sid);
             }
-            if let Some(req) = sec.pending_permission.take()
-                && let Some(c) = sec_client.as_ref() {
-                    let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
-                }
+            cancel_permissions(&mut sec.pending_permission, &mut sec.permission_queue, sec_client);
             sec.turn_active = false;
             for item in &mut sec.items {
                 if let StreamItem::Assistant { streaming, .. } = item {
@@ -445,10 +454,7 @@ pub(crate) async fn halt_active_agent(
         let _ = c.session_cancel(sid);
     }
     let _ = clear_queued_prompts(state, client, &None).await;
-    if let Some(req) = state.pending_permission.take()
-        && let Some(c) = client.as_ref() {
-            let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
-        }
+    cancel_permissions(&mut state.pending_permission, &mut state.permission_queue, client);
     let elapsed = state.turn_started_at.map(|t| t.elapsed().as_secs_f32());
     state.turn_active = false;
     state.local_status = None;
@@ -496,14 +502,12 @@ pub(crate) async fn pause_all_work(
     sec_client: &Option<AgentClient>,
 ) {
     // 1. Halt primary pane
+    state.rollover = RolloverPhase::Idle;
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
         let _ = c.session_cancel(sid);
     }
     let _ = clear_queued_prompts(state, client, &None).await;
-    if let Some(req) = state.pending_permission.take()
-        && let Some(c) = client.as_ref() {
-            let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
-        }
+    cancel_permissions(&mut state.pending_permission, &mut state.permission_queue, client);
     state.turn_active = false;
     mark_all_active_halted(&mut state.tools, &mut state.subagents);
 
@@ -512,10 +516,7 @@ pub(crate) async fn pause_all_work(
         if let (Some(c), Some(sid)) = (sec_client.as_ref(), sec.session_id.as_deref()) {
             let _ = c.session_cancel(sid);
         }
-        if let Some(req) = sec.pending_permission.take()
-            && let Some(c) = sec_client.as_ref() {
-                let _ = c.respond_permission(req.rpc_id, None, &req.raw_input);
-            }
+        cancel_permissions(&mut sec.pending_permission, &mut sec.permission_queue, sec_client);
         sec.turn_active = false;
         mark_all_active_halted(&mut sec.tools, &mut sec.subagents);
     }
@@ -902,20 +903,18 @@ pub(crate) fn answer_permission(
         state.set_toast("Pick an answer in the question card");
         return;
     }
-    let Some(req) = state.pending_permission.take() else {
+    let Some(req) = &state.pending_permission else {
         return;
     };
-    let (opt_id, label) = match req
-        .find_option(preferred_kinds)
-        .or_else(|| req.options.first())
-    {
-        Some(o) => (Some(o.option_id.clone()), o.name.clone()),
-        None => (None, "Cancelled".to_string()),
+    // Never substitute the first option: a missing denial could become an approval.
+    let Some(option) = req.find_option(preferred_kinds) else {
+        state.set_toast("Choose an available response in the permission card");
+        return;
     };
     if let Some(c) = client.as_ref() {
-        let _ = c.respond_permission(req.rpc_id, opt_id.as_deref(), &req.raw_input);
+        let _ = c.respond_permission(req.rpc_id.clone(), Some(&option.option_id), &req.raw_input);
     }
-    state.set_toast(format!("{}: {label}", req.title));
+    state.set_toast(format!("{}: {}", req.title, option.name));
     state.advance_permission_queue();
 }
 
@@ -1249,13 +1248,24 @@ pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>,
 /// The effort a Codex turn runs with: the chosen one if the model supports it, else the middle
 /// level the selector shows. A model missing from the catalog only gets the common levels.
 fn codex_effort(state: &AppState) -> Option<String> {
-    let chosen = state.current_effort().to_ascii_lowercase();
-    let supported = state.models.iter().find(|m| m.id == state.current_model).map(|m| &m.efforts);
-    match supported.filter(|levels| !levels.is_empty()) {
-        Some(levels) if levels.contains(&chosen) => Some(chosen),
-        Some(levels) => levels.get((levels.len() - 1) / 2).cloned(),
-        None => ["low", "medium", "high"].contains(&chosen.as_str()).then_some(chosen),
+    if state.backend != BackendKind::Codex {
+        return None;
     }
+    let chosen = state.current_effort().to_ascii_lowercase();
+    let levels = state.models.iter()
+        .find(|model| model.id == state.current_model)
+        .map(|model| &model.efforts)
+        .filter(|levels| !levels.is_empty());
+    let Some(levels) = levels else {
+        return Some(match chosen.as_str() {
+            "low" | "high" => chosen,
+            _ => "medium".to_owned(),
+        });
+    };
+    let selected = levels.iter()
+        .find(|level| level.eq_ignore_ascii_case(&chosen))
+        .unwrap_or(&levels[(levels.len() - 1) / 2]);
+    Some(selected.to_ascii_lowercase())
 }
 
 /// Sets the effort; a peer tab also tells the linked computer.
@@ -2507,6 +2517,7 @@ pub(crate) async fn handle_remote_command(
             if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
                 let _ = c.session_cancel(sid);
             }
+            cancel_permissions(&mut state.pending_permission, &mut state.permission_queue, client);
             // A cancelled turn can still emit PromptFinished and trigger queued work.
             state.rollover = RolloverPhase::Idle;
             clear_queued_prompts(state, client, remote_srv).await;
@@ -2872,6 +2883,66 @@ mod worker_tests {
             }
         }
         assert_eq!(models, ["new-model"]);
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+    use crate::orbit::acp::{ModelOption, PermissionOption, ToolCallKind};
+    use crate::orbit::config::AppConfig;
+
+    fn allow_only() -> PermissionRequest {
+        PermissionRequest {
+            rpc_id: json!(1),
+            session_id: "session".into(),
+            tool_call_id: "tool".into(),
+            title: "Read".into(),
+            kind: ToolCallKind::Read,
+            summary: String::new(),
+            raw_input: "{}".into(),
+            options: vec![PermissionOption {
+                option_id: "yes".into(), name: "Allow".into(), kind: "allow_once".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn unavailable_denial_does_not_select_an_approval() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.pending_permission = Some(allow_only());
+        answer_permission(&mut state, &None, &["reject_once"]);
+        assert!(state.pending_permission.is_some());
+        answer_permission(&mut state, &None, &["allow_once"]);
+        assert!(state.pending_permission.is_none());
+    }
+
+    #[tokio::test]
+    async fn halt_discards_all_outstanding_permissions() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.pending_permission = Some(allow_only());
+        state.permission_queue.push_back(allow_only());
+        halt_active_agent(&mut state, &None, &None).await;
+        assert!(state.pending_permission.is_none());
+        assert!(state.permission_queue.is_empty());
+    }
+
+    #[test]
+    fn codex_effort_matches_selector_with_and_without_catalog() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.backend = BackendKind::Codex;
+        state.current_model = "test".into();
+        state.effort_idx = state.effort_levels.iter().position(|e| *e == "XHigh").unwrap();
+        state.models.clear();
+        assert_eq!(codex_effort(&state).as_deref(), Some("medium"));
+        state.models.push(ModelOption {
+            id: "test".into(),
+            efforts: vec!["Low".into(), "High".into(), "XHigh".into()],
+            ..Default::default()
+        });
+        assert_eq!(codex_effort(&state).as_deref(), Some("xhigh"));
+        state.models[0].efforts.pop();
+        assert_eq!(codex_effort(&state).as_deref(), Some("low"));
     }
 }
 
