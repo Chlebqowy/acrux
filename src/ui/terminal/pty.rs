@@ -247,7 +247,7 @@ mod desktop {
         /// `None` only while dropping: the closing thread owns them then.
         master: Mutex<Option<Box<dyn MasterPty + Send>>>,
         writer: Mutex<Option<Box<dyn Write + Send>>>,
-        child: Mutex<Box<dyn Child + Send + Sync>>,
+        child: Option<Mutex<Box<dyn Child + Send + Sync>>>,
         rx: mpsc::Receiver<PtyMsg>,
         shell: String,
     }
@@ -323,7 +323,7 @@ mod desktop {
             Ok(Self {
                 master: Mutex::new(Some(pair.master)),
                 writer: Mutex::new(Some(writer)),
-                child: Mutex::new(child),
+                child: Some(Mutex::new(child)),
                 rx,
                 shell,
             })
@@ -340,8 +340,8 @@ mod desktop {
                     PtyMsg::Exited(_) => {
                         let code = self
                             .child
-                            .lock()
-                            .ok()
+                            .as_ref()
+                            .and_then(|child| child.lock().ok())
                             .and_then(|mut c| c.try_wait().ok().flatten())
                             .map(|s| s.exit_code() as i32);
                         out.push(PtyMsg::Exited(code));
@@ -375,14 +375,18 @@ mod desktop {
 
     impl Drop for LocalPty {
         fn drop(&mut self) {
-            if let Ok(mut child) = self.child.lock() {
-                let _ = child.kill();
-                let _ = child.try_wait();
-            }
+            // Signaling an interactive shell can wait for its shutdown grace period.
+            let child = self.child.take();
             // `ClosePseudoConsole` can block on Windows, so never close on the UI thread.
             let master = self.master.get_mut().ok().and_then(Option::take);
             let writer = self.writer.get_mut().ok().and_then(Option::take);
             let _ = std::thread::Builder::new().name("acrux-pty-close".to_owned()).spawn(move || {
+                if let Some(child) = child {
+                    let mut child = child.into_inner().unwrap_or_else(|err| err.into_inner());
+                    if child.kill().is_ok() {
+                        let _ = child.wait();
+                    }
+                }
                 if let Some(mut writer) = writer {
                     // ConPTY may still be waiting for the answer to its cursor query.
                     if cfg!(windows) {
