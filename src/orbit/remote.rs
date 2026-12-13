@@ -1434,7 +1434,7 @@ async fn open_ws(url: &str, path: &str, token: &str, fingerprint: Option<&str>) 
 pub struct RemotePhoneClient {
     tx: mpsc::UnboundedSender<String>,
     events_tx: mpsc::UnboundedSender<AcpEvent>,
-    abort_handle: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
+    abort_handle: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl RemotePhoneClient {
@@ -1449,7 +1449,7 @@ impl RemotePhoneClient {
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
         let tx_log = events_tx.clone();
-        let writer_handle = tokio::spawn(async move {
+        let writing = async move {
             while let Some(msg) = rx.recv().await {
                 let _ = tx_log.send(AcpEvent::RawLog(RawLogEntry {
                     timestamp: chrono::Local::now().format("%H:%M:%S%.3f").to_string(),
@@ -1460,10 +1460,10 @@ impl RemotePhoneClient {
                     break;
                 }
             }
-        });
+        };
 
         let rx_events = events_tx.clone();
-        let reader_handle = tokio::spawn(async move {
+        let reading = async move {
             let _ = rx_events.send(AcpEvent::Connected {
                 agent_name: format!("Phone ({host_port})"),
                 agent_version: "agy-pocket".to_string(),
@@ -1484,8 +1484,16 @@ impl RemotePhoneClient {
                     _ => {}
                 }
             }
-            writer_handle.abort();
-            let _ = rx_events.send(AcpEvent::Disconnected(
+        };
+
+        // Keep both socket halves in one task so either EOF or shutdown releases both.
+        let closed = events_tx.clone();
+        let connection = tokio::spawn(async move {
+            tokio::select! {
+                _ = reading => {}
+                _ = writing => {}
+            }
+            let _ = closed.send(AcpEvent::Disconnected(
                 "Disconnected from agy-pocket phone bridge".to_string(),
             ));
         });
@@ -1493,7 +1501,7 @@ impl RemotePhoneClient {
         Ok(Self {
             tx,
             events_tx,
-            abort_handle: Arc::new(std::sync::Mutex::new(Some(reader_handle.abort_handle()))),
+            abort_handle: std::sync::Mutex::new(Some(connection.abort_handle())),
         })
     }
 
@@ -1580,11 +1588,9 @@ impl RemotePhoneClient {
     pub fn shutdown(&self) {
         if let Ok(mut g) = self.abort_handle.lock()
             && let Some(h) = g.take() {
-                h.abort();
-            }
-        let _ = self
-            .events_tx
-            .send(AcpEvent::Disconnected("Closed phone connection".to_string()));
+            h.abort();
+            let _ = self.events_tx.send(AcpEvent::Disconnected("Closed phone connection".to_string()));
+        }
     }
 }
 
@@ -1846,6 +1852,15 @@ mod tests {
             RemoteBins::default(),
             events,
             identity, dir.path().to_path_buf()).await.unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let client = RemotePhoneClient::connect(&server.lan_url, token, Some(&server.fingerprint), tx).await.unwrap();
+        let connected = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(connected.for_server(Some(&server)), Some(RemoteCommand::ClientCountChanged(1))));
+        client.shutdown();
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, client.tx.closed()).await.unwrap();
+        let disconnected = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(disconnected.for_server(Some(&server)), Some(RemoteCommand::ClientCountChanged(0))));
+
         let (tx, mut rx) = mpsc::unbounded_channel();
         let _client = RemotePhoneClient::connect(&server.lan_url, token, Some(&server.fingerprint), tx).await.unwrap();
         let connected = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
