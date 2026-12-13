@@ -36,5 +36,6 @@ pub mod skills;
 pub mod state;
 pub mod sync;
 pub mod theme;
+pub mod title;
 pub mod tls;
 pub mod usage;

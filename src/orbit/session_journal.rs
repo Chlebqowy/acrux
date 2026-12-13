@@ -20,6 +20,11 @@ enum PersistJob {
         id: String,
         title: String,
     },
+    SetModelTitle {
+        backend: BackendKind,
+        id: String,
+        title: String,
+    },
     Barrier(oneshot::Sender<()>),
 }
 
@@ -73,6 +78,21 @@ impl PersistWorker {
                     PersistJob::NameFromPrompt { backend, id, title } => {
                         let res = tokio::task::spawn_blocking(move || {
                             super::session_meta::name_from_prompt(backend, &id, &title)
+                        })
+                        .await;
+                        match res {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => {
+                                let _ = err_tx.send(error);
+                            }
+                            Err(error) => {
+                                let _ = err_tx.send(format!("Couldn't save the session title: {error}"));
+                            }
+                        }
+                    }
+                    PersistJob::SetModelTitle { backend, id, title } => {
+                        let res = tokio::task::spawn_blocking(move || {
+                            super::session_meta::rename(backend, &id, &title).map(|_| ())
                         })
                         .await;
                         match res {
@@ -139,6 +159,11 @@ impl PersistWorker {
     /// Persists a session's auto-derived title off the event loop without blocking.
     pub(super) fn enqueue_name_from_prompt(&self, backend: BackendKind, id: String, title: String) {
         let _ = self.tx.send(PersistJob::NameFromPrompt { backend, id, title });
+    }
+
+    /// Persists a model-generated title off the event loop, replacing any provisional prompt title.
+    pub(super) fn enqueue_model_title(&self, backend: BackendKind, id: String, title: String) {
+        let _ = self.tx.send(PersistJob::SetModelTitle { backend, id, title });
     }
 
     /// Waits until all previously enqueued writes have completed (used before reading/switching
@@ -287,6 +312,7 @@ fn merge_restored_queue(queue: &mut Vec<QueuedPrompt>, saved: Vec<String>) -> bo
 pub(super) fn reset(state: &mut AppState) {
     flush(state);
     state.session_journal = state.session_journal.as_ref().map(|_| Journal::default());
+    state.reset_title_state();
 }
 
 pub(super) fn record(state: &mut AppState, event: &AcpEvent) {

@@ -326,6 +326,53 @@ pub fn input_w(ui: &mut Ui, w: f32, name: &str, value: &mut String, placeholder:
     resp
 }
 
+/// Multiline `.text-input` matching Naron mobile's `input_multiline`, wrapping across `rows` lines.
+pub fn input_multiline(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut String,
+    placeholder: &str,
+    rows: usize,
+    t: &Tokens,
+) -> Response {
+    let font = INPUT.font_id();
+    let line_h = (font.size * 1.4).round();
+    let pad_y = 10.0;
+    let h = line_h * rows.max(2) as f32 + pad_y * 2.0;
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let slot = ui.painter().add(Shape::Noop);
+    let inner = Rect::from_min_max(
+        pos2(rect.left() + 10.0, rect.top() + pad_y),
+        pos2(rect.right() - 10.0, rect.bottom() - pad_y),
+    );
+    let mut child = ui.new_child(UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
+    child.set_clip_rect(inner.intersect(ui.clip_rect()));
+    let resp = child.add(
+        TextEdit::multiline(value)
+            .id_salt(name)
+            .font(font.clone())
+            .text_color(t.text)
+            .hint_text(egui::RichText::new(placeholder).font(font).color(t.muted))
+            .frame(egui::Frame::NONE)
+            .desired_rows(rows.max(2))
+            .desired_width(inner.width()),
+    );
+    child.ctx().accesskit_node_builder(resp.id, |node| node.set_label(name));
+    let focused = resp.has_focus();
+    let rad = t.surface.ctrl_radius;
+    let bw = if focused { t.surface.border_width } else { t.surface.border_subtle };
+    let mut shapes = vec![
+        Shape::rect_filled(rect, rad, t.code),
+        Shape::rect_stroke(rect, rad, Stroke::new(bw, if focused { t.accent } else { t.border }), StrokeKind::Inside),
+    ];
+    if focused {
+        shapes.push(Shape::rect_stroke(rect, rad, Stroke::new(3.0, t.soft[1]), StrokeKind::Outside));
+    }
+    ui.painter().set(slot, Shape::Vec(shapes));
+    resp
+}
+
 /// A field and a button on one row (`.auth-inline-form`); true when submitted (click or Enter).
 pub fn inline_form(ui: &mut Ui, name: &str, value: &mut String, placeholder: &str, action: &str, t: &Tokens) -> bool {
     let bw = button_width(ui, None, action);

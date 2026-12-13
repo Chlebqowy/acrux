@@ -2430,12 +2430,13 @@ impl LocalClient {
         let tx = self.events_tx.clone();
         let history_arc = Arc::clone(&self.history);
         let prompt_text = text.to_string();
+        let stored_prompt = super::title::strip_injected_instruction(&prompt_text).to_owned();
 
         let approvals = Arc::clone(&self.approvals);
         let earlier = {
             let mut history = history_arc.lock().await;
             let earlier = history.clone();
-            history.push(json!({ "role": "user", "content": prompt_text }));
+            history.push(json!({ "role": "user", "content": stored_prompt }));
             earlier
         };
 
@@ -2452,10 +2453,11 @@ impl LocalClient {
                 match res {
                     Ok(answer) => {
                         let _ = tx.send(AcpEvent::AgentMessageChunk(answer.clone()));
+                        let (_, clean_answer) = super::title::strip_leading_tag(&answer);
                         history_arc
                             .lock()
                             .await
-                            .push(json!({ "role": "assistant", "content": answer }));
+                            .push(json!({ "role": "assistant", "content": clean_answer }));
                         save_local_chat_file(&session_name, "coder", &history_arc.lock().await);
                         let _ = tx.send(AcpEvent::PromptFinished {
                             stop_reason: "end_turn".to_string(),
@@ -2473,7 +2475,8 @@ impl LocalClient {
 
             // Stream from Ollama /api/chat over Tokio TCP
             let _ = tx.send(AcpEvent::LocalStatus(format!("Starting {model}…")));
-            let msgs = history_arc.lock().await.clone();
+            let mut msgs = earlier;
+            msgs.push(json!({ "role": "user", "content": prompt_text }));
             let mut full_msgs = vec![json!({
                 "role": "system",
                 "content": "You are a helpful, concise local coding & research assistant."
@@ -2497,10 +2500,11 @@ impl LocalClient {
             match stream_ollama_chat(&ollama_addr, &body, &tx).await {
                 Ok(reply) => {
                     let _ = tx.send(AcpEvent::LocalStatus(String::new()));
+                    let (_, clean_reply) = super::title::strip_leading_tag(&reply);
                     history_arc
                         .lock()
                         .await
-                        .push(json!({ "role": "assistant", "content": reply }));
+                        .push(json!({ "role": "assistant", "content": clean_reply }));
                     save_local_chat_file(&session_name, &model, &history_arc.lock().await);
                     let _ = tx.send(AcpEvent::PromptFinished {
                         stop_reason: "end_turn".to_string(),

@@ -810,6 +810,26 @@ pub(crate) async fn dispatch_prompt_now(
         }));
     }
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+        let (auto_title, custom_prompt) = state.title_override.take().unwrap_or_else(|| {
+            let prompt = state.config.title_prompt.trim();
+            (
+                state.config.auto_title,
+                (!prompt.is_empty()).then(|| prompt.to_owned()),
+            )
+        });
+        if let AgentClient::RemotePhone(peer) = c {
+            if let Err(e) = peer.session_prompt_with_title(
+                sid,
+                &text,
+                auto_title,
+                custom_prompt.as_deref(),
+            ) {
+                state.mark_last_user_undelivered();
+                state.error_banner = Some(format!("Failed to send prompt: {e}"));
+                state.turn_active = false;
+            }
+            return;
+        }
         // Inject the lightweight in-memory `[Acrux runtime]` note once on the first turn of a
         // fresh local session without mutating the user's visible/persisted message.
         let use_inline_note = !state.remote_peer
@@ -817,13 +837,31 @@ pub(crate) async fn dispatch_prompt_now(
             && !c.skips_inline_note()
             && state.items.len() <= 1;
         state.runtime_context_sent = true;
-        let wire_text = if use_inline_note {
-            format!("{}\n\n{text}", crate::orbit::runtime_env::runtime_note())
-        } else {
+        let want_model_title = auto_title
+            && !state.remote_peer
+            && !state.model_title_requested
+            && !state.manual_title_set
+            && state.items.len() <= 1
+            && (state.provisional_title || state.current_session_is_placeholder());
+        let mut prefixes = Vec::new();
+        if use_inline_note {
+            prefixes.push(crate::orbit::runtime_env::runtime_note());
+        }
+        if want_model_title {
+            state.model_title_requested = true;
+            state.title_filter_armed = true;
+            prefixes.push(crate::orbit::title::build_instruction(
+                custom_prompt.as_deref().unwrap_or(""),
+            ));
+        }
+        let wire_text = if prefixes.is_empty() {
             text.clone()
+        } else {
+            format!("{}\n\n{text}", prefixes.join("\n\n"))
         };
         c.set_codex_effort(codex_effort(state)).await;
         if let Err(e) = c.session_prompt(sid, &wire_text).await {
+            state.title_filter_armed = false;
             state.mark_last_user_undelivered();
             state.error_banner = Some(format!("Failed to send prompt: {e}"));
             state.turn_active = false;
@@ -1209,6 +1247,10 @@ pub(crate) fn rename_session(state: &mut AppState, client: &Option<AgentClient>,
         Ok(title) => {
             if let Some(s) = state.sessions.iter_mut().find(|s| s.matches(backend, Some(id))) {
                 s.title.clone_from(&title);
+            }
+            if backend == state.backend && state.session_id.as_deref() == Some(id) {
+                state.manual_title_set = true;
+                state.provisional_title = false;
             }
             state.set_toast("Session renamed");
             Some(title)
@@ -2474,7 +2516,8 @@ pub(crate) async fn handle_remote_command(
         }
         // Or this tab's next save would undo what the phone just set.
         RemoteCommand::ReloadConfig => state.config = crate::orbit::config::AppConfig::load(),
-        RemoteCommand::Prompt { text } => {
+        RemoteCommand::Prompt { text, auto_title, title_prompt } => {
+            state.title_override = auto_title.map(|enabled| (enabled, title_prompt));
             send_prompt_to_active_backend(text, state, client, remote_srv).await;
         }
         RemoteCommand::EditQueued { session_id, id, text, result } => {
@@ -2670,7 +2713,7 @@ pub(crate) async fn handle_remote_command(
     }
 }
 
-async fn sync_remote_sessions(state: &AppState, remote_srv: &Option<RemoteServer>) {
+pub(crate) async fn sync_remote_sessions(state: &AppState, remote_srv: &Option<RemoteServer>) {
     if let Some(srv) = remote_srv.as_ref() {
         let snap = build_remote_snapshot(state);
         let session = crate::orbit::remote::session_json(&snap);

@@ -184,15 +184,18 @@ impl DirectClient {
         if !entry.is_ready(provider) {
             anyhow::bail!("{} is off. Enable it in Settings > Accounts.", provider.label());
         }
+        let stored_text = crate::orbit::title::strip_injected_instruction(text).to_owned();
         let request = {
             let mut chat = lock(&self.chat);
-            chat.messages.push(ApiMessage { role: "user".to_owned(), text: text.to_owned() });
+            let mut wire_messages = chat.messages.clone();
+            wire_messages.push(ApiMessage { role: "user".to_owned(), text: text.to_owned() });
+            chat.messages.push(ApiMessage { role: "user".to_owned(), text: stored_text });
             ApiRequest {
                 provider,
                 api_key: entry.api_key.clone(),
                 base_url: entry.effective_base_url(provider),
                 model: chat.model.clone(),
-                messages: chat.messages.clone(),
+                messages: wire_messages,
             }
         };
         let (chat, events) = (self.chat.clone(), self.events.clone());
@@ -216,6 +219,17 @@ impl DirectClient {
             };
             match stream_chat(&request, &mut emit).await {
                 Ok(usage) => {
+                    {
+                        let mut chat = lock(&chat);
+                        if let Some(reply) = chat.messages.last_mut()
+                            && reply.role == "assistant"
+                        {
+                            let (_, clean) = crate::orbit::title::strip_leading_tag(&reply.text);
+                            if clean.len() != reply.text.len() {
+                                reply.text = clean.to_owned();
+                            }
+                        }
+                    }
                     let _ = events.send(AcpEvent::UsageUpdated {
                         used_tokens: usage.input_tokens + usage.output_tokens,
                         max_tokens: 0,

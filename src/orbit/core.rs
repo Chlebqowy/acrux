@@ -38,6 +38,49 @@ fn update_prompt_title(
     }
 }
 
+async fn apply_model_title(
+    state: &mut AppState,
+    raw_title: &str,
+    persist: bool,
+    worker: &super::session_journal::PersistWorker,
+    bins: &BinPaths,
+    remote_srv: &Option<RemoteServer>,
+) {
+    if state.remote_peer || state.manual_title_set {
+        return;
+    }
+    let title = super::title::clean_title(raw_title);
+    if title.is_empty() {
+        return;
+    }
+    state.provisional_title = false;
+    let backend = state.backend;
+    let id = state
+        .session_id
+        .as_deref()
+        .filter(|id| !super::session_journal::is_placeholder_id(id))
+        .map(ToOwned::to_owned);
+    if let Some(id) = id {
+        if let Some(row) = state.sessions.iter_mut().find(|row| row.matches(backend, Some(&id))) {
+            row.title.clone_from(&title);
+        }
+        if persist {
+            worker.enqueue_model_title(backend, id.clone(), title.clone());
+            bins.sessions.send_modify(|saved| {
+                if let Some(row) = saved.iter_mut().find(|row| row.matches(backend, Some(&id))) {
+                    row.title = title.clone();
+                }
+            });
+        }
+        if let Some(srv) = remote_srv.as_ref() {
+            srv.update_snapshot(build_remote_snapshot(state)).await;
+            sync_remote_sessions(state, remote_srv).await;
+        }
+    } else if let Some(journal) = state.session_journal.as_mut() {
+        journal.pending_title = Some(title);
+    }
+}
+
 /// What the UI asks a tab to do.
 #[derive(Debug, Clone)]
 pub enum Cmd {
@@ -225,6 +268,7 @@ pub(crate) fn spawn_tab_with_settings(
         dirty: false,
         watch: crate::orbit::notify::Watch::default(),
         usage: UsageWatch::default(),
+        title_filter: None,
     };
     rt.spawn(core.run(spec.resume, startup.peer, rx));
     TabHandle { tx, snapshot, alive }
@@ -242,6 +286,7 @@ struct Core {
     /// Finished turns, approvals and questions, for desktop notifications.
     watch: crate::orbit::notify::Watch,
     usage: UsageWatch,
+    title_filter: Option<super::title::TitleFilter>,
 }
 
 /// Follows the agent's transcript of the open conversation for exact token counts.
@@ -620,7 +665,10 @@ impl Core {
         let Some(ev) = state.active_worker_event(ev) else {
             return;
         };
-        let ev = match ev {
+        if std::mem::take(&mut state.title_filter_armed) {
+            self.title_filter = Some(super::title::TitleFilter::new());
+        }
+        let mut ev = match ev {
             AcpEvent::LocalHistory { id, events } => {
                 super::session_journal::restore(state, &id, events);
                 return;
@@ -633,6 +681,29 @@ impl Core {
             }
             other => other,
         };
+        if let AcpEvent::AgentMessageChunk(chunk) = &mut ev
+            && let Some(filter) = self.title_filter.as_mut()
+        {
+            let filtered = filter.push(chunk);
+            if let Some(title) = filtered.title {
+                apply_model_title(state, &title, !self.demo, persist_worker, bins, remote_srv).await;
+            }
+            if filtered.text.is_empty() {
+                return;
+            }
+            *chunk = filtered.text;
+        }
+        if matches!(ev, AcpEvent::PromptFinished { .. } | AcpEvent::RpcError { .. } | AcpEvent::Disconnected(_))
+            && let Some(mut filter) = self.title_filter.take()
+        {
+            let tail = filter.finish();
+            if !tail.is_empty() {
+                let tail_ev = AcpEvent::AgentMessageChunk(tail);
+                super::session_journal::record(state, &tail_ev);
+                mirror_event_to_remote(&tail_ev, state, remote_srv).await;
+                state.handle_acp_event(tail_ev);
+            }
+        }
         if !self.demo {
             let entry = match &ev {
                 AcpEvent::RawLog(raw) => Some((format!("{} {:?}", state.backend.label(), raw.direction), raw.payload.as_str())),
@@ -802,6 +873,8 @@ impl Core {
                 state.config.persist_agent_mode = fresh.persist_agent_mode;
                 state.config.default_modes = fresh.default_modes;
                 state.config.startup_modes = fresh.startup_modes;
+                state.config.auto_title = fresh.auto_title;
+                state.config.title_prompt = fresh.title_prompt;
                 let desired = state.new_session_settings.as_ref()
                     .map(|(_, mode)| mode.clone())
                     // Carried over from a direct API session: not a Kimi CLI mode.
@@ -1013,6 +1086,7 @@ impl Core {
                 }
             }
             Cmd::NewSession { cwd, model, mode } => {
+                self.title_filter = None;
                 super::session_journal::reset(state);
                 state.cwd = cwd.clone();
                 state.items.clear();
@@ -1043,6 +1117,7 @@ impl Core {
                 }
             }
             Cmd::LoadSession { session, cwd } => {
+                self.title_filter = None;
                 super::session_journal::reset(state);
                 state.cwd = cwd.clone();
                 state.items.clear();
@@ -1111,6 +1186,8 @@ impl Core {
             }
             Cmd::ResendUnseen => resend_unseen_messages(state, client, remote_srv).await,
             Cmd::Halt => {
+                self.title_filter = None;
+                state.title_filter_armed = false;
                 let had_queue = !state.queued_prompts.is_empty();
                 halt_active_agent(state, client, sec_client).await;
                 if had_queue && state.queued_prompts.is_empty() {

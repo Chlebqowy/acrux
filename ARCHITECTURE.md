@@ -296,6 +296,12 @@ src/orbit/session_journal.rs  batches live transcript updates per tab, persists 
                     conversation through the peer's session list and history messages.
                     Queued edits use runtime IDs in the desktop transcript and on PC links.
                     The engine changes the text in place and publishes the updated queue.
+src/orbit/title.rs  model-generated conversation titles (copied 1:1 from `agy-pocket/core/naron-core/src/title.rs`):
+                    controlled by Settings > Agents > Conversation titles (`AppConfig::auto_title`, on by default,
+                    and customisable `title_prompt`). Prepends a wire-only `[Title]` instruction on the first turn
+                    of an unnamed session, strips `<conversation-title>…</conversation-title>` from streamed replies
+                    and native JSONL backfills (`history.rs`), and updates the session title without overwriting
+                    manual renames; linked phones can pass per-prompt `autoTitle`/`titlePrompt` overrides.
 src/orbit/history.rs  backfills older Claude and Codex transcripts from their JSONL files.
                     Antigravity and Local hand their native replay to the same history path.
                     Native session IDs and transcripts still restore the agent's model context.

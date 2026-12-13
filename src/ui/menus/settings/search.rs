@@ -34,6 +34,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::ConversationUi, "Sub-agents", "conversation chat subagent idle active finished collapsed"),
     (SettingsTab::ConversationUi, "File list", "conversation chat files changed only fold collapsed expanded"),
     (SettingsTab::Agents, "Agent defaults", "model budget mode effort local ollama"),
+    (SettingsTab::Agents, "Conversation titles", "auto generate title prompt name chat rename model"),
     (SettingsTab::Accounts, "Accounts", "sign in login install claude codex antigravity"),
     (SettingsTab::Bridges, "Bridges", "phone link remote peer machine token url"),
     (SettingsTab::Editor, "Editor", "micro open files external"),

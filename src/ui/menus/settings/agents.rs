@@ -3,7 +3,7 @@
 use egui::Ui;
 
 use super::form::{EDITORS, EFFORTS, Form, INHERIT, MODEL_PICKS};
-use super::kit::{Input, choice, field, hint, input, pill, row, section};
+use super::kit::{Input, checkbox, choice, field, hint, input, input_multiline, pill, row, section};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::modes::modes_for;
 use crate::ui::icons::Icon;
@@ -37,6 +37,42 @@ pub fn defaults(ui: &mut Ui, form: &mut Form, codex: &[String], t: &Tokens) {
             });
         }
     });
+    section(
+        ui,
+        Category::Read,
+        Icon::Chat,
+        "Conversation titles",
+        "Let the model name new chats on the first reply",
+        t,
+        |ui| {
+            checkbox(ui, &mut form.auto_title, "Generate conversation titles", t);
+            if form.auto_title {
+                field(ui, "Title prompt", t, |ui| {
+                    input_multiline(
+                        ui,
+                        "Title prompt",
+                        &mut form.title_prompt,
+                        crate::orbit::title::DEFAULT_TITLE_PROMPT,
+                        3,
+                        t,
+                    );
+                    let customized = !crate::orbit::title::normalize_prompt_for_storage(&form.title_prompt).is_empty();
+                    if customized {
+                        row(ui, |ui| {
+                            if pill(ui, None, "Reset default", false, t) {
+                                form.title_prompt = crate::orbit::title::DEFAULT_TITLE_PROMPT.to_owned();
+                            }
+                        });
+                    }
+                    hint(
+                        ui,
+                        "Sent on the first turn of an unnamed chat. Leave blank or reset for a short title in your language.",
+                        t,
+                    );
+                });
+            }
+        },
+    );
     section(ui, Category::Agent, Icon::Spark, "Default modes", "Choose how each agent starts new sessions", t, |ui| {
         for (kind, mode) in AGENTS.into_iter().zip(&mut form.startup_modes) {
             field(ui, kind.label(), t, |ui| {

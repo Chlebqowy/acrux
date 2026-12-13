@@ -39,6 +39,8 @@ pub struct Form {
     /// Explicit default mode per agent, in `AGENTS` order.
     pub startup_modes: [Option<String>; 5],
     pub ollama_url: String,
+    pub auto_title: bool,
+    pub title_prompt: String,
     /// Token budgets: agy 5h, agy 7d, Claude 5h, Claude 7d (`25M`, `500k` or a number).
     pub caps: [String; 4],
     // Bridges
@@ -96,6 +98,12 @@ impl Form {
             models: AGENTS.map(|k| c.default_model_for(k).unwrap_or_default()),
             startup_modes: AGENTS.map(|k| c.startup_mode_for(k)),
             ollama_url: c.ollama_url.clone(),
+            auto_title: c.auto_title,
+            title_prompt: if c.title_prompt.trim().is_empty() {
+                crate::orbit::title::DEFAULT_TITLE_PROMPT.to_owned()
+            } else {
+                c.title_prompt.clone()
+            },
             caps: crate::orbit::core::caps_of(c).map(show_cap),
             peers,
             peers_was: prefs.peers.clone().into(),
@@ -161,6 +169,8 @@ impl Form {
             }
         };
         keep(&self.ollama_url, &mut c.ollama_url);
+        c.auto_title = self.auto_title;
+        c.title_prompt = crate::orbit::title::normalize_prompt_for_storage(&self.title_prompt);
         let caps = [&mut c.agy_5h_cap, &mut c.agy_7d_cap, &mut c.claude_5h_cap, &mut c.claude_7d_cap];
         for (text, cap) in self.caps.iter().zip(caps) {
             if let Some(value) = parse_token_cap(text) {

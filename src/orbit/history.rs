@@ -165,7 +165,10 @@ fn parse_claude_row(
                     if let Some(pid) = parent_id {
                         out.push(AcpEvent::SubagentMessage { parent_id: pid, text: text.clone() });
                     } else {
-                        out.push(AcpEvent::AgentMessageChunk(text.clone()));
+                        let (_, clean) = crate::orbit::title::strip_leading_tag(text);
+                        if !clean.is_empty() {
+                            out.push(AcpEvent::AgentMessageChunk(clean.to_owned()));
+                        }
                     }
                 }
                 Some(Value::Array(blocks)) => {
@@ -188,7 +191,10 @@ fn parse_claude_row(
                                             text: t.to_string(),
                                         });
                                     } else {
-                                        out.push(AcpEvent::AgentMessageChunk(t.to_string()));
+                                        let (_, clean) = crate::orbit::title::strip_leading_tag(t);
+                                        if !clean.is_empty() {
+                                            out.push(AcpEvent::AgentMessageChunk(clean.to_owned()));
+                                        }
                                     }
                                 }
                             }
@@ -251,8 +257,9 @@ fn parse_claude_row(
         }
         "user" => match message.get("content") {
             Some(Value::String(text)) => {
-                if !is_sidechain && parent_id.is_none() && !text.trim().is_empty() && !is_injected(text) {
-                    out.push(AcpEvent::UserMessageChunk(text.clone()));
+                let clean = crate::orbit::title::strip_injected_instruction(text);
+                if !is_sidechain && parent_id.is_none() && !clean.trim().is_empty() && !is_injected(clean) {
+                    out.push(AcpEvent::UserMessageChunk(clean.to_owned()));
                 }
             }
             Some(Value::Array(blocks)) => {
@@ -303,9 +310,10 @@ fn parse_claude_row(
                     }
                 }
                 if !user_texts.is_empty() {
-                    let text = user_texts.join("\n\n");
-                    if !is_injected(&text) {
-                        out.push(AcpEvent::UserMessageChunk(text));
+                    let joined = user_texts.join("\n\n");
+                    let clean = crate::orbit::title::strip_injected_instruction(&joined);
+                    if !clean.trim().is_empty() && !is_injected(clean) {
+                        out.push(AcpEvent::UserMessageChunk(clean.to_owned()));
                     }
                 }
             }
@@ -342,8 +350,18 @@ fn parse_codex_row(row: &Value, out: &mut Vec<AcpEvent>) {
                 return;
             }
             match role {
-                Some("user") if !is_injected(&text) => out.push(AcpEvent::UserMessageChunk(text)),
-                Some("assistant") => out.push(AcpEvent::AgentMessageChunk(text)),
+                Some("user") => {
+                    let clean = crate::orbit::title::strip_injected_instruction(&text);
+                    if !clean.trim().is_empty() && !is_injected(clean) {
+                        out.push(AcpEvent::UserMessageChunk(clean.to_owned()));
+                    }
+                }
+                Some("assistant") => {
+                    let (_, clean) = crate::orbit::title::strip_leading_tag(&text);
+                    if !clean.is_empty() {
+                        out.push(AcpEvent::AgentMessageChunk(clean.to_owned()));
+                    }
+                }
                 _ => {}
             }
         }

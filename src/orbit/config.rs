@@ -159,6 +159,12 @@ pub struct AppConfig {
     /// Automatically maintain stripped portable branches (`main-lite`, `gemini-lite`) for phone/laptop use.
     #[serde(default = "default_true")]
     pub auto_publish_lite_branches: bool,
+    /// Ask the model to generate a short title on the first turn of an unnamed conversation.
+    #[serde(default = "default_true")]
+    pub auto_title: bool,
+    /// Custom prompt for model-generated titles (blank uses [`crate::orbit::title::DEFAULT_TITLE_PROMPT`]).
+    #[serde(default)]
+    pub title_prompt: String,
 }
 
 fn default_cloud_branch() -> String {
@@ -227,6 +233,8 @@ impl Default for AppConfig {
             sync_codex: false,
             setup_merge_branch: String::new(),
             auto_publish_lite_branches: true,
+            auto_title: true,
+            title_prompt: String::new(),
         }
     }
 }
@@ -336,6 +344,10 @@ impl AppConfig {
             }
         }
         self.save();
+    }
+
+    pub fn effective_title_prompt(&self) -> &str {
+        super::title::effective_prompt(&self.title_prompt)
     }
 }
 

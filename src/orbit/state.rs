@@ -532,6 +532,16 @@ pub struct AppState {
     pub fixed_turn_elapsed_secs: Option<u64>,
     /// Whether the lightweight `[Acrux runtime]` capability note was already sent for this session.
     pub runtime_context_sent: bool,
+    /// Whether a model-generated title was already requested for this session.
+    pub model_title_requested: bool,
+    /// Whether the current session's title is only a provisional first-prompt fallback.
+    pub provisional_title: bool,
+    /// Whether the user manually renamed this session (suppresses overwriting with a model title).
+    pub manual_title_set: bool,
+    /// Armed when the active turn injected a `[Title]` instruction so `Core` filters its reply.
+    pub title_filter_armed: bool,
+    /// Optional per-prompt `(auto_title, title_prompt)` override sent by a linked phone.
+    pub title_override: Option<(bool, Option<String>)>,
     /// Shell-modified files detected via `changed_files_since`, keyed by the turn's `User` item index
     /// (or `usize::MAX` if no preceding `User` item exists).
     pub turn_changed_files: std::collections::BTreeMap<usize, Vec<String>>,
@@ -720,6 +730,11 @@ impl AppState {
             turn_started_wall: None,
             fixed_turn_elapsed_secs: None,
             runtime_context_sent: false,
+            model_title_requested: false,
+            provisional_title: false,
+            manual_title_set: false,
+            title_filter_armed: false,
+            title_override: None,
             turn_changed_files: std::collections::BTreeMap::new(),
             used_tokens: 0,
             max_tokens: 0,
@@ -2242,6 +2257,7 @@ impl AppState {
                 self.items.clear();
                 self.turn_changed_files.clear();
                 self.runtime_context_sent = false;
+                self.reset_title_state();
                 self.tools.clear();
                 self.plan.clear();
                 self.subagents.clear();
@@ -2292,6 +2308,29 @@ impl AppState {
         (!crate::orbit::session_meta::is_placeholder(title, &row.cwd)).then_some(title)
     }
 
+    pub(crate) fn reset_title_state(&mut self) {
+        self.model_title_requested = false;
+        self.provisional_title = false;
+        self.manual_title_set = false;
+        self.title_filter_armed = false;
+        self.title_override = None;
+    }
+
+    pub(crate) fn current_session_is_placeholder(&self) -> bool {
+        let Some(id) = self.session_id.as_deref() else {
+            return true;
+        };
+        if super::session_journal::is_placeholder_id(id) {
+            return true;
+        }
+        let Some(row) = self.sessions.iter().find(|row| row.matches(self.backend, Some(id))) else {
+            return true;
+        };
+        super::session_meta::is_placeholder(&row.title, &row.cwd)
+            || row.title.starts_with("[Acrux runtime]")
+            || row.title.starts_with("[Title] ")
+    }
+
     /// Orbit's automatic naming (`_runPrompt` in `agy-pocket/bridge/server.mjs`): a prompt names
     /// the current session while it still has a placeholder title. A phone's bridge names its own
     /// sessions. Returns the session id and its new title.
@@ -2307,11 +2346,13 @@ impl AppState {
         let Some(row) = row else {
             if let (Some(slot), Some(prompt)) = (pending, prompt) {
                 slot.get_or_insert_with(|| super::session_meta::auto_title(prompt));
+                self.provisional_title = true;
             }
             return None;
         };
         let deferred = pending.and_then(Option::take);
-        let overlay_title = deferred.is_some() && row.title.starts_with("[Acrux runtime]");
+        let overlay_title = deferred.is_some()
+            && (row.title.starts_with("[Acrux runtime]") || row.title.starts_with("[Title] "));
         if !overlay_title && !super::session_meta::is_placeholder(&row.title, &row.cwd) {
             return None;
         }
@@ -2321,6 +2362,9 @@ impl AppState {
         }
         let id = row.id.clone();
         row.title.clone_from(&title);
+        if prompt.is_some() {
+            self.provisional_title = true;
+        }
         Some((id, title))
     }
 

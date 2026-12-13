@@ -55,6 +55,8 @@ pub enum RemoteCommand {
     ReloadConfig,
     Prompt {
         text: String,
+        auto_title: Option<bool>,
+        title_prompt: Option<String>,
     },
     EditQueued {
         session_id: String,
@@ -686,6 +688,11 @@ async fn run_ws_session(
                                 if let Some(text) = msg.get("text").and_then(Value::as_str) {
                                     cmd_tx.send(RemoteCommand::Prompt {
                                         text: text.to_string(),
+                                        auto_title: msg.get("autoTitle").and_then(Value::as_bool),
+                                        title_prompt: msg
+                                            .get("titlePrompt")
+                                            .and_then(Value::as_str)
+                                            .map(ToString::to_string),
                                     });
                                     reply(json!({ "type": "session:prompt_result", "result": { "ok": true } }));
                                 }
@@ -1537,6 +1544,25 @@ impl RemotePhoneClient {
             "sessionId": session_id,
             "text": text
         }))
+    }
+
+    pub fn session_prompt_with_title(
+        &self,
+        session_id: &str,
+        text: &str,
+        auto_title: bool,
+        title_prompt: Option<&str>,
+    ) -> Result<()> {
+        let mut payload = json!({
+            "type": "session:prompt",
+            "sessionId": session_id,
+            "text": text,
+            "autoTitle": auto_title,
+        });
+        if let Some(prompt) = title_prompt.map(str::trim).filter(|s| !s.is_empty()) {
+            payload["titlePrompt"] = json!(prompt);
+        }
+        self.send_json(payload)
     }
 
     /// Orbit bridge `session:rename` (`orbit-proto/src/request.rs`).
