@@ -140,10 +140,12 @@ pub fn write_gemini_rules(text: &str, gemini_dir: &Path, plugin_dir: &Path) -> s
     Ok(files.len())
 }
 
-fn is_split_rule_filename(name: &str) -> bool {
-    name.strip_prefix("claude-")
-        .and_then(|rest| rest.strip_suffix(".md"))
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+fn split_rule_number(name: &str) -> Option<usize> {
+    let digits = name.strip_prefix("claude-")?.strip_suffix(".md")?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// Reverse of [`write_gemini_rules`]: reassembles the split plugin rules as one document (or
@@ -151,18 +153,18 @@ fn is_split_rule_filename(name: &str) -> bool {
 pub fn read_gemini_rules(gemini_dir: &Path) -> String {
     let rules_dir = gemini_dir.join("config").join("plugins").join("claude-setup").join("rules");
     if let Ok(entries) = fs::read_dir(&rules_dir) {
-        let mut parts: Vec<String> = entries
+        let mut parts: Vec<_> = entries
             .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                is_split_rule_filename(&name).then_some(name)
+                Some((split_rule_number(&name)?, name))
             })
             .collect();
         // Numbering is padded to a minimum of two digits, so 100 sorts before 11 as text.
-        parts.sort_by_key(|name| name[7..name.len() - 3].parse::<usize>().unwrap_or(usize::MAX));
+        parts.sort();
         if !parts.is_empty() {
             let mut joined = Vec::with_capacity(parts.len());
-            for name in parts {
+            for (_, name) in parts {
                 if let Ok(raw) = fs::read_to_string(rules_dir.join(name)) {
                     let body = strip_auto_header(&raw).trim_end().to_owned();
                     if !body.is_empty() {
