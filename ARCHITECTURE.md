@@ -187,11 +187,12 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
                     parked sessions keep running; a PTY is closed off the UI thread (`pty.rs`, `view.rs`, `mod.rs`)
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
-                    local directory browsing, inline file/folder creation, `.orbit-trash` move,
+                    local directory browsing, `LS_COLORS` file/type colouring (`ls_colors.rs` via
+                    the `lscolors` crate mapped onto `terminal::view::xterm_256`), inline file/folder creation, `.orbit-trash` move,
                     recent-file pills, link-to-chat, open in Editor/default app/Terminal (toolbar
                     & folder-row buttons + `T`/`Shift+T`/`Alt+T`/`F5`), and full arrow-key
                     navigation (`↑`/`↓`/`←`/`→`/Enter/Bksp/Home/End/PgUp/PgDn + E/O/C/Del/N/R)
-                    (`mod.rs`, `view.rs`)
+                    (`mod.rs`, `view.rs`, `ls_colors.rs`)
 src/ui/restart.rs   restart in place (`/restart`, `/restart now|cancel`): waits for running turns, approvals and
                     OSC 133 terminal commands; unsaved editor changes always block. `now` continues the cut-off
                     turns (`SavedTab::cut_off`). Agents and PTYs are children of the app, so none outlive it.

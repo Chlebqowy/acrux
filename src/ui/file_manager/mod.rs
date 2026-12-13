@@ -1,6 +1,7 @@
 //! File manager tab, ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`)
 //! and extended with local filesystem operations and full arrow-key navigation.
 
+mod ls_colors;
 mod remote;
 mod view;
 
@@ -11,6 +12,7 @@ use egui::{Key, Modifiers};
 use crate::orbit::remote::link::PeerLink;
 use crate::ui::editor::highlight::{detect_filetype, leaf_name};
 
+pub use ls_colors::EntryStyle;
 pub use view::show;
 
 /// Kind of item being created in the inline creator bar.
@@ -25,6 +27,8 @@ pub enum CreateKind {
 pub struct DirEntry {
     pub name: String,
     pub path: String,
+    /// Resolved `LS_COLORS` style (computed once when listing the directory).
+    pub ls_style: Option<EntryStyle>,
 }
 
 /// Actions the file manager asks the shell to perform after drawing.
@@ -170,11 +174,19 @@ impl FileManagerState {
         self.parent = parent.map(PathBuf::from);
         self.dirs = dirs
             .iter()
-            .map(|name| DirEntry { name: (*name).to_owned(), path: format!("{dir}/{name}") })
+            .map(|name| DirEntry {
+                name: (*name).to_owned(),
+                path: format!("{dir}/{name}"),
+                ls_style: ls_colors::style_for_virtual(name, true),
+            })
             .collect();
         self.files = files
             .iter()
-            .map(|name| DirEntry { name: (*name).to_owned(), path: format!("{dir}/{name}") })
+            .map(|name| DirEntry {
+                name: (*name).to_owned(),
+                path: format!("{dir}/{name}"),
+                ls_style: ls_colors::style_for_virtual(name, false),
+            })
             .collect();
         self.restore_selection(select_name);
     }
@@ -301,10 +313,11 @@ impl FileManagerState {
             let name = entry.file_name().to_string_lossy().into_owned();
             let path_str = path.to_string_lossy().into_owned();
             let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or_else(|_| path.is_dir());
+            let ls_style = ls_colors::style_for_local(&path);
             if is_dir {
-                dirs.push(DirEntry { name, path: path_str });
+                dirs.push(DirEntry { name, path: path_str, ls_style });
             } else {
-                files.push(DirEntry { name, path: path_str });
+                files.push(DirEntry { name, path: path_str, ls_style });
             }
         }
         dirs.sort_by_key(|a| a.name.to_ascii_lowercase());
@@ -352,13 +365,21 @@ impl FileManagerState {
             match kind {
                 CreateKind::Dir => {
                     if !self.dirs.iter().any(|d| d.name == name) {
-                        self.dirs.push(DirEntry { name: name.to_owned(), path: path.clone() });
+                        self.dirs.push(DirEntry {
+                            name: name.to_owned(),
+                            path: path.clone(),
+                            ls_style: ls_colors::style_for_virtual(name, true),
+                        });
                         self.dirs.sort_by_key(|a| a.name.to_ascii_lowercase());
                     }
                 }
                 CreateKind::File => {
                     if !self.files.iter().any(|f| f.name == name) {
-                        self.files.push(DirEntry { name: name.to_owned(), path: path.clone() });
+                        self.files.push(DirEntry {
+                            name: name.to_owned(),
+                            path: path.clone(),
+                            ls_style: ls_colors::style_for_virtual(name, false),
+                        });
                         self.files.sort_by_key(|a| a.name.to_ascii_lowercase());
                     }
                 }

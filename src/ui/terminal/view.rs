@@ -763,7 +763,7 @@ fn hex_color(v: u32) -> Color32 {
 }
 
 /// Theme/agent-synced ANSI 0–15 palette (from Orbit mobile) + standard xterm 256-color palette.
-fn xterm_256(idx: u8, t: &Tokens) -> Color32 {
+pub(crate) fn xterm_256(idx: u8, t: &Tokens) -> Color32 {
     const DARK: [u32; 16] = [
         0x16192c, 0xef7b6b, 0x5ad08a, 0xf0b54a, 0, 0, 0, 0xbcc4e4,
         0x5a6282, 0xf6a98f, 0x6ee7b7, 0xf8c684, 0, 0, 0, 0xffffff,

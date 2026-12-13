@@ -19,7 +19,3 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 - Items are in order. Commit and push each one when it's done, and delete it from the part's file in the
   same commit. When the file is empty, delete it and its row above.
 - If you find something that belongs to another part, add a line to that part instead of doing it.
-
-## New, not sorted yet
-
-- [ ] Acrux file manager: honour LS_COLORS for file/type colouring.

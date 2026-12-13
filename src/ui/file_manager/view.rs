@@ -10,8 +10,9 @@ use egui::{
 };
 
 use super::super::tip::Tip;
-use super::{CreateKind, FileAction, FileManagerState, open_in_editor_by_default};
+use super::{CreateKind, EntryStyle, FileAction, FileManagerState, open_in_editor_by_default};
 use crate::ui::editor::{highlight::leaf_name, is_previewable};
+use crate::ui::fonts::{Family::Mono, TextStyle, Weight::W700};
 use crate::ui::fx::selected_line::paint_selected_line;
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
@@ -407,7 +408,7 @@ pub fn show(
                                 (ui.available_width() - (ACTION_W + ui.spacing().item_spacing.x)).max(60.0);
                             ui.allocate_ui(vec2(entry_width, ROW_H), |ui| {
                                 ui.set_width(entry_width);
-                                if entry_row(ui, t, &d.path, &d.name, true, selected).clicked() {
+                                if entry_row(ui, t, &d.path, &d.name, true, selected, d.ls_style).clicked() {
                                     fm.selected_idx = i;
                                     go_dir = Some(d.path.clone());
                                 }
@@ -442,7 +443,7 @@ pub fn show(
                                 (ui.available_width() - 4.0 * (ACTION_W + ui.spacing().item_spacing.x)).max(60.0);
                             ui.allocate_ui(vec2(entry_width, ROW_H), |ui| {
                                 ui.set_width(entry_width);
-                                if entry_row(ui, t, &f.path, &f.name, false, selected).clicked() {
+                                if entry_row(ui, t, &f.path, &f.name, false, selected, f.ls_style).clicked() {
                                     fm.selected_idx = idx;
                                     if is_previewable(&f.path) {
                                         open_preview = Some(f.path.clone());
@@ -637,7 +638,17 @@ fn action_button(ui: &mut Ui, t: &Tokens, icon: Icon, label: &str, tint: Color32
     resp.tip(label).clicked()
 }
 
-fn entry_row(ui: &mut Ui, t: &Tokens, id: &str, name: &str, is_dir: bool, selected: bool) -> Response {
+const CODE_INLINE_BOLD: TextStyle = TextStyle::new(Mono, W700, 13.0).line_height(1.5);
+
+fn entry_row(
+    ui: &mut Ui,
+    t: &Tokens,
+    id: &str,
+    name: &str,
+    is_dir: bool,
+    selected: bool,
+    ls_style: Option<EntryStyle>,
+) -> Response {
     ui.push_id(id, |ui| {
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
@@ -650,13 +661,21 @@ fn entry_row(ui: &mut Ui, t: &Tokens, id: &str, name: &str, is_dir: bool, select
                 .rect_filled(rect, CornerRadius::same(t.surface.ctrl_radius as u8), t.hover);
         }
 
+        let resolved = ls_style.map(|s| s.resolve(t));
+        let default_tint = if is_dir { t.ramp[0] } else { t.warning };
+        let tint = resolved
+            .and_then(|r| r.fg)
+            .unwrap_or_else(|| {
+                if resolved.is_some_and(|r| r.dimmed) {
+                    default_tint.gamma_multiply(0.68)
+                } else {
+                    default_tint
+                }
+            });
+
         // Left icon
         let icon_c = pos2(rect.left() + 17.0, rect.center().y);
-        let (icon, tint) = if is_dir {
-            (Icon::Folder, t.ramp[0])
-        } else {
-            (Icon::File, t.warning)
-        };
+        let icon = if is_dir { Icon::Folder } else { Icon::File };
         paint_icon(ui.painter(), icon, icon_c, 14.0, tint);
 
         // Right chevron for folders
@@ -672,12 +691,48 @@ fn entry_row(ui: &mut Ui, t: &Tokens, id: &str, name: &str, is_dir: bool, select
             right_edge -= 18.0;
         }
 
-        // Entry name (mono 13.0)
-        let fg = if selected || is_dir { t.text } else { t.text2 };
+        // Entry name (mono 13.0, honouring LS_COLORS fg/bg/font style when set)
+        let default_fg = if selected || is_dir { t.text } else { t.text2 };
+        let fg = resolved
+            .and_then(|r| r.fg)
+            .unwrap_or_else(|| {
+                if resolved.is_some_and(|r| r.dimmed) {
+                    default_fg.gamma_multiply(0.68)
+                } else {
+                    default_fg
+                }
+            });
         let text_left = rect.left() + 34.0;
         let text_max = (right_edge - text_left).max(24.0);
-        let ng = CODE_INLINE.galley_ellipsized(ui, name, fg, text_max);
-        ui.painter().galley(pos2(text_left, rect.center().y - ng.size().y / 2.0), ng, fg);
+        let ng = match resolved {
+            Some(r) if r.bold || r.italic || r.underline || r.strikethrough => {
+                let text_style = if r.bold { CODE_INLINE_BOLD } else { CODE_INLINE };
+                let mut job = text_style.job(name, fg, text_max.max(1.0));
+                if let Some(sec) = job.sections.first_mut() {
+                    sec.format.italics = r.italic;
+                    if r.underline {
+                        sec.format.underline = Stroke::new(1.0, fg);
+                    }
+                    if r.strikethrough {
+                        sec.format.strikethrough = Stroke::new(1.0, fg);
+                    }
+                }
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                ui.fonts_mut(|f| f.layout_job(job))
+            }
+            _ => CODE_INLINE.galley_ellipsized(ui, name, fg, text_max),
+        };
+        let text_y = rect.center().y - ng.size().y / 2.0;
+        if let Some(bg) = resolved.and_then(|r| r.bg) {
+            let pill = Rect::from_min_size(
+                pos2(text_left - 4.0, text_y - 1.5),
+                vec2((ng.size().x + 8.0).min(text_max + 4.0), ng.size().y + 3.0),
+            );
+            ui.painter()
+                .rect_filled(pill, CornerRadius::same(t.surface.ctrl_radius.min(4.0) as u8), bg);
+        }
+        ui.painter().galley(pos2(text_left, text_y), ng, fg);
         resp
     })
     .inner

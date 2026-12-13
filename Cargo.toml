@@ -66,6 +66,8 @@ open = "5"
 apphost = { path = "apphost", package = "acrux-apphost" }
 # VT100 terminal emulator for the terminal tab (copied from agy-pocket/android-egui)
 vt100 = "0.16.2"
+# LS_COLORS parsing and path matching for the file manager tab
+lscolors = { version = "0.21", default-features = false }
 
 # Everything Android can't have: accessibility, winit's X11/Wayland defaults and the folder
 # picker.

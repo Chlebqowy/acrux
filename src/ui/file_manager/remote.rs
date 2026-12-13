@@ -94,9 +94,11 @@ impl FileManagerState {
             self.dir_error = error.to_owned();
             return;
         }
-        let entries = |key: &str| {
+        let entries = |key: &str, is_dir: bool| {
             reply[key].as_array().into_iter().flatten().filter_map(|entry| {
-                Some(DirEntry { name: entry["name"].as_str()?.to_owned(), path: entry["path"].as_str()?.to_owned() })
+                let name = entry["name"].as_str()?.to_owned();
+                let ls_style = super::ls_colors::style_for_virtual(&name, is_dir);
+                Some(DirEntry { name, path: entry["path"].as_str()?.to_owned(), ls_style })
             }).collect()
         };
         let cwd = reply["cwd"].as_str().unwrap_or_default();
@@ -104,8 +106,8 @@ impl FileManagerState {
         self.path_input = cwd.to_owned();
         self.parent = reply["parent"].as_str().map(PathBuf::from);
         self.home = reply["home"].as_str().map(PathBuf::from);
-        self.dirs = entries("dirs");
-        self.files = entries("files");
+        self.dirs = entries("dirs", true);
+        self.files = entries("files", false);
         self.selected_idx = 0;
         self.restore_selection(select);
     }
