@@ -23,7 +23,7 @@ impl Panel {
 
     pub(super) fn measure(self, prefs: &Prefs, window: f32) -> f32 {
         match self {
-            Self::Sidebar if !prefs.show_sidebar => sidebar::RAIL,
+            Self::Sidebar if !prefs.show_sidebar || sidebar::compact(window) => sidebar::RAIL,
             Self::Inspector if !prefs.show_inspector => 0.0,
             Self::Sidebar => self.bounded(prefs.sidebar_width, window),
             Self::Inspector => self.bounded(prefs.inspector_width, window),

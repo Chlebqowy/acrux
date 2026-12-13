@@ -113,6 +113,8 @@ impl Section {
 /// What the sidebar remembers between frames (not saved, except the split in `Prefs`).
 #[derive(Debug, Clone, Default)]
 pub struct SidebarState {
+    /// A narrow window opens the drawer over the body without changing the saved dock.
+    pub(crate) drawer: bool,
     pub section: Section,
     pub index: usize,
     /// Tab and row identity, so keyboard focus follows a session as its list reorders.
@@ -455,6 +457,20 @@ impl Component for Sidebar {
         let rect = ui.max_rect();
         let ctx = ui.ctx().clone();
         self.shell.with(&ctx, |acrux| {
+            let screen = ctx.content_rect();
+            let narrow = compact(screen.width());
+            if !narrow {
+                acrux.sidebar.drawer = false;
+            }
+            let expanded = if narrow { acrux.sidebar.drawer } else { acrux.prefs.show_sidebar };
+            let mut panel = rect;
+            if narrow && expanded {
+                panel.set_width(WIDTH.min(screen.width()));
+            }
+            let mut content = panel;
+            // Keep the three lists, agent grid and footer at their normal sizes.
+            let min_h = if expanded { 640.0 } else { 418.0 };
+            content.set_height(panel.height().max(min_h));
             let state = acrux.active_state();
             let listed = acrux.listed_tab().and_then(super::Tab::state);
             let tab_id = acrux.focused().map(|tab| tab.id);
@@ -478,7 +494,7 @@ impl Component for Sidebar {
                 .iter()
                 .map(|e| (e.id.clone(), e.location_id.clone()))
                 .collect();
-            let mut acts = if mine { keys(ui, rect, &mut acrux.sidebar, state.as_deref(), listed.as_deref(), &rows, (acrux.prefs.sidebar_split, acrux.prefs.cloud_split)) } else { Vec::new() };
+            let mut acts = if mine { keys(ui, content, &mut acrux.sidebar, state.as_deref(), listed.as_deref(), &rows, (acrux.prefs.sidebar_split, acrux.prefs.cloud_split)) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
                 acrux.sidebar.keyboard = false;
             }
@@ -501,12 +517,50 @@ impl Component for Sidebar {
                 locations: &locations,
                 location: &location,
             };
-            glass::panel(ui, rect, view.t, Edge::Right, acrux.sky_clock, acrux.busy > 0.01);
-            if acrux.prefs.show_sidebar {
-                acts.extend(draw(ui, rect, &view));
-                Panel::Sidebar.resize(ui, acrux, mine);
+            let paint = |ui: &mut Ui| {
+                glass::panel(ui, panel, view.t, Edge::Right, acrux.sky_clock, acrux.busy > 0.01);
+                let render = |ui: &mut Ui, area| {
+                    if expanded { draw(ui, area, &view) } else { foot::rail(ui, area, &view) }
+                };
+                if content.height() <= panel.height() {
+                    return render(ui, panel);
+                }
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(panel));
+                child.set_clip_rect(panel.intersect(ui.clip_rect()));
+                egui::ScrollArea::vertical()
+                    .id_salt(("sidebar-overflow", expanded))
+                    .auto_shrink([false, false])
+                    .show(&mut child, |ui| {
+                        let area = Rect::from_min_size(ui.max_rect().min, content.size());
+                        ui.expand_to_include_rect(area);
+                        if expanded && view.nav.reveal {
+                            let targets = section_rects(ui, area, view.nav, view.state.as_deref(), (view.split, view.cloud_split));
+                            if let Some((_, Some(target))) = Section::ORDER.into_iter().zip(targets).find(|(s, _)| *s == view.nav.section) {
+                                ui.scroll_to_rect(target, None);
+                            }
+                        }
+                        render(ui, area)
+                    }).inner
+            };
+            if narrow && expanded {
+                let drawer = egui::Area::new(egui::Id::unique("acrux-sidebar-drawer"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(panel.min)
+                    .default_size(panel.size())
+                    .movable(false)
+                    .show(&ctx, |ui| {
+                        ui.expand_to_include_rect(panel);
+                        paint(ui)
+                    });
+                acts.extend(drawer.inner);
+                if drawer.response.clicked_elsewhere() && view.nav.open.is_none() && acrux.overlay == super::Overlay::None {
+                    acts.push(Act::Collapse);
+                }
             } else {
-                acts.extend(foot::rail(ui, rect, &view));
+                acts.extend(paint(ui));
+                if expanded {
+                    Panel::Sidebar.resize(ui, acrux, mine);
+                }
             }
             acrux.sidebar.reveal = false;
             for act in acts {
@@ -523,6 +577,7 @@ impl Component for Sidebar {
                     act => {
                         // Esc hands the keyboard back to the tab, not just the composer.
                         if matches!(act, Act::Leave | Act::NewSession | Act::OpenSession(_) | Act::OpenSessionInTab { background: false, .. }) {
+                            acrux.sidebar.drawer = false;
                             acrux.tool_focused = None;
                             cx.emit(Action::Focus(Name::from_static("body")));
                         }
@@ -553,7 +608,9 @@ impl Component for Sidebar {
 
 /// Expands the sidebar and puts the keyboard on `section` (opening its list with `open`).
 pub fn focus_section(acrux: &mut super::Acrux, section: Section, open: bool) {
-    if !acrux.prefs.show_sidebar {
+    if compact(acrux.ctx.content_rect().width()) {
+        acrux.sidebar.drawer = true;
+    } else if !acrux.prefs.show_sidebar {
         toggle(acrux);
     }
     let state = acrux.active_state();
@@ -591,7 +648,17 @@ pub fn current_session(acrux: &super::Acrux) -> Option<crate::orbit::acp::Sessio
     state.sessions.iter().find(|x| x.matches(state.backend, Some(id))).cloned()
 }
 
+pub(super) fn compact(width: f32) -> bool {
+    // At 48% of the window, the expanded dock would fall below its 220 pt minimum.
+    width * 0.48 < 220.0
+}
+
 fn toggle(acrux: &mut super::Acrux) {
+    if compact(acrux.ctx.content_rect().width()) {
+        acrux.sidebar.drawer = !acrux.sidebar.drawer;
+        acrux.sidebar.open = None;
+        return;
+    }
     acrux.prefs.show_sidebar = !acrux.prefs.show_sidebar;
     acrux.sidebar.open = None;
     if acrux.demo.is_none() {
@@ -627,13 +694,17 @@ fn list_area(rect: Rect, y: f32) -> Rect {
     Rect::from_min_max(pos2(inner.left(), y + 10.0), pos2(inner.right(), foot::top(rect)))
 }
 
-fn neighbor(ui: &Ui, rect: Rect, nav: &SidebarState, s: Option<&AppState>, split: (f32, f32), direction: Key, within_selectors: bool) -> Option<Section> {
+fn section_rects(ui: &Ui, rect: Rect, nav: &SidebarState, s: Option<&AppState>, split: (f32, f32)) -> [Option<Rect>; 8] {
     let top = top::layout(padded(rect)).fit(ui, s);
     let [sessions, cloud, commands] = lists::part_bounds(list_area(rect, top.bottom), split, nav.section == Section::Cloud);
-    let rects = [
+    [
         Some(top.tiles), Some(top.workspace), Some(top.model), Some(top.mode),
         top.effort.is_positive().then_some(top.effort), sessions, cloud, commands,
-    ];
+    ]
+}
+
+fn neighbor(ui: &Ui, rect: Rect, nav: &SidebarState, s: Option<&AppState>, split: (f32, f32), direction: Key, within_selectors: bool) -> Option<Section> {
+    let rects = section_rects(ui, rect, nav, s, split);
     let current = rects[Section::ORDER.iter().position(|section| *section == nav.section)?]?;
     let horizontal = matches!(direction, Key::ArrowLeft | Key::ArrowRight);
     let sign = if matches!(direction, Key::ArrowUp | Key::ArrowLeft) { -1.0 } else { 1.0 };

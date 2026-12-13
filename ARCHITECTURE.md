@@ -467,7 +467,7 @@ panel); `ramp_ink` is the ramp for gradient text.
   egui layers (popups, tooltips) are not checked against layout boxes.
 * `panic = "unwind"` must stay (panics in components become error popups).
 
-* Sidebar and inspector widths come from `Component::measure` (300 pt by default, 52 pt for the sidebar rail). Dragging the inner edge or pressing Shift+- / Shift+= in the corresponding mode saves each width in `prefs.toml`. Layout caps the displayed widths to leave room for the conversation, so Ctrl+Shift+B needs no
+* Sidebar and inspector widths come from `Component::measure` (300 pt by default, 52 pt for the sidebar rail). Dragging the inner edge or pressing Shift+- / Shift+= in the corresponding mode saves each width in `prefs.toml`. When the sidebar would fall below 220 pt it becomes a rail with a temporary drawer. Short docks scroll vertically. Layout caps the displayed widths to leave room for the conversation, so Ctrl+Shift+B needs no
   layout edits. Its lists open as an `egui::Area` under the chip; keyboard and mouse share rows.
 * Filled controls use `Tokens::fill`: ramp stops scaled down (not blended to grey) until
   `on_fill` text reads at 4.5:1 after the linked hue shift; a test checks every world and hue.

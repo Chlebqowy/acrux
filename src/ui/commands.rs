@@ -730,6 +730,7 @@ fn toggled(mode: Mode, run: Run, can_cycle: bool) -> Run {
 
 /// Closes whatever holds the keyboard, before another mode takes it.
 pub fn close_all(acrux: &mut Acrux) {
+    acrux.sidebar.drawer = false;
     acrux.overlay = Overlay::None;
     acrux.read_conversation = false;
     acrux.sidebar.open = None;

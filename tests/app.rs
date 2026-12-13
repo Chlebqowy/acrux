@@ -390,3 +390,34 @@ fn the_composer_takes_text_and_sends_it() {
     assert_eq!(draft(&ctx), "");
     assert!(app.shown_errors().is_empty());
 }
+
+#[test]
+fn narrow_drawer_preserves_the_desktop_dock() {
+    let shell = acrux::ui::Shell::with_demo(Some("populated".into()));
+    let mut app = acrux::setup::build_with(acrux::setup::config(), shell.clone());
+    let ctx = egui::Context::default();
+    let mut run = |width, toggle| {
+        let mut events = Vec::new();
+        if toggle {
+            events.push(Event::Key {
+                key: Key::B, physical_key: None, pressed: true, repeat: false,
+                modifiers: Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE },
+            });
+        }
+        for _ in 0..4 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 200.0))),
+                events: std::mem::take(&mut events),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.frame_ui(ui)).textures_delta.clear();
+        }
+        assert!(app.shown_errors().is_empty());
+        assert!(shell.with(&ctx, |a| a.prefs.show_sidebar));
+        app.layout().component(Name::new("sidebar")).unwrap().area.width()
+    };
+    assert_eq!(run(320.0, false), 52.0);
+    assert_eq!(run(320.0, true), 52.0);
+    assert_eq!(run(320.0, true), 52.0);
+    assert_eq!(run(960.0, false), 300.0);
+}
