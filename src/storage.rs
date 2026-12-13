@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -60,6 +61,18 @@ fn state_home() -> Option<PathBuf> {
     xdg("XDG_STATE_HOME", ".local/state")
 }
 
+/// Whether an XDG variable's `value` points somewhere other than `default` under the home folder.
+fn elsewhere(value: Option<OsString>, home: &Path, default: &str) -> bool {
+    value.map(PathBuf::from).is_some_and(|path| path.is_absolute() && path != home.join(default))
+}
+
+/// Legacy files are only moved into the default folders: a redirected one (a test run, a
+/// temporary profile) must never take the real files with it.
+fn redirected(variable: &str, default: &str) -> bool {
+    cfg!(not(any(windows, target_os = "macos")))
+        && home().is_some_and(|home| elsewhere(std::env::var_os(variable), &home, default))
+}
+
 pub(crate) fn config_dir() -> Option<PathBuf> {
     let path = private_dir("config").or_else(|| config_home().map(|base| base.join(APP_ID)))?;
     migrate_acrux(&path, state_path().as_deref());
@@ -81,6 +94,9 @@ pub(crate) fn cloud_dir(legacy_name: &str, name: &str) -> Option<PathBuf> {
     let Some(source) = home().map(|base| base.join(legacy_name)) else {
         return Some(path);
     };
+    if redirected("XDG_DATA_HOME", ".local/share") {
+        return Some(path);
+    }
     if move_entry(&source, &path).is_err() && source.exists() && !path.exists() {
         return Some(source);
     }
@@ -90,6 +106,9 @@ pub(crate) fn cloud_dir(legacy_name: &str, name: &str) -> Option<PathBuf> {
 fn migrate_acrux(config: &Path, state: Option<&Path>) {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
+        if redirected("XDG_CONFIG_HOME", ".config") || redirected("XDG_STATE_HOME", ".local/state") {
+            return;
+        }
         let Some(legacy) = home().map(|base| base.join(".config").join(APP_ID)) else { return };
         let entries = match fs::read_dir(&legacy) {
             Ok(entries) => entries,
@@ -185,6 +204,16 @@ fn reserve_backup(parent: &Path) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn only_a_folder_other_than_the_default_counts_as_redirected() {
+        let home = Path::new("/home/u");
+        let value = |v: &str| Some(OsString::from(v));
+        assert!(!elsewhere(None, home, ".config"));
+        assert!(!elsewhere(value("relative"), home, ".config"));
+        assert!(!elsewhere(value("/home/u/.config/"), home, ".config"));
+        assert!(elsewhere(value("/tmp/profile"), home, ".config"));
+    }
 
     #[test]
     fn moves_a_checkout_and_keeps_conflicting_files() -> io::Result<()> {

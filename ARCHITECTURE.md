@@ -73,7 +73,8 @@ Acrux settings use `$XDG_CONFIG_HOME/acrux-ai` on Linux and Termux, and
 `$XDG_STATE_HOME/acrux-ai` or `%LOCALAPPDATA%/acrux-ai`. The Android preview uses private
 app files. The Orbit bridge and Acrux share cloud checkouts under `$XDG_DATA_HOME/orbit`
 or `%LOCALAPPDATA%/orbit`. Startup moves legacy files and retains conflicting copies in
-`legacy-backup-*` directories.
+`legacy-backup-*` directories. On Linux nothing is moved while an `XDG_*`
+folder involved points away from its default, so test and temporary profiles never take real files.
 
 ## Directory map
 
