@@ -409,10 +409,17 @@ fn resolve_spec(spec: &str) -> Vec<(u16, Vec<u8>)> {
     // 4. Linux fontconfig fallback (`fc-match`).
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
     {
-        if let Ok(out) = std::process::Command::new("fc-match").args(["-f", "%{file}", spec]).output()
+        // fc-match succeeds even for a missing family. Only generic aliases
+        // intentionally accept an unrelated substitute.
+        if let Ok(out) = std::process::Command::new("fc-match")
+            .args(["-f", "%{family}\n%{file}", "--", spec])
+            .output()
             && out.status.success()
+            && let Ok(result) = std::str::from_utf8(&out.stdout)
+            && let Some((families, file)) = result.split_once('\n')
+            && fontconfig_matches(&needle, families)
         {
-            let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+            let p = PathBuf::from(file);
             if p.is_file()
                 && let Ok(bytes) = fs::read(&p)
                 && is_valid_font_bytes(&bytes)
@@ -423,6 +430,12 @@ fn resolve_spec(spec: &str) -> Vec<(u16, Vec<u8>)> {
     }
 
     Vec::new()
+}
+
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+fn fontconfig_matches(requested: &str, families: &str) -> bool {
+    matches!(requested, "sans" | "sans-serif" | "serif" | "monospace" | "cursive" | "fantasy" | "system-ui")
+        || families.split(',').any(|name| name.trim().eq_ignore_ascii_case(requested))
 }
 
 fn expand_tilde(spec: &str) -> PathBuf {
@@ -632,6 +645,14 @@ mod tests {
         let mono = load_mode(FontMode::Mono, None, None);
         assert!(mono.missing.is_empty());
         assert_eq!(mono.loaded.bundled_map, [Family::Mono, Family::Mono, Family::Mono]);
+    }
+
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    #[test]
+    fn fontconfig_accepts_aliases_but_rejects_unrelated_substitutions() {
+        assert!(fontconfig_matches("monospace", "DejaVu Sans Mono"));
+        assert!(fontconfig_matches("iosevka", "Iosevka Regular,Iosevka"));
+        assert!(!fontconfig_matches("missing", "DejaVu Sans Mono"));
     }
 
     #[test]
