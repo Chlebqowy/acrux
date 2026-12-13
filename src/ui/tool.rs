@@ -17,9 +17,6 @@ use crate::orbit::acp::{ToolCallKind, ToolCallStatus};
 use crate::orbit::core::Cmd;
 use crate::orbit::state::ToolCallRecord;
 
-/// Mobile's `RADIUS_SM`.
-pub const RADIUS: f32 = 8.0;
-
 /// What a tool does (mobile's `ToolCategory`), from Deck's kind and the title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {

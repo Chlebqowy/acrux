@@ -58,11 +58,12 @@ pub fn inline_card(ui: &mut Ui, plan: &[PlanEntry], t: &Tokens, fx: Fx, tab_id: 
             ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
         }
         if hresp.hovered() {
+            let radius = t.surface.card_radius as u8;
             let r = CornerRadius {
-                nw: card::RADIUS as u8,
-                ne: card::RADIUS as u8,
-                sw: if open { 0 } else { card::RADIUS as u8 },
-                se: if open { 0 } else { card::RADIUS as u8 },
+                nw: radius,
+                ne: radius,
+                sw: if open { 0 } else { radius },
+                se: if open { 0 } else { radius },
             };
             ui.painter().rect_filled(hrect, r, t.hover);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -117,8 +118,8 @@ pub fn inline_card(ui: &mut Ui, plan: &[PlanEntry], t: &Tokens, fx: Fx, tab_id: 
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            gradient_rect_shape(ui.painter(), rect, card::RADIUS, &glass),
-            Shape::rect_stroke(rect, card::RADIUS, Stroke::new(1.0, t.fx.border), StrokeKind::Inside),
+            gradient_rect_shape(ui.painter(), rect, t.surface.card_radius, &glass),
+            Shape::rect_stroke(rect, t.surface.card_radius, Stroke::new(1.0, t.fx.border), StrokeKind::Inside),
         ]),
     );
 }
@@ -145,7 +146,7 @@ fn draw_rows(ui: &mut Ui, plan: &[PlanEntry], t: &Tokens, fx: Fx, v: Option<&Vie
         let h = label.size().y.max(22.0) + 6.0;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
         if let Some(view) = v {
-            view.ring(ui, Row::Step(i), rect, 8.0);
+            view.ring(ui, Row::Step(i), rect, t.surface.ctrl_radius);
         }
         let p = ui.painter();
         let badge = Rect::from_min_size(pos2(rect.left(), rect.center().y - 11.0), vec2(22.0, 22.0));

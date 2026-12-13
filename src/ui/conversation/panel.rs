@@ -13,7 +13,7 @@ use crate::ui::icons::Icon;
 use crate::ui::paint::{path_tail, text_left};
 use crate::ui::style::{S2, Tokens};
 use crate::ui::typography::{CODE_LINE, Ink, META, PATH, TEXT, TITLE};
-use crate::ui::widgets::{self, Btn, R_CTRL, focus_ring, section_label};
+use crate::ui::widgets::{self, Btn, focus_ring, section_label};
 use crate::ui::{Acrux, files};
 
 const WIDTH: f32 = 360.0;
@@ -159,7 +159,7 @@ pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
             let frame = egui::Frame::new()
                 .fill(t.overlay)
                 .stroke(egui::Stroke::new(1.0, t.line))
-                .corner_radius(14)
+                .corner_radius(t.surface.card_radius)
                 .inner_margin(14);
             frame.show(ui, |ui| {
                 ui.set_width(width - 28.0);
@@ -220,7 +220,7 @@ fn header(ui: &mut Ui, panel: &mut Panel, scope: &str, close: &mut bool, t: &Tok
     let label = if panel.whole { "Here" } else { "All" };
     let w = widgets::button_width(ui, None, label);
     let swap = Rect::from_min_max(pos2(x.left() - 4.0 - w, rect.top() + 2.0), pos2(x.left() - 4.0, rect.bottom() - 2.0));
-    if widgets::button(ui, swap, Btn::Secondary, R_CTRL, None, label, true, t).tip("Switch scope (F)").clicked() {
+    if widgets::button(ui, swap, Btn::Secondary, t.surface.ctrl_radius, None, label, true, t).tip("Switch scope (F)").clicked() {
         panel.whole = !panel.whole;
         panel.index = 0;
     }
@@ -236,7 +236,7 @@ fn file_row(ui: &mut Ui, file: &Changed, lit: bool, t: &Tokens) -> egui::Respons
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &file.path));
     if response.hovered() {
-        ui.painter().rect_filled(rect, R_CTRL, t.hover);
+        ui.painter().rect_filled(rect, t.surface.ctrl_radius, t.hover);
     }
     let cy = rect.center().y;
     let mut right = rect.right() - 6.0;
@@ -251,7 +251,7 @@ fn file_row(ui: &mut Ui, file: &Changed, lit: bool, t: &Tokens) -> egui::Respons
     let path = path_tail(ui, &file.path, PATH, t.ink(Ink::Primary), (right - rect.left() - 12.0).max(16.0));
     text_left(ui.painter(), path, rect.left() + 6.0, cy, t.text);
     if lit {
-        focus_ring(ui, rect.shrink(1.5), R_CTRL, t);
+        focus_ring(ui, rect.shrink(1.5), t.surface.ctrl_radius, t);
     }
     response
 }

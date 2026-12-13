@@ -19,7 +19,6 @@ pub(super) const HEAD_H: f32 = 28.0;
 const SESSION_H: f32 = 54.0;
 const COMMAND_H: f32 = 28.0;
 const HANDLE_H: f32 = 18.0;
-pub(super) const ROW_R: f32 = 12.0;
 
 fn list_metrics(area: Rect) -> (f32, f32) {
     let start = area.top() + HEAD_H + 6.0;
@@ -325,10 +324,10 @@ pub(super) fn row(ui: &mut Ui, x: Row<'_>, selected: bool, v: &View<'_>) -> Resp
 pub(super) fn row_back(ui: &Ui, rect: Rect, selected: bool, hovered: bool, t: &Tokens) {
     let p = ui.painter();
     if selected {
-        gradient_rect(p, rect, ROW_R, &t.soft_grad());
-        p.rect_stroke(rect, ROW_R, Stroke::new(1.0, t.line), StrokeKind::Inside);
+        gradient_rect(p, rect, t.surface.row_radius(), &t.soft_grad());
+        p.rect_stroke(rect, t.surface.row_radius(), Stroke::new(1.0, t.line), StrokeKind::Inside);
     } else if hovered {
-        p.rect_filled(rect, ROW_R, t.hover);
+        p.rect_filled(rect, t.surface.row_radius(), t.hover);
     }
 }
 
@@ -340,8 +339,8 @@ pub(super) fn row_content(ui: &Ui, rect: Rect, side_r: f32, x: Row<'_>, t: &Toke
     // Avatar: a stable hue per session id.
     let avatar = Rect::from_min_size(pos2(rect.left() + 8.0, cy - 17.0), Vec2::splat(34.0));
     let hue = session_hue(x.id);
-    gradient_rect(p, avatar, 10.0, &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]));
-    p.rect_stroke(avatar, 10.0, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
+    gradient_rect(p, avatar, t.surface.tile_radius(), &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]));
+    p.rect_stroke(avatar, t.surface.tile_radius(), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
     let g = galley(ui, &session_initials(title), INITIALS, Color32::WHITE);
     p.galley(avatar.center() - g.size() / 2.0, g, Color32::WHITE);
 
@@ -384,9 +383,9 @@ fn command_list(ui: &mut Ui, commands: &[SlashCommandInfo], v: &View<'_>, acts: 
             let p = ui.painter();
             let lit = kb == Some(i);
             if lit {
-                gradient_rect(p, row, 8.0, &t.soft_grad());
+                gradient_rect(p, row, t.surface.ctrl_radius, &t.soft_grad());
             } else if r.hovered() {
-                p.rect_filled(row, 8.0, t.hover);
+                p.rect_filled(row, t.surface.ctrl_radius, t.hover);
             }
             let name = galley(ui, &format!("/{}", c.name), CODE_LINE, t.accent_strong);
             let name_w = name.size().x;
@@ -397,7 +396,7 @@ fn command_list(ui: &mut Ui, commands: &[SlashCommandInfo], v: &View<'_>, acts: 
                 text_left(p, desc, desc_l, row.center().y, t.muted);
             }
             if lit {
-                focus_ring(ui, row, 8.0, t);
+                focus_ring(ui, row, t.surface.ctrl_radius, t);
                 if v.nav.reveal {
                     r.scroll_to_me(Some(Align::Center));
                 }

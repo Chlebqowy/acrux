@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use egui::{CornerRadius, Id, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::super::fonts::{Family, TextStyle, Weight};
-use super::super::fx;
 use super::super::style::{Tokens, alpha};
 use super::approval::paint_title_text;
 use crate::orbit::acp::PermissionRequest;
@@ -149,7 +148,7 @@ fn option(ui: &mut Ui, id: Id, label: &str, description: Option<&str>, selected:
     } else {
         t.border
     };
-    let radius = CornerRadius::same(fx::RADIUS_SM as u8);
+    let radius = CornerRadius::same(t.surface.ctrl_radius as u8);
     let mut shapes = vec![
         Shape::rect_filled(rect, radius, bg),
         Shape::rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside),

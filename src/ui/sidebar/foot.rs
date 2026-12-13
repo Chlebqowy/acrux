@@ -8,7 +8,7 @@ use super::{AGENTS, Act, View};
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, gradient_rect};
 
-use crate::ui::widgets::{Btn, R_CTRL, icon_button, interact, sm_button};
+use crate::ui::widgets::{Btn, icon_button, interact, sm_button};
 
 const FOOT_H: f32 = 54.0;
 const BTN_H: f32 = 34.0;
@@ -76,11 +76,11 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
         let r = interact(ui, rect, ("rail", kind.short_label()), kind.label(), true, Some(selected));
         let p = ui.painter();
         let fg = if selected {
-            gradient_rect(p, rect, R_CTRL, &wt.fill_grad());
+            gradient_rect(p, rect, t.surface.ctrl_radius, &wt.fill_grad());
             wt.on_fill
         } else {
             let a = if r.hovered() { 0.20 } else { 0.08 };
-            gradient_rect(p, rect, R_CTRL, &Gradient::even(120.0, &[fade(wt.ramp[0], a), fade(wt.ramp[1], a * 0.6)]));
+            gradient_rect(p, rect, t.surface.ctrl_radius, &Gradient::even(120.0, &[fade(wt.ramp[0], a), fade(wt.ramp[1], a * 0.6)]));
             wt.accent_strong
         };
         paint_icon(p, Icon::agent(kind), rect.center(), 16.0, fg);

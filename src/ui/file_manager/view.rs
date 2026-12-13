@@ -18,7 +18,7 @@ use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{CODE_INLINE, META, TEXT};
-use crate::ui::widgets::{self, Btn, R_CTRL};
+use crate::ui::widgets::{self, Btn};
 
 const GAP: f32 = 8.0;
 const ROW_H: f32 = 40.0;
@@ -321,7 +321,7 @@ pub fn show(
                 ui.ctx().memory_mut(|m| m.surrender_focus(path_id));
             }
             let (go_rect, _) = ui.allocate_exact_size(vec2(go_w, 34.0), Sense::hover());
-            if widgets::button(ui, go_rect, Btn::Secondary, R_CTRL, None, "Go", true, t).clicked() {
+            if widgets::button(ui, go_rect, Btn::Secondary, t.surface.ctrl_radius, None, "Go", true, t).clicked() {
                 go_dir = Some(fm.path_input.trim().to_owned());
             }
         });
@@ -346,10 +346,10 @@ pub fn show(
                 let can_create = !fm.new_name.trim().is_empty();
                 let (create_rect, _) = ui.allocate_exact_size(vec2(btn_create_w, 34.0), Sense::hover());
                 let create_clicked =
-                    widgets::button(ui, create_rect, Btn::Primary, R_CTRL, None, "Create", can_create, t).clicked();
+                    widgets::button(ui, create_rect, Btn::Primary, t.surface.ctrl_radius, None, "Create", can_create, t).clicked();
                 let (cancel_rect, _) = ui.allocate_exact_size(vec2(btn_cancel_w, 34.0), Sense::hover());
                 let cancel_clicked =
-                    widgets::button(ui, cancel_rect, Btn::Ghost, R_CTRL, None, "Cancel", true, t).clicked();
+                    widgets::button(ui, cancel_rect, Btn::Ghost, t.surface.ctrl_radius, None, "Cancel", true, t).clicked();
 
                 if (create_clicked || submitted) && can_create {
                     create_req = Some((kind, fm.new_name.trim().to_owned()));
@@ -589,7 +589,7 @@ fn field_input(
     let stroke = if focused { t.accent } else { t.border };
     ui.painter().rect(
         rect,
-        CornerRadius::same(R_CTRL as u8),
+        CornerRadius::same(t.surface.ctrl_radius as u8),
         t.raised,
         Stroke::new(1.0, stroke),
         StrokeKind::Inside,
@@ -630,7 +630,7 @@ fn action_button(ui: &mut Ui, t: &Tokens, icon: Icon, label: &str, tint: Color32
     if enabled && (resp.hovered() || resp.is_pointer_button_down_on()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(fx::RADIUS_SM as u8), t.hover);
+            .rect_filled(rect, CornerRadius::same(t.surface.ctrl_radius as u8), t.hover);
     }
     let tint = if enabled { tint } else { tint.gamma_multiply(0.42) };
     paint_icon(ui.painter(), icon, rect.center(), 16.0, tint);
@@ -647,7 +647,7 @@ fn entry_row(ui: &mut Ui, t: &Tokens, id: &str, name: &str, is_dir: bool, select
         }
         if !selected && (resp.hovered() || resp.is_pointer_button_down_on()) {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(fx::RADIUS_SM as u8), t.hover);
+                .rect_filled(rect, CornerRadius::same(t.surface.ctrl_radius as u8), t.hover);
         }
 
         // Left icon

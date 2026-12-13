@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Frost, Fx, feather, strip, work_surface};
 use crate::ui::style::alpha;
 
-/// Work-surface corner radius (matches `fx::work_surface`).
+#[cfg(test)]
 const RADIUS: f32 = 14.0;
 /// Segments per 90° rounded corner arc (convex or concave).
 const ARC_SEG: usize = 10;
@@ -329,12 +329,13 @@ impl NotchedSurface {
             return;
         }
 
+        let radius = super::surface_style(painter).card_radius;
         let f = feather(painter);
         let fill_col = alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 });
 
         // 1. Optional frosted backdrop clipped to the notched polygon.
         if let Some(frost) = frost.filter(|_| fx.full()) {
-            let poly = dedup_poly(&rounded_outline(&self.verts, RADIUS, 0.0));
+            let poly = dedup_poly(&rounded_outline(&self.verts, radius, 0.0));
             let tris = ear_clip(&poly);
             if !tris.is_empty() {
                 let mut mesh = Mesh::with_texture(frost.texture);
@@ -350,8 +351,8 @@ impl NotchedSurface {
         }
 
         // 2. Translucent surface wash + outer anti-aliased feather strip.
-        let inner_fill = rounded_outline(&self.verts, RADIUS, -f * 0.5);
-        let outer_fill = rounded_outline(&self.verts, RADIUS, f * 0.5);
+        let inner_fill = rounded_outline(&self.verts, radius, -f * 0.5);
+        let outer_fill = rounded_outline(&self.verts, radius, f * 0.5);
         let mut fill_mesh = Mesh::default();
         let fill_poly = dedup_poly(&inner_fill);
         let tris = ear_clip(&fill_poly);
@@ -369,10 +370,10 @@ impl NotchedSurface {
         // 3. Anti-aliased 1 px border ring around the entire notched perimeter.
         if border.a() > 0 {
             let w = 1.0;
-            let o2 = rounded_outline(&self.verts, RADIUS, f * 0.5);
-            let o1 = rounded_outline(&self.verts, RADIUS, -f * 0.5);
-            let i1 = rounded_outline(&self.verts, RADIUS, -w + f * 0.5);
-            let i2 = rounded_outline(&self.verts, RADIUS, -w - f * 0.5);
+            let o2 = rounded_outline(&self.verts, radius, f * 0.5);
+            let o1 = rounded_outline(&self.verts, radius, -f * 0.5);
+            let i1 = rounded_outline(&self.verts, radius, -w + f * 0.5);
+            let i2 = rounded_outline(&self.verts, radius, -w - f * 0.5);
             let mut ring_mesh = Mesh::default();
             strip(&mut ring_mesh, &o1, &o2, |_, out| if out { Color32::TRANSPARENT } else { border });
             strip(&mut ring_mesh, &i1, &o1, |_, _| border);

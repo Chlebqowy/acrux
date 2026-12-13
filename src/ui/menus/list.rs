@@ -199,7 +199,7 @@ pub fn show(
                         }
                         menu_item(ui, t, item, row.selected || lit, *restricted, name.clone(), desc.clone(), &resp);
                         if lit {
-                            focus_ring(ui, item.shrink(2.0), fx::RADIUS_SM, t);
+                            focus_ring(ui, item.shrink(2.0), t.surface.ctrl_radius, t);
                         }
                         if resp.clicked() && !p.exiting {
                             out.clicked = Some(i);
@@ -241,10 +241,10 @@ pub(super) fn menu_item(
     // transition: background var(--ease), padding-left 140ms ease
     let k = fx::tween(ui.ctx(), resp.id.with("active"), if active { 1.0 } else { 0.0 }, 0.14, Ease::EASE);
     if k > 0.0 {
-        fx::fill_rrect(painter, item, fx::RADIUS_SM, fx::Fill::Solid(t.soft[0].gamma_multiply(k)));
+        fx::fill_rrect(painter, item, t.surface.ctrl_radius, fx::Fill::Solid(t.soft[0].gamma_multiply(k)));
         // box-shadow: inset 3px 0 0 agent-1 (clipped by the 8 px radius)
         let strip = Rect::from_min_max(item.min, pos2(item.left() + 3.0, item.bottom()));
-        let bar = fx::clip_to_rect(&fx::rrect_path(item, fx::RADIUS_SM), strip);
+        let bar = fx::clip_to_rect(&fx::rrect_path(item, t.surface.ctrl_radius), strip);
         if bar.len() >= 3 {
             painter.add(Shape::convex_polygon(bar, t.fx.agent[0].gamma_multiply(k), Stroke::NONE));
         }
@@ -273,7 +273,7 @@ fn title_row(ui: &Ui, t: &Tokens, pr: Rect, title: &str, id: Id, show_close: boo
         let close = Rect::from_min_size(pos2(pr.right() - SIDE - label.size().x - 20.0, cy - 12.0), vec2(label.size().x + 20.0, 24.0));
         let resp = ui.interact(close, id.with("close"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
-        painter.rect_filled(close, 12.0, if resp.hovered() { t.hover } else { t.raised });
+        painter.rect_filled(close, t.surface.pill_radius(close.height()), if resp.hovered() { t.hover } else { t.raised });
         painter.galley(close.center() - label.size() / 2.0, label, t.text2);
         (close.left() - S3, resp.clicked())
     } else {
@@ -298,11 +298,11 @@ fn custom_row(ui: &mut Ui, t: &Tokens, row: Rect, value: &mut String, hint: &str
     let input = Rect::from_min_max(pos2(inner.left(), cy - 16.0), pos2(use_rect.left() - S2, cy + 16.0));
     let focused = ui.memory(|m| m.has_focus(custom_id()));
     if focused {
-        fx::box_shadows(&painter, input, fx::RADIUS_SM, &[fx::BoxShadow::new(0.0, 0.0, 0.0, 3.0, t.soft[0])]);
+        fx::box_shadows(&painter, input, t.surface.ctrl_radius, &[fx::BoxShadow::new(0.0, 0.0, 0.0, 3.0, t.soft[0])]);
     }
-    fx::fill_rrect(&painter, input, fx::RADIUS_SM, fx::Fill::Solid(t.fx.surface));
+    fx::fill_rrect(&painter, input, t.surface.ctrl_radius, fx::Fill::Solid(t.fx.surface));
     let line = if focused { t.fx.agent[1] } else { t.fx.border };
-    fx::ring(&painter, input, fx::RADIUS_SM, 1.0, |_| line);
+    fx::ring(&painter, input, t.surface.ctrl_radius, 1.0, |_| line);
     let h = CODE_LINE.galley(ui, " ", t.text).size().y;
     let field = Rect::from_center_size(input.center(), vec2(input.width() - 2.0 * S3, h));
     let edit = egui::TextEdit::singleline(value)

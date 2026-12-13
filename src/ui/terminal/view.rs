@@ -554,7 +554,7 @@ pub(crate) fn show_window(
             pos2(notched.inner.right() - g.size().x - 20.0 - 8.0, badge_top),
             vec2(g.size().x + 20.0, 22.0),
         );
-        gradient_rect(&clip, br, 11.0, &t.fill_grad());
+        gradient_rect(&clip, br, t.surface.pill_radius(br.height()), &t.fill_grad());
         clip.galley(br.center() - g.size() / 2.0, g, t.on_fill);
         let tap = ui.interact(br.expand2(vec2(6.0, 6.0)), window_id.with("to-bottom"), Sense::click());
         tap.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Jump to bottom"));

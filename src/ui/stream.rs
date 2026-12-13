@@ -35,7 +35,6 @@ use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, StreamItem, ToolCallRecord};
 use crate::orbit::theme::contrast_ratio;
 
-const RADIUS_SM: f32 = tool::RADIUS;
 const TEXT_XS: f32 = 12.0;
 
 /// How a file row in the conversation should open when clicked (matches Orbit mobile `chat.rs`).
@@ -523,7 +522,7 @@ fn part_ui(
             if *thought_expanded {
                 egui::Frame::new()
                     .fill(fade(tone, 0.07))
-                    .corner_radius(fx::RADIUS_SM)
+                    .corner_radius(t.surface.ctrl_radius)
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -604,7 +603,7 @@ fn draw_part(
         reading.cursor = Some(i);
     }
     if lit && reading_mode {
-        focus_ring(ui, rect.expand(4.0), tool::RADIUS, t);
+        focus_ring(ui, rect.expand(4.0), t.surface.ctrl_radius, t);
     }
     if lit && std::mem::take(&mut reading.reveal) {
         let align = (rect.height() > ui.clip_rect().height()).then_some(Align::TOP);
@@ -1171,7 +1170,7 @@ pub fn conversation(
                                     if let Some(edit) = queue_edit.as_mut().filter(|edit| edit.id == prompt.id) {
                                         let field = egui::Frame::new()
                                             .inner_margin(egui::Margin::symmetric(12, 10))
-                                            .corner_radius(8)
+                                            .corner_radius(t.surface.ctrl_radius)
                                             .fill(t.raised)
                                             .stroke(Stroke::new(1.0, t.ramp[1]))
                                             .shadow(egui::Shadow { offset: [0, 0], blur: 0, spread: 3, color: t.soft[0] })

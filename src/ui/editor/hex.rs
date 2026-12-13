@@ -11,7 +11,7 @@ use crate::ui::fonts::{self, Family, TextStyle, Weight};
 use crate::ui::fx;
 use crate::ui::paint::fade;
 use crate::ui::style::Tokens;
-use crate::ui::widgets::{self, Btn, R_CTRL};
+use crate::ui::widgets::{self, Btn};
 
 const MAX_HEX_HISTORY: usize = 100;
 /// 2 MB virtualized limit (matches Orbit mobile).
@@ -733,7 +733,7 @@ impl HexEditorState {
         egui::Frame::new()
             .fill(fade(t.bg, 0.85))
             .stroke(Stroke::new(1.0, t.border))
-            .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+            .corner_radius(CornerRadius::same(t.surface.ctrl_radius as u8))
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.set_width((avail_w - 2.0).max(120.0));
@@ -802,14 +802,14 @@ impl HexEditorState {
                         ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
                         if !self.bytes.is_empty() {
                             let (r, _) = ui.allocate_exact_size(vec2(46.0, 24.0), Sense::hover());
-                            if widgets::button(ui, r, Btn::Ghost, R_CTRL, None, "Del", true, t).clicked() {
+                            if widgets::button(ui, r, Btn::Ghost, t.surface.ctrl_radius, None, "Del", true, t).clicked() {
                                 self.delete_selected();
                                 interacted = true;
                             }
                         }
                         {
                             let (r, _) = ui.allocate_exact_size(vec2(52.0, 24.0), Sense::hover());
-                            if widgets::button(ui, r, Btn::Secondary, R_CTRL, None, "+00", true, t).clicked() {
+                            if widgets::button(ui, r, Btn::Secondary, t.surface.ctrl_radius, None, "+00", true, t).clicked() {
                                 self.append_byte(0);
                                 interacted = true;
                             }

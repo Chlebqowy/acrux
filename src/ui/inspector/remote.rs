@@ -11,7 +11,7 @@ use crate::orbit::core::Cmd;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::tool::{self, Lead};
 use crate::ui::typography::{CODE_LINE, Ink, META};
-use crate::ui::widgets::{self, Btn, R_CTRL};
+use crate::ui::widgets::{self, Btn};
 
 pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
     let s = v.state.as_deref();
@@ -42,11 +42,11 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             // the URL, copyable
             let (field, _) = card::row(ui, 30.0, Sense::hover());
             let p = ui.painter();
-            p.rect(field, 8.0, t.code, Stroke::new(1.0, t.fx.border), StrokeKind::Inside);
+            p.rect(field, t.surface.ctrl_radius, t.code, Stroke::new(1.0, t.fx.border), StrokeKind::Inside);
             let copy = egui::Rect::from_center_size(pos2(field.right() - 15.0, field.center().y), vec2(24.0, 24.0));
             let g = CODE_LINE.galley_ellipsized(ui, url, t.ink(Ink::Secondary), copy.left() - 4.0 - (field.left() + 8.0));
             put(ui.painter(), g, field.left() + 8.0, field.center().y);
-            v.ring(ui, Row::CopyUrl, copy, R_CTRL);
+            v.ring(ui, Row::CopyUrl, copy, t.surface.ctrl_radius);
             if widgets::icon_button(ui, copy, "Copy URL", Icon::Copy, 13.0, true, t).clicked() {
                 acts.push(Act::Copy(url.clone()));
             }
@@ -60,7 +60,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             for (label, kind, accept) in [("Codes match", Btn::Primary, true), ("Reject", Btn::Secondary, false)] {
                 let w = widgets::button_width(ui, None, label);
                 let btn = egui::Rect::from_min_size(pos2(left, rect.top()), vec2(w, rect.height()));
-                if widgets::button(ui, btn, kind, R_CTRL, None, label, true, t).clicked() {
+                if widgets::button(ui, btn, kind, t.surface.ctrl_radius, None, label, true, t).clicked() {
                     acts.push(Act::Send(Cmd::PairDecision(accept)));
                 }
                 left = btn.right() + 8.0;
@@ -72,8 +72,8 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         let w = widgets::button_width(ui, Some(14.0), label);
         let btn = egui::Rect::from_min_size(rect.min, vec2(w, rect.height()));
         let kind = if url.is_some() { Btn::Secondary } else { Btn::Primary };
-        v.ring(ui, Row::Share, btn, R_CTRL);
-        if widgets::button(ui, btn, kind, R_CTRL, Some((Icon::Phone, 14.0)), label, s.is_some(), t).tip("Ctrl+Shift+L").clicked() {
+        v.ring(ui, Row::Share, btn, t.surface.ctrl_radius);
+        if widgets::button(ui, btn, kind, t.surface.ctrl_radius, Some((Icon::Phone, 14.0)), label, s.is_some(), t).tip("Ctrl+Shift+L").clicked() {
             acts.push(Act::Send(Cmd::ToggleRemote));
         }
         put_right(ui.painter(), META.galley(ui, "Ctrl+Shift+L", t.ink(Ink::Muted)), rect.right(), rect.center().y);

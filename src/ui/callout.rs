@@ -8,7 +8,6 @@ use crate::ui::fx::{self, Env, Floating, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::fade;
 use crate::ui::style::{R_SM, Tokens};
-use crate::ui::tool;
 use crate::ui::typography::{CODE_LINE, TEXT, TITLE};
 use crate::ui::widgets;
 
@@ -62,7 +61,7 @@ pub fn show(ui: &mut Ui, card: &Callout<'_>, t: &Tokens, clock: Fx) -> Option<us
                         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                         let kind = if at == 0 { widgets::Btn::Secondary } else { widgets::Btn::Ghost };
                         let icon = Some((icon, 14.0));
-                        if widgets::button(ui, rect, kind, tool::RADIUS, icon, label, true, t).clicked() {
+                        if widgets::button(ui, rect, kind, t.surface.ctrl_radius, icon, label, true, t).clicked() {
                             clicked = Some(at);
                         }
                     }
@@ -76,7 +75,7 @@ pub fn show(ui: &mut Ui, card: &Callout<'_>, t: &Tokens, clock: Fx) -> Option<us
         }
         if known <= 0.0 {
             let border = Stroke::new(1.0, fx::color_mix(card.tone, 0.36, t.border));
-            let corner = egui::CornerRadius::same(14);
+            let corner = egui::CornerRadius::same(t.surface.card_radius as u8);
             let surface = egui::epaint::RectShape::new(rect, corner, t.fx.glass, border, StrokeKind::Inside);
             ui.painter().set(slot, egui::Shape::Rect(surface));
         }

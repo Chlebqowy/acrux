@@ -25,7 +25,6 @@ use crate::ui::widgets::tag;
 const ROW_H: f32 = 54.0;
 /// The usage line under a session that has used something.
 const USAGE_H: f32 = 18.0;
-const ROW_R: f32 = 12.0;
 const USAGE_DOT_R: f32 = 3.0;
 const USAGE_DOT_CEILING: f32 = 1_000_000.0;
 const USAGE_DOT_LOG_UNIT: f32 = 1_000.0;
@@ -173,7 +172,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         ui.spacing_mut().item_spacing.y = 4.0;
         for (i, sess) in v.sessions.iter().enumerate() {
             let r = ui.push_id(sess.tab_id, |ui| session_row(ui, sess, v.t, v.fx)).inner;
-            v.ring(ui, Row::Session(i), r.rect, ROW_R);
+            v.ring(ui, Row::Session(i), r.rect, v.t.surface.row_radius());
             let mut hover = format!("{} · {}\n{}", sess.title, sess.status.label(), sess.cwd);
             if let Some(usage) = sess.usage.as_ref().filter(|usage| !usage.tooltip.is_empty()) {
                 hover.push_str("\n\n");
@@ -196,10 +195,10 @@ fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egu
     }
     let p = ui.painter();
     if x.active {
-        gradient_rect(p, rect, ROW_R, &t.soft_grad());
-        p.rect_stroke(rect, ROW_R, Stroke::new(1.0, t.line), StrokeKind::Inside);
+        gradient_rect(p, rect, t.surface.row_radius(), &t.soft_grad());
+        p.rect_stroke(rect, t.surface.row_radius(), Stroke::new(1.0, t.line), StrokeKind::Inside);
     } else if r.hovered() {
-        p.rect_filled(rect, ROW_R, t.hover);
+        p.rect_filled(rect, t.surface.row_radius(), t.hover);
     }
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -207,8 +206,8 @@ fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egu
     let cy = rect.top() + ROW_H / 2.0;
     let avatar = Rect::from_min_size(pos2(rect.left() + 8.0, cy - 17.0), Vec2::splat(34.0));
     let hue = session_hue(&x.id);
-    gradient_rect(p, avatar, 10.0, &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]));
-    p.rect_stroke(avatar, 10.0, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
+    gradient_rect(p, avatar, t.surface.tile_radius(), &Gradient::even(135.0, &[hsl(hue, 0.70, 0.48), hsl(hue + 40.0, 0.65, 0.38)]));
+    p.rect_stroke(avatar, t.surface.tile_radius(), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
     let g = galley(ui, &session_initials(&x.title), INITIALS, Color32::WHITE);
     p.galley(avatar.center() - g.size() / 2.0, g, Color32::WHITE);
 

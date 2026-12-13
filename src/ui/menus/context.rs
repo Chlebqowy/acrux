@@ -73,7 +73,7 @@ pub fn show(response: &Response, entries: &[Entry<'_>]) -> Option<usize> {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, entry.enabled, spoken.trim()));
             menu_item(&ui, t, item, false, false, name, keys, &resp);
             if resp.has_focus() {
-                focus_ring(&ui, item.shrink(2.0), fx::RADIUS_SM, t);
+                focus_ring(&ui, item.shrink(2.0), t.surface.ctrl_radius, t);
             }
             if resp.clicked() {
                 clicked = Some(i);

@@ -16,8 +16,6 @@ use super::icons::{Icon, paint_icon};
 use super::paint::{Gradient, galley, gradient_rect, one_line, text_left};
 use super::style::Tokens;
 
-/// Corner radius of small controls (Orbit: 8).
-pub const R_CTRL: f32 = 8.0;
 /// Opacity of disabled controls.
 pub const DISABLED: f32 = 0.42;
 

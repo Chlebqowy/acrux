@@ -328,7 +328,7 @@ fn scroll_keys(ui: &mut Ui, page: f32) {
 fn focus_mark(ui: &mut Ui, t: &Tokens) {
     let Some(id) = ui.memory(|m| m.focused()) else { return };
     if let Some(resp) = ui.ctx().read_response(id) {
-        crate::ui::widgets::focus_ring(ui, resp.rect.intersect(resp.interact_rect.expand(4.0)), 10.0, t);
+        crate::ui::widgets::focus_ring(ui, resp.rect.intersect(resp.interact_rect.expand(4.0)), t.surface.tile_radius(), t);
     }
 }
 

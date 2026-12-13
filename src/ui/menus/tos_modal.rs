@@ -255,7 +255,7 @@ fn ai_warning_box(ui: &mut Ui, t: &Tokens) {
     egui::Frame::NONE
         .fill(fade(t.warning, 0.10))
         .stroke(Stroke::new(1.0, fade(t.warning, 0.45)))
-        .corner_radius(10.0)
+        .corner_radius(t.surface.card_radius)
         .inner_margin(10.0)
         .show(ui, |ui| {
             ui.set_width((warn_w - 20.0).max(80.0));

@@ -235,7 +235,7 @@ fn show_section_pill(
     let border = fade(tone, 0.50);
     let p = ui.painter();
     let cy = rect.center().y;
-    p.rect(rect, 14.0, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    p.rect(rect, crate::ui::fx::surface_style(p).pill_radius(rect.height()), fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
 
     let mut x = rect.left() + 12.0;
     paint_icon(p, icon, pos2(x + 6.5, cy), 13.0, tone);
@@ -338,7 +338,7 @@ pub fn show_filter_pill(ui: &mut Ui, t: &Tokens, active: bool, tone: Color32, la
 
     let p = ui.painter();
     let cy = rect.center().y;
-    p.rect(rect, 14.0, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    p.rect(rect, t.surface.pill_radius(rect.height()), fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
 
     let mut x = rect.left() + 10.0;
     let content_right = (rect.right() - 10.0).max(x);

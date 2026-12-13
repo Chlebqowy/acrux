@@ -25,8 +25,6 @@ use crate::orbit::state::AppState;
 
 pub(super) const BUTTON_HEIGHT: f32 = 36.0;
 pub(super) const BUTTON_GAP: f32 = 8.0;
-/// Mobile's `style::button` corner radius.
-const BUTTON_RADIUS: f32 = 10.0;
 /// Minimum height needed to show any usable card above the composer without crushing it.
 const MIN_VISIBLE_HEIGHT: f32 = 44.0;
 /// Body budget threshold above which tool approvals use separate scrolling title + input panes.
@@ -206,8 +204,8 @@ pub fn show(
                 ui.painter().set(
                     slot,
                     Shape::Vec(vec![
-                        Shape::rect_filled(rect, CornerRadius::same(14), t.fx.glass_strong),
-                        Shape::rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.5, t.warning), egui::StrokeKind::Inside),
+                        Shape::rect_filled(rect, CornerRadius::same(t.surface.card_radius as u8), t.fx.glass_strong),
+                        Shape::rect_stroke(rect, CornerRadius::same(t.surface.card_radius as u8), Stroke::new(1.5, t.warning), egui::StrokeKind::Inside),
                     ]),
                 );
             }
@@ -370,7 +368,7 @@ fn paint_buttons_into(
     for btn in buttons {
         let w = button_w(ui, &btn.label).min(ui.max_rect().width());
         let (rect, _) = ui.allocate_exact_size(vec2(w, BUTTON_HEIGHT), Sense::hover());
-        let mut resp = button(ui, rect, btn.kind, BUTTON_RADIUS, None, &btn.label, btn.enabled, t);
+        let mut resp = button(ui, rect, btn.kind, t.surface.tile_radius(), None, &btn.label, btn.enabled, t);
         if let Some(tip) = btn.hover {
             resp = if btn.enabled { resp.tip(tip) } else { resp.disabled_tip(tip) };
         }
@@ -392,8 +390,8 @@ fn paint_header(ui: &mut Ui, is_question: bool, compact: bool, t: &Tokens, env: 
     let icon_box = if compact { 22.0 } else { 32.0 };
     let icon_size = if compact { 13.0 } else { 18.0 };
     let (icon_rect, _) = ui.allocate_exact_size(vec2(icon_box, icon_box), Sense::hover());
-    fx::glow_warn(ui.painter(), icon_rect, fx::RADIUS_SM, t.warning, env.fx);
-    ui.painter().rect_filled(icon_rect, fx::RADIUS_SM, alpha(t.warning, 0.14));
+    fx::glow_warn(ui.painter(), icon_rect, t.surface.ctrl_radius, t.warning, env.fx);
+    ui.painter().rect_filled(icon_rect, t.surface.ctrl_radius, alpha(t.warning, 0.14));
     paint_icon(ui.painter(), if is_question { Icon::Spark } else { Icon::Shield }, icon_rect.center(), icon_size, t.warning);
     let (trect, _) = ui.allocate_exact_size(head_g.size(), Sense::hover());
     ui.painter().galley(trect.min, head_g, t.warning);
@@ -441,7 +439,7 @@ fn paint_input_box(ui: &mut Ui, formatted: &str, pad_v: i8, scroll: Option<(&str
     egui::Frame::new()
         .fill(t.code)
         .stroke(Stroke::new(1.0, t.border))
-        .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+        .corner_radius(CornerRadius::same(t.surface.ctrl_radius as u8))
         .inner_margin(egui::Margin::symmetric(12, pad_v))
         .show(ui, |ui| {
             let inner_w = ui.available_width().max(1.0);

@@ -303,7 +303,9 @@ src/ui/mode.rs      keyboard modes and a shared guide. General > Keep mode tips 
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/look.rs      visual customisation preferences (`LookPrefs`, `BubblePrefs`) and resolved
                     per-theme shape/effect profiles (`SurfaceStyle`: corner radii, border widths,
-                    glass strength, warm Paper offset shadows, speech-bubble shape/style/alignment/colour)
+                    glass strength, warm Paper offset shadows, speech-bubble shape/style/alignment/colour).
+                    Take corner radii from it (`card_radius`, `ctrl_radius`, `row_radius()`,
+                    `tile_radius()`, `pill_radius(h)`), never as literals
 src/ui/font_sets.rs built-in portable font sets (Orbit, Geometric, Mono, System) plus PC-only curated
                     sets (Laptop Iosevka, Editorial, Classic Code) and user custom font sets (`FontMode`,
                     `FontSet`), separate from colour themes, with a pure-Rust OS font scanner (`name` + `OS/2`)

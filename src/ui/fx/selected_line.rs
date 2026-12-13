@@ -25,7 +25,7 @@ pub fn paint_selected_line_busy(
     cursor_x: Option<f32>,
     busy: bool,
 ) {
-    let radius = 6.0;
+    let radius = super::surface_style(painter).ctrl_radius * 0.75;
     let a0 = agent[0];
     let a1 = agent[1];
     let a2 = agent[2];
@@ -123,7 +123,7 @@ pub fn paint_selected_line_busy(
 pub fn paint_inactive_line(painter: &egui::Painter, rect: Rect, agent: [Color32; 3]) {
     let a0 = agent[0];
     let a1 = agent[1];
-    painter.rect(rect, 6.0, fade(a0, 0.10), Stroke::new(1.0, fade(a1, 0.19)), StrokeKind::Inside);
+    painter.rect(rect, super::surface_style(painter).ctrl_radius * 0.75, fade(a0, 0.10), Stroke::new(1.0, fade(a1, 0.19)), StrokeKind::Inside);
     let rail = Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 3.0), vec2(2.0, (rect.height() - 6.0).max(4.0)));
     painter.rect_filled(rail, 1.0, fade(a0, 0.55));
 }

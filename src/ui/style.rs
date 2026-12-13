@@ -25,8 +25,6 @@ pub const S4: f32 = 16.0;
 pub const S5: f32 = 24.0;
 pub const R_SM: u8 = 6;
 pub const R_LG: u8 = 10;
-/// Code blocks (Orbit mobile's `RADIUS_MD`).
-pub const R_CARD: u8 = 14;
 /// The three window dots on a code block's header, the same in every theme.
 pub const WINDOW_DOTS: [Color32; 3] =
     [Color32::from_rgb(0xef, 0x6b, 0x5f), Color32::from_rgb(0xf0, 0xb5, 0x4a), Color32::from_rgb(0x5a, 0xd0, 0x8a)];

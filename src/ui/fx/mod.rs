@@ -101,8 +101,6 @@ pub fn flat(ctx: &Context) -> bool {
     Fx::mode(ctx) == Effects::None
 }
 
-/// Mobile's `theme::RADIUS_SM`.
-pub const RADIUS_SM: f32 = 8.0;
 use egui::emath::TSTransform;
 use egui::{Color32, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureId, TextureOptions, Vec2, pos2, vec2};
 
@@ -2109,9 +2107,7 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
 /// Acrux: `colour` is the work area's surface (mobile's `work_area_colors`), `border` the
 /// theme border. The wash alphas match Orbit's `fx::work_surface`; change both together.
 pub fn work_surface(painter: &Painter, rect: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
-    let shape = crate::ui::style::Current::of(painter.ctx())
-        .map(|c| c.t.surface)
-        .unwrap_or_else(|| crate::ui::look::SurfaceStyle::for_theme(ThemeMode::Dark));
+    let shape = surface_style(painter);
     let use_glass = shape.glass_strength > 0.05;
     let surface = if use_glass {
         alpha(colour, if frost.is_some() && fx.full() { 0.74 } else { 0.77 })
@@ -2123,6 +2119,12 @@ pub fn work_surface(painter: &Painter, rect: Rect, colour: Color32, border: Colo
         frost: if use_glass { frost } else { None },
         ..Glass::new(Fill::Solid(surface))
     }, fx);
+}
+
+pub(crate) fn surface_style(painter: &Painter) -> crate::ui::look::SurfaceStyle {
+    crate::ui::style::Current::of(painter.ctx())
+        .map(|c| c.t.surface)
+        .unwrap_or_else(|| crate::ui::look::SurfaceStyle::for_theme(ThemeMode::Dark))
 }
 
 #[cfg(test)]

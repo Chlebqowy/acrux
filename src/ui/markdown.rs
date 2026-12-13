@@ -14,7 +14,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 
 use super::tip::Tip;
-use super::style::{self, R_CARD, S2, S3, Tokens};
+use super::style::{self, S2, S3, Tokens};
 use super::tool::{self, Category};
 use super::typography::{BODY, BODY_HEADING, BODY_STRONG, CODE, CODE_INLINE, COMMAND, CONTROL, Ink, TITLE};
 
@@ -355,7 +355,8 @@ fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &
         let header_h = 30.0;
         let (hrect, _) = ui.allocate_exact_size(vec2(ui.available_width(), header_h), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(hrect, CornerRadius { nw: R_CARD - 1, ne: R_CARD - 1, sw: 0, se: 0 }, t.fx.surface);
+        let inner_r = (t.surface.card_radius as u8).saturating_sub(1);
+        p.rect_filled(hrect, CornerRadius { nw: inner_r, ne: inner_r, sw: 0, se: 0 }, t.fx.surface);
         p.hline(hrect.x_range(), hrect.bottom() - 0.5, Stroke::new(1.0, t.border));
 
         // Window dots (8px circles, 13px step, left 12px)
@@ -386,7 +387,7 @@ fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &
         } else {
             t.fx.surface_raised
         };
-        p.rect(btn_rect, 6.0, bg, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+        p.rect(btn_rect, t.surface.ctrl_radius * 0.75, bg, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
         p.galley(btn_rect.center() - copy_g.size() / 2.0, copy_g, copy_col);
         if copy_resp.clicked() {
             ui.ctx().copy_text(raw.to_owned());
@@ -403,7 +404,7 @@ fn show_code_block(ui: &mut Ui, language: &str, raw: &str, job: &LayoutJob, t: &
     });
 
     let rect = inner.response.rect;
-    let radius = CornerRadius::same(R_CARD);
+    let radius = CornerRadius::same(t.surface.card_radius as u8);
     let shadow_color = if t.fx.fx.black_hole {
         Color32::from_rgba_unmultiplied(0, 0, 0, 184)
     } else if t.dark {

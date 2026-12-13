@@ -639,6 +639,16 @@ impl SurfaceStyle {
         s
     }
 
+    /// List rows, a step rounder than small controls (Orbit: 12).
+    pub fn row_radius(self) -> f32 {
+        self.ctrl_radius * 1.5
+    }
+
+    /// Avatars, icon tiles and large buttons (Orbit: 10).
+    pub fn tile_radius(self) -> f32 {
+        self.ctrl_radius * 1.25
+    }
+
     /// Corner radius for a pill-like widget of height `h` (capsule when `pill_roundness == 1`,
     /// `ctrl_radius` when `0`).
     pub fn pill_radius(self, height: f32) -> f32 {

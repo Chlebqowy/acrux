@@ -72,7 +72,7 @@ pub fn section_head(ui: &mut Ui, colour: Color32, icon: Icon, title: &str, sub: 
     let text_h = tg.size().y + sg.as_ref().map_or(0.0, |g| g.size().y);
     let (r, _) = ui.allocate_exact_size(vec2(w, text_h.max(36.0)), Sense::hover());
     let tile = Rect::from_min_size(pos2(r.left(), r.center().y - 18.0), vec2(36.0, 36.0));
-    ui.painter().rect_filled(tile, 10.0, fade(colour, 0.2));
+    ui.painter().rect_filled(tile, t.surface.tile_radius(), fade(colour, 0.2));
     paint_icon(ui.painter(), icon, tile.center(), 16.0, colour);
     let x = tile.right() + S3;
     let y = r.center().y - text_h / 2.0;

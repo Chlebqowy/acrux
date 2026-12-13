@@ -14,7 +14,7 @@ use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{gradient_rect, text_left};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{TEXT, TEXT_BOLD};
-use crate::ui::widgets::{DISABLED, R_CTRL, focus_ring, interact};
+use crate::ui::widgets::{DISABLED, focus_ring, interact};
 
 /// Mobile's armed-delete window.
 pub const DELETE_WINDOW: Duration = Duration::from_millis(3500);
@@ -67,7 +67,7 @@ pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: boo
         // .session-row: padding-right 4.
         row_content(ui, row, row.right() - 4.0, x, t);
         if kb {
-            focus_ring(ui, wrap, super::lists::ROW_R, t);
+            focus_ring(ui, wrap, t.surface.row_radius(), t);
         }
         if let Some(rect) = rename
             && row_icon_button(ui, rect, &format!("Rename {title}"), Icon::Pencil, btn_o, false, t).clicked()
@@ -77,7 +77,7 @@ pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: boo
         if armed {
             let r = interact(ui, delete, ("delete", id), &format!("Confirm deleting {title}"), true, None);
             let p = ui.painter();
-            p.rect(delete, R_CTRL, t.danger_tint, Stroke::new(1.0, if r.hovered() { t.border } else { Color32::TRANSPARENT }), StrokeKind::Inside);
+            p.rect(delete, t.surface.ctrl_radius, t.danger_tint, Stroke::new(1.0, if r.hovered() { t.border } else { Color32::TRANSPARENT }), StrokeKind::Inside);
             text_left(p, TEXT_BOLD.galley(ui, "Delete", t.danger), delete.left() + 9.0, cy, t.danger);
             if r.tip("Click again to delete").clicked() {
                 acts.push(Act::Delete(id.to_owned()));
@@ -96,8 +96,8 @@ pub fn rename_row(ui: &mut Ui, rename: &SessionRename, selected: bool, kb: bool,
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), RENAME_H), Sense::hover());
     let p = ui.painter().clone();
     if selected {
-        gradient_rect(&p, rect, super::lists::ROW_R, &t.soft_grad());
-        p.rect_stroke(rect, super::lists::ROW_R, Stroke::new(1.0, t.line), StrokeKind::Inside);
+        gradient_rect(&p, rect, t.surface.row_radius(), &t.soft_grad());
+        p.rect_stroke(rect, t.surface.row_radius(), Stroke::new(1.0, t.line), StrokeKind::Inside);
     }
     let inner = rect.shrink(9.0);
     let cy = inner.center().y;
@@ -107,9 +107,9 @@ pub fn rename_row(ui: &mut Ui, rename: &SessionRename, selected: bool, kb: bool,
     let id = ui.make_persistent_id(("acrux-session-rename", &rename.id));
     let focused = ui.memory(|m| m.has_focus(id));
     if focused {
-        p.rect_stroke(input.expand(2.0), 10.0, Stroke::new(2.0, t.soft[0]), StrokeKind::Inside);
+        p.rect_stroke(input.expand(2.0), t.surface.ctrl_radius + 2.0, Stroke::new(2.0, t.soft[0]), StrokeKind::Inside);
     }
-    p.rect(input, R_CTRL, t.code, Stroke::new(1.0, if focused { t.fx.agent[0] } else { t.line }), StrokeKind::Inside);
+    p.rect(input, t.surface.ctrl_radius, t.code, Stroke::new(1.0, if focused { t.fx.agent[0] } else { t.line }), StrokeKind::Inside);
     if rename.focus || kb {
         response.scroll_to_me(None);
     }
@@ -148,12 +148,12 @@ pub fn rename_row(ui: &mut Ui, rename: &SessionRename, selected: bool, kb: bool,
     // .session-rename-action.is-save: fill-grad, on-fill.
     let r = interact(ui, save, "rename-save", "Save session name", can_save, None);
     let o = if can_save { 1.0 } else { DISABLED };
-    gradient_rect(&p, save, R_CTRL, &t.fill_grad().gamma_multiply(o));
+    gradient_rect(&p, save, t.surface.ctrl_radius, &t.fill_grad().gamma_multiply(o));
     paint_icon(&p, Icon::Check, save.center(), 13.0, t.on_fill.gamma_multiply(o));
     let save_clicked = r.tip("Save").clicked();
     let r = interact(ui, cancel, "rename-cancel", "Cancel rename", true, None);
     let (bg, fg) = if r.hovered() { (t.fx.surface_hover, t.text) } else { (t.fx.surface_raised, t.text2) };
-    p.rect(cancel, R_CTRL, bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
+    p.rect(cancel, t.surface.ctrl_radius, bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
     paint_icon(&p, Icon::Close, cancel.center(), 13.0, fg);
     if r.tip("Cancel").clicked() || escape {
         acts.push(Act::RenameCancel);
@@ -166,7 +166,7 @@ pub fn rename_row(ui: &mut Ui, rename: &SessionRename, selected: bool, kb: bool,
 fn row_icon_button(ui: &Ui, rect: Rect, label: &str, icon: Icon, o: f32, danger: bool, t: &Tokens) -> Response {
     let r = interact(ui, rect, label, label, true, None);
     let fg = if r.hovered() {
-        ui.painter().rect(rect, R_CTRL, t.fx.surface_hover, Stroke::new(1.0, t.border), StrokeKind::Inside);
+        ui.painter().rect(rect, t.surface.ctrl_radius, t.fx.surface_hover, Stroke::new(1.0, t.border), StrokeKind::Inside);
         if danger { t.danger } else { t.text }
     } else {
         t.muted

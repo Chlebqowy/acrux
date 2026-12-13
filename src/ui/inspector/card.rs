@@ -12,9 +12,6 @@ use crate::ui::paint::{Gradient, gradient_rect, gradient_rect_shape};
 use crate::ui::style::Tokens;
 use crate::ui::typography::{Ink, META, TEXT, TITLE};
 
-/// Card corner radius default (mobile `RADIUS_MD`).
-#[allow(dead_code)]
-pub const RADIUS: f32 = 14.0;
 /// Header height.
 const HEAD: f32 = 44.0;
 

@@ -95,7 +95,7 @@ pub fn show(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         };
         let r = lists::row(ui, row, false, v);
         if kb == Some(i) {
-            focus_ring(ui, r.rect, lists::ROW_R, t);
+            focus_ring(ui, r.rect, t.surface.row_radius(), t);
             if v.nav.reveal {
                 r.scroll_to_me(Some(Align::Center));
             }

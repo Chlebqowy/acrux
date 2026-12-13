@@ -57,9 +57,9 @@ fn paint(ui: &Ui, row: Rect, c: &Command, lit: bool, hovered: bool, v: &View<'_>
     let t = v.t;
     let p = ui.painter();
     if lit {
-        gradient_rect(p, row, 8.0, &t.soft_grad());
+        gradient_rect(p, row, t.surface.ctrl_radius, &t.soft_grad());
     } else if hovered {
-        p.rect_filled(row, 8.0, t.hover);
+        p.rect_filled(row, t.surface.ctrl_radius, t.hover);
     }
     let cy = row.center().y;
     let left = row.left() + 8.0;
@@ -75,6 +75,6 @@ fn paint(ui: &Ui, row: Rect, c: &Command, lit: bool, hovered: bool, v: &View<'_>
     let title = one_line(ui, c.title, META, t.text, (right - left).max(1.0));
     text_left(p, title, left, cy, t.text);
     if lit {
-        focus_ring(ui, row, 8.0, t);
+        focus_ring(ui, row, t.surface.ctrl_radius, t);
     }
 }

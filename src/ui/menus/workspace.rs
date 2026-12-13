@@ -300,7 +300,7 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
         egui::Frame::new()
             .fill(t.fx.surface)
             .stroke(Stroke::new(1.0, t.fx.border))
-            .corner_radius(12)
+            .corner_radius(t.surface.card_radius)
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -325,13 +325,13 @@ fn draw(ui: &mut Ui, browser: &mut FileManagerState, recent: &[String], t: &Toke
                             } else {
                                 (t.fx.surface, t.fx.border)
                             };
-                            p.rect(r, 8.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+                            p.rect(r, t.surface.ctrl_radius, fill, Stroke::new(1.0, border), StrokeKind::Inside);
                             let cy = r.center().y;
                             paint_icon(p, Icon::Folder, pos2(r.left() + 16.0, cy), 13.0, t.fx.agent[0]);
                             let g = one_line(ui, &dir.name, ITEM, t.text, (r.width() - 38.0).max(16.0));
                             text_left(p, g, r.left() + 28.0, cy, t.text);
                             if selected {
-                                focus_ring(ui, r.shrink(1.5), 8.0, t);
+                                focus_ring(ui, r.shrink(1.5), t.surface.ctrl_radius, t);
                                 if browser.reveal {
                                     resp.scroll_to_me(Some(Align::Center));
                                 }

@@ -17,7 +17,7 @@ use crate::ui::icons::Icon;
 use crate::ui::paint::{Gradient, gradient_rect, mix};
 use crate::ui::typography::{CONTROL, Ink, KICKER, META, TAG};
 use crate::ui::usage::usage_colour;
-use crate::ui::widgets::{self, Btn, R_CTRL};
+use crate::ui::widgets::{self, Btn};
 
 pub fn limits_card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
     let now = now_ms();
@@ -50,8 +50,8 @@ pub fn limits_card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         let label = "Refresh";
         let w = widgets::button_width(ui, Some(13.0), label);
         let btn = Rect::from_min_size(rect.min, vec2(w, rect.height()));
-        v.ring(ui, Row::RefreshLimits, btn, R_CTRL);
-        if widgets::button(ui, btn, Btn::Ghost, R_CTRL, Some((Icon::Refresh, 13.0)), label, true, v.t)
+        v.ring(ui, Row::RefreshLimits, btn, v.t.surface.ctrl_radius);
+        if widgets::button(ui, btn, Btn::Ghost, v.t.surface.ctrl_radius, Some((Icon::Refresh, 13.0)), label, true, v.t)
             .tip("Fetch fresh usage limits now")
             .clicked()
         {

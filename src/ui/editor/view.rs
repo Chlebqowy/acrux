@@ -376,7 +376,7 @@ pub fn show(
         egui::Frame::new()
             .fill(fade(t.danger, 0.14))
             .stroke(Stroke::new(1.0, fade(t.danger, 0.55)))
-            .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+            .corner_radius(CornerRadius::same(t.surface.ctrl_radius as u8))
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -455,7 +455,7 @@ pub fn show(
         egui::Frame::new()
             .fill(t.fx.glass_strong)
             .stroke(Stroke::new(1.0, t.border_strong))
-            .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+            .corner_radius(CornerRadius::same(t.surface.ctrl_radius as u8))
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -555,7 +555,7 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
     egui::Frame::new()
         .fill(t.fx.glass_strong)
         .stroke(Stroke::new(1.0, t.border_strong))
-        .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+        .corner_radius(CornerRadius::same(t.surface.ctrl_radius as u8))
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1079,7 +1079,7 @@ fn show_command_bar(
     egui::Frame::new()
         .fill(t.fx.glass_strong)
         .stroke(Stroke::new(1.0, t.line))
-        .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+        .corner_radius(CornerRadius::same(t.surface.ctrl_radius as u8))
         .inner_margin(egui::Margin::symmetric(10, 5))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1156,7 +1156,7 @@ fn show_help_panel(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, height: f32) {
     egui::Frame::new()
         .fill(t.fx.glass_strong)
         .stroke(Stroke::new(1.0, t.border_strong))
-        .corner_radius(CornerRadius::same(fx::RADIUS_SM as u8))
+        .corner_radius(CornerRadius::same(t.surface.ctrl_radius as u8))
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

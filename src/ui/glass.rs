@@ -10,7 +10,7 @@
 
 use egui::{Rect, Shape, Ui, pos2};
 
-use super::fx::{self, Fill, Fx, Glass};
+use super::fx::{self, Corners, Fill, Fx, Glass};
 use super::style::Tokens;
 
 /// The side of a docked panel that faces the body (where its border and edge go).
@@ -29,20 +29,29 @@ pub fn panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool
     let ft = &t.fx;
     let shape = t.surface;
     let stops = [(0.0, ft.glass_strong_grad[0]), (1.0, ft.glass_strong_grad[1])];
-    fx::glass(&painter, rect, 0.0, &Glass::new(Fill::Linear(150.0, &stops)), fx);
+    let radius = shape.card_radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    let corners = Corners { ne: radius, se: radius, nw: 0.0, sw: 0.0 };
+    fx::glass(&painter, rect, corners, &Glass::new(Fill::Linear(150.0, &stops)), fx);
     let bw = shape.border_width;
     let border_col = if shape.paper_trim { ft.border_strong } else { ft.border };
-    painter.rect_filled(Rect::from_min_max(pos2(rect.right() - bw, rect.top()), rect.max), 0.0, border_col);
+    fx::ring(&painter, rect.shrink(bw * 0.5), corners.grow(-bw * 0.5), bw, |point| {
+        if point.x > rect.right() - radius.max(bw) { border_col } else { egui::Color32::TRANSPARENT }
+    });
     let pad = Rect::from_min_max(rect.min, pos2(rect.right() - bw, rect.bottom()));
+    let inner_corners = corners.grow(-bw);
+    let edge_top = pad.top() + radius;
+    let edge_bottom = pad.bottom() - radius;
     if shape.glass_strength > 0.05 {
-        fx::ribbons(&painter, pad, 0.0, ft.agent, ft.fx.ribbon, busy, fx);
-        fx::sheen(&painter, pad, 0.0, ft.agent, &ft.fx, true);
-        let line = Rect::from_min_max(pos2(pad.right() - 2.0, pad.top()), pad.max);
-        fx::edge_v(&painter, line, ft.agent, 0.8, busy, fx);
+        fx::ribbons(&painter, pad, inner_corners, ft.agent, ft.fx.ribbon, busy, fx);
+        fx::sheen(&painter, pad, inner_corners, ft.agent, &ft.fx, true);
+        let line = Rect::from_min_max(pos2(pad.right() - 2.0, edge_top), pos2(pad.right(), edge_bottom));
+        if line.is_positive() {
+            fx::edge_v(&painter, line, ft.agent, 0.8, busy, fx);
+        }
     } else if shape.paper_trim {
         // Dotfiles Laptop: subtle warm accent stripe along the inner edge when working.
         if busy {
-            let line = Rect::from_min_max(pos2(pad.right() - 2.5, pad.top()), pad.max);
+            let line = Rect::from_min_max(pos2(pad.right() - 2.5, edge_top), pos2(pad.right(), edge_bottom));
             painter.rect_filled(line, 0.0, ft.agent[0]);
         }
     }
