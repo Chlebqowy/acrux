@@ -2507,6 +2507,9 @@ pub(crate) async fn handle_remote_command(
             if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
                 let _ = c.session_cancel(sid);
             }
+            // A cancelled turn can still emit PromptFinished and trigger queued work.
+            state.rollover = RolloverPhase::Idle;
+            clear_queued_prompts(state, client, remote_srv).await;
         }
         RemoteCommand::SetMode { mode_id } => {
             apply_mode_selection(&mode_id, &mode_id, state, client, bins, acp_tx).await;
@@ -2876,6 +2879,23 @@ mod worker_tests {
 mod queue_tests {
     use super::*;
     use crate::orbit::config::AppConfig;
+
+    #[tokio::test]
+    async fn remote_cancel_prevents_followup_after_turn_finishes() {
+        let mut state = AppState::new(".".to_string(), AppConfig::default());
+        state.turn_active = true;
+        let mut client = None;
+        send_prompt_to_active_backend("follow-up".into(), &mut state, &client, &None).await;
+        assert_eq!(state.queued_prompts.len(), 1);
+
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let bins = BinPaths::defaults("http://localhost:11434");
+        handle_remote_command(RemoteCommand::Cancel, &mut state, &mut client, &None, &bins, &tx).await;
+        assert!(state.queued_prompts.is_empty());
+        state.turn_active = false;
+        drain_queued_prompt(&mut state, &client, &None).await;
+        assert!(state.items.is_empty());
+    }
 
     #[tokio::test]
     async fn queues_during_active_turn_and_drains_in_fifo_order() {
