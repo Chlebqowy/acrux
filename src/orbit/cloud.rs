@@ -529,10 +529,16 @@ fn commit(root: &Path, paths: &[&str], message: &str, logs: &mut Vec<String>) ->
 
 fn finish(ok: bool, mut logs: Vec<String>, done: &str) -> (bool, String) {
     logs.retain(|l| !l.is_empty());
-    if logs.is_empty() {
+    if !ok || logs.is_empty() {
         logs.push(done.to_string());
     }
     (ok, logs.join("\n"))
+}
+
+fn push(root: &Path, branch: &str, mut logs: Vec<String>, success: &str) -> (bool, String) {
+    let (ok, out) = run_git(root, &["push", "-u", "origin", &format!("HEAD:{branch}")]);
+    logs.push(out);
+    finish(ok, logs, if ok { success } else { "Cloud push failed." })
 }
 
 /// Commit, pull (rebase) and push one location.
@@ -564,9 +570,7 @@ pub fn sync_location(location: &CloudLocation) -> (bool, String) {
             return finish(false, logs, "Cloud branch lookup failed.");
         }
     }
-    let (ok, out) = run_git(&root, &["push", "-u", "origin", &format!("HEAD:{br}")]);
-    logs.push(out);
-    finish(ok, logs, if ok { "Cloud conversations synced." } else { "Cloud sync failed." })
+    push(&root, br, logs, "Cloud conversations synced.")
 }
 
 /// Mobile's "Initialize repo": the folder, a README, a first commit and a push.
@@ -593,13 +597,11 @@ pub fn init_location(location: &CloudLocation) -> (bool, String) {
     if !commit(&root, &["README.md", "conversations"], &format!("Initialize Orbit cloud conversations ({})", location.name), &mut logs) {
         return finish(false, logs, "Cloud commit failed.");
     }
-    let mut ok = true;
-    if !location.repo_url.trim().is_empty() {
-        let (pushed, out) = run_git(&root, &["push", "-u", "origin", &format!("HEAD:{}", location.branch())]);
-        ok = pushed;
-        logs.push(out);
+    if location.repo_url.trim().is_empty() {
+        finish(true, logs, "Cloud repository ready.")
+    } else {
+        push(&root, location.branch(), logs, "Cloud repository ready.")
     }
-    finish(ok, logs, "Cloud repository ready.")
 }
 
 pub fn status_location(location: &CloudLocation) -> (bool, String) {
@@ -635,6 +637,14 @@ mod tests {
         assert!(commit(root, &["conversations"], "sync", &mut logs), "{logs:?}");
         assert_eq!(run_git(root, &["diff", "--cached", "--name-only"]).1, "private.txt");
         assert!(!run_git(root, &["show", "HEAD:private.txt"]).0);
+    }
+
+    #[test]
+    fn failed_push_keeps_error_after_earlier_success() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(run_git(dir.path(), &["init"]).0);
+        let (ok, log) = push(dir.path(), "main", vec!["Initialized".into()], "Ready");
+        assert!(!ok && log.starts_with("Initialized") && log.ends_with("Cloud push failed."), "{log}");
     }
 
     #[test]
