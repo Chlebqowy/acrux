@@ -817,9 +817,7 @@ pub(crate) async fn dispatch_prompt_now(
             && state.items.len() <= 1;
         state.runtime_context_sent = true;
         let wire_text = if use_inline_note {
-            let note = crate::orbit::runtime_env::runtime_note();
-            let me = super::credit::note(state.backend).map_or_else(String::new, |me| format!(" {me}"));
-            format!("{note}{me}\n\n{text}")
+            format!("{}\n\n{text}", crate::orbit::runtime_env::runtime_note())
         } else {
             text.clone()
         };
