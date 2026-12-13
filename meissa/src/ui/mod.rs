@@ -104,12 +104,28 @@ fn render_inner(frame: &mut Frame, state: &AppState, settings: &crate::settings:
         return;
     }
 
-    // Main workspace + 1-line status bar.
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(6), Constraint::Length(1)])
-        .split(area);
-    let (main_area, status_area) = (chunks[0], chunks[1]);
+    let overlay_open = state.show_palette
+        || state.active_picker.is_some()
+        || state.show_setup
+        || state.show_keybinds
+        || state.show_settings;
+    let active_mode = crate::mode::Mode::of(state);
+    let show_guide = !overlay_open && active_mode.show_guide(settings.prefs.show_mode_tips) && area.height >= 10;
+
+    // Main workspace + optional 1-line mode guide + 1-line status bar.
+    let (main_area, guide_area, status_area) = if show_guide {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(6), Constraint::Length(1), Constraint::Length(1)])
+            .split(area);
+        (chunks[0], Some(chunks[1]), chunks[2])
+    } else {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(6), Constraint::Length(1)])
+            .split(area);
+        (chunks[0], None, chunks[1])
+    };
 
     // Responsive breakpoints so narrow terminals never clip or squash the center stream
     let show_left = state.show_sidebar && area.width >= 92;
@@ -141,6 +157,10 @@ fn render_inner(frame: &mut Frame, state: &AppState, settings: &crate::settings:
     }
 
     render_center(frame, center_area, state, settings);
+
+    if let Some(ga) = guide_area {
+        render_mode_guide(frame, ga, state, active_mode);
+    }
 
     // Quiet 1-line status bar
     statusbar::render(frame, status_area, state);
@@ -181,6 +201,32 @@ fn render_inner(frame: &mut Frame, state: &AppState, settings: &crate::settings:
     if state.show_settings {
         settings::render(frame, area, state, settings);
     }
+}
+
+fn render_mode_guide(frame: &mut Frame, area: Rect, state: &AppState, mode: crate::mode::Mode) {
+    use crate::state::truncate_ellipsis;
+    use ratatui::style::Modifier;
+    use ratatui::text::{Line, Span};
+    use ratatui::widgets::Paragraph;
+
+    let t = crate::theme::of(state);
+    let badge_bg = if mode == crate::mode::Mode::Composer { t.surface_raised } else { t.accent };
+    let badge_fg = if mode == crate::mode::Mode::Composer { t.accent_strong } else { t.text_on_accent };
+    let badge = format!(" {} ", mode.label());
+    let hints = truncate_ellipsis(
+        mode.guide(),
+        (area.width as usize).saturating_sub(badge.chars().count() + 3),
+    );
+    let line = Line::from(vec![
+        Span::raw(" "),
+        Span::styled(badge, Style::default().fg(badge_fg).bg(badge_bg).add_modifier(Modifier::BOLD)),
+        Span::raw("  "),
+        Span::styled(hints, Style::default().fg(t.text_muted)),
+    ]);
+    frame.render_widget(
+        Paragraph::new(line).style(Style::default().bg(t.bg).fg(t.text_muted)),
+        area,
+    );
 }
 
 fn render_center(frame: &mut Frame, area: Rect, state: &AppState, settings: &crate::settings::SettingsSheet) {

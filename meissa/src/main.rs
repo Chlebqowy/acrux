@@ -7,6 +7,7 @@ mod icon;
 mod keys;
 mod links;
 mod markdown;
+mod mode;
 mod screenshot;
 mod settings;
 mod theme;
@@ -285,6 +286,13 @@ async fn run(
                     match effect {
                         Effect::Cmd(cmd) => app.send(cmd),
                         Effect::Setup(kind, auth) => setup_in_terminal(terminal, app, kind, auth)?,
+                        Effect::RefreshUsage => {
+                            if app.view.remote_peer {
+                                app.send(Cmd::RefreshPeerUsage);
+                            } else {
+                                let _ = app.globals.usage_cmd.send(acrux::orbit::usage::UsageCommand::Refresh { force: true });
+                            }
+                        }
                     }
                 }
             }

@@ -9,6 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 
 use crate::clipboard::{clipboard_get, clipboard_set};
 use crate::links::{Links, Page};
+use crate::mode::Mode;
 use crate::settings::{Action as SettingsAction, Page as SettingsPage, SettingsSheet};
 
 /// What a key asks for beyond editing the view.
@@ -16,6 +17,8 @@ pub enum Effect {
     Cmd(Cmd),
     /// Agent Setup: run the install (`false`) or sign-in (`true`) of an agent in the terminal.
     Setup(BackendKind, bool),
+    /// Inspector `r`: force-refresh usage limits.
+    RefreshUsage,
 }
 
 pub struct Keys<'a> {
@@ -130,12 +133,14 @@ impl Keys<'_> {
             return;
         }
 
-        // Escape: stop the turn, or go back to the composer.
+        // Escape: stop the turn, leave Composer into Conversation mode, or return to Composer.
         if key.code == KeyCode::Esc {
             if self.s.turn_active {
                 self.cmd(Cmd::Halt);
+            } else if Mode::of(self.s) == Mode::Composer {
+                Mode::Conversation.enter(self.s);
             } else {
-                self.s.focus = FocusPane::Composer;
+                Mode::Composer.enter(self.s);
             }
             return;
         }
@@ -151,8 +156,13 @@ impl Keys<'_> {
             }
         }
 
-        // Tab completes a slash command, else cycles focus.
+        // Tab completes a slash command in Composer, moves sections in Sidebar mode, else cycles focus.
         if key.code == KeyCode::Tab || key.code == KeyCode::BackTab {
+            if Mode::of(self.s) == Mode::Sidebar {
+                let forward = key.code == KeyCode::Tab;
+                self.sidebar_section_step(forward);
+                return;
+            }
             let s = &mut self.s;
             let matches = s.matching_slash_commands();
             if !matches.is_empty() && s.focus == FocusPane::Composer && key.code == KeyCode::Tab {
@@ -190,42 +200,12 @@ impl Keys<'_> {
             _ => {}
         }
 
-        match self.s.focus {
-            FocusPane::Composer => self.composer_key(key.code, shift, ctrl),
-            FocusPane::Stream => {
-                let s = &mut self.s;
-                match key.code {
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        s.stream_auto_follow = false;
-                        s.stream_scroll = s.stream_scroll.saturating_sub(2);
-                    }
-                    KeyCode::Down | KeyCode::Char('j') => s.stream_scroll = s.stream_scroll.saturating_add(2),
-                    KeyCode::Char('G') | KeyCode::End => s.stream_auto_follow = true,
-                    KeyCode::Char('g') | KeyCode::Home => {
-                        s.stream_auto_follow = false;
-                        s.stream_scroll = 0;
-                    }
-                    _ => {}
-                }
-            }
-            FocusPane::Inspector => match key.code {
-                KeyCode::Up | KeyCode::Char('k') => {
-                    self.s.inspector_tool_index = self.s.inspector_tool_index.saturating_sub(1);
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    if self.s.inspector_tool_index + 1 < self.s.tools.len() {
-                        self.s.inspector_tool_index += 1;
-                    }
-                }
-                KeyCode::Enter | KeyCode::Char(' ') => {
-                    if let Some(t) = self.s.tools.get(self.s.inspector_tool_index) {
-                        let id = t.id.clone();
-                        self.cmd(Cmd::ToggleTool(id));
-                    }
-                }
-                _ => {}
-            },
-            FocusPane::Sidebar => self.sidebar_key(key.code),
+        match Mode::of(self.s) {
+            Mode::Composer => self.composer_key(key.code, shift, ctrl),
+            Mode::Conversation => self.conversation_key(key.code),
+            Mode::Inspector => self.inspector_key(key.code),
+            Mode::Sidebar => self.sidebar_key(key.code),
+            Mode::Settings => {}
         }
     }
 
@@ -280,7 +260,44 @@ impl Keys<'_> {
             }
             KeyCode::Backspace if composer => self.s.delete_word_backward(),
             KeyCode::Delete if composer => self.s.delete_word_forward(),
+            // Mode switching (Acrux parity)
+            KeyCode::Char('l' | 'L') => {
+                self.close_modals();
+                Mode::Composer.enter(self.s);
+            }
+            KeyCode::Char(' ') if shift => {
+                self.close_modals();
+                Mode::Composer.enter(self.s);
+            }
+            KeyCode::Char('M') | KeyCode::Char('m') if shift => {
+                self.close_modals();
+                Mode::Conversation.enter(self.s);
+            }
+            KeyCode::Char('B') | KeyCode::Char('b') if shift => self.s.toggle_sidebar(),
+            KeyCode::Char('b') => {
+                self.close_modals();
+                if Mode::of(self.s) == Mode::Sidebar {
+                    Mode::Composer.enter(self.s);
+                } else {
+                    Mode::Sidebar.enter(self.s);
+                }
+            }
+            KeyCode::Char('I') | KeyCode::Char('i') if shift => self.s.toggle_inspector(),
+            KeyCode::Char('i') => {
+                self.close_modals();
+                if Mode::of(self.s) == Mode::Inspector {
+                    Mode::Composer.enter(self.s);
+                } else {
+                    Mode::Inspector.enter(self.s);
+                }
+            }
             KeyCode::Char('h') => self.cmd(Cmd::Palette("rollover_session".into())),
+            KeyCode::Char('T') | KeyCode::Char('t') if shift => {
+                let prev = self.s.config.theme_mode.cycle(-1);
+                self.s.config.theme_mode = prev;
+                self.s.theme = acrux::orbit::theme::Theme::load(prev);
+                self.s.config.save();
+            }
             KeyCode::Char('t') => self.s.toggle_theme(),
             KeyCode::Char(',') => {
                 let open = !self.s.show_settings;
@@ -303,8 +320,6 @@ impl Keys<'_> {
             KeyCode::Char('d') | KeyCode::Char('D') => self.open_picker(PickerKind::Workspace),
             KeyCode::Char('s') => self.open_picker(PickerKind::Session),
             KeyCode::Char('y') => self.open_links(),
-            KeyCode::Char('b') => self.s.toggle_sidebar(),
-            KeyCode::Char('i') => self.s.toggle_inspector(),
             KeyCode::Char('p') => {
                 let open = !self.s.show_palette;
                 self.s.active_picker = None;
@@ -388,6 +403,12 @@ impl Keys<'_> {
                 self.links.show(Page::Peers);
                 self.links.pair(link);
             }
+            (Some(cmd), None) if Mode::from_slash(cmd).is_some() => {
+                if let Some(m) = Mode::from_slash(cmd) {
+                    self.close_modals();
+                    m.enter(self.s);
+                }
+            }
             (Some("/settings" | "/config"), arg) => {
                 self.close_modals();
                 self.s.show_settings = true;
@@ -403,31 +424,112 @@ impl Keys<'_> {
         }
     }
 
+    fn conversation_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.s.stream_auto_follow = false;
+                self.s.stream_scroll = self.s.stream_scroll.saturating_sub(2);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.s.stream_scroll = self.s.stream_scroll.saturating_add(2);
+            }
+            KeyCode::Char('G') | KeyCode::End => self.s.stream_auto_follow = true,
+            KeyCode::Char('g') | KeyCode::Home => {
+                self.s.stream_auto_follow = false;
+                self.s.stream_scroll = 0;
+            }
+            KeyCode::Char('[') => {
+                self.s.inspector_tool_index = self.s.inspector_tool_index.saturating_sub(1);
+            }
+            KeyCode::Char(']') => {
+                if self.s.inspector_tool_index + 1 < self.s.tools.len() {
+                    self.s.inspector_tool_index += 1;
+                }
+            }
+            KeyCode::Char('o') | KeyCode::Enter | KeyCode::Char(' ') => {
+                if let Some(t) = self.s.tools.get(self.s.inspector_tool_index) {
+                    let id = t.id.clone();
+                    self.cmd(Cmd::ToggleTool(id));
+                }
+            }
+            KeyCode::Char('t') => {
+                if let Some(i) = last_thought(self.s) {
+                    self.cmd(Cmd::ToggleThought(i));
+                }
+            }
+            KeyCode::Char('c' | 'C') => match self.s.latest_output_text() {
+                Some(txt) if clipboard_set(&txt) => {
+                    self.s.set_toast(format!("Copied {} chars to clipboard", txt.chars().count()))
+                }
+                Some(_) => self.s.set_toast("Clipboard copy failed"),
+                None => self.s.set_toast("Nothing to copy yet"),
+            },
+            KeyCode::Char('i') => Mode::Composer.enter(self.s),
+            _ => {}
+        }
+    }
+
+    fn inspector_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.s.inspector_tool_index = self.s.inspector_tool_index.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if self.s.inspector_tool_index + 1 < self.s.tools.len() {
+                    self.s.inspector_tool_index += 1;
+                }
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                if let Some(t) = self.s.tools.get(self.s.inspector_tool_index) {
+                    let id = t.id.clone();
+                    self.cmd(Cmd::ToggleTool(id));
+                }
+            }
+            KeyCode::Char('r') => {
+                self.s.set_toast("Refreshing usage…");
+                self.out.push(Effect::RefreshUsage);
+            }
+            KeyCode::Char('i') => Mode::Composer.enter(self.s),
+            _ => {}
+        }
+    }
+
+    fn sidebar_section_step(&mut self, forward: bool) {
+        use SidebarSection as S;
+        let order = [S::Workspaces, S::Sessions, S::Backend, S::Models, S::Modes, S::Commands];
+        let at = order.iter().position(|x| *x == self.s.sidebar_section).unwrap_or(0);
+        let step = if forward { 1 } else { order.len() - 1 };
+        self.s.sidebar_section = order[(at + step) % order.len()];
+        self.s.sidebar_index = 0;
+    }
+
     fn sidebar_key(&mut self, code: KeyCode) {
         use SidebarSection as S;
-        let s = &mut *self.s;
         match code {
-            KeyCode::Up | KeyCode::Char('k') => s.sidebar_index = s.sidebar_index.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => {
-                s.sidebar_index = s.sidebar_index.saturating_add(1).min(sidebar_max(s));
-            }
-            KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l') => {
+            KeyCode::Char(c @ '1'..='6') => {
                 let order = [S::Workspaces, S::Sessions, S::Backend, S::Models, S::Modes, S::Commands];
-                let at = order.iter().position(|x| *x == s.sidebar_section).unwrap_or(0);
-                let forward = matches!(code, KeyCode::Right | KeyCode::Char('l'));
-                let step = if forward { 1 } else { order.len() - 1 };
-                s.sidebar_section = order[(at + step) % order.len()];
-                s.sidebar_index = 0;
+                self.s.sidebar_section = order[(c as u8 - b'1') as usize];
+                self.s.sidebar_index = 0;
             }
+            KeyCode::Up | KeyCode::Char('k') => self.s.sidebar_index = self.s.sidebar_index.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.s.sidebar_index = self.s.sidebar_index.saturating_add(1).min(sidebar_max(self.s));
+            }
+            KeyCode::Left | KeyCode::Char('h') => self.sidebar_section_step(false),
+            KeyCode::Right | KeyCode::Char('l') => self.sidebar_section_step(true),
+            KeyCode::Char('n') => self.slash("/new"),
+            KeyCode::Char('s') => self.slash("/sync"),
+            KeyCode::Char('c') => self.slash("/cloud save"),
+            KeyCode::Char('i') => Mode::Composer.enter(self.s),
             // Meissa's command list is filtered (`App::refresh`), so run commands by name.
-            KeyCode::Enter if s.sidebar_section == S::Commands => {
-                if let Some(c) = s.slash_commands.get(s.sidebar_index) {
+            KeyCode::Enter if self.s.sidebar_section == S::Commands => {
+                if let Some(c) = self.s.slash_commands.get(self.s.sidebar_index) {
                     let line = format!("/{}", c.name);
                     self.slash(&line);
                 }
             }
             KeyCode::Enter => {
-                let (section, index) = (s.sidebar_section, s.sidebar_index);
+                let (section, index) = (self.s.sidebar_section, self.s.sidebar_index);
                 self.cmd(Cmd::Sidebar(section, index));
             }
             _ => {}

@@ -30,6 +30,8 @@ the Linux desktop entry start Meissa in a console, and the macOS app opens it in
 src/main.rs        CLI, terminal setup, the event loop (keys, mouse, engine wake-ups, 100 ms tick)
 src/app.rs         ★ App: the engine tab handle + Meissa's UI fields; refresh() / commit()
 src/keys.rs        Deck's key handlers on the merged view; engine work becomes `Cmd`s (Effect)
+src/mode.rs        Acrux's mode system (Composer, Conversation, Sidebar, Inspector, Settings),
+                   derived from state, with `/<name>-mode` commands and the 1-line mode guide strip
 src/settings.rs    Acrux's tabbed Settings sheet (General, Look, Conversation, Agents, Sync, About):
                    edits shared `AppConfig` (`config.toml`) and applicable `Prefs` fields (`prefs.toml`
                    via `Prefs::update`)

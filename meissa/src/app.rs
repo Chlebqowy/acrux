@@ -105,9 +105,12 @@ impl App {
                 view.config = config.clone();
             }
         }
-        // Acrux's own UI commands (tabs, editor, terminal, ...) have no meaning here.
+        // Acrux's own UI commands (tabs, editor, terminal, ...) have no meaning here,
+        // except the four mode commands Meissa shares.
         view.slash_commands.retain(|c| {
-            self.native.contains(&c.name) || acrux::ui::commands::find(&format!("/{}", c.name)).is_none()
+            self.native.contains(&c.name)
+                || crate::mode::Mode::from_slash(&format!("/{}", c.name)).is_some()
+                || acrux::ui::commands::find(&format!("/{}", c.name)).is_none()
         });
         // No hue animation: the linked-mode shift snaps to its target.
         view.link_hue_current = view.link_hue_target;
