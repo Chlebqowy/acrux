@@ -185,8 +185,8 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
     let mut save = false;
     let mut asked = None;
 
-    let w = (screen.width() - 24.0).min(WIDTH);
-    let h = (screen.height() * 0.9).min(HEIGHT);
+    let w = (screen.width() - 24.0).min(WIDTH).round();
+    let h = (screen.height() * 0.9).min(HEIGHT).round();
     let rect = Rect::from_min_size(pos2(screen.center().x - w / 2.0, screen.center().y - h / 2.0).round(), vec2(w, h));
     let area_id = Id::unique("acrux-settings-area");
     egui::Area::new(area_id)

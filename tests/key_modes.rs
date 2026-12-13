@@ -553,3 +553,22 @@ fn shrink_window_terminal_mode_lays_guide_in_two_columns() {
     let editor_morph = acrux::ui::mode::guide_cards(&w.ctx)[0];
     assert!((editor_shrink.width() - editor_morph.width()).abs() < 1.0);
 }
+
+#[test]
+fn tiny_tool_panes_recover_the_guide_when_resized() {
+    let mut w = Window::new();
+    for (key, mode) in [(Key::E, Mode::Editor), (Key::F, Mode::Files), (Key::J, Mode::Terminal)] {
+        w.press(key, CTRL_SHIFT);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(320.0, 200.0));
+        for _ in 0..3 {
+            w.time += 0.5;
+            let input = RawInput { screen_rect: Some(screen), time: Some(w.time), ..Default::default() };
+            w.ctx.run_ui(input, |ui| w.app.frame_ui(ui)).textures_delta.clear();
+        }
+        assert_eq!(w.mode(), mode);
+        assert!(acrux::ui::mode::guide_cards(&w.ctx).is_empty());
+        w.run(Vec::new());
+        w.run(Vec::new());
+        assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+    }
+}

@@ -323,7 +323,14 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
         bounds.and_then(|b| b.queue_top).map_or(stream_bottom, |qt| stream_bottom.min(qt - gap))
     };
     let height = bottom - top;
-    if height < ui.spacing().interact_size.y {
+    // A title-only tool guide obscures the workspace without showing any keys.
+    let tool_min = if always {
+        let second = detail.as_ref().map_or(0.0, KeyCard::min_height);
+        if beside { switch.min_height().max(second) } else { switch.min_height() + gap + second }
+    } else {
+        0.0
+    };
+    if height < ui.spacing().interact_size.y.max(tool_min) {
         clear_guide(ui.ctx());
         return;
     }

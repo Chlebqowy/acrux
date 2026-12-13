@@ -133,6 +133,8 @@ fn check_compact_actions(size: Vec2) {
             let input = RawInput { screen_rect: Some(screen), events, predicted_dt: 0.25, ..Default::default() };
             let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
             output.textures_delta.clear();
+            assert!(!output.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.text() == "Unaligned")), "{size:?}");
             visible = output.shapes.iter().filter_map(|s| match &s.shape {
                 egui::Shape::Text(t) if screen.intersect(s.clip_rect).contains_rect(t.visual_bounding_rect()) =>
                     Some(t.galley.text().to_owned()),

@@ -41,7 +41,7 @@ const FIELD_INSET: f32 = 1.0 + S3;
 
 fn disclaimer_galley(ui: &Ui, width: f32, colour: Color32, compact: bool) -> std::sync::Arc<egui::Galley> {
     let font = crate::ui::fonts::sans(crate::ui::fonts::Weight::W400, 10.5);
-    let text = if compact { "AI can make mistakes. Verify answers." } else { crate::ui::tos::AI_CHAT_DISCLAIMER };
+    let text = if compact { "AI can make mistakes. Verify." } else { crate::ui::tos::AI_CHAT_DISCLAIMER };
     let job = LayoutJob::simple(text.to_owned(), font, colour, width);
     ui.fonts_mut(|f| f.layout_job(job))
 }
@@ -78,7 +78,7 @@ pub struct Layout {
 
 impl Layout {
     pub fn conversation_bottom(&self) -> f32 {
-        self.rect.top() - GAP
+        self.rect.top() - if self.compact { super::style::S1 } else { GAP }
     }
 }
 
@@ -253,7 +253,8 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     let text_rect = Rect::from_min_max(inner.min, pos2(stop_rect.left() - S2, inner.bottom()));
     let field = input_surface(ui, t, look.theme, text_rect, focused.then_some(line));
     let placeholder = if connected {
-        format!("Message {}", agent_short(s.backend))
+        let hint = format!("Message {}", agent_short(s.backend));
+        if INPUT.galley(ui, &hint, t.muted).size().x > field.width() { "Message".to_owned() } else { hint }
     } else {
         "Connect to send a prompt…".to_owned()
     };

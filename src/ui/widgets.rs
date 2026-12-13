@@ -316,6 +316,14 @@ pub struct KeyCard {
 }
 
 impl KeyCard {
+    /// Height needed for the title and at least the first shortcut.
+    pub(super) fn min_height(&self) -> f32 {
+        let row = self.columns.iter().filter_map(|c| c.rows.first())
+            .map(|(key, label)| key.size().y.max(label.size().y))
+            .fold(0.0, f32::max);
+        (2.0 * CARD_PAD + self.title.size().y + 2.0 * CARD_ROW_GAP + row).min(self.size.y)
+    }
+
     /// At most `max_w` wide (and inside the window): long titles, keys and descriptions wrap.
     pub fn lay(ui: &Ui, title: &str, rows: &[(&str, &str)], max_w: f32, t: &Tokens) -> Self {
         Self::lay_columns(ui, title, rows, max_w, 1, t)
