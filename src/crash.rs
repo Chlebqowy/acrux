@@ -29,7 +29,8 @@ fn append(dir: &Path, report: &str) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(FILE);
     if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
-        fs::rename(&path, dir.join(format!("{FILE}.1")))?;
+        // A locked backup must not prevent recording the current crash.
+        let _ = fs::rename(&path, dir.join(format!("{FILE}.1")));
     }
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut file = fs::OpenOptions::new().create(true).append(true).open(path)?;
@@ -51,6 +52,15 @@ pub fn read(dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_rotation_still_records_the_latest_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("crash.log.1")).unwrap();
+        append(dir.path(), &"x".repeat(MAX_BYTES as usize)).unwrap();
+        append(dir.path(), "latest").unwrap();
+        assert!(read(dir.path()).contains("latest"));
+    }
 
     #[test]
     fn appends_rotates_and_reads() {
