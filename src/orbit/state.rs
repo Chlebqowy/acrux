@@ -1525,8 +1525,8 @@ impl AppState {
             .iter()
             .rposition(breaks_thought_group)
             .map_or(0, |i| i + 1);
-        for i in start..self.items.len() {
-            match &self.items[i] {
+        for (i, item) in self.items.iter().enumerate().skip(start) {
+            match item {
                 StreamItem::Assistant { thought, markdown, .. } => {
                     if !thought.trim().is_empty() {
                         return Some(i);
