@@ -285,10 +285,18 @@ fn git_paths(cwd: &Path, args: &[&str]) -> Option<Vec<String>> {
 fn parse_git_paths(text: &str, nul_terminated: bool) -> Vec<String> {
     // Only rev-parse emits a single line. Git paths can themselves contain newlines.
     if nul_terminated {
-        return text.split('\0').filter(|s| !s.is_empty()).map(ToOwned::to_owned).collect();
+        return text
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
     }
     let root = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).unwrap_or(text);
-    if root.is_empty() { Vec::new() } else { vec![root.to_owned()] }
+    if root.is_empty() {
+        Vec::new()
+    } else {
+        vec![root.to_owned()]
+    }
 }
 
 fn walk_files(root: &Path, limit: usize, max_depth: usize) -> Vec<PathBuf> {
