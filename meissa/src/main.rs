@@ -10,6 +10,7 @@ mod markdown;
 mod mode;
 mod screenshot;
 mod settings;
+mod shortcuts;
 mod theme;
 mod ui;
 

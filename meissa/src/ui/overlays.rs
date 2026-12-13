@@ -384,19 +384,19 @@ pub fn render_setup_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-pub fn render_keybinds_modal(frame: &mut Frame, area: Rect, state: &AppState) {
+pub fn render_keybinds_modal(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    overrides: &std::collections::BTreeMap<String, String>,
+) {
     let themed = crate::theme::of(state);
     let t = &themed;
-    let w = area.width.saturating_sub(6).clamp(56, 76);
-    let h = area.height.saturating_sub(4).clamp(16, 32);
+    let w = area.width.saturating_sub(6).clamp(60, 82);
+    let h = area.height.saturating_sub(4).clamp(16, 34);
     let x = area.x + (area.width.saturating_sub(w)) / 2;
     let y = area.y + (area.height.saturating_sub(h)) / 2;
-    let modal = Rect {
-        x,
-        y,
-        width: w,
-        height: h,
-    };
+    let modal = Rect { x, y, width: w, height: h };
 
     frame.render_widget(Clear, modal);
     let block = Block::default()
@@ -408,71 +408,102 @@ pub fn render_keybinds_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_widget(block, modal);
 
     let max_w = inner.width as usize;
+    // Grouped in Acrux's section order (Mode switching, Globals, Composer, Conversation,
+    // Sidebar, Inspector, Settings, Prompt editing) for the panes Meissa has.
     let groups: &[(&str, &[(&str, &str)])] = &[
         (
-            "Navigation & Layout",
+            "Mode switching",
             &[
-                ("Command palette", "Ctrl+P"),
-                ("All keybindings cheatsheet", "F1 / /keys"),
-                ("Toggle left sidebar", "Ctrl+B"),
-                ("Toggle right inspector", "Ctrl+I"),
-                ("Cycle theme", "Ctrl+T"),
-                ("Cycle pane focus (Composer/Stream/Insp/Sidebar)", "Tab"),
-                ("Cycle sidebar sections (Workspaces/Sessions/…)", "← / → (in sidebar)"),
-                ("Navigate items in sidebar / inspector", "↑ / ↓ (j / k) · Enter"),
-                ("Scroll stream / modals", "PageUp/Dn · Wheel"),
-                ("Stream: newest / top", "G · End / g · Home"),
+                ("Composer mode (/composer-mode)", "Ctrl+L · Ctrl+Shift+Space"),
+                ("Conversation mode (/conversation-mode)", "Ctrl+Shift+M"),
+                ("Sidebar mode (/sidebar-mode)", "Ctrl+B"),
+                ("Inspector mode (/inspector-mode)", "Ctrl+I"),
+                ("Settings mode (/settings)", "Ctrl+,"),
+                ("Workspace picker (/workspace)", "Ctrl+Shift+O · Ctrl+D"),
             ],
         ),
         (
-            "Pickers & Setup",
+            "Globals",
             &[
-                ("Switch workspace picker (or /cd <path>)", "Ctrl+D / /workspace"),
-                ("Visual Settings & Defaults editor", "Ctrl+, / /settings"),
-                ("Select agent engine (agy/claude/codex/local)", "Ctrl+G"),
-                ("Select model", "Ctrl+M"),
-                ("Select mode", "Ctrl+O"),
-                ("Select reasoning effort", "Ctrl+E"),
-                ("Resume conversation picker", "Ctrl+S / /resume"),
-                ("Agent Setup & Auth Manager", "Ctrl+U / /setup"),
+                ("Keybindings sheet (/keys)", "F1"),
+                ("Expand or collapse current item (/fold)", "Ctrl+."),
+                ("Command palette", "Ctrl+Shift+P · Ctrl+P"),
+                ("Show or hide sidebar (/sidebar)", "Ctrl+Shift+B"),
+                ("Show or hide inspector (/inspector)", "Ctrl+Shift+I"),
+                ("Next / previous theme (/theme)", "Ctrl+T · Ctrl+Shift+T"),
+                ("Cycle pane focus", "Tab / Shift+Tab"),
+                ("Quit Meissa (/exit)", "Ctrl+Q"),
             ],
         ),
         (
-            "Agent Control & Macros",
+            "Composer mode",
             &[
-                ("Halt active agent turn", "Alt+X / /halt"),
-                ("Cancel active turn / close modal", "Esc"),
-                ("Rollover macro (handoff → new → pickup)", "Ctrl+H / /rollover"),
-                ("Pause & save all work / Resume checkpoint", "Alt+Z / /pause"),
-                ("Expand / collapse latest thinking trace", "Ctrl+R"),
-                ("Quit Meissa", "Ctrl+Q / /exit"),
+                ("Send or queue / Newline", "Enter / Shift+Enter"),
+                ("Resend unseen messages", "Alt+Enter / Ctrl+Enter"),
+                ("Stop turn, or leave to Conversation", "Esc"),
+                ("Halt active turn (/halt)", "Alt+X"),
+                ("Choose agent (/backend)", "Ctrl+G"),
+                ("Antigravity / Claude / Codex / Local / Kimi", "Alt+1 2 3 4 9"),
+                ("Check for agents again", "Shift+F5"),
+                ("Model / Mode / Reasoning effort", "Ctrl+M · Ctrl+O · Ctrl+E"),
+                ("New session (/new) · Resume (/resume)", "Ctrl+N · Ctrl+S"),
+                ("Agent Setup & Auth (/setup)", "Ctrl+U"),
+                ("Pause or resume work (/pause)", "Alt+Z"),
+                ("Rollover macro (/rollover)", "Ctrl+H"),
+                ("Links: share, pair, peers, RC (/remote)", "Ctrl+Shift+L · Ctrl+Y"),
+                ("Copy phone link URL", "Ctrl+Shift+R"),
+                ("Cloud save / sync / status / init / next", "Alt+S · Ctrl+Shift+G · Alt+T I L"),
             ],
         ),
         (
-            "Permissions & Mobile Remote",
+            "Conversation mode",
             &[
-                ("Allow tool once / quick allow", "y / Ctrl+K"),
-                ("Always allow tool", "a"),
-                ("Deny tool call", "n"),
-                ("Links: share, pair, peers, Remote Control", "Ctrl+Y"),
-                ("Share this session / stop", "/remote"),
-                ("Connect to a device (pairing link or URL)", "/connect"),
-                ("Back to this computer's agent", "/reconnect"),
+                ("Scroll up / down", "↑ ↓ · k j · PageUp/Dn"),
+                ("Jump to top / latest", "g / Home · G / End · Alt+PgUp/Dn"),
+                ("Previous / next tool", "[ / ] · Alt+K / Alt+J"),
+                ("Toggle selected tool", "o / Enter / Space · Alt+O"),
+                ("Show or hide latest thinking (/thought)", "t · Ctrl+R"),
+                ("Copy latest reply", "c / Shift+C"),
+                ("Allow once / Always allow / Deny", "y / a / n · Alt+Y / A / N · Ctrl+K"),
+                ("Back to Composer mode", "i / Esc"),
             ],
         ),
         (
-            "Windows Prompt Editing",
+            "Sidebar mode",
             &[
-                ("Send prompt / Newline", "Enter / Shift+Enter"),
-                ("Send unseen messages immediately", "Alt+Enter / Ctrl+Enter"),
-                ("Copy prompt (or latest agent output)", "Ctrl+C"),
-                ("Cut prompt to clipboard", "Ctrl+X"),
-                ("Paste from clipboard", "Ctrl+V"),
-                ("Undo / Redo prompt edit", "Ctrl+Z / Ctrl+Shift+Z"),
+                ("Jump to section (Workspaces…Commands)", "1 … 6"),
+                ("Previous / next section", "← → · h l · Tab / Shift+Tab"),
+                ("Choose row / activate", "↑ ↓ · k j · Enter"),
+                ("New session / Sync / Cloud save", "n · s · c"),
+                ("Back to Composer mode", "i / Esc"),
+            ],
+        ),
+        (
+            "Inspector mode",
+            &[
+                ("Choose tool", "↑ ↓ · k j"),
+                ("Toggle tool details", "Enter / Space"),
+                ("Refresh usage limits", "r"),
+                ("Back to Composer mode", "i / Esc"),
+            ],
+        ),
+        (
+            "Settings mode",
+            &[
+                ("Switch / jump to Settings tab", "Tab / Shift+Tab · 1 … 6"),
+                ("Select row / adjust value", "↑ ↓ · k j · ← → · h l"),
+                ("Edit text value / activate / close", "Enter / Space · Esc"),
+            ],
+        ),
+        (
+            "Prompt editing",
+            &[
+                ("Copy / cut / paste", "Ctrl+C / X / V"),
+                ("Undo / redo", "Ctrl+Z / Ctrl+Shift+Z"),
                 ("Jump word left / right", "Ctrl+← / Ctrl+→"),
                 ("Delete word back / forward", "Ctrl+Bksp / Ctrl+Del"),
                 ("Start / end of line (or prompt)", "Home/End · Ctrl+Home/End"),
-                ("Recall previous / next sent prompt", "↑ / ↓ (at edge)"),
+                ("Recall sent prompts", "↑ / ↓ (at edge)"),
             ],
         ),
     ];
@@ -503,14 +534,15 @@ pub fn render_keybinds_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                 .add_modifier(Modifier::BOLD),
         )));
         for (action, keys) in *rows {
-            let left = truncate_ellipsis(action, max_w.saturating_sub(keys.len() + 4));
-            let gap = max_w.saturating_sub(2 + left.chars().count() + keys.len());
+            let shown = crate::shortcuts::display_key(keys, overrides);
+            let left = truncate_ellipsis(action, max_w.saturating_sub(shown.chars().count() + 4));
+            let gap = max_w.saturating_sub(2 + left.chars().count() + shown.chars().count());
             body.push(Line::from(vec![
                 Span::raw("  "),
                 Span::styled(left, Style::default().fg(t.text)),
                 Span::raw(" ".repeat(gap.max(1))),
                 Span::styled(
-                    (*keys).to_string(),
+                    shown,
                     Style::default()
                         .fg(t.text_secondary)
                         .add_modifier(Modifier::BOLD),

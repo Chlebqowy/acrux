@@ -194,7 +194,7 @@ fn render_inner(frame: &mut Frame, state: &AppState, settings: &crate::settings:
 
     // Keybindings cheatsheet modal (F1 / /keys / /help)
     if state.show_keybinds {
-        overlays::render_keybinds_modal(frame, area, state);
+        overlays::render_keybinds_modal(frame, area, state, &settings.prefs.shortcuts);
     }
 
     // Visual Settings & Defaults modal (Ctrl+, / /settings / /config)

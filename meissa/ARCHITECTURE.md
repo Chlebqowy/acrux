@@ -35,6 +35,8 @@ src/mode.rs        Acrux's mode system (Composer, Conversation, Sidebar, Inspect
 src/settings.rs    Acrux's tabbed Settings sheet (General, Look, Conversation, Agents, Sync, About):
                    edits shared `AppConfig` (`config.toml`) and applicable `Prefs` fields (`prefs.toml`
                    via `Prefs::update`)
+src/shortcuts.rs   Honours Acrux's saved shortcut overrides (`prefs.toml` `shortcuts`) in Meissa's
+                   key dispatch and F1 Keys sheet
 src/links.rs       Links sheet state and keys (Ctrl+Y): sharing + pairing, saved peers, Claude RC
 src/theme.rs       Acrux's theme with ratatui colours (a mirror struct + wrapped helpers)
 src/icon.rs        the icon on the home screen via ratatui-image (thread-local picker + cache)

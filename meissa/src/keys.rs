@@ -67,7 +67,59 @@ impl Keys<'_> {
         self.cmd(Cmd::Permission(kinds.to_vec()));
     }
 
+    fn switch_agent(&mut self, kind: BackendKind) {
+        self.cmd(Cmd::Pick(
+            PickerKind::Backend,
+            acrux::orbit::state::PickerOption {
+                id: kind.short_label().to_string(),
+                label: kind.label().to_string(),
+                description: String::new(),
+                active: false,
+                restricted: false,
+            },
+        ));
+    }
+
+    fn fold_current(&mut self) {
+        match Mode::of(self.s) {
+            Mode::Inspector => {
+                if let Some(t) = self.s.tools.get(self.s.inspector_tool_index) {
+                    let id = t.id.clone();
+                    self.cmd(Cmd::ToggleTool(id));
+                }
+            }
+            Mode::Composer | Mode::Conversation => {
+                if let Some(i) = last_thought(self.s) {
+                    self.cmd(Cmd::ToggleThought(i));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn copy_remote_url(&mut self) {
+        let copied = self
+            .s
+            .remote_link
+            .as_deref()
+            .or(self.s.remote_url.as_deref())
+            .is_some_and(clipboard_set);
+        self.s.set_toast(if copied {
+            "Copied the phone link URL"
+        } else {
+            "No phone link URL to copy (start sharing first)"
+        });
+    }
+
     pub fn key(&mut self, key: KeyEvent) {
+        let key = if self.s.show_settings || self.s.show_setup || self.links.open || self.s.active_picker.is_some() || self.s.show_palette {
+            key
+        } else {
+            match crate::shortcuts::remap(key, &self.settings.prefs.shortcuts) {
+                Some(k) => k,
+                None => return,
+            }
+        };
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -111,11 +163,62 @@ impl Keys<'_> {
             return;
         }
 
+        // Shift+F5 checks for installed agents again (Acrux parity).
+        if key.code == KeyCode::F(5) && shift && !ctrl && !alt {
+            self.s.set_toast("Checking installed agents…");
+            self.cmd(Cmd::DetectAgents);
+            return;
+        }
+
         if alt {
             match key.code {
                 KeyCode::Char('x') | KeyCode::Char('X') => return self.cmd(Cmd::Halt),
                 KeyCode::Char('z') | KeyCode::Char('Z') => return self.cmd(Cmd::Palette("toggle_pause".into())),
                 KeyCode::Enter => return self.cmd(Cmd::ResendUnseen),
+                KeyCode::Char('1') => return self.switch_agent(BackendKind::Agy),
+                KeyCode::Char('2') => return self.switch_agent(BackendKind::Claude),
+                KeyCode::Char('3') => return self.switch_agent(BackendKind::Codex),
+                KeyCode::Char('4') => return self.switch_agent(BackendKind::Local),
+                KeyCode::Char('9') => return self.switch_agent(BackendKind::Kimi),
+                KeyCode::Char('s') | KeyCode::Char('S') => return self.slash("/cloud save"),
+                KeyCode::Char('t') | KeyCode::Char('T') => return self.slash("/cloud status"),
+                KeyCode::Char('i') | KeyCode::Char('I') => return self.slash("/cloud init"),
+                KeyCode::Char('l') | KeyCode::Char('L') => return self.slash("/cloud next"),
+                KeyCode::Char('k') | KeyCode::Char('K') => {
+                    self.s.inspector_tool_index = self.s.inspector_tool_index.saturating_sub(1);
+                    return;
+                }
+                KeyCode::Char('j') | KeyCode::Char('J') => {
+                    if self.s.inspector_tool_index + 1 < self.s.tools.len() {
+                        self.s.inspector_tool_index += 1;
+                    }
+                    return;
+                }
+                KeyCode::Char('o') | KeyCode::Char('O') => {
+                    if let Some(t) = self.s.tools.get(self.s.inspector_tool_index) {
+                        let id = t.id.clone();
+                        self.cmd(Cmd::ToggleTool(id));
+                    }
+                    return;
+                }
+                KeyCode::Char('y') | KeyCode::Char('Y') if self.s.pending_permission.is_some() => {
+                    return self.answer(&["allow_once", "allow_always"]);
+                }
+                KeyCode::Char('a') | KeyCode::Char('A') if self.s.pending_permission.is_some() => {
+                    return self.answer(&["allow_always", "allow_once"]);
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') if self.s.pending_permission.is_some() => {
+                    return self.answer(&["reject_once", "reject_always"]);
+                }
+                KeyCode::PageUp => {
+                    self.s.stream_auto_follow = false;
+                    self.s.stream_scroll = 0;
+                    return;
+                }
+                KeyCode::PageDown => {
+                    self.s.stream_auto_follow = true;
+                    return;
+                }
                 _ => {}
             }
         }
@@ -261,7 +364,8 @@ impl Keys<'_> {
             KeyCode::Backspace if composer => self.s.delete_word_backward(),
             KeyCode::Delete if composer => self.s.delete_word_forward(),
             // Mode switching (Acrux parity)
-            KeyCode::Char('l' | 'L') => {
+            KeyCode::Char('L') | KeyCode::Char('l') if shift => self.open_links(),
+            KeyCode::Char('l') => {
                 self.close_modals();
                 Mode::Composer.enter(self.s);
             }
@@ -291,6 +395,11 @@ impl Keys<'_> {
                     Mode::Inspector.enter(self.s);
                 }
             }
+            KeyCode::Char('.') => self.fold_current(),
+            KeyCode::Char('n') => self.slash("/new"),
+            KeyCode::Char('G') | KeyCode::Char('g') if shift => self.slash("/sync"),
+            KeyCode::Char('O') | KeyCode::Char('o') if shift => self.open_picker(PickerKind::Workspace),
+            KeyCode::Char('R') | KeyCode::Char('r') if shift => self.copy_remote_url(),
             KeyCode::Char('h') => self.cmd(Cmd::Palette("rollover_session".into())),
             KeyCode::Char('T') | KeyCode::Char('t') if shift => {
                 let prev = self.s.config.theme_mode.cycle(-1);
@@ -320,7 +429,7 @@ impl Keys<'_> {
             KeyCode::Char('d') | KeyCode::Char('D') => self.open_picker(PickerKind::Workspace),
             KeyCode::Char('s') => self.open_picker(PickerKind::Session),
             KeyCode::Char('y') => self.open_links(),
-            KeyCode::Char('p') => {
+            KeyCode::Char('P' | 'p') => {
                 let open = !self.s.show_palette;
                 self.s.active_picker = None;
                 self.s.show_palette = open;
