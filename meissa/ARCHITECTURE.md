@@ -43,6 +43,7 @@ src/icon.rs        the icon on the home screen via ratatui-image (thread-local p
 src/markdown.rs    CommonMark/GFM renderer (pulldown-cmark) + syntect code cards
 src/screenshot.rs  TestBackend -> PNG in the terminal font (JetBrainsMono Nerd Font), border audit
 src/clipboard.rs   system clipboard through OS tools
+src/workspace.rs   Workspace picker path input, disk folder suggestions, and Tab completion
 src/ui/            Deck's renderers: mod (shell, breakpoints, COLUMN, BUSY), sidebar, stream,
                    turn (skills / subagents / files modified under each turn), composer,
                    inspector, statusbar, overlays (palette, pickers, setup, keys), settings, links (QR)

@@ -13,6 +13,7 @@ mod settings;
 mod shortcuts;
 mod theme;
 mod ui;
+mod workspace;
 
 // Deck's UI reads these as `crate::state`, `crate::acp`, ...: they are Acrux's engine now.
 pub use acrux::orbit::{acp, backend, config, demo, state, usage};

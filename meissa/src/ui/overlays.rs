@@ -134,8 +134,10 @@ pub fn render_picker_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     };
     let themed = crate::theme::of(state);
     let t = &themed;
-    let opts = state.picker_options();
-    let w = area.width.saturating_sub(8).clamp(48, 68);
+    let is_workspace = kind == crate::state::PickerKind::Workspace;
+    let opts = crate::keys::picker_options(state);
+    let max_modal_w = if is_workspace { 76 } else { 68 };
+    let w = area.width.saturating_sub(8).clamp(48, max_modal_w);
     let visible_rows = opts.len().clamp(1, 10) as u16;
     let h = (visible_rows + 9).min(area.height.saturating_sub(4));
     let x = area.x + (area.width.saturating_sub(w)) / 2;
@@ -178,19 +180,38 @@ pub fn render_picker_modal(frame: &mut Frame, area: Rect, state: &AppState) {
         Span::styled(counter, Style::default().fg(t.text_muted)),
     ]));
 
-    // Filter input
-    let q_span = if state.picker_query.is_empty() {
-        Span::styled("Type to filter…", Style::default().fg(t.text_muted))
+    // Filter / path input (tail-scrolled so the end being typed stays visible)
+    let mut input_spans = vec![Span::styled(
+        "› ",
+        Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+    )];
+    if state.picker_query.is_empty() {
+        let placeholder = if is_workspace {
+            "Type a path or filter workspaces…"
+        } else {
+            "Type to filter…"
+        };
+        input_spans.push(Span::styled(
+            truncate_ellipsis(placeholder, max_w.saturating_sub(2)),
+            Style::default().fg(t.text_muted),
+        ));
     } else {
-        Span::styled(
-            state.picker_query.clone(),
+        let avail = max_w.saturating_sub(3).max(1);
+        let chars: Vec<char> = state.picker_query.chars().collect();
+        let shown = if chars.len() > avail {
+            let keep = avail.saturating_sub(1);
+            let tail: String = chars[chars.len() - keep..].iter().collect();
+            format!("…{tail}")
+        } else {
+            state.picker_query.clone()
+        };
+        input_spans.push(Span::styled(
+            shown,
             Style::default().fg(t.text).add_modifier(Modifier::BOLD),
-        )
-    };
-    lines.push(Line::from(vec![
-        Span::styled("› ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
-        q_span,
-    ]));
+        ));
+        input_spans.push(Span::styled("▍", Style::default().fg(t.accent)));
+    }
+    lines.push(Line::from(input_spans));
     lines.push(Line::from(Span::styled(
         "─".repeat(max_w),
         Style::default().fg(t.border),
@@ -198,9 +219,16 @@ pub fn render_picker_modal(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let list_cap = inner.height.saturating_sub(5).max(1) as usize;
     if opts.is_empty() {
+        let (msg, col) = if is_workspace
+            && let Some(missing) = crate::workspace::missing_local_path(state)
+        {
+            (format!("Folder not found: {missing}"), t.warning)
+        } else {
+            (format!("No matches for '{}'", state.picker_query), t.text_muted)
+        };
         lines.push(Line::from(Span::styled(
-            format!("No matches for '{}'", state.picker_query),
-            Style::default().fg(t.text_muted),
+            truncate_ellipsis(&msg, max_w),
+            Style::default().fg(col),
         )));
     } else {
         let sel = state.picker_idx.min(opts.len().saturating_sub(1));
@@ -252,8 +280,13 @@ pub fn render_picker_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     lines.push(Line::from(""));
+    let footer = if is_workspace {
+        "↑/↓ select · Tab complete · Ctrl+V paste · Enter open · Esc close"
+    } else {
+        "↑/↓ navigate  ·  Enter select  ·  Esc close"
+    };
     lines.push(Line::from(Span::styled(
-        "↑/↓ navigate  ·  Enter select  ·  Esc close",
+        truncate_ellipsis(footer, max_w),
         Style::default().fg(t.text_muted),
     )));
 

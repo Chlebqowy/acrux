@@ -163,6 +163,15 @@ impl Keys<'_> {
             return;
         }
 
+        if self.s.active_picker.is_some() {
+            if ctrl && matches!(key.code, KeyCode::Char('q' | 'Q')) {
+                self.s.should_quit = true;
+            } else {
+                self.picker_key(key);
+            }
+            return;
+        }
+
         // Shift+F5 checks for installed agents again (Acrux parity).
         if key.code == KeyCode::F(5) && shift && !ctrl && !alt {
             self.s.set_toast("Checking installed agents…");
@@ -227,10 +236,6 @@ impl Keys<'_> {
             return;
         }
 
-        if self.s.active_picker.is_some() {
-            self.picker_key(key);
-            return;
-        }
         if self.s.show_palette {
             self.palette_key(key);
             return;
@@ -716,25 +721,65 @@ impl Keys<'_> {
 
     fn picker_key(&mut self, key: KeyEvent) {
         let s = &mut *self.s;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let opts = picker_options(s);
         match key.code {
             KeyCode::Esc => s.active_picker = None,
             KeyCode::Up => s.picker_idx = s.picker_idx.saturating_sub(1),
-            KeyCode::Down if s.picker_idx + 1 < s.picker_options().len() => s.picker_idx += 1,
+            KeyCode::Down if s.picker_idx + 1 < opts.len() => s.picker_idx += 1,
+            KeyCode::PageUp => s.picker_idx = s.picker_idx.saturating_sub(6),
+            KeyCode::PageDown if !opts.is_empty() => {
+                s.picker_idx = (s.picker_idx + 6).min(opts.len() - 1);
+            }
+            KeyCode::Tab if s.active_picker == Some(PickerKind::Workspace) => {
+                if let Some(next) = crate::workspace::complete_query(s, &opts) {
+                    s.picker_query = next;
+                    s.picker_idx = 0;
+                }
+            }
+            KeyCode::Backspace if ctrl => {
+                crate::workspace::pop_segment(&mut s.picker_query);
+                s.picker_idx = 0;
+            }
+            KeyCode::Char('w' | 'W') if ctrl => {
+                crate::workspace::pop_segment(&mut s.picker_query);
+                s.picker_idx = 0;
+            }
+            KeyCode::Char('u' | 'U') if ctrl => {
+                s.picker_query.clear();
+                s.picker_idx = 0;
+            }
+            KeyCode::Char('v' | 'V') if ctrl => {
+                if let Some(txt) = clipboard_get() {
+                    let line = txt.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+                    if !line.is_empty() {
+                        s.picker_query.push_str(line);
+                        s.picker_idx = 0;
+                    }
+                }
+            }
             KeyCode::Backspace => {
                 s.picker_query.pop();
                 s.picker_idx = 0;
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c) if !ctrl && !alt => {
                 s.picker_query.push(c);
                 s.picker_idx = 0;
             }
             KeyCode::Enter => {
                 let Some(kind) = s.active_picker else { return };
-                let chosen = s.picker_options().get(s.picker_idx).cloned();
-                s.active_picker = None;
+                let chosen = opts.get(s.picker_idx.min(opts.len().saturating_sub(1))).cloned();
                 if let Some(opt) = chosen {
+                    s.active_picker = None;
                     s.stream_auto_follow = true;
                     self.cmd(Cmd::Pick(kind, opt));
+                } else if kind == PickerKind::Workspace
+                    && let Some(missing) = crate::workspace::missing_local_path(s)
+                {
+                    s.set_toast(format!("Folder not found: {missing}"));
+                } else {
+                    s.active_picker = None;
                 }
             }
             _ => {}
@@ -808,7 +853,7 @@ impl Keys<'_> {
         } else if s.show_keybinds {
             s.keybinds_scroll = if up { s.keybinds_scroll.saturating_sub(2) } else { s.keybinds_scroll.saturating_add(2) };
         } else if s.active_picker.is_some() {
-            let len = s.picker_options().len();
+            let len = picker_options(s).len();
             step(&mut s.picker_idx, len);
         } else if s.show_palette {
             let len = palette_items(s).len();
@@ -825,6 +870,15 @@ impl Keys<'_> {
         } else {
             s.stream_scroll = s.stream_scroll.saturating_add(3);
         }
+    }
+}
+
+/// Options for the currently open picker (Workspace adds typed-path and disk suggestions).
+pub fn picker_options(s: &AppState) -> Vec<acrux::orbit::state::PickerOption> {
+    if s.active_picker == Some(PickerKind::Workspace) {
+        crate::workspace::options(s)
+    } else {
+        s.picker_options()
     }
 }
 
@@ -849,4 +903,72 @@ fn last_thought(s: &AppState) -> Option<usize> {
     s.items.iter().rposition(|it| {
         matches!(it, acrux::orbit::state::StreamItem::Assistant { thought, .. } if !thought.is_empty())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use acrux::orbit::config::AppConfig;
+
+    fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn workspace_picker_accepts_typed_path_and_keeps_open_when_missing() {
+        let root = std::env::temp_dir().join(format!(
+            "meissa-keys-ws-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let target = root.join("project-a");
+        std::fs::create_dir_all(&target).unwrap();
+
+        let mut s = AppState::new(root.to_string_lossy().into_owned(), AppConfig::default());
+        s.input_lines = vec!["keep my draft".into()];
+        let mut links = Links::new(true);
+        let mut settings = SettingsSheet::new(true);
+
+        {
+            let mut k = Keys { s: &mut s, codex_models: &[], links: &mut links, settings: &mut settings, out: Vec::new() };
+            k.key(press(KeyCode::Char('d'), KeyModifiers::CONTROL));
+            assert_eq!(k.s.active_picker, Some(PickerKind::Workspace));
+
+            // Type a nonexistent path and press Enter: picker stays open with a toast.
+            let missing = root.join("nope");
+            for c in missing.to_string_lossy().chars() {
+                k.key(press(KeyCode::Char(c), KeyModifiers::NONE));
+            }
+            k.key(press(KeyCode::Enter, KeyModifiers::NONE));
+            assert_eq!(k.s.active_picker, Some(PickerKind::Workspace));
+            assert!(k.out.is_empty());
+            assert!(k.s.toast.as_ref().is_some_and(|(m, _)| m.contains("Folder not found")));
+
+            // Ctrl+U clears the query without opening Agent Setup or touching the composer.
+            k.key(press(KeyCode::Char('u'), KeyModifiers::CONTROL));
+            assert!(k.s.picker_query.is_empty());
+            assert!(!k.s.show_setup);
+            assert_eq!(k.s.input_lines[0], "keep my draft");
+
+            // Type an existing path prefix, Tab-complete, then Enter to switch workspace.
+            let prefix = format!("{}{}pro", root.display(), std::path::MAIN_SEPARATOR);
+            for c in prefix.chars() {
+                k.key(press(KeyCode::Char(c), KeyModifiers::NONE));
+            }
+            k.key(press(KeyCode::Tab, KeyModifiers::NONE));
+            assert!(k.s.picker_query.contains("project-a"));
+
+            k.key(press(KeyCode::Enter, KeyModifiers::NONE));
+            assert_eq!(k.s.active_picker, None);
+            assert!(matches!(
+                k.out.as_slice(),
+                [Effect::Cmd(Cmd::Pick(PickerKind::Workspace, opt))]
+                    if std::path::Path::new(&opt.id) == target.as_path()
+            ));
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
