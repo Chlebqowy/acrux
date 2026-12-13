@@ -446,11 +446,12 @@ impl Tokens {
         } else {
             [l(ramp[1]), l(ramp[2]), l(ramp[3])]
         };
+        let text = foreground(r(theme.text));
         let fx_tokens = fx::Tokens::resolve(
             mode,
             sky_pal.mesh,
             fx_agent,
-            (mode == ThemeMode::Custom).then(|| (c32(r(theme.surface)), c32(r(theme.bg)))),
+            (mode == ThemeMode::Custom).then(|| (c32(r(theme.surface)), c32(r(theme.bg)), text)),
         )
         .with_shape(surface);
         let glass_side_a = if surface.glass_strength <= 0.05 { 0.94 } else { 0.80 };
@@ -464,13 +465,13 @@ impl Tokens {
             raised: with_alpha(l(raised), if surface.glass_strength <= 0.05 { 0.98 } else { 0.92 }),
             overlay: with_alpha(l(blend(raised, mesh[1], 0.2)), 0.97),
             code: with_alpha(l(blend(r(theme.surface_code), mesh[1], if world.is_some() { 0.3 } else { 0.0 })), 0.94),
-            work: WorkColors::new(&theme, world, sky_pal.mesh[0], ramp, l),
+            work: WorkColors::new(&theme, world, sky_pal.mesh[0], ramp, l, text, dark),
             active: l(active),
             active_end: l(blend(active, ramp[3], 0.10)),
             hover: with_alpha(l(blend(r(theme.surface_raised), ramp[1], 0.08)), 0.9),
             border: if mode == ThemeMode::Laptop { l(hex(0x6f6b60)) } else { l(blend(r(theme.border), ramp[2], 0.15)) },
             border_strong: if mode == ThemeMode::Laptop { l(hex(0xb25435)) } else { l(r(theme.border_strong)) },
-            text: foreground(r(theme.text)),
+            text,
             text2: foreground(r(theme.text_secondary)),
             muted: foreground(r(theme.text_muted)),
             on_accent: l(on_accent),
@@ -717,6 +718,9 @@ mod tests {
             theme.text = theme.bg;
             for hue in [0.0, 18.0, 36.0] {
                 let t = Tokens::build(&theme, None, hue, 1.14);
+                for ink in [t.work.terminal_text, t.work.gutter_text, t.work.gutter_current] {
+                    assert!(contrast_ratio(rgb(ink), rgb(t.work.background)) >= 4.5, "{ink:?} on {:?}", t.work.background);
+                }
                 for ink in [t.text, t.text2, t.muted, t.accent, t.accent_strong, t.info, t.success, t.warning, t.danger] {
                     assert!(contrast_ratio(rgb(ink), rgb(t.bg)) >= 4.5, "{ink:?} on {:?}", t.bg);
                 }

@@ -355,10 +355,11 @@ pub struct Tokens {
 impl Tokens {
     /// The tokens of `theme` for the backdrop hues `bg` (`--bg-1..3`, Acrux: the sky's mesh)
     /// and the `agent` colours. Custom uses its own surface colour (`custom_surface`,
-    /// `custom_bg`; Orbit's defaults when `None`).
-    pub fn resolve(theme: ThemeMode, bg: [Color32; 3], agent: [Color32; 3], custom: Option<(Color32, Color32)>) -> Self {
+    /// `custom_bg`, `custom_text`; Orbit's defaults when `None`).
+    pub fn resolve(theme: ThemeMode, bg: [Color32; 3], agent: [Color32; 3], custom: Option<(Color32, Color32, Color32)>) -> Self {
         let rgba = |r, g, b, a: f32| Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8);
         let [b1, _, b3] = bg;
+        let custom_text = custom.map_or(Color32::from_rgb(0xf3, 0xef, 0xfa), |(_, _, text)| text);
         let white = Color32::WHITE;
         let (glass, glass_strong, glass_grad, glass_strong_grad, border, border_strong, scrim, bg) = match theme {
             ThemeMode::Dark => (
@@ -414,8 +415,8 @@ impl Tokens {
                 (g, s, [g, g], [s, s], rgba(145, 153, 170, 0.2), rgba(145, 153, 170, 0.36), rgba(3, 4, 12, 0.62), Color32::from_rgb(0x1f, 0x20, 0x23))
             }
             ThemeMode::Custom => {
-                let (surface, cbg) = custom.unwrap_or((Color32::from_rgb(0x42, 0x3f, 0x50), Color32::from_rgb(0x32, 0x30, 0x3c)));
-                let text = Color32::from_rgb(0xf3, 0xef, 0xfa);
+                let (surface, cbg, _) = custom.unwrap_or((Color32::from_rgb(0x42, 0x3f, 0x50), Color32::from_rgb(0x32, 0x30, 0x3c), custom_text));
+                let text = custom_text;
                 (
                     alpha(surface, 0.86),
                     surface,
@@ -460,7 +461,7 @@ impl Tokens {
                 rgba(153, 158, 171, 0.21),
             ),
             ThemeMode::Custom => {
-                let text = Color32::from_rgb(0xf3, 0xef, 0xfa);
+                let text = custom_text;
                 (alpha(text, 0.08), alpha(text, 0.14), alpha(text, 0.21))
             }
         };

@@ -25,6 +25,8 @@ impl WorkColors {
         left: Color32,
         ramp: [Rgb; 4],
         linked: impl Fn(Rgb) -> Color32,
+        text: Color32,
+        dark: bool,
     ) -> Self {
         let mode = theme.mode;
         let rgb = |value| c32(hex(value));
@@ -33,6 +35,9 @@ impl WorkColors {
         let (background, terminal_text) = if mode == ThemeMode::Laptop {
             // Chlebqowy/dotfiles Laptop: exact #F3E6CA warm paper background and #0A050F ink.
             (linked(hex(0xf3e6ca)), rgb(0x0a050f))
+        } else if mode == ThemeMode::Custom {
+            // A custom palette can be light. Follow its background and resolved ink.
+            (base, text)
         } else if mode.is_dark() {
             (fx::mix(base, rgb(0x070910), 0.55), rgb(0xe6ebff))
         } else {
@@ -46,8 +51,7 @@ impl WorkColors {
             ThemeMode::Laptop => (linked(hex(0xeadbc0)), rgb(0x6f6b60)),
             ThemeMode::LightColor => (fade(Color32::WHITE, 0.56), rgb(0x4b5584)),
             ThemeMode::Custom => {
-                let text = c32(theme.text.rgb());
-                (fade(text, 0.08), fx::color_mix(text, 0.64, base))
+                (fade(linked(theme.surface.rgb()), 0.58), fx::color_mix(text, 0.64, base))
             }
         };
         let (terminal_ansi, gutter_current) = match world {
@@ -98,7 +102,17 @@ impl WorkColors {
                 (ansi, ink)
             }
         };
-        Self { background, terminal_text, terminal_ansi, gutter, gutter_text, gutter_current }
+        let ink = |c: Color32| {
+            if mode != ThemeMode::Custom {
+                return c;
+            }
+            let rgb = |v: Color32| (v.r(), v.g(), v.b());
+            c32(readable(rgb(c), &[rgb(background), rgb(linked(theme.surface.rgb()))], dark))
+        };
+        Self {
+            background, terminal_text, terminal_ansi: terminal_ansi.map(ink), gutter,
+            gutter_text: ink(gutter_text), gutter_current: ink(gutter_current),
+        }
     }
 
     pub(super) fn lerp(self, to: Self, t: f32, ink: impl Fn(Color32, Color32) -> Color32) -> Self {
