@@ -352,7 +352,7 @@ impl Acrux {
             .thread_name("acrux-agents")
             .build()
             .expect("tokio runtime");
-        let config = AppConfig::load();
+        let config = if demo.is_some() { AppConfig::default() } else { AppConfig::load() };
         let prefs = if demo.is_some() { Prefs::demo() } else { Prefs::load() };
         crate::orbit::notify::set_system_enabled(prefs.notify_system);
         dotfiles::set(&prefs.dotfiles);
@@ -1635,8 +1635,8 @@ impl Acrux {
         cloud::poll(self);
         restart::poll(self, ctx);
         if crate::orbit::config_host::take_pulled() {
-            self.config = AppConfig::load();
             if self.demo.is_none() {
+                self.config = AppConfig::load();
                 self.prefs = Prefs::load();
             }
             crate::orbit::notify::set_system_enabled(self.prefs.notify_system);

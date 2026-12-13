@@ -23,4 +23,3 @@ Split by part of the code. Give one agent one part at a time, in this order, by 
 ## New, not sorted yet
 
 - [ ] Acrux file manager: honour LS_COLORS for file/type colouring.
-- `tests/modes.rs` `mode_menu_switches_the_mode_and_a_prompt_is_answered` fails at f44be64 (mode stays "plan").
