@@ -213,7 +213,6 @@ pub fn show(
     let can_redo = ed.active().can_redo();
     let find_open = ed.active().find_open;
     let wrap = ed.active().wrap;
-    let highlight = ed.active().highlight;
     let font_size = ed.active().font_size;
     let has_path = ed.active().open_path.is_some();
     let file_name = ed.active().display_name(ed.settings.basename);
@@ -305,11 +304,6 @@ pub fn show(
             }
             if !preview && !hex && TuiKey::new("Wrap", toggle(wrap)).show(ui, t).tip("Toggle line wrap (Alt+Z)").clicked() {
                 ed.active_mut().wrap = !wrap;
-            }
-            if !preview && !hex
-                && TuiKey::new("Highlight", toggle(highlight)).show(ui, t).tip("Toggle syntax highlighting").clicked()
-            {
-                ed.active_mut().highlight = !highlight;
             }
             if !preview && TuiKey::new("A−", KeyLook::Tone(t.info)).show(ui, t).tip("Zoom out (Alt+Shift+-)").clicked() {
                 ed.active_mut().zoom_by(-1.0);
@@ -730,7 +724,6 @@ fn show_pane(
             String::new()
         };
         let path_str = pane.open_path.clone().unwrap_or_else(|| "untitled.txt".to_owned());
-        let highlight = pane.highlight && pane.mode == EditorMode::Visual;
         let wrap = pane.wrap;
         let active_line = pane.active_line;
         let extra_lines = pane.extra_lines.clone();
@@ -759,6 +752,7 @@ fn show_pane(
                             active_line,
                             &extra_lines,
                             &diff_marks,
+                            &pane.wrap_rows,
                             font_size,
                             pane.id,
                         )
@@ -786,7 +780,6 @@ fn show_pane(
                                     path: &path_str,
                                     font_size,
                                     wrap_width: wrap_w,
-                                    highlight,
                                     query: &query,
                                     match_brace_line,
                                     show_tabs,
@@ -806,6 +799,13 @@ fn show_pane(
                             .desired_rows(((inner.height() - 20.0) / row_h).floor().max(8.0) as usize)
                             .layouter(&mut layouter)
                             .show(ui);
+
+                        // The gutter is drawn first, so it learns about wrapped rows one frame late.
+                        let rows = if wrap { wrapped_rows(&output.galley) } else { Vec::new() };
+                        if rows != pane.wrap_rows {
+                            pane.wrap_rows = rows;
+                            ui.ctx().request_repaint();
+                        }
 
                         if !keyboard {
                             if output.response.has_focus() {
@@ -969,6 +969,21 @@ fn move_shapes_before(ctx: &egui::Context, layer_id: egui::layers::LayerId, to: 
     });
 }
 
+/// Extra visual rows of each line of a wrapped buffer.
+fn wrapped_rows(galley: &egui::Galley) -> Vec<usize> {
+    let mut extra = Vec::new();
+    let mut rows = 0usize;
+    for row in &galley.rows {
+        rows += 1;
+        if row.ends_with_newline {
+            extra.push(rows - 1);
+            rows = 0;
+        }
+    }
+    extra.push(rows.saturating_sub(1));
+    extra
+}
+
 /// Right-aligned line-number gutter with active-line bold ink and optional `diffgutter` markers.
 #[allow(clippy::too_many_arguments)]
 fn paint_gutter(
@@ -978,6 +993,7 @@ fn paint_gutter(
     active_line: usize,
     extra_lines: &[usize],
     diff_marks: &[Option<DiffMark>],
+    wrap_rows: &[usize],
     font_size: f32,
     pane_id: u64,
 ) -> Option<usize> {
@@ -994,9 +1010,16 @@ fn paint_gutter(
         } else {
             normal.clone()
         };
-        let s = if n < shown { format!("{n:>4}\n") } else { format!("{n:>4}") };
+        let mut s = format!("{n:>4}");
+        s.push_str(&"\n".repeat(wrap_rows.get(n - 1).copied().unwrap_or(0) + usize::from(n < shown)));
         job.append(&s, 0.0, fmt);
     }
+    // The visual row each line starts on, then the total.
+    let mut starts = vec![0usize];
+    for n in 0..shown {
+        starts.push(starts[n] + 1 + wrap_rows.get(n).copied().unwrap_or(0));
+    }
+    let visual_rows = starts[shown] as f32;
 
     let min_w = (font_size * 2.65).max(36.0);
     let slot = ui.painter().add(Shape::Noop);
@@ -1007,14 +1030,14 @@ fn paint_gutter(
             ui.add(egui::Label::new(job).selectable(false))
         });
     let rect = inner.response.rect;
+    // The column follows the editor surface: its full height, with its rounded corners.
+    let column = Rect::from_x_y_ranges(rect.x_range(), ui.clip_rect().y_range());
+    let radius = (t.surface.card_radius.round() as u8).saturating_sub(1);
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            Shape::rect_filled(rect, 0.0, t.work.gutter),
-            Shape::line_segment(
-                [pos2(rect.right(), rect.top()), pos2(rect.right(), rect.bottom())],
-                Stroke::new(1.0, t.fx.border),
-            ),
+            Shape::rect_filled(column, CornerRadius { nw: radius, sw: radius, ne: 0, se: 0 }, t.work.gutter),
+            Shape::line_segment([column.right_top(), column.right_bottom()], Stroke::new(1.0, t.fx.border)),
         ]),
     );
 
@@ -1022,7 +1045,7 @@ fn paint_gutter(
     if !diff_marks.is_empty() {
         let content_top = rect.top() + 8.0;
         let content_h = (rect.height() - 16.0).max(1.0);
-        let row_h = content_h / (shown as f32);
+        let row_h = content_h / visual_rows;
         let p = ui.painter();
         for (i, mark) in diff_marks.iter().take(shown).enumerate() {
             if let Some(m) = mark {
@@ -1031,8 +1054,9 @@ fn paint_gutter(
                     DiffMark::Modified => t.info,
                     DiffMark::DeletedBelow => t.danger,
                 };
-                let y = content_top + (i as f32) * row_h;
-                let bar = Rect::from_min_size(pos2(rect.right() - 3.5, y + 1.0), vec2(2.5, (row_h - 2.0).max(2.0)));
+                let y = content_top + starts[i] as f32 * row_h;
+                let height = (starts[i + 1] - starts[i]) as f32 * row_h;
+                let bar = Rect::from_min_size(pos2(rect.right() - 3.5, y + 1.0), vec2(2.5, (height - 2.0).max(2.0)));
                 p.rect_filled(bar, 1.0, col);
             }
         }
@@ -1044,9 +1068,9 @@ fn paint_gutter(
     {
         let content_top = rect.top() + 8.0;
         let content_h = (rect.height() - 16.0).max(1.0);
-        let row_h = content_h / (shown as f32);
-        let idx = ((pos.y - content_top) / row_h).floor().max(0.0) as usize;
-        return Some((idx + 1).clamp(1, shown));
+        let row_h = content_h / visual_rows;
+        let row = ((pos.y - content_top) / row_h).floor().max(0.0) as usize;
+        return Some(starts.partition_point(|&start| start <= row).clamp(1, shown));
     }
     None
 }

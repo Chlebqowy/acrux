@@ -171,8 +171,7 @@ impl EditorState {
             }
             "toggle" => match arg.to_ascii_lowercase().as_str() {
                 "softwrap" => self.apply_action(MicroAction::ToggleSoftWrap, ctx, demo),
-                "highlight" | "syntax" => self.apply_action(MicroAction::ToggleHighlight, ctx, demo),
-                _ => Some("Usage: toggle softwrap|highlight".into()),
+                _ => Some("Usage: toggle softwrap".into()),
             },
             "replace" | "replaceall" => {
                 let Some((from, to)) = arg.split_once(char::is_whitespace) else {

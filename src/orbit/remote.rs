@@ -591,6 +591,11 @@ async fn run_ws_session(
             "sessions": [session_json(&s)],
             "pendingPermissions": s.pending_permissions
         });
+        // Lets the phone offer Bash beside another default shell (`server.mjs` sends '' on Windows).
+        #[cfg(all(not(windows), not(target_os = "android")))]
+        if let Some((program, _)) = crate::ui::terminal::pty::Shell::Default.program() {
+            hello["shell"] = json!(crate::ui::terminal::pty::shell_short_name(&program));
+        }
         // `agyAvailable` and its siblings, as Orbit's bridge names them.
         for (kind, on) in &s.available {
             hello[format!("{}Available", kind.short_label())] = json!(on);

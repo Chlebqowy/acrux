@@ -232,6 +232,8 @@ pub struct TuiRequest {
     pub cols: u16,
     pub rows: u16,
     pub fresh: bool,
+    /// A shell in Bash instead of the host's default shell.
+    pub bash: bool,
 }
 
 impl TuiRequest {
@@ -269,11 +271,13 @@ impl TuiRequest {
             return Err("Invalid shell session ID");
         }
 
+        let bash = kind == "shell" && get("shell") == "bash";
         let key = if kind == "shell" {
-            match shell_id {
+            let key = match shell_id {
                 Some(id) => format!("shell:{id}"),
                 None => "shell".to_owned(),
-            }
+            };
+            if bash { format!("{key}+bash") } else { key }
         } else if kind == "editor" {
             "editor".to_owned()
         } else {
@@ -289,7 +293,7 @@ impl TuiRequest {
         })
         .to_string();
 
-        Ok(Self { key, sig, kind, backend, cwd, file, editor, cols, rows, fresh })
+        Ok(Self { key, sig, kind, backend, cwd, file, editor, cols, rows, fresh, bash })
     }
 }
 
@@ -643,9 +647,9 @@ fn build_pty_launch(
     bins: &RemoteBins,
 ) -> Result<(String, Vec<String>, String, Option<String>), String> {
     if req.kind == "shell" {
-        let (program, args) = crate::ui::terminal::pty::Shell::Default
-            .program()
-            .ok_or_else(|| "No default shell found on host".to_owned())?;
+        use crate::ui::terminal::pty::Shell;
+        let shell = if req.bash { Shell::Bash } else { Shell::Default };
+        let (program, args) = shell.program().ok_or_else(|| "No such shell found on host".to_owned())?;
         let label = crate::ui::terminal::pty::shell_short_name(&program);
         return Ok((program, args, label, None));
     }
@@ -743,6 +747,8 @@ mod tests {
         assert_eq!(shell.key, "shell:tab-1");
         assert_eq!(shell.kind, "shell");
         assert_eq!((shell.cols, shell.rows), (120, 40));
+        let bash = TuiRequest::from_query("cmd=shell&shellId=tab-1&shell=bash", &ws).unwrap();
+        assert_eq!((bash.key.as_str(), bash.bash, shell.bash), ("shell:tab-1+bash", true, false));
 
         let agent = TuiRequest::from_query("backend=claude&fresh=1", &ws).unwrap();
         assert_eq!(agent.key, "tui:claude");

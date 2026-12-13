@@ -14,7 +14,7 @@ pub fn install_command(kind: BackendKind, update: bool) -> Option<&'static str> 
     match kind {
         BackendKind::Claude => Some("npm install -g @anthropic-ai/claude-code@latest"),
         BackendKind::Codex => Some("npm install -g @openai/codex@latest"),
-        BackendKind::Kimi => Some("npm install -g kimi-code@latest"),
+        BackendKind::Kimi => Some("npm install -g --force @moonshot-ai/kimi-code@latest"),
         BackendKind::Agy if cfg!(windows) => Some(
             r#"powershell -NoProfile -Command "$p = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + '.cmd'); try { Invoke-WebRequest 'https://antigravity.google/cli/install.cmd' -OutFile $p -ErrorAction Stop; & $p } finally { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue }""#,
         ),

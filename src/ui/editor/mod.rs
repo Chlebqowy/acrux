@@ -110,7 +110,8 @@ pub struct EditorPane {
     /// Extra 1-based lines spawned via `SpawnMultiCursorDown` (`Alt-s`) / `SpawnMultiCursorUp` (`Alt-w`).
     pub extra_lines: Vec<usize>,
     pub wrap: bool,
-    pub highlight: bool,
+    /// Extra visual rows of each wrapped line, for the gutter (from the last frame).
+    pub wrap_rows: Vec<usize>,
     pub font_size: f32,
     pub pending_cursor_line: Option<usize>,
     pub focus_editor: bool,
@@ -142,7 +143,7 @@ impl EditorPane {
             active_col: 1,
             extra_lines: Vec::new(),
             wrap: settings.softwrap,
-            highlight: true,
+            wrap_rows: Vec::new(),
             font_size: DEFAULT_FONT_SIZE,
             pending_cursor_line: None,
             focus_editor: true,
@@ -1085,11 +1086,6 @@ impl EditorState {
             MicroAction::ToggleSoftWrap => {
                 let p = self.active_mut();
                 p.wrap = !p.wrap;
-                None
-            }
-            MicroAction::ToggleHighlight => {
-                let p = self.active_mut();
-                p.highlight = !p.highlight;
                 None
             }
             MicroAction::ZoomIn => {

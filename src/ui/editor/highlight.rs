@@ -219,7 +219,6 @@ pub struct HighlightOpts<'a> {
     pub path: &'a str,
     pub font_size: f32,
     pub wrap_width: f32,
-    pub highlight: bool,
     pub query: &'a str,
     pub match_brace_line: Option<usize>,
     pub show_tabs: bool,
@@ -227,12 +226,12 @@ pub struct HighlightOpts<'a> {
 }
 
 /// Builds a `LayoutJob` whose exact string equals `text` (required by `egui::TextEdit`),
-/// with optional `syntect` syntax highlighting, search-match tinting, and matching-brace highlight.
+/// with `syntect` syntax highlighting, search-match tinting, and matching-brace highlight.
 pub fn build_editor_layout_job(text: &str, opts: &HighlightOpts<'_>) -> LayoutJob {
     // Highlighting a whole file is far too slow to repeat every frame (the line aura animates),
     // so the last few jobs are kept.
     let mut h = DefaultHasher::new();
-    (text, opts.path, opts.query, opts.match_brace_line, opts.highlight, opts.show_tabs).hash(&mut h);
+    (text, opts.path, opts.query, opts.match_brace_line, opts.show_tabs).hash(&mut h);
     (opts.font_size.to_bits(), opts.wrap_width.to_bits(), opts.tokens.dark).hash(&mut h);
     (opts.tokens.text, opts.tokens.warning, opts.tokens.ramp[1], opts.tokens.muted).hash(&mut h);
     let key = h.finish();
@@ -282,8 +281,7 @@ fn highlight_job(text: &str, opts: &HighlightOpts<'_>) -> LayoutJob {
             Color32::TRANSPARENT
         };
 
-        if opts.highlight
-            && line_idx < MAX_HIGHLIGHT_LINES
+        if line_idx < MAX_HIGHLIGHT_LINES
             && let Ok(ranges) = hl.highlight_line(chunk, ss)
         {
             for (st, piece) in ranges {

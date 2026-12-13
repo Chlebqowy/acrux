@@ -252,7 +252,7 @@ fn detect_kimi(bin: &str) -> AgentStatus {
         binary_name: "kimi",
         availability,
         detail,
-        install_hint: "npm install -g kimi-code",
+        install_hint: "npm install -g --force @moonshot-ai/kimi-code",
         auth_hint: "Open the Kimi TUI and run /login, or configure a direct API key",
     }
 }
@@ -375,11 +375,11 @@ pub fn run_interactive_install(kind: BackendKind) -> String {
         BackendKind::Kimi => {
             #[cfg(target_os = "windows")]
             {
-                ("cmd", vec!["/C", "npm install -g kimi-code@latest"])
+                ("cmd", vec!["/C", "npm install -g --force @moonshot-ai/kimi-code@latest"])
             }
             #[cfg(not(target_os = "windows"))]
             {
-                ("sh", vec!["-c", "npm install -g kimi-code@latest"])
+                ("sh", vec!["-c", "npm install -g --force @moonshot-ai/kimi-code@latest"])
             }
         }
         BackendKind::Agy => {

@@ -120,7 +120,7 @@ src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.r
                     the command line. The other end is Orbit's `core/orbit-proto/src/pair.rs`.
                     Saved peers, pairing-link parsing and the joining request are `remote/peers.rs`, shared with Meissa.
                     A peer tab shows the host's own agents, models, modes, effort and folder (`remote/hello.rs`), plus its limits, versions, queue and tokens per second; what the tab asks of the host (new session, effort, folder, queue edits) is `remote/peer_ops.rs`.
-                    Files, shells, remote terminal editors and `/run` on the host go over `remote/link.rs` (`PeerLink`, `AppState::peer_link`): a second pinned `/ws` for `file:*`/`fs:*`/`cmd:exec` and a `/ws/tui` per terminal or remote editor (`cmd=editor&file=...`); `remote/link_demo.rs` answers for the demo.
+                    Files, shells, remote terminal editors and `/run` on the host go over `remote/link.rs` (`PeerLink`, `AppState::peer_link`): a second pinned `/ws` for `file:*`/`fs:*`/`cmd:exec` and a `/ws/tui` per terminal or remote editor (`cmd=editor&file=...`; a phone may add `shell=bash` when the hello's `shell` names another default shell); `remote/link_demo.rs` answers for the demo.
                     The local Files/Editor/Terminal tabs carry an optional link (`*/remote.rs`) and open on the focused tab's computer (`Acrux::place`). Their paths are never touched locally, and those tabs aren't restored.
                     `remote/` holds the hosted side of `agy-pocket/bridge/server.mjs`, one file per
                     area: files (messages and `GET /api/file`), diagnostics, pty (`/ws/tui` persistent PTYs and `cmd:exec`), auth
