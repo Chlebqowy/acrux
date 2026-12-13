@@ -286,7 +286,12 @@ impl Component for Body {
                         let area = ui.max_rect();
                         let composer_layout = composer::layout(ui, area, &acrux.tabs[index].draft, &state);
                         let composer_w = composer_layout.rect.width();
-                        let notice_space = acrux.usage_notice.space(ui, &state, composer_w);
+                        let notice_h = acrux.usage_notice.space(ui, &state, composer_w);
+                        let room = composer_layout.conversation_bottom() - area.top();
+                        // Move the banner into the scrollback before it crowds out messages.
+                        let scroll_notice = notice_h > 0.0 && room - notice_h < 64.0;
+                        let notice_space = if scroll_notice { 0.0 } else { notice_h };
+                        let full_prompt = state.pending_permission.is_some() && room - notice_space < 140.0;
                         let mut above = area;
                         above.max.y = composer_layout.conversation_bottom() - notice_space;
                         let mut stream_ui = ui.new_child(egui::UiBuilder::new().max_rect(above));
@@ -308,6 +313,14 @@ impl Component for Body {
                             reading_mode,
                             fold,
                             !inspector_visible,
+                            |ui| {
+                                if scroll_notice {
+                                    let w = ui.available_width();
+                                    let h = acrux.usage_notice.space(ui, &state, w);
+                                    let (slot, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+                                    acrux.usage_notice.draw(ui, slot, slot.bottom(), w, &state, &t, &look);
+                                }
+                            },
                         );
                         if stream_out.queue_edit_expired {
                             acrux.set_toast("Message is no longer editable");
@@ -315,11 +328,18 @@ impl Component for Body {
                         let mut cmds = stream_out.cmds;
                         let open_file = stream_out.open_file;
                         let composer_top = composer_layout.rect.top();
-                        acrux.usage_notice.draw(ui, area, composer_top, composer_w, &state, &t, &look);
-                        if let Some(tab) = acrux.tabs.get_mut(index) {
-                            cmds.extend(composer::composer(ui, &composer_layout, tab, &state, &t, &look, focus));
+                        if !scroll_notice && !full_prompt {
+                            acrux.usage_notice.draw(ui, area, composer_top, composer_w, &state, &t, &look);
                         }
-                        let top = composer_top - notice_space;
+                        if let Some(tab) = acrux.tabs.get_mut(index) {
+                            if full_prompt {
+                                composer::stop_keys(ui, tab, &state, &mut cmds);
+                                acrux.focus_composer = focus;
+                            } else {
+                                cmds.extend(composer::composer(ui, &composer_layout, tab, &state, &t, &look, focus));
+                            }
+                        }
+                        let top = if full_prompt { area.bottom() } else { composer_top - notice_space };
                         cmds.extend(menus::show(ui, acrux, area, top));
                         conversation::panel::show(ui, acrux, &state, above);
                         stage = above;

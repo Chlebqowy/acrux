@@ -245,7 +245,10 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     set_guide_fit(ui.ctx(), fit);
     // The Settings sheet has its own keyboard hints in the footer. Its controls need the
     // foreground, especially at the minimum window size.
-    if matches!(acrux.mode, Mode::App | Mode::Usage | Mode::Settings) {
+    if matches!(acrux.mode, Mode::App | Mode::Usage | Mode::Settings)
+        || acrux.sidebar.drawer
+        || acrux.active_state().is_some_and(|s| s.pending_permission.is_some())
+    {
         clear_guide(ui.ctx());
         return;
     }

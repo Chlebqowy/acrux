@@ -1084,6 +1084,7 @@ pub fn conversation(
     reading_mode: bool,
     fold: FoldDefaults,
     show_inline_plan: bool,
+    scroll_header: impl FnOnce(&mut Ui),
 ) -> StreamOutput {
     let mut out = StreamOutput::default();
     let edit_state_id = follow_id.with("queue-edit");
@@ -1114,7 +1115,8 @@ pub fn conversation(
     let mut queue_top = None;
     let mut view_ui = ui.new_child(egui::UiBuilder::new().max_rect(view));
     view_ui.set_clip_rect(view.intersect(ui.clip_rect()));
-    if show_inline_plan && !s.plan.is_empty() {
+    let scroll_plan = view.height() < 180.0;
+    if show_inline_plan && !scroll_plan && !s.plan.is_empty() {
         let fx = Fx::at(view_ui.input(|i| i.time), Fx::mode(view_ui.ctx()));
         egui::Frame::new()
             .inner_margin(egui::Margin {
@@ -1139,6 +1141,11 @@ pub fn conversation(
                 ui.set_width(ui.available_width());
                 super::commands::scroll_conversation(ui);
                 ui.add_space(if below_guide || shrink_mode { S2 } else { S4 });
+                scroll_header(ui);
+                if scroll_plan && show_inline_plan && !s.plan.is_empty() {
+                    let fx = Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx()));
+                    avoid_guide(ui, active_guide, |ui| super::inspector::inline_steps(ui, &s.plan, t, fx, follow_id));
+                }
                 problems(ui, s, t, active_guide);
                 if s.items.is_empty() {
                     if let Some(left) = min_guide_left.filter(|_| !active_guide.is_empty()) {

@@ -96,3 +96,51 @@ fn a_question_is_answered_from_its_card() {
     run(click(at(&texts, "Send answers")));
     assert!(!pending());
 }
+
+#[test]
+fn pending_cards_keep_the_guide_clear_and_preserve_long_drafts() {
+    for (demo, title) in [("question", "QUESTION"), ("permission", "APPROVAL REQUIRED")] {
+        let shell = Shell::with_demo(Some(demo.into()));
+        let mut app = acrux::setup::build_with(acrux::setup::config(), shell.clone());
+        let ctx = egui::Context::default();
+        let draft = "unsubmitted draft\n".repeat(12);
+        for size in [vec2(320.0, 200.0), vec2(960.0, 640.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let mut visible = false;
+            for frame in 0..6 {
+                let input = RawInput { screen_rect: Some(screen), predicted_dt: 0.4, ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                output.textures_delta.clear();
+                if frame == 0 {
+                    shell.with(&ctx, |a| a.tabs[a.active].draft.clone_from(&draft));
+                }
+                visible = output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                    if t.galley.text() == title && screen.intersect(s.clip_rect).contains(t.visual_bounding_rect().center())));
+            }
+            assert!(visible, "{demo} at {size:?}");
+            assert!(acrux::ui::mode::guide_cards(&ctx).is_empty());
+            assert!(app.shown_errors().is_empty());
+            assert_eq!(shell.with(&ctx, |a| a.focused().unwrap().draft.clone()), draft);
+            if size.x == 320.0 {
+                let action = if demo == "question" { "Skip" } else { "Deny" };
+                let mut events = vec![Event::PointerMoved(Pos2::new(156.0, 100.0)), Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -900.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: Modifiers::NONE,
+                }];
+                let mut reached = false;
+                for _ in 0..12 {
+                    let input = RawInput { screen_rect: Some(screen), events: std::mem::take(&mut events),
+                        predicted_dt: 0.1, ..Default::default() };
+                    let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                    output.textures_delta.clear();
+                    reached |= output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                        if t.galley.text() == action && screen.intersect(s.clip_rect).contains_rect(t.visual_bounding_rect())));
+                }
+                assert!(reached, "cannot scroll to {action}");
+            }
+        }
+    }
+}

@@ -39,9 +39,10 @@ const PAD_B: f32 = 3.0;
 const DISCLAIMER_PAD_B: f32 = 2.0;
 const FIELD_INSET: f32 = 1.0 + S3;
 
-fn disclaimer_galley(ui: &Ui, width: f32, colour: Color32) -> std::sync::Arc<egui::Galley> {
+fn disclaimer_galley(ui: &Ui, width: f32, colour: Color32, compact: bool) -> std::sync::Arc<egui::Galley> {
     let font = crate::ui::fonts::sans(crate::ui::fonts::Weight::W400, 10.5);
-    let job = LayoutJob::simple(crate::ui::tos::AI_CHAT_DISCLAIMER.to_owned(), font, colour, width);
+    let text = if compact { "AI can make mistakes. Verify answers." } else { crate::ui::tos::AI_CHAT_DISCLAIMER };
+    let job = LayoutJob::simple(text.to_owned(), font, colour, width);
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
@@ -71,6 +72,7 @@ fn field_height(ui: &Ui, draft: &str, text_w: f32) -> f32 {
 pub struct Layout {
     pub rect: Rect,
     disclaimer_top: f32,
+    compact: bool,
     queueing: bool,
 }
 
@@ -88,13 +90,20 @@ pub fn layout(ui: &Ui, area: Rect, draft: &str, state: &AppState) -> Layout {
     let buttons_width = if queueing { 2.0 } else { 1.0 } * (CONTROL_H + S2);
     let text_width = width - 2.0 * (S2 + FIELD_INSET) - buttons_width;
     let height = field_height(ui, visible_draft, text_width) + 2.0 * S2;
-    let disc_h = disclaimer_galley(ui, width, Color32::WHITE).size().y + DISCLAIMER_PAD_B;
+    let mut disc_h = disclaimer_galley(ui, width, Color32::WHITE, false).size().y + DISCLAIMER_PAD_B;
+    let compact = area.height() - disc_h < CONTROL_H * 2.0 + 2.0 * S2 + PAD_B + GAP;
+    if compact {
+        disc_h = disclaimer_galley(ui, width, Color32::WHITE, true).size().y + DISCLAIMER_PAD_B;
+    }
     let disclaimer_top = area.bottom() - disc_h;
+    // Keep at least one row of conversation above even a long draft.
+    let budget = disclaimer_top - area.top() - PAD_B - GAP - CONTROL_H;
+    let height = height.min(budget.max(CONTROL_H + 2.0 * S2));
     let rect = Rect::from_min_size(
         pos2(area.center().x - width / 2.0, disclaimer_top - PAD_B - height),
         vec2(width, height),
     );
-    Layout { rect, disclaimer_top, queueing }
+    Layout { rect, disclaimer_top, compact, queueing }
 }
 
 /// Takes `key` from the input if it is pressed with modifiers `want` accepts.
@@ -151,14 +160,18 @@ fn restore_queued_to_draft(tab: &mut Tab, s: &AppState) {
     }
 }
 
-/// Reads the composer's keys before the field sees them.
-fn keys(ui: &Ui, tab: &mut Tab, s: &AppState, cmds: &mut Vec<Cmd>, submit: &mut bool) {
-    let id = field_id(tab);
+pub(crate) fn stop_keys(ui: &Ui, tab: &mut Tab, s: &AppState, cmds: &mut Vec<Cmd>) {
     // Stopping works wherever the focus is (Esc also leaves a text field on its own).
     if s.turn_active && (take_key(ui, Key::Escape, plain) || take_key(ui, Key::X, alt)) {
         restore_queued_to_draft(tab, s);
         cmds.push(Cmd::Halt);
     }
+}
+
+/// Reads the composer's keys before the field sees them.
+fn keys(ui: &Ui, tab: &mut Tab, s: &AppState, cmds: &mut Vec<Cmd>, submit: &mut bool) {
+    let id = field_id(tab);
+    stop_keys(ui, tab, s, cmds);
     if !ui.memory(|m| m.has_focus(id)) {
         return;
     }
@@ -279,7 +292,11 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     }
 
     // Subtle AI accuracy reminder under the composer (1:1 from Orbit mobile `composer.rs`).
-    let disc = disclaimer_galley(ui, rect.width(), t.muted);
+    let disc = disclaimer_galley(ui, rect.width(), t.muted, layout.compact);
+    if layout.compact {
+        let notice = Rect::from_min_size(pos2(rect.left(), layout.disclaimer_top), vec2(rect.width(), disc.size().y));
+        ui.interact(notice, id.with("accuracy"), Sense::hover()).tip(crate::ui::tos::AI_CHAT_DISCLAIMER);
+    }
     ui.painter().galley(
         pos2(rect.center().x - disc.size().x / 2.0, layout.disclaimer_top),
         disc,

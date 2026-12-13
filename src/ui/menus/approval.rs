@@ -132,7 +132,7 @@ pub fn show(
                             ui.spacing_mut().item_spacing.x = 8.0;
                             paint_header(ui, is_question || is_choice(&active), plan.compact, t, env, head_g.clone());
                         };
-                        if plan.scroll_whole_card {
+                        if plan.scroll_whole_card || (is_question && plan.body_budget < 50.0) {
                             egui::ScrollArea::vertical()
                                 .id_salt(("perm-card-scroll", active.rpc_id.to_string()))
                                 .min_scrolled_height(0.0)

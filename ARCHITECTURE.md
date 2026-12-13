@@ -481,7 +481,9 @@ hand. A command key works only in its section's modes (`commands::key_active`): 
 everywhere, agent commands in composer/conversation/sidebar. A terminal gives up only the mode
 switches; the editor's and file manager's own keys still come first. Agent tabs default to
 Composer. Conversation mode requires a keyboard shortcut. The tab strip hosts the shared
-mode guide using the command table.
+mode guide using the command table. Pending approvals and questions take priority over the guide.
+In short panes the plan and usage banner scroll with chat and a pending card can temporarily
+occupy the body, preserving the draft and stop shortcuts.
 
 Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversation, Ctrl+Space
 tabs, Ctrl+B sidebar, Ctrl+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
