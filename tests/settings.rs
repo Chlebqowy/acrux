@@ -8,7 +8,7 @@ use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2, vec2};
 
 #[test]
 fn every_tab_draws_and_escape_closes() {
-    for (size, tabs) in [(vec2(720.0, 480.0), "claude"), (vec2(1440.0, 900.0), "claude"), (vec2(1440.0, 900.0), "usage")] {
+    for (size, tabs) in [(vec2(320.0, 200.0), "claude"), (vec2(720.0, 480.0), "claude"), (vec2(1440.0, 900.0), "claude"), (vec2(1440.0, 900.0), "usage")] {
         run(size, tabs);
     }
 }
@@ -113,4 +113,44 @@ fn wheel_scrolls_the_tab_body() {
         modifiers: Modifiers::NONE,
     }]);
     assert_ne!(before, after, "the wheel did not move anything");
+}
+
+#[test]
+fn compact_settings_follow_selection_and_scroll_to_actions() {
+    let shell = Shell::with_demo(Some("empty".into()));
+    let mut app = acrux::setup::build_with(acrux::setup::config(), shell.clone());
+    let ctx = egui::Context::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(320.0, 200.0));
+    let mut run = |events: Vec<Event>, frames: usize| {
+        let mut visible = Vec::new();
+        for events in std::iter::once(events).chain(std::iter::repeat_n(Vec::new(), frames)) {
+            let input = RawInput { screen_rect: Some(screen), events, predicted_dt: 0.25, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            visible = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if screen.intersect(s.clip_rect).contains_rect(t.visual_bounding_rect()) =>
+                    Some(t.galley.text().to_owned()),
+                _ => None,
+            }).collect();
+        }
+        visible
+    };
+    run(vec![], 2);
+    run(vec![Event::Key {
+        key: Key::Comma, physical_key: None, pressed: true, repeat: false,
+        modifiers: Modifiers { ctrl: true, command: true, ..Modifiers::NONE },
+    }], 4);
+    for tab in [SettingsTab::About, SettingsTab::Accounts, SettingsTab::Look] {
+        shell.with(&ctx, |a| a.menus.tab = tab);
+        let visible = run(vec![], 4);
+        assert!(visible.iter().any(|s| s == tab.label()), "{tab:?}: {visible:?}");
+    }
+    let visible = run(vec![Event::PointerMoved(Pos2::new(156.0, 148.0)), Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -9000.0),
+        phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    }], 12);
+    for label in ["Cancel", "Save settings"] {
+        assert!(visible.iter().any(|s| s == label), "{label}: {visible:?}");
+    }
 }

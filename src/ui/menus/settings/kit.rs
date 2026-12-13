@@ -181,6 +181,21 @@ pub fn choice(ui: &mut Ui, options: &[&str], selected: &mut usize, t: &Tokens) -
 
 /// `.segmented`: equal buttons in one track; returns whether the choice changed.
 pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize, t: &Tokens) -> bool {
+    if options.is_empty() {
+        return false;
+    }
+    let slot = (ui.available_width() - 6.0) / options.len() as f32 - 2.0;
+    if options.iter().any(|label| CONTROL.galley(ui, label, t.text).size().x + S2 > slot) {
+        let before = *selected;
+        row(ui, |ui| {
+            for (i, label) in options.iter().enumerate() {
+                if pill(ui, None, label, *selected == i, t) {
+                    *selected = i;
+                }
+            }
+        });
+        return before != *selected;
+    }
     let (track, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
     ui.painter().rect(
         track,

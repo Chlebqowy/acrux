@@ -230,7 +230,8 @@ src/ui/stream/file_row.rs  Orbit-style conversation file row. Only the name and 
 src/ui/chat_subagents.rs  Active, idle and finished cards derived from tool status and approvals.
                     Settings > Conversation UI sets the defaults for tools, sub-agents and files.
 src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings): mobile's sheet
-                    with a tab rail. mod (sheet, rail, Save/Cancel), kit (mobile's controls),
+                    with a scrolling tab strip on compact windows and inline actions when the footer cannot fit,
+                    and a tab rail otherwise. mod (sheet, rail, Save/Cancel), kit (mobile's controls),
                     form (the draft of AppConfig + Prefs: agents, budgets, bridges, editor,
                     custom theme colours, sync), one file per tab (general+keys, look,
                     agents+editor, accounts, bridges, sync, about), actions (save, bridge

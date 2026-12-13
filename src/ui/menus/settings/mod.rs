@@ -44,6 +44,7 @@ const HEIGHT: f32 = 640.0;
 const HEADER_H: f32 = 56.0;
 const FOOTER_H: f32 = 54.0;
 const RAIL_W: f32 = 160.0;
+const STRIP_H: f32 = 36.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
@@ -201,19 +202,33 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
             let header = Rect::from_min_size(rect.min, vec2(w, HEADER_H));
             fx::sheet_header(ui.painter(), header, env);
             close |= title_bar(ui, header, &t);
+            let compact = w < RAIL_W + 440.0 || h < HEADER_H + 2.0 * S2 + 34.0 * SettingsTab::ALL.len() as f32;
+            let search_left = if compact { NUMBER.galley(ui, "Settings", t.text).size().x + S4 } else { RAIL_W };
             let field = Rect::from_min_max(
-                pos2(header.left() + RAIL_W + S4, header.center().y - 17.0),
+                pos2(header.left() + search_left + S4, header.center().y - 17.0),
                 pos2(header.right() - 56.0, header.center().y + 17.0),
             );
             search::field(ui, field, &mut acrux.menus.form.query, &mut acrux.menus.tab, &t);
 
-            let rail = Rect::from_min_max(pos2(rect.left(), header.bottom()), pos2(rect.left() + RAIL_W, rect.bottom()));
-            tabs(ui, rail, &mut acrux.menus.tab, &t);
+            let before = acrux.menus.tab;
+            let (left, top) = if compact {
+                let strip = Rect::from_min_size(pos2(rect.left(), header.bottom()), vec2(w, STRIP_H));
+                tab_strip(ui, strip, &mut acrux.menus.tab, &t);
+                (rect.left(), strip.bottom())
+            } else {
+                let rail = Rect::from_min_max(pos2(rect.left(), header.bottom()), pos2(rect.left() + RAIL_W, rect.bottom()));
+                tabs(ui, rail, &mut acrux.menus.tab, &t);
+                (rail.right(), header.bottom())
+            };
             let tab = acrux.menus.tab;
-
-            let footer = Rect::from_min_max(pos2(rail.right(), rect.bottom() - FOOTER_H), rect.max);
-            let body_bottom = if tab == SettingsTab::ConversationUi { rect.bottom() } else { footer.top() };
-            let body = Rect::from_min_max(pos2(rail.right() + S4, header.bottom()), pos2(rect.right() - S2, body_bottom));
+            if tab != before {
+                acrux.menus.form.query.clear();
+            }
+            let actions = tab != SettingsTab::ConversationUi;
+            let inline = rect.bottom() - top < FOOTER_H + 140.0 || rect.right() - left < 360.0;
+            let footer = Rect::from_min_max(pos2(left, rect.bottom() - FOOTER_H), rect.max);
+            let body_bottom = if actions && !inline { footer.top() } else { rect.bottom() };
+            let body = Rect::from_min_max(pos2(left + S4, top), pos2(rect.right() - S2, body_bottom));
             let mut body_ui = ui.new_child(UiBuilder::new().max_rect(body).id_salt("acrux-settings-body"));
             body_ui.set_clip_rect(body.intersect(ui.clip_rect()));
             egui::ScrollArea::vertical()
@@ -245,6 +260,14 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                         SettingsTab::Keys => general::keys(ui, &mut draft.shortcuts, &t),
                         SettingsTab::About => asked = about::show(ui, acrux, state, &t),
                     }
+                    if actions && inline {
+                        let error = &acrux.menus.form.error;
+                        if !error.is_empty() {
+                            kit::hint(ui, error, &t);
+                        }
+                        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), FOOTER_H), Sense::hover());
+                        (save, close) = footer_bar(ui, row, close, "", &t);
+                    }
                     ui.add_space(S4);
                     let now = ui.memory(|m| m.focused());
                     let last = Id::unique("acrux-settings-focus");
@@ -260,7 +283,7 @@ pub fn show(ctx: &Context, acrux: &mut Acrux, state: Option<&AppState>, env: &En
                     }
                 });
 
-            if tab != SettingsTab::ConversationUi {
+            if actions && !inline {
                 (save, close) = footer_bar(ui, footer, close, &acrux.menus.form.error, &t);
             }
             if open {
@@ -340,6 +363,45 @@ fn title_bar(ui: &mut Ui, rect: Rect, t: &Tokens) -> bool {
     crate::ui::widgets::icon_button(ui, close, "Close settings", Icon::Close, 17.0, true, t).clicked()
 }
 
+/// Orbit settings_ui.rs horizontal settings tabs. Follow a changed selection once so
+/// the user can still scroll away from it to choose another page.
+fn tab_strip(ui: &mut Ui, strip: Rect, tab: &mut SettingsTab, t: &Tokens) {
+    let last = ui.scope_id().with("last-settings-tab");
+    let reveal = ui.data_mut(|d| {
+        let changed = d.get_temp::<SettingsTab>(last) != Some(*tab);
+        d.insert_temp(last, *tab);
+        changed
+    });
+    let mut child = ui.new_child(UiBuilder::new().max_rect(strip));
+    child.set_clip_rect(strip.intersect(ui.clip_rect()));
+    egui::ScrollArea::horizontal()
+        .id_salt("settings-tabs")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .auto_shrink([false, true])
+        .show(&mut child, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+                ui.add_space(12.0);
+                for each in SettingsTab::ALL {
+                    let label = each.label();
+                    let selected = *tab == each;
+                    let width = 24.0 + CONTROL.galley(ui, label, t.text).size().x;
+                    let (r, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+                    let fg = kit::selection_surface(ui, r, &resp, selected, true, t);
+                    text_left(ui.painter(), CONTROL.galley(ui, label, fg), r.left() + 12.0, r.center().y, fg);
+                    if (selected && reveal || resp.has_focus()) && !ui.clip_rect().contains_rect(r) {
+                        resp.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                    }
+                    if resp.clicked() {
+                        *tab = each;
+                    }
+                }
+                ui.add_space(12.0);
+            });
+        });
+}
+
 /// The tab rail: icon and name rows, the selected one filled.
 fn tabs(ui: &mut Ui, rect: Rect, tab: &mut SettingsTab, t: &Tokens) {
     ui.painter().vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, t.border));
@@ -366,7 +428,7 @@ fn footer_bar(ui: &mut Ui, rect: Rect, close: bool, error: &str, t: &Tokens) -> 
         let width = (rect.width() - 280.0).max(80.0);
         let g = crate::ui::typography::TEXT.galley_ellipsized(ui, error, t.danger, width);
         text_left(ui.painter(), g, rect.left() + S4, rect.center().y, t.danger);
-    } else {
+    } else if rect.width() >= 360.0 {
         let guide = "↑↓ or K J scroll · Tab / Shift+Tab choose · Space use · / search";
         let width = (rect.width() - 280.0).max(80.0);
         let g = crate::ui::typography::META.galley_ellipsized(ui, guide, t.muted, width);
