@@ -2132,7 +2132,15 @@ impl LocalRuntimeManager {
         if is_tcp_reachable_async(&self.ollama_addr).await {
             return true;
         }
+        if ollama_host(&self.ollama_addr).is_err() {
+            return false;
+        }
         let mut guard = self.ollama_child.lock().await;
+        if let Some(child) = guard.as_mut()
+            && matches!(child.try_wait(), Ok(Some(_)))
+        {
+            *guard = None;
+        }
         if guard.is_none() {
             let mut cmd = Command::new("ollama");
             cmd.arg("serve")
@@ -2158,14 +2166,18 @@ impl LocalRuntimeManager {
     /// Decrement open local session count; when it reaches 0, stop `coder` (`llama-server`)
     /// and unload Ollama models + stop any `ollama serve` instance we launched.
     pub async fn release(&self) -> bool {
-        let prev = self.active_sessions.load(Ordering::SeqCst);
-        if prev == 0 {
-            return false;
-        }
-        let remaining = self.active_sessions.fetch_sub(1, Ordering::SeqCst).saturating_sub(1);
-        if remaining == 0 {
-            self.shutdown_all_local().await;
-            return true;
+        let mut count = self.active_sessions.load(Ordering::SeqCst);
+        while count > 0 {
+            match self.active_sessions.compare_exchange_weak(
+                count, count - 1, Ordering::SeqCst, Ordering::SeqCst,
+            ) {
+                Ok(1) => {
+                    self.shutdown_all_local().await;
+                    return true;
+                }
+                Ok(_) => return false,
+                Err(current) => count = current,
+            }
         }
         false
     }
@@ -2195,40 +2207,69 @@ impl LocalRuntimeManager {
     }
 }
 
+fn ollama_host(addr: &str) -> Result<&str> {
+    let addr = addr.trim().trim_end_matches('/');
+    let host = addr.strip_prefix("http://").unwrap_or(addr);
+    anyhow::ensure!(!host.is_empty() && !host.contains('/'), "Expected an HTTP Ollama host and port");
+    Ok(host)
+}
+
 async fn is_tcp_reachable_async(addr: &str) -> bool {
-    let host_port = addr
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .trim_end_matches('/');
-    let Ok(sock_addr) = host_port.parse::<std::net::SocketAddr>() else {
-        return false;
-    };
+    let Ok(host) = ollama_host(addr) else { return false };
     tokio::time::timeout(
         std::time::Duration::from_millis(80),
-        tokio::net::TcpStream::connect(&sock_addr),
+        tokio::net::TcpStream::connect(host),
     )
     .await
     .is_ok_and(|res| res.is_ok())
 }
 
-async fn unload_ollama_model(addr: &str, model: &str) -> Result<()> {
-    let host_port = addr
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .trim_end_matches('/');
-    let mut stream = tokio::net::TcpStream::connect(host_port).await?;
-    let body = json!({
-        "model": model,
-        "keep_alive": 0
-    })
-    .to_string();
+async fn post_ollama(addr: &str, path: &str, body: &str) -> Result<tokio::net::TcpStream> {
+    let host = ollama_host(addr)?;
+    let mut stream = tokio::net::TcpStream::connect(host)
+        .await
+        .with_context(|| format!("Could not connect to Ollama at {host}"))?;
+    // HTTP/1.0 avoids chunk framing inside the newline-delimited JSON stream.
     let req = format!(
-        "POST /api/generate HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.0\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(req.as_bytes()).await?;
     stream.flush().await?;
+    Ok(stream)
+}
+
+async fn unload_ollama_model(addr: &str, model: &str) -> Result<()> {
+    let body = json!({ "model": model, "keep_alive": 0 }).to_string();
+    post_ollama(addr, "/api/generate", &body).await?;
     Ok(())
+}
+
+#[test]
+fn ollama_host_accepts_names_without_downgrading_https() {
+    assert_eq!(ollama_host("http://localhost:11434/").unwrap(), "localhost:11434");
+    assert_eq!(ollama_host("[::1]:11434").unwrap(), "[::1]:11434");
+    assert!(ollama_host("https://example.org:443").is_err());
+    assert!(ollama_host("").is_err());
+}
+
+#[tokio::test]
+async fn local_release_keeps_other_sessions_and_ignores_zero() {
+    let runtime = LocalRuntimeManager::new(String::new());
+    assert!(!runtime.release().await);
+    assert_eq!(runtime.active_sessions.load(Ordering::SeqCst), 0);
+    runtime.active_sessions.store(2, Ordering::SeqCst);
+    assert!(!runtime.release().await);
+    assert_eq!(runtime.active_sessions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn missing_local_chat_keeps_current_session() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let client = LocalClient::start(String::new(), String::new(), None, &ResumeMode::Fresh, tx);
+    let initial = client.session_name.lock().await.clone();
+    assert!(client.load_chat("").await.is_err());
+    assert_eq!(*client.session_name.lock().await, initial);
 }
 
 /// Local LLM / Local Coder client:
@@ -2344,22 +2385,23 @@ impl LocalClient {
     }
 
     pub async fn load_chat(&self, name: &str) -> Result<()> {
+        let (model, messages) = load_local_chat_file(name)
+            .or_else(|| super::session_store::local_context(name))
+            .with_context(|| format!("Could not load local chat {name}"))?;
         self.cancel();
         self.approvals.forget();
-        if let Some((model, messages)) = load_local_chat_file(name).or_else(|| super::session_store::local_context(name)) {
-            *self.model.lock().await = model.clone();
-            *self.session_name.lock().await = name.to_string();
-            let events = local_history_events(&messages);
-            *self.history.lock().await = messages;
-            let _ = self.events_tx.send(AcpEvent::LocalHistory { id: name.to_owned(), events });
-            let _ = self.events_tx.send(AcpEvent::SessionReady {
-                session_id: name.to_owned(),
-                modes: Vec::new(),
-                current_mode: None,
-                models: Vec::new(),
-                current_model: Some(model),
-            });
-        }
+        *self.model.lock().await = model.clone();
+        *self.session_name.lock().await = name.to_string();
+        let events = local_history_events(&messages);
+        *self.history.lock().await = messages;
+        let _ = self.events_tx.send(AcpEvent::LocalHistory { id: name.to_owned(), events });
+        let _ = self.events_tx.send(AcpEvent::SessionReady {
+            session_id: name.to_owned(),
+            modes: Vec::new(),
+            current_mode: None,
+            models: Vec::new(),
+            current_model: Some(model),
+        });
         Ok(())
     }
 
@@ -2449,7 +2491,7 @@ impl LocalClient {
             let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
                 timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                 direction: RawDirection::Tx,
-                payload: format!("POST http://{ollama_addr}/api/chat (model={model})"),
+                payload: format!("POST /api/chat (model={model})"),
             }));
 
             match stream_ollama_chat(&ollama_addr, &body, &tx).await {
@@ -2468,7 +2510,7 @@ impl LocalClient {
                     let _ = tx.send(AcpEvent::LocalStatus(String::new()));
                     let _ = tx.send(AcpEvent::RpcError {
                         context: "Ollama".to_string(),
-                        message: format!("{e}. Start Ollama (`ollama serve`) or switch to `coder-verify` mode."),
+                        message: e.to_string(),
                     });
                 }
             }
@@ -2486,20 +2528,7 @@ async fn stream_ollama_chat(
     json_body: &str,
     tx: &mpsc::UnboundedSender<AcpEvent>,
 ) -> Result<String> {
-    let host_port =
-        addr.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/');
-    let mut stream = tokio::net::TcpStream::connect(host_port)
-        .await
-        .with_context(|| format!("Could not connect to Ollama at {host_port}"))?;
-
-    // HTTP/1.0 avoids chunk framing inside the newline-delimited JSON stream.
-    let req = format!(
-        "POST /api/chat HTTP/1.0\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json_body}",
-        json_body.len()
-    );
-    stream.write_all(req.as_bytes()).await?;
-    stream.flush().await?;
-
+    let stream = post_ollama(addr, "/api/chat", json_body).await?;
     read_ollama_chat(BufReader::new(stream), tx).await
 }
 
