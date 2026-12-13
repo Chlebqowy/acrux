@@ -11,7 +11,7 @@ use super::kit::{
     boxed, button, checkbox, colour_field, colour_field_or, field, hint, pill, row, section, segmented,
 };
 use crate::orbit::backend::BackendKind;
-use crate::orbit::config::ThemeMode;
+use crate::orbit::config::{AppConfig, ThemeMode};
 use crate::orbit::theme::{SCHEME_AGENTS, SCHEME_LABELS, Theme, scheme_index};
 use crate::ui::Acrux;
 use crate::ui::fx::Effects;
@@ -34,6 +34,20 @@ fn theme_summary(mode: ThemeMode) -> &'static str {
         ThemeMode::Laptop => "Warm parchment (#F3E6CA), 4 px corners, bold #b25435 borders & amber shadow (Chlebqowy/dotfiles Laptop).",
         ThemeMode::Custom => "Your own custom-theme.toml colours and optional per-agent schemes.",
     }
+}
+
+/// Where the Custom theme lives (`~/.config/...` under the home folder), for hand editing.
+fn custom_file_hint() -> String {
+    let path = AppConfig::custom_theme_path().map_or_else(
+        || "custom-theme.toml".to_owned(),
+        |path| match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok().map(ToOwned::to_owned)) {
+            Some(rest) => format!("~/{}", rest.display()),
+            None => path.display().to_string(),
+        },
+    );
+    format!(
+        "Saved with \"Save settings\" to {path}. You can also customise these colours and the agent schemes there; click Custom again to reload the file."
+    )
 }
 
 pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
@@ -65,7 +79,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
                     for (name, value) in ["Background", "Surface", "Accent", "Text"].into_iter().zip(&mut form.palette) {
                         colour_field(ui, name, value, t);
                     }
-                    hint(ui, "Saved to custom-theme.toml with \"Save settings\".", t);
+                    hint(ui, &custom_file_hint(), t);
                 });
                 field(ui, "Agent colour schemes", t, |ui| scheme(ui, form, &acrux.theme, t));
             }
@@ -268,6 +282,11 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
 
     if let Some(mode) = theme {
         acrux.set_theme(mode);
+        // Picking Custom re-reads the file: don't let the old draft overwrite hand edits.
+        if mode == ThemeMode::Custom {
+            (form.palette, form.palette_was) = (acrux.theme.custom_colours(), acrux.theme.custom_colours());
+            (form.schemes, form.schemes_was) = (acrux.theme.schemes.clone(), acrux.theme.schemes.clone());
+        }
     }
     if effects != acrux.prefs.effects() {
         acrux.prefs.effects = Some(effects);
