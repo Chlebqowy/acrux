@@ -248,6 +248,7 @@ fn fetch(dir: &Path, remote: &str, branch: &str) -> Result<Option<String>, Strin
     git(dir, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"]).map(Some)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_target(
     home: &Path,
     dir: &Path,
