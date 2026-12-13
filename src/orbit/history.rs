@@ -622,8 +622,15 @@ fn codex_output_failed(output: &str) -> bool {
     {
         return code != 0;
     }
-    trimmed.starts_with("Process exited with code ")
-        && !trimmed.starts_with("Process exited with code 0")
+    trimmed
+        .lines()
+        .take_while(|line| line.trim() != "Output:")
+        .find_map(|line| {
+            let code = line.strip_prefix("Process exited with code ")
+                .or_else(|| line.strip_prefix("Exit code: "))?;
+            code.split_whitespace().next()?.parse::<i64>().ok()
+        })
+        .is_some_and(|code| code != 0)
 }
 
 fn codex_rollout(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
@@ -747,6 +754,14 @@ fn strip_user_request_tags(raw: &str) -> &str {
 mod tests {
     use super::*;
     use crate::orbit::config::AppConfig;
+
+    #[test]
+    fn codex_exit_status_uses_metadata_before_command_output() {
+        assert!(super::codex_output_failed("Chunk ID: abc\nProcess exited with code 1\nOutput:\n"));
+        assert!(super::codex_output_failed("Exit code: 2\nWall time: 0.1 seconds"));
+        assert!(!super::codex_output_failed("Exit code: 0\nOutput:\nProcess exited with code 1"));
+        assert!(!super::codex_output_failed("Output:\nExit code: 2"));
+    }
 
     #[test]
     fn claude_jsonl_loads_thinking_used_tools_skills_subagents_and_skips_declared_blobs() {
