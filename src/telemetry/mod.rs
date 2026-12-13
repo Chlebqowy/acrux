@@ -145,6 +145,71 @@ impl Telemetry {
         state
     }
 
+    /// Canned usage report for `ACRUX_DEMO` screenshots and headless tests (never scans local files).
+    pub fn demo() -> Self {
+        use self::data::{Agent, Call, Sess};
+        // Fixed reference day (2026-12-13 14:00 UTC) so charts and counts are deterministic.
+        let now = 1_797_170_400_i64;
+        let models: Vec<String> = vec![
+            "claude-sonnet-5-5".into(),
+            "gemini-4-neon".into(),
+            "gpt-5.4".into(),
+            "claude-haiku-5-5".into(),
+        ];
+        let sessions = vec![
+            Sess { id: "s-acrux-01".into(), project: "acrux".into(), title: "ACP reconnect & border morph".into(), provider: Provider::Claude },
+            Sess { id: "s-acrux-02".into(), project: "acrux".into(), title: "Usage view layout".into(), provider: Provider::Agy },
+            Sess { id: "s-orbit-01".into(), project: "orbit".into(), title: "Audit token telemetry".into(), provider: Provider::Codex },
+            Sess { id: "s-docs-01".into(), project: "acrux".into(), title: "Release packaging notes".into(), provider: Provider::Gemini },
+        ];
+        let agents = vec![
+            Agent { id: "s-acrux-01".into(), sub: false, session: 0, agent_type: "main".into(), description: String::new(), category: "main".into(), category_source: "agent type", depth: 0 },
+            Agent { id: "a-explore-1".into(), sub: true, session: 0, agent_type: "Explore".into(), description: "Explore: layout borders".into(), category: "Explore".into(), category_source: "tag", depth: 1 },
+            Agent { id: "s-acrux-02".into(), sub: false, session: 1, agent_type: "main".into(), description: String::new(), category: "main".into(), category_source: "agent type", depth: 0 },
+            Agent { id: "a-review-1".into(), sub: true, session: 1, agent_type: "Review".into(), description: "Review: telemetry pricing".into(), category: "Review".into(), category_source: "tag", depth: 1 },
+            Agent { id: "s-orbit-01".into(), sub: false, session: 2, agent_type: "main".into(), description: String::new(), category: "main".into(), category_source: "agent type", depth: 0 },
+            Agent { id: "s-docs-01".into(), sub: false, session: 3, agent_type: "main".into(), description: String::new(), category: "main".into(), category_source: "agent type", depth: 0 },
+        ];
+        let specs: [(i64, u32, u16, u64, u64, u64, u64); 12] = [
+            (now - 5 * 86_400 + 3_600, 0, 0, 12_400, 18_000, 145_000, 4_200),
+            (now - 4 * 86_400 + 7_200, 1, 3, 6_800, 4_500, 52_000, 2_100),
+            (now - 4 * 86_400 + 10_800, 2, 1, 14_200, 0, 118_000, 5_100),
+            (now - 3 * 86_400 + 5_400, 4, 2, 16_500, 0, 132_000, 6_400),
+            (now - 3 * 86_400 + 14_400, 0, 0, 11_000, 22_000, 210_000, 5_800),
+            (now - 2 * 86_400 + 4_200, 2, 1, 18_400, 0, 164_000, 6_900),
+            (now - 2 * 86_400 + 12_600, 3, 1, 7_400, 0, 64_000, 2_900),
+            (now - 86_400 + 3_600, 4, 2, 19_200, 0, 175_000, 7_300),
+            (now - 86_400 + 14_400, 5, 1, 9_600, 0, 82_000, 3_600),
+            (now - 14_400, 0, 0, 15_200, 26_000, 268_000, 7_100),
+            (now - 7_200, 1, 3, 8_100, 6_000, 74_000, 2_800),
+            (now - 1_800, 2, 1, 13_600, 0, 152_000, 5_400),
+        ];
+        let mut calls = Vec::with_capacity(specs.len());
+        for (t, agent, model, input, write_5m, read, output) in specs {
+            let mut call = Call { t, agent, model, input, write_5m, read, output, ..Call::default() };
+            call.price_it(&models[model as usize]);
+            calls.push(call);
+        }
+        Self {
+            data: Some(ClaudeData {
+                calls,
+                agents,
+                sessions,
+                models,
+                unpriced: Default::default(),
+                files: 12,
+                bad_lines: 0,
+                bad_files: 0,
+            }),
+            scan: None,
+            error: None,
+            filters: Filters::default(),
+            view: ScreenState::default(),
+            analysis: None,
+            now,
+        }
+    }
+
     pub fn reload(&mut self, ctx: &Context) {
         if self.scan.is_some() {
             return;

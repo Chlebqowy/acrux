@@ -79,10 +79,11 @@ folder involved points away from its default, so test and temporary profiles nev
 ## Directory map
 
 ```
-site/               Acrux's one-page website (static, opens from file://, not deployed, not linked
-                    anywhere yet). Screenshots: `bash site/render-shots.sh` (agy tabs only: editor,
-                    terminal and files tabs use their own palette) and the background, the real sky
-                    dimmed (`examples/site_sky.rs`)
+site/               Acrux's one-page website (static, opens from file://; published to
+                    https://chlebqowy.github.io/acrux/ via `bash site/publish.sh`). Screenshots:
+                    `bash site/render-shots.sh` (chat, home, approve, question, terminal, editor,
+                    files, usage via `Telemetry::demo()`, and app mode) and the background, the real
+                    sky dimmed (`examples/site_sky.rs`)
 meissa/             Meissa, the terminal sibling (ratatui): a workspace member that runs this
                     crate's engine (`acrux::orbit::core`); see meissa/ARCHITECTURE.md. Keep the
                     engine's public API (Cmd, AppState, spawn_tab) compiling for it

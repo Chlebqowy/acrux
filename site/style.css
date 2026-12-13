@@ -7,7 +7,7 @@
  *    in Claude's palette, with Meissa's touches: coloured section labels and feature rules,
  *    prompt-style code, agent dots. The hero shows the old web UI's composer.
  * 5. Static, opens from file://, no network requests. Motion: the composer's flowing edge and
- *    caret (off under prefers-reduced-motion). "Not released yet" is stated in the hero and install.
+ *    caret (off under prefers-reduced-motion). Current prerelease (1.0.0-pre) links to GitHub Releases.
  */
 
 @font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(fonts/inter-latin-400-normal.woff2) format("woff2"); }
@@ -39,6 +39,7 @@
   --ramp-agy-b: #4f8dff;
   --ramp-claude-a: #f0a35e;
   --ramp-codex-a: #c084fc;
+  --ramp-kimi-a: #f5d04a;
   --ramp-local-a: #34d399;
   /* The page is Claude's: amber -> coral -> orchid (web/src/theme.css data-agent='claude') */
   --agent-1: #f0a35e;
@@ -86,6 +87,17 @@ h1 { font: 700 clamp(40px, 8vw, 60px)/1.05 var(--font-display); margin: var(--s5
 .wordmark { background: linear-gradient(110deg, var(--agent-1), var(--agent-2) 55%, var(--agent-3)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .lede { font-size: var(--fs-lede); color: var(--text-secondary); margin: 0 auto; max-width: 36em; }
 .badges { display: flex; flex-wrap: wrap; gap: var(--s2); justify-content: center; margin: var(--s5) 0 0; padding: 0; list-style: none; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s3); justify-content: center; margin: var(--s5) 0 0; }
+.btn {
+  display: inline-flex; align-items: center; gap: var(--s2); min-height: 46px; padding: 0 var(--s5);
+  border-radius: var(--radius-pill); font: 600 var(--fs-body) var(--font-sans); text-decoration: none; color: var(--text);
+  border: 1px solid var(--border-strong); background: var(--glass); transition: filter 160ms ease, transform 160ms ease;
+}
+.btn-primary { background: var(--fill-grad); border-color: transparent; color: #fff; box-shadow: 0 6px 24px color-mix(in srgb, var(--agent-2) 40%, transparent); }
+.btn:hover { filter: brightness(1.12); }
+.btn:active { transform: scale(0.97); }
+.btn svg { width: 18px; height: 18px; }
+.meta { margin: var(--s3) 0 0; color: var(--muted); font-size: var(--fs-small); }
 
 .chip { display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s3); border-radius: var(--radius-pill); background: var(--glass); border: 1px solid var(--border); color: var(--text-secondary); font-size: var(--fs-small); }
 .chip.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
@@ -114,6 +126,12 @@ figure { margin: 0; }
 figcaption { margin-top: var(--s3); text-align: center; color: var(--muted); font-size: var(--fs-small); }
 figcaption b { color: var(--text); font-weight: 600; }
 .shots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s5) var(--s4); }
+.shots.shots-two { grid-template-columns: repeat(2, 1fr); margin-top: var(--s5); }
+.callout { margin-top: var(--s5); }
+.callout h3 { margin: 0 0 var(--s2); }
+.callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+.callout ul { margin: 0 0 var(--s3); padding-left: var(--s5); color: var(--text-secondary); font-size: 15px; display: grid; gap: var(--s2); }
+.callout li b { color: var(--text); font-weight: 600; }
 
 /* The old web UI's composer, copied from agy-pocket/web/src/styles.css at bcfaf53 (before the
    Rust effects engine): glass, gradient ring with glints, grain + ribbon sheen, shown focused and
@@ -212,13 +230,13 @@ footer p { margin: 0 0 var(--s2); }
 
 /* ---------- responsive ---------- */
 @media (max-width: 860px) {
-  .shots { grid-template-columns: 1fr; }
+  .shots, .shots.shots-two { grid-template-columns: 1fr; }
   .split, .install { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   main { padding: var(--s6) var(--s4) var(--s7); }
   .features { grid-template-columns: 1fr; }
 }
-@media (prefers-reduced-motion: reduce) { .composer::before, .composer::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .composer::before, .composer::after { animation: none; } .btn { transition: none; } }
 .ai-note { display: table; margin: 0 auto var(--s5); padding: var(--s2) var(--s4); border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--glass); color: var(--text-secondary); font-size: var(--fs-small); }
 .ai-note b { color: var(--warning); }

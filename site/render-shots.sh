@@ -3,9 +3,8 @@
 #
 #   bash site/render-shots.sh
 #
-# Every shot is a Claude Code tab with the Orbit palette (--no-palette), no phone-link tint and the Claude
-# sky, so the colours match each other and the page. Editor, terminal and files tabs are left out:
-# they use their own "work" palette. Converted to WebP with ImageMagick (`magick`).
+# Every shot uses the Orbit palette (--no-palette), no phone-link tint and the Claude sky, so the
+# colours match each other and the page. Converted to WebP with ImageMagick (`magick`).
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -18,13 +17,18 @@ BIN=$ROOT/target/debug/examples/screenshot
 
 # name demo-scenario tabs
 SHOTS=(
-  "chat populated claude,editor,terminal,files"
-  "home empty claude,claude"
-  "approve permission claude,claude"
-  "question question claude,claude"
+  "chat|populated|claude,editor,terminal,files"
+  "home|empty|claude,claude"
+  "approve|permission|claude,claude"
+  "question|question|claude,claude"
+  "editor|populated|editor,claude,terminal,files"
+  "terminal|populated|terminal,claude,editor,files"
+  "files|populated|files,claude,editor,terminal"
+  "usage|populated|usage,claude,editor,terminal"
+  "app|populated|app,claude,editor,terminal"
 )
 for shot in "${SHOTS[@]}"; do
-  read -r name demo tabs <<< "$shot"
+  IFS='|' read -r name demo tabs <<< "$shot"
   echo "== $name"
   ACRUX_DEMO=$demo ACRUX_DEMO_TABS=$tabs ACRUX_DEMO_ACTIVE=0 ACRUX_DEMO_LINKED=0 ACRUX_SKY_WORLD=claude \
     ACRUX_SKY_CLOCK=12.5 "$BIN" --out "$TMP/$name.png" --size 1440x900 --no-palette
@@ -33,6 +37,6 @@ done
 
 # The page background: the app's sky with the base dimmed (stars as in the app) so the screenshots
 # stand out; tall enough for the whole page.
-cargo run -q --example site_sky -- --out "$TMP/sky.png" --size 1600x3900 --dim 0.55
+cargo run -q --example site_sky -- --out "$TMP/sky.png" --size 1600x4800 --dim 0.55
 magick "$TMP/sky.png" -quality 78 -define webp:method=6 "$ROOT/site/sky.webp"
 ls -la "$OUT" "$ROOT/site/sky.webp"

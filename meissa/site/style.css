@@ -54,6 +54,7 @@
   --ramp-local-b: #22c1c3;
   --ramp-codex-a: #c084fc;
   --ramp-codex-b: #e879c9;
+  --ramp-kimi-a: #f5d04a;
   /* Derived hairline (single-edge dividers, never boxes) */
   --hairline: color-mix(in srgb, var(--border-strong) 55%, transparent);
   --on-accent: var(--bg);
@@ -196,6 +197,9 @@ p { margin: 0 0 var(--s4); }
 .pitch { font-size: var(--fs-sub); color: var(--muted); margin: 0; }
 
 figure { margin: 0 0 var(--s5); }
+.shots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+.shots figure { margin: 0; }
+@media (max-width: 760px) { .shots { grid-template-columns: 1fr; } }
 figure img {
   display: block;
   width: 100%;

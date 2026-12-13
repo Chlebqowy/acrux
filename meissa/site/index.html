@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Meissa: a terminal for coding agents</title>
-<meta name="description" content="Meissa is a minimal terminal app for Antigravity, Claude Code, Codex and local LLMs, built on Acrux's engine.">
+<meta name="description" content="Meissa is a minimal terminal app for Antigravity, Claude Code, Codex, Kimi and local LLMs, built on Acrux's engine.">
 <link rel="icon" href="meissa.png">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -31,7 +31,7 @@
     <img src="meissa.png" alt="Meissa icon: a small star inside a ring of dust" width="112" height="112">
     <div>
       <h1 class="wordmark">Meissa</h1>
-      <p class="pitch">A quiet terminal for coding agents. Antigravity, Claude Code, Codex and local LLMs, in one session, on Acrux's engine.</p>
+      <p class="pitch">A quiet terminal for coding agents. Antigravity, Claude Code, Codex, Kimi and local LLMs, in one session, on Acrux's engine.</p>
     </div>
   </header>
   <p>Meissa is the terminal sibling of Acrux AI, the desktop app. It is lighter and more minimal: one agent session, no tabs, hairline dividers instead of boxes, and only one animation, the line above the composer that breathes while the agent works.</p>
@@ -39,14 +39,19 @@
 </section>
 
 <section id="screenshot">
-  <span class="label">Screenshot</span>
+  <span class="label">Screenshots</span>
   <figure><img src="img/populated.png" alt="Meissa showing a conversation with tool calls, a code block and a files-modified summary, with the sidebar and inspector open" width="1424" height="904"><figcaption>A session: sidebar, conversation, inspector. Rendered by the real app (140x40).</figcaption></figure>
+  <ul class="shots">
+    <li><figure><img src="img/palette.png" loading="lazy" alt="Meissa command palette overlay listing agent, model, mode, effort, settings and sync commands." width="1424" height="904"><figcaption>Command palette (Ctrl+P)</figcaption></figure></li>
+    <li><figure><img src="img/links.png" loading="lazy" alt="Meissa Links sheet showing LAN sharing status, QR pairing code and keyboard controls." width="1424" height="904"><figcaption>Orbit phone pairing &amp; QR (Ctrl+Y)</figcaption></figure></li>
+    <li><figure><img src="img/settings.png" loading="lazy" alt="Meissa Settings &amp; Defaults sheet showing theme, default engine, models, effort and usage caps." width="1424" height="904"><figcaption>Settings &amp; defaults (Ctrl+,)</figcaption></figure></li>
+  </ul>
 </section>
 
 <section id="features">
   <span class="label warn">What it does</span>
   <h2>Features</h2>
-  <ul class="features"><li><h3>One agent session, no tabs</h3><p>Meissa shows one conversation at a time and keeps out of your way. Switch sessions with Ctrl+S, not with a tab bar.</p></li><li><h3>Antigravity, Claude Code, Codex and local LLMs</h3><p>Pick the engine with Ctrl+G, the model with Ctrl+M, the mode with Ctrl+O and the effort with Ctrl+E. The interface takes the colours of the active agent.</p></li><li><h3>A conversation made for reading</h3><p>Full markdown, tables and code blocks in a centred column. After each turn, a summary of the skills used, the subagents that ran and the files modified.</p></li><li><h3>An inspector for what the agent is doing</h3><p>Steps with progress, tool calls with diffs, subagents, token usage and cost, 5h and 7d limits, and the phone remote.</p></li><li><h3>A composer with slash commands</h3><p>Type / for autocomplete. Enter sends, Shift+Enter adds a line, and the up arrow recalls earlier prompts.</p></li><li><h3>Command palette, pickers and themes</h3><p>Ctrl+P finds every action. Ctrl+D switches workspace, Ctrl+, opens settings, Ctrl+T cycles themes, F1 lists every key.</p></li><li><h3>Phone link to Orbit</h3><p>Ctrl+Y hosts a remote for the Orbit app on Android, or connects to a bridge with /connect-phone.</p></li><li><h3>Runs on Acrux's engine</h3><p>The same engine as Acrux AI, the desktop app. Configuration is shared, in <code>~/.config/acrux-ai</code>.</p></li></ul>
+  <ul class="features"><li><h3>One agent session, no tabs</h3><p>Meissa shows one conversation at a time and keeps out of your way. Switch sessions with Ctrl+S, not with a tab bar.</p></li><li><h3>Antigravity, Claude Code, Codex, Kimi and local LLMs</h3><p>Pick the engine with Ctrl+G, the model with Ctrl+M, the mode with Ctrl+O and the effort with Ctrl+E. The interface takes the colours of the active agent.</p></li><li><h3>A conversation made for reading</h3><p>Full markdown, tables and code blocks in a centred column. After each turn, a summary of the skills used, the subagents that ran and the files modified.</p></li><li><h3>An inspector for what the agent is doing</h3><p>Steps with progress, tool calls with diffs, subagents, token usage and cost, 5h and 7d limits, and the phone remote.</p></li><li><h3>A composer with slash commands</h3><p>Type / for autocomplete. Enter sends, Shift+Enter adds a line, and the up arrow recalls earlier prompts.</p></li><li><h3>Command palette, pickers and themes</h3><p>Ctrl+P finds every action. Ctrl+D switches workspace, Ctrl+, opens settings, Ctrl+T cycles themes, F1 lists every key.</p></li><li><h3>Phone link to Orbit</h3><p>Ctrl+Y hosts a remote for the Orbit app on Android, or connects to a bridge with /connect-phone.</p></li><li><h3>Runs on Acrux's engine</h3><p>The same engine as Acrux AI, the desktop app. Configuration is shared, in <code>~/.config/acrux-ai</code>.</p></li></ul>
 </section>
 
 <section id="keys">
@@ -90,6 +95,7 @@
     <li><span class="dot" style="background:var(--ramp-agy-a)"></span>Antigravity</li>
     <li><span class="dot" style="background:var(--ramp-claude-a)"></span>Claude Code</li>
     <li><span class="dot" style="background:var(--ramp-codex-a)"></span>Codex</li>
+    <li><span class="dot" style="background:var(--ramp-kimi-a)"></span>Kimi</li>
     <li><span class="dot" style="background:var(--ramp-local-a)"></span>Local LLMs</li>
   </ul>
   <span class="label pur">Phone</span>

@@ -623,7 +623,7 @@ impl Acrux {
             return;
         }
         if self.telemetry.is_none() {
-            self.telemetry = Some(Telemetry::new(ctx));
+            self.telemetry = Some(if self.demo.is_some() { Telemetry::demo() } else { Telemetry::new(ctx) });
         }
         let id = self.take_id();
         self.tabs.push(Tab {
