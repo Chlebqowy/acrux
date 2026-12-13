@@ -2467,88 +2467,100 @@ async fn stream_ollama_chat(
     json_body: &str,
     tx: &mpsc::UnboundedSender<AcpEvent>,
 ) -> Result<String> {
-    use tokio::io::AsyncReadExt;
-    let host_port = addr
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .trim_end_matches('/');
+    let host_port =
+        addr.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/');
     let mut stream = tokio::net::TcpStream::connect(host_port)
         .await
         .with_context(|| format!("Could not connect to Ollama at {host_port}"))?;
 
+    // HTTP/1.0 avoids chunk framing inside the newline-delimited JSON stream.
     let req = format!(
-        "POST /api/chat HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json_body}",
+        "POST /api/chat HTTP/1.0\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json_body}",
         json_body.len()
     );
     stream.write_all(req.as_bytes()).await?;
     stream.flush().await?;
 
-    // Read response headers
-    let mut raw_buf = Vec::new();
-    let mut tmp = [0u8; 4096];
-    let header_end;
-    loop {
-        let n = stream.read(&mut tmp).await?;
-        if n == 0 {
-            anyhow::bail!("Ollama closed connection before headers");
-        }
-        raw_buf.extend_from_slice(&tmp[..n]);
-        if let Some(pos) = raw_buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            header_end = pos + 4;
-            break;
-        }
-    }
+    read_ollama_chat(BufReader::new(stream), tx).await
+}
 
-    let mut leftover = String::from_utf8_lossy(&raw_buf[header_end..]).to_string();
+async fn read_ollama_chat(
+    reader: impl tokio::io::AsyncBufRead + Unpin,
+    tx: &mpsc::UnboundedSender<AcpEvent>,
+) -> Result<String> {
+    let mut lines = reader.lines();
+    let status = lines.next_line().await?.context("Missing Ollama response")?;
+    let code = status.split_whitespace().nth(1).context("Missing HTTP status")?.parse::<u16>()?;
+    while !lines.next_line().await?.context("Incomplete Ollama headers")?.is_empty() {}
     let mut full_reply = String::new();
     let mut started = false;
-
-    loop {
-        while let Some(nl) = leftover.find('\n') {
-            let line = leftover[..nl].trim().to_string();
-            leftover = leftover[nl + 1..].to_string();
-            if line.is_empty() || !line.starts_with('{') {
-                continue;
-            }
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                if let Some(err) = v.get("error").and_then(Value::as_str) {
-                    anyhow::bail!("{err}");
-                }
-                if !std::mem::replace(&mut started, true) {
-                    let _ = tx.send(AcpEvent::LocalStatus("Thinking…".to_string()));
-                }
-                if let Some(thinking) = v.pointer("/message/thinking").and_then(Value::as_str)
-                    && !thinking.is_empty() {
-                        let _ = tx.send(AcpEvent::AgentThoughtChunk(thinking.to_string()));
-                    }
-                if let Some(piece) = v.pointer("/message/content").and_then(Value::as_str)
-                    && !piece.is_empty() {
-                        if full_reply.is_empty() {
-                            let _ = tx.send(AcpEvent::LocalStatus(String::new()));
-                        }
-                        full_reply.push_str(piece);
-                        let _ = tx.send(AcpEvent::AgentMessageChunk(piece.to_string()));
-                    }
-                if v["done"] == true {
-                    let count = |key: &str| v[key].as_u64().unwrap_or(0);
-                    let secs = count("eval_duration") as f64 / 1e9;
-                    let _ = tx.send(AcpEvent::UsageUpdated {
-                        used_tokens: count("prompt_eval_count"),
-                        max_tokens: 0,
-                        turn_cost: None,
-                        tokens_per_sec: (secs > 0.0).then(|| (count("eval_count") as f64 / secs) as f32),
-                    });
-                }
-            }
+    while let Some(line) = lines.next_line().await? {
+        if line.trim().is_empty() {
+            continue;
         }
-        let n = stream.read(&mut tmp).await?;
-        if n == 0 {
-            break;
+        let v: Value = serde_json::from_str(&line)
+            .with_context(|| format!("Invalid Ollama response ({status})"))?;
+        if let Some(err) = v.get("error").and_then(Value::as_str) {
+            anyhow::bail!("{err}");
         }
-        leftover.push_str(&String::from_utf8_lossy(&tmp[..n]));
+        if !(200..300).contains(&code) {
+            anyhow::bail!("Ollama returned {status}");
+        }
+        if !std::mem::replace(&mut started, true) {
+            let _ = tx.send(AcpEvent::LocalStatus("Thinking…".to_string()));
+        }
+        if let Some(thinking) = v.pointer("/message/thinking").and_then(Value::as_str)
+            && !thinking.is_empty()
+        {
+            let _ = tx.send(AcpEvent::AgentThoughtChunk(thinking.to_string()));
+        }
+        if let Some(piece) = v.pointer("/message/content").and_then(Value::as_str)
+            && !piece.is_empty()
+        {
+            if full_reply.is_empty() {
+                let _ = tx.send(AcpEvent::LocalStatus(String::new()));
+            }
+            full_reply.push_str(piece);
+            let _ = tx.send(AcpEvent::AgentMessageChunk(piece.to_string()));
+        }
+        if v["done"] == true {
+            let count = |key: &str| v[key].as_u64().unwrap_or(0);
+            let secs = count("eval_duration") as f64 / 1e9;
+            let _ = tx.send(AcpEvent::UsageUpdated {
+                used_tokens: count("prompt_eval_count"),
+                max_tokens: 0,
+                turn_cost: None,
+                tokens_per_sec: (secs > 0.0).then(|| (count("eval_count") as f64 / secs) as f32),
+            });
+            return Ok(full_reply);
+        }
     }
+    anyhow::bail!("Ollama stream ended before completion ({status})")
+}
 
-    Ok(full_reply)
+#[tokio::test]
+async fn ollama_handles_split_utf8_and_unterminated_final_record() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let response = concat!(
+        "HTTP/1.0 200 OK\r\nContent-Type: application/x-ndjson\r\n\r\n",
+        r#"{"message":{"content":"星"},"done":false}"#,
+        "\n",
+        r#"{"message":{"content":"!"},"done":true}"#,
+    );
+    let reader = BufReader::with_capacity(1, response.as_bytes());
+    assert_eq!(read_ollama_chat(reader, &tx).await.unwrap(), "星!");
+}
+
+#[tokio::test]
+async fn ollama_rejects_truncated_streams_and_reports_server_errors() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let truncated = "HTTP/1.0 200 OK\r\n\r\n{\"done\":false}\n";
+    assert!(read_ollama_chat(truncated.as_bytes(), &tx).await.is_err());
+    let error = "HTTP/1.0 404 Not Found\r\n\r\n{\"error\":\"missing model\"}";
+    assert_eq!(
+        read_ollama_chat(error.as_bytes(), &tx).await.unwrap_err().to_string(),
+        "missing model"
+    );
 }
 
 pub fn local_default_models() -> Vec<ModelOption> {
