@@ -1,5 +1,8 @@
 # Acrux AI
 
+> [!WARNING]
+> **Acrux is vibe-coded:** written by AI coding agents. Not every line has been read by a person.
+
 Website and downloads: **https://chlebqowy.github.io/acrux/**
 
 > [!IMPORTANT]

@@ -12,7 +12,7 @@
 <body>
 <main>
   <header class="hero">
-    <p class="ai-note"><b>NOTE</b>: This project has been created using AI</p>
+    <p class="ai-note"><b>Vibe-coded</b>: written by AI coding agents. Not every line has been read by a person.</p>
     <img class="icon" src="acrux-ai.png" alt="" width="96" height="96">
     <h1><span class="wordmark">Acrux AI</span></h1>
     <p class="lede">The desktop home for coding agents. Antigravity, Claude Code, Codex, Kimi and local LLMs in tabs, over an animated sky, with everything they do in view.</p>
@@ -165,14 +165,21 @@
       </div>
     </div>
     <p class="muted">On a phone? Acrux is for desktops. Use <a href="https://chlebqowy.github.io/orbit/"><b>Orbit</b></a>, the Android app, which can also control Acrux.</p>
+    <p class="muted" data-page="/meissa/" hidden>Prefer the terminal? Try <a href="https://chlebqowy.github.io/meissa/"><b>Meissa</b></a>, Acrux's terminal sibling, on the same engine and config.</p>
   </section>
 
   <footer>
     <p>Acrux is α Crucis, the brightest star of the Southern Cross. Part of the Acrux, Meissa and Orbit family.</p>
-    <p>Acrux is mostly written with AI coding agents. It isn't affiliated with Anthropic, OpenAI, Google or Moonshot AI. Claude is a trademark of Anthropic, Codex of OpenAI, Antigravity and Gemini of Google, and Kimi of Moonshot AI.</p>
+    <p>Acrux is vibe-coded: mostly written with AI coding agents. It isn't affiliated with Anthropic, OpenAI, Google or Moonshot AI. Claude is a trademark of Anthropic, Codex of OpenAI, Antigravity and Gemini of Google, and Kimi of Moonshot AI.</p>
     <p>Fonts: Inter and Space Grotesk, <a href="fonts/INTER_OFL.txt">SIL Open Font License</a>.</p>
   </footer>
 </main>
 
+<script>
+  // A sibling's note shows only once its page is published (as the phone app's Acrux card does).
+  document.querySelectorAll("[data-page]").forEach(function (el) {
+    fetch(el.dataset.page, { method: "HEAD" }).then(function (r) { if (r.ok) el.hidden = false; }).catch(function () {});
+  });
+</script>
 </body>
 </html>
