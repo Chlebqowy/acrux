@@ -5,7 +5,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -50,26 +50,66 @@ Acrux intercepts the following commands before they reach the agent:
 - **Cloud & Config Sync**: Conversations can be saved to Git-backed Cloud locations, and agent configurations can sync across devices via Settings -> Sync.
 "#;
 
-/// Materializes `ACRUX_CAPABILITIES.md` in Acrux's state directory (or config directory fallback),
+/// Optional process-wide host override (used by Meissa so agents running inside Meissa know
+/// they are in Meissa rather than desktop Acrux, and know about `meissa.toml`).
+#[derive(Debug, Clone)]
+pub struct HostRuntime {
+    pub capabilities_filename: String,
+    pub capabilities_md: String,
+    /// Inline runtime note template; `{capabilities_path}` is replaced with the materialized file path.
+    pub note_template: String,
+}
+
+static HOST_RUNTIME: RwLock<Option<HostRuntime>> = RwLock::new(None);
+
+/// Registers a host runtime identity (e.g. Meissa) for [`ensure_capabilities_file`] and [`runtime_note`].
+pub fn set_host_runtime(host: HostRuntime) {
+    if let Ok(mut guard) = HOST_RUNTIME.write() {
+        *guard = Some(host);
+    }
+}
+
+/// Whether `text` begins with an injected Acrux or Meissa runtime header.
+pub fn is_runtime_note_prefix(text: &str) -> bool {
+    text.starts_with("[Acrux runtime]") || text.starts_with("[Meissa runtime]")
+}
+
+fn materialize_capabilities(filename: &str, body: &str) -> Option<PathBuf> {
+    let dir = crate::state_dir().or_else(crate::config_dir)?;
+    let path = dir.join(filename);
+    let existing = std::fs::read_to_string(&path).ok();
+    if existing.as_deref() != Some(body) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&path, body);
+    }
+    Some(path)
+}
+
+/// Materializes the host capabilities doc (`ACRUX_CAPABILITIES.md`, or `MEISSA_CAPABILITIES.md`
+/// when Meissa registered its host runtime) in the state directory (or config directory fallback),
 /// only writing when missing or changed. Returns its path.
 pub fn ensure_capabilities_file() -> Option<PathBuf> {
+    if let Ok(guard) = HOST_RUNTIME.read()
+        && let Some(host) = guard.as_ref()
+    {
+        return materialize_capabilities(&host.capabilities_filename, &host.capabilities_md);
+    }
     static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
-    PATH.get_or_init(|| {
-        let dir = crate::state_dir().or_else(crate::config_dir)?;
-        let path = dir.join(CAPABILITIES_FILENAME);
-        let existing = std::fs::read_to_string(&path).ok();
-        if existing.as_deref() != Some(CAPABILITIES_MD) {
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(&path, CAPABILITIES_MD);
-        }
-        Some(path)
-    })
-    .clone()
+    PATH.get_or_init(|| materialize_capabilities(CAPABILITIES_FILENAME, CAPABILITIES_MD))
+        .clone()
 }
 
 /// Lightweight in-memory runtime capability note injected once per fresh session (matching
 /// `ORBIT_RUNTIME_NOTE` in `agy-pocket/bridge/server.mjs`).
 pub fn runtime_note() -> String {
+    if let Ok(guard) = HOST_RUNTIME.read()
+        && let Some(host) = guard.as_ref()
+    {
+        let path_str = materialize_capabilities(&host.capabilities_filename, &host.capabilities_md)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| host.capabilities_filename.clone());
+        return host.note_template.replace("{capabilities_path}", &path_str);
+    }
     let path_str = ensure_capabilities_file()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| CAPABILITIES_FILENAME.to_owned());

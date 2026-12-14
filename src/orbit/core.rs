@@ -183,6 +183,17 @@ pub fn spawn_tab(rt: &tokio::runtime::Handle, spec: TabSpec, config: AppConfig, 
     spawn_tab_with_settings(rt, spec, config, globals, None, TabStartup::default())
 }
 
+/// Like [`spawn_tab`], while applying an explicit `(model, mode)` pair to a fresh session.
+pub fn spawn_tab_with_model_mode(
+    rt: &tokio::runtime::Handle,
+    spec: TabSpec,
+    config: AppConfig,
+    globals: Globals,
+    model_mode: Option<(String, String)>,
+) -> TabHandle {
+    spawn_tab_with_settings(rt, spec, config, globals, model_mode, TabStartup::default())
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) enum RestoredWork {
     #[default]

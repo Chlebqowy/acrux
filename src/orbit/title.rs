@@ -81,12 +81,13 @@ fn strip_matching_quotes(s: &str) -> &str {
     s
 }
 
-/// Strips an injected `[Title] ...\n\n` prefix (with or without a preceding `[Acrux runtime]`
-/// note) from a user prompt when keeping local/direct histories or backfilling native CLI logs.
+/// Strips injected `[Acrux runtime]` / `[Meissa runtime]` and `[Title] ...\n\n` prefixes
+/// from a user prompt when keeping local/direct histories or backfilling native CLI logs.
 pub fn strip_injected_instruction(text: &str) -> &str {
     let mut current = text;
     loop {
-        if current.starts_with(INSTRUCTION_PREFIX)
+        if (current.starts_with(INSTRUCTION_PREFIX)
+            || crate::orbit::runtime_env::is_runtime_note_prefix(current))
             && let Some(pos) = current.find("\n\n")
         {
             current = &current[pos + 2..];
@@ -318,6 +319,11 @@ mod tests {
     fn strip_injected_instruction_recovers_user_prompt() {
         let wire = format!("{}\n\nHow do I sort a Vec?", build_instruction(""));
         assert_eq!(strip_injected_instruction(&wire), "How do I sort a Vec?");
+        let meissa_wire = format!(
+            "[Meissa runtime] You are running inside Meissa.\n\n{}\n\nHow do I sort a Vec?",
+            build_instruction("")
+        );
+        assert_eq!(strip_injected_instruction(&meissa_wire), "How do I sort a Vec?");
         assert_eq!(strip_injected_instruction("Plain prompt"), "Plain prompt");
     }
 

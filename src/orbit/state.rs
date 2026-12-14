@@ -2334,7 +2334,7 @@ impl AppState {
         }
     }
 
-    pub(crate) fn selected_session_id(&self) -> Option<&str> {
+    pub fn selected_session_id(&self) -> Option<&str> {
         self.opening_session_id.as_deref().or(self.session_id.as_deref())
     }
 
@@ -2365,7 +2365,7 @@ impl AppState {
             return true;
         };
         super::session_meta::is_placeholder(&row.title, &row.cwd)
-            || row.title.starts_with("[Acrux runtime]")
+            || super::runtime_env::is_runtime_note_prefix(&row.title)
             || row.title.starts_with("[Title] ")
     }
 
@@ -2390,7 +2390,8 @@ impl AppState {
         };
         let deferred = pending.and_then(Option::take);
         let overlay_title = deferred.is_some()
-            && (row.title.starts_with("[Acrux runtime]") || row.title.starts_with("[Title] "));
+            && (super::runtime_env::is_runtime_note_prefix(&row.title)
+                || row.title.starts_with("[Title] "));
         if !overlay_title && !super::session_meta::is_placeholder(&row.title, &row.cwd) {
             return None;
         }
