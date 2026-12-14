@@ -152,10 +152,15 @@ pub fn chip_width(ui: &Ui, label: &str, lead: Lead) -> f32 {
 
 /// A tool's status as a [`chip`] (Done, Failed, Running, Queued).
 pub fn status_chip(ui: &Ui, right: f32, cy: f32, status: ToolCallStatus, t: &Tokens, fx: Fx) -> Rect {
-    tool_status_chip(ui, right, cy, status, false, t, fx)
+    tool_status_chip(ui, right, cy, status, false, false, t, fx)
 }
 
-fn tool_status_chip(ui: &Ui, right: f32, cy: f32, status: ToolCallStatus, sub_agent: bool, t: &Tokens, fx: Fx) -> Rect {
+#[allow(clippy::too_many_arguments)]
+fn tool_status_chip(ui: &Ui, right: f32, cy: f32, status: ToolCallStatus, sub_agent: bool, background: bool, t: &Tokens, fx: Fx) -> Rect {
+    // A background command "completes" when it is launched, not when it ends.
+    if background && status == ToolCallStatus::Completed {
+        return chip(ui, right, cy, "Background", status_ink(ToolCallStatus::InProgress), Lead::None, t, fx);
+    }
     let label = match (sub_agent, status) {
         (true, ToolCallStatus::Pending) => "Idle",
         (true, ToolCallStatus::InProgress) => "Active",
@@ -235,7 +240,7 @@ pub fn card_tree(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let cy = head.center().y;
-        let chip = tool_status_chip(ui, head.right() - 8.0, cy, effective_status, sub_agent, t, fx);
+        let chip = tool_status_chip(ui, head.right() - 8.0, cy, effective_status, sub_agent, tc.is_background_shell(), t, fx);
         let dur = META.galley(ui, &tc.duration_label(), t.ink(Ink::Muted));
         let dur_x = chip.left() - 8.0 - dur.size().x;
         let p = ui.painter();

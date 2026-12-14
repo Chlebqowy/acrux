@@ -97,7 +97,8 @@ fn collect_subtree(tree: &[Vec<usize>], index: usize, depth: usize, out: &mut Ve
     }
 }
 
-/// Partition of an assistant message's `tool_calls` into regular tools and sub-agents.
+/// Partition of an assistant message's `tool_calls` into regular tools, background shell
+/// commands and sub-agents.
 #[derive(Debug, Clone)]
 pub struct ToolPartition {
     pub tree: Vec<Vec<usize>>,
@@ -105,6 +106,8 @@ pub struct ToolPartition {
     pub regular_roots: Vec<usize>,
     /// All indices belonging to non-subagent tool subtrees (for accurate tool counts).
     pub regular_all: Vec<usize>,
+    /// Root indices of shell commands left running in the background.
+    pub background_roots: Vec<usize>,
     statuses: Vec<ToolCallStatus>,
     /// Root indices of active sub-agents.
     pub active_subagents: Vec<usize>,
@@ -119,6 +122,7 @@ impl ToolPartition {
         let tree = tool_tree(calls);
         let mut regular_roots = Vec::new();
         let mut regular_all = Vec::new();
+        let mut background_roots = Vec::new();
         let mut active_subagents = Vec::new();
         let mut idle_subagents = Vec::new();
         let mut finished_subagents = Vec::new();
@@ -132,13 +136,15 @@ impl ToolPartition {
                     ToolCallStatus::Pending => idle_subagents.push(root),
                     ToolCallStatus::Completed | ToolCallStatus::Failed => finished_subagents.push(root),
                 }
+            } else if calls[root].is_background_shell() {
+                background_roots.push(root);
             } else {
                 regular_roots.push(root);
                 collect_subtree(&tree, root, 0, &mut regular_all);
             }
         }
 
-        Self { tree, regular_roots, regular_all, statuses, active_subagents, idle_subagents, finished_subagents }
+        Self { tree, regular_roots, regular_all, background_roots, statuses, active_subagents, idle_subagents, finished_subagents }
     }
 
     pub fn has_regular_tools(&self) -> bool {

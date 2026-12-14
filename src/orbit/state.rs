@@ -119,6 +119,29 @@ impl ToolCallRecord {
             || self.raw_input.contains("\"subagent_type\"")
     }
 
+    /// Whether this is a shell command the agent left running in the background: Claude Code's
+    /// `Bash`/`PowerShell` with `run_in_background` (or moved there later) and its `Monitor`,
+    /// Kimi's `Shell`, or an agy command that went asynchronous.
+    pub fn is_background_shell(&self) -> bool {
+        let title = self.title.to_ascii_lowercase();
+        let shell = self.kind == ToolCallKind::Execute
+            || matches!(title.as_str(), "bash" | "powershell" | "shell" | "run_command" | "monitor")
+            || title.starts_with("shell:");
+        if !shell || self.is_sub_agent() {
+            return false;
+        }
+        if title == "monitor" {
+            return true;
+        }
+        if self.raw_input.contains("run_in_background")
+            && serde_json::from_str::<serde_json::Value>(&self.raw_input)
+                .is_ok_and(|v| v["run_in_background"] == true)
+        {
+            return true;
+        }
+        launched_in_background(&self.raw_output)
+    }
+
     pub fn duration_label(&self) -> String {
         let ms = self
             .duration_ms
@@ -129,6 +152,21 @@ impl ToolCallRecord {
             format!("{:.1}s", ms as f64 / 1000.0)
         }
     }
+}
+
+/// Whether a shell call's result is the launch note of a background command. Only its start is
+/// checked, so a command that merely prints these words isn't one.
+fn launched_in_background(output: &str) -> bool {
+    let block = output.starts_with('[').then(|| serde_json::from_str::<serde_json::Value>(output).ok()).flatten();
+    let text = block.as_ref().and_then(|v| v[0]["text"].as_str()).unwrap_or(output);
+    [
+        "Command running in background with ID",
+        "Command was manually backgrounded",
+        "Tool is running as a background",
+        "Background command ID",
+    ]
+    .iter()
+    .any(|note| text.starts_with(note))
 }
 
 #[derive(Debug, Clone)]
@@ -2999,5 +3037,42 @@ mod subagent_tests {
             text: "second note".into(),
         });
         assert_eq!(s.tools[0].agent_text.as_deref(), Some("first note\n\nsecond note"));
+    }
+}
+
+#[cfg(test)]
+mod background_shell_tests {
+    use super::*;
+
+    fn call(title: &str, kind: ToolCallKind, input: &str, output: &str) -> ToolCallRecord {
+        ToolCallRecord {
+            id: "t".into(),
+            title: title.into(),
+            kind,
+            status: ToolCallStatus::Completed,
+            raw_input: input.into(),
+            raw_output: output.into(),
+            diff_preview: None,
+            locations: Vec::new(),
+            parent_id: None,
+            agent_text: None,
+            started_at: Instant::now(),
+            duration_ms: None,
+            expanded: false,
+        }
+    }
+
+    #[test]
+    fn only_shell_commands_left_running_are_background() {
+        use ToolCallKind::{Execute, Other, Read};
+        let asked = r#"{"command":"cargo run","run_in_background":true}"#;
+        assert!(call("Bash", Execute, asked, "").is_background_shell());
+        assert!(call("Monitor", Other, r#"{"command":"tail -f log"}"#, "").is_background_shell());
+        let moved = r#"[{"type":"text","text":"Command running in background with ID: b1"}]"#;
+        assert!(call("Bash", Execute, r#"{"command":"sleep 900"}"#, moved).is_background_shell());
+        assert!(!call("Bash", Execute, r#"{"command":"ls","run_in_background":false}"#, "").is_background_shell());
+        let printed = "notes: Command running in background with ID: b1";
+        assert!(!call("Bash", Execute, r#"{"command":"cat notes"}"#, printed).is_background_shell());
+        assert!(!call("Read", Read, asked, "").is_background_shell());
     }
 }

@@ -671,6 +671,56 @@ fn tools_block(
     }
 }
 
+/// Shell commands the agent left running in the background, apart from the other tools.
+#[allow(clippy::too_many_arguments)]
+fn background_block(
+    ui: &mut Ui,
+    s: &AppState,
+    t: &Tokens,
+    fx: Fx,
+    tool_parts: &[(usize, Part, &ToolCallRecord)],
+    tools: TurnTools<'_>,
+    split: &ToolPartition,
+    cursor: Option<usize>,
+    clicked: bool,
+    reading: &mut Reading,
+    reading_mode: bool,
+    guide_cards: &[Rect],
+    cmds: &mut Vec<Cmd>,
+) {
+    let summary = chat_fold::summarize_tool_indices(tools.calls, &split.background_roots);
+    let label = if summary.total == 1 { "1 background command".to_owned() } else { format!("{} background commands", summary.total) };
+    let starting_tag = (summary.running > 0).then(|| format!("{} starting", summary.running));
+    let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
+    let mut badges = Vec::with_capacity(2);
+    if let Some(tag) = &starting_tag {
+        badges.push(FoldBadge { text: tag, color: t.info });
+    }
+    if let Some(tag) = &failed_tag {
+        badges.push(FoldBadge { text: tag, color: t.danger });
+    }
+    let parts: Vec<usize> = split.background_roots.iter().map(|&i| tool_parts[i].0).collect();
+    reveal_into(ui, "background-open", &parts, cursor, reading, reading_mode, true);
+    let open = avoid_guide(ui, guide_cards, |ui| {
+        FoldPill {
+            id_salt: "background-open",
+            default_open: true,
+            icon: Icon::Terminal,
+            tone: tool::tone(Category::Exec, t).0,
+            label: &label,
+            badges: &badges,
+            pulse: (summary.running > 0).then_some((t.info, fx)),
+        }
+        .show(ui)
+    })
+    .inner;
+
+    if open {
+        ui.add_space(8.0);
+        tool_cards(ui, s, t, fx, tool_parts, tools, &split.background_roots, cursor, clicked, reading, reading_mode, guide_cards, cmds);
+    }
+}
+
 /// Sub-agent cards, with a pill to reveal cards hidden by the visibility preference.
 #[allow(clippy::too_many_arguments)]
 fn subagents_block(
@@ -1018,6 +1068,26 @@ fn stream_parts(
 
                 for (part_idx, part) in body_parts {
                     draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
+                }
+
+                if !split.background_roots.is_empty() {
+                    ui.push_id(("turn-background", turn_idx), |ui| {
+                        background_block(
+                            ui,
+                            s,
+                            t,
+                            fx,
+                            &tool_parts,
+                            tools,
+                            split,
+                            cursor,
+                            clicked,
+                            reading,
+                            reading_mode,
+                            guide_cards,
+                            &mut out.cmds,
+                        );
+                    });
                 }
 
                 if split.has_subagents() {
