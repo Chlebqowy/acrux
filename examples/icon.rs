@@ -3,7 +3,6 @@
 //!
 //! ```sh
 //! cargo run --example icon     # writes assets/icon/acrux-ai{,-<engine>}.png (256 px) and acrux-ai.ico
-//! cargo run --example icon -- --meissa   # Meissa's icon: meissa/assets/meissa.png
 //! ```
 //!
 //! The window icon (`APP_ICON_PNG`) and the .exe icon (`build.rs`) use these files, so rerun
@@ -13,10 +12,6 @@
 #[cfg(not(target_os = "android"))]
 #[path = "icon/headless.rs"]
 mod headless;
-
-#[cfg(not(target_os = "android"))]
-#[path = "icon/meissa.rs"]
-mod meissa;
 
 #[cfg(not(target_os = "android"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {

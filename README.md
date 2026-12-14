@@ -139,15 +139,15 @@ Download the package for your system from [GitHub Releases](https://github.com/C
 
 | System | Download and install |
 |---|---|
-| Windows 10/11 | Run the `-setup.exe` for x64 or ARM64. It installs both apps for your account, creates Start menu shortcuts, and makes `acrux-ai` and `meissa` available in new terminals. Standalone executables are also available. |
-| macOS | Open the `.pkg` for Apple Silicon (`arm64`) or Intel (`x86_64`). It installs both apps in Applications and both commands in `/usr/local/bin`. Meissa opens in Terminal. |
-| Ubuntu / Debian | Install the downloaded `amd64` or `arm64` packages with `sudo apt install ./acrux-ai_*.deb ./meissa_*.deb`. Ubuntu 22.04 is the build and test baseline. |
+| Windows 10/11 | Run the `-setup.exe` for x64 or ARM64. It installs Acrux for your account, creates a Start menu shortcut, and makes `acrux-ai` available in new terminals. Standalone executables are also available. |
+| macOS | Open the `.pkg` for Apple Silicon (`arm64`) or Intel (`x86_64`). It installs the app in Applications and the `acrux-ai` command in `/usr/local/bin`. |
+| Ubuntu / Debian | Install the downloaded `amd64` or `arm64` packages with `sudo apt install ./acrux-ai_*.deb`. Ubuntu 22.04 is the build and test baseline. |
 | Fedora | Run `sudo dnf install ./*.fedora.*.rpm` with the downloaded packages for `x86_64` or `aarch64`. |
 | openSUSE (OBS repo) | Add the [OBS repository](https://build.opensuse.org/package/show/home:Chlebqowy7/acrux-ai) (Tumbleweed, Slowroll, Leap 16.0) below and run `sudo zypper install acrux-ai`, or install the release `.opensuse.*.rpm` with `sudo zypper install --allow-unsigned-rpm`. |
-| Portable Linux | Download either app’s `.AppImage` for `x86_64` or `aarch64`, mark it executable, and run it. Use `--appimage-extract-and-run` if FUSE is unavailable. |
+| Portable Linux | Download the `.AppImage` for `x86_64` or `aarch64`, mark it executable, and run it. Use `--appimage-extract-and-run` if FUSE is unavailable. |
 
-Install either Linux package on its own by passing just that filename. The `.deb` and `.rpm`
-packages install commands on PATH and add entries to the desktop application menu. Windows installers
+The `.deb` and `.rpm`
+packages install the command on PATH and add entries to the desktop application menu. Windows installers
 are unsigned, and macOS packages are unsigned and
 unnotarized. Windows SmartScreen or macOS Gatekeeper may prompt or block installation.
 

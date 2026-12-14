@@ -22,8 +22,6 @@ cargo run --example screenshot -- --out screenshots/main.png [--size 960x640] [-
     [--palette other-theme.toml | --no-palette] [--config file.ron]
     [--frames N --step-dt S]     # stop N frames after the last step (animations mid-way)
 cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit them
-cargo run --example icon -- --meissa   # Meissa's icon (meissa/assets/meissa.png)
-cargo run -p meissa          # the terminal sibling (meissa/)
 ```
 
 Build size: worktrees under `.claude/worktrees/` share `target-wt/` through the untracked
@@ -31,24 +29,30 @@ Build size: worktrees under `.claude/worktrees/` share `target-wt/` through the 
 folder is wiped). Old build units are deleted daily by the `cargo-prune` scheduled task
 (`~/.claude/tools/cargo_prune.py`).
 
+## Meissa (the terminal sibling)
+
+A separate private repo (`Chlebqowy/meissa`, `~/meissa`) that depends on this crate at a pinned
+commit: `acrux::orbit` (the engine) plus some of `acrux::ui` (prefs, commands, chat folds) and
+`acrux::keymap`. Changes here don't have to keep it compiling. Before a release, move its pin
+(`scripts/sync-acrux.sh` there) and adapt its UI.
+
 ## Desktop releases
 
-A `vX.Y.Z` tag must match the versions in `Cargo.toml` and `meissa/Cargo.toml`.
-`.github/workflows/release.yml` builds both binaries on x86-64 and ARM64, verifies the
+A `vX.Y.Z` tag must match the version in `Cargo.toml`.
+`.github/workflows/release.yml` builds the app on x86-64 and ARM64, verifies the
 packages and publishes a single release with SHA-256 checksums. A manual run on a branch
 builds the same artifacts for inspection.
 
-* `packaging/windows/setup.iss` puts both executables in one per-user Inno Setup installer
-  with Start menu shortcuts and a user PATH entry. The workflow also uploads the standalone executables.
-* `bash packaging/macos/build.sh VERSION target/release dist` creates a `.pkg` that installs
-  both apps in Applications and provides symlinks in `/usr/local/bin`. The Meissa launcher opens
-  its bundled command in Terminal.
+* `packaging/windows/setup.iss` makes a per-user Inno Setup installer with a Start menu shortcut and
+  a user PATH entry (its `AppId` ends in `.Meissa` from when it shipped both; keep it, or upgrades
+  break). The workflow also uploads the standalone executable.
+* `bash packaging/macos/build.sh VERSION target/release dist` creates a `.pkg` that installs the
+  app in Applications and provides a symlink in `/usr/local/bin`.
 * `bash packaging/linux/build.sh deb|rpm-fedora|rpm-opensuse VERSION target/release dist`
   stages the desktop entries, icons and binaries. GitHub Actions builds and checks the `.deb`
   on Ubuntu, then tests the RPMs in Fedora and openSUSE Tumbleweed containers. Both RPMs use the
   same spec and each distribution resolves the required shared-library providers.
-* `bash packaging/linux/appimage.sh VERSION target/release dist` produces one AppImage per
-  app with pinned versions of appimagetool and the Type 2 runtime.
+* `bash packaging/linux/appimage.sh VERSION target/release dist` produces one AppImage with pinned versions of appimagetool and the Type 2 runtime.
 * `bash packaging/obs/update.sh [OBS_PROJECT] [GIT_REF]` builds a source tarball and vendored
   crate archive (`vendor.tar.zst`) and uploads `packaging/obs/acrux-ai.spec` + `_constraints` to
   openSUSE Build Service (`home:Chlebqowy7/acrux-ai`).
@@ -87,9 +91,6 @@ site/               Acrux's one-page website (static, opens from file://; publis
                     `bash site/render-shots.sh` (chat, home, approve, question, terminal, editor,
                     files, usage via `Telemetry::demo()`, and app mode) and the background, the real
                     sky dimmed (`examples/site_sky.rs`)
-meissa/             Meissa, the terminal sibling (ratatui): a workspace member that runs this
-                    crate's engine (`acrux::orbit::core`); see meissa/ARCHITECTURE.md. Keep the
-                    engine's public API (Cmd, AppState, spawn_tab) compiling for it
 apphost/            `acrux-apphost`: holds other apps' windows (Win32 `SetParent` into a frameless child
                     container, X11/XWayland `ReparentWindow` via x11rb, macOS Accessibility docking over
                     the tab). Its own crate because those calls need `unsafe`, which acrux forbids

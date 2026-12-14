@@ -21,37 +21,19 @@ const CORNER: f32 = 0.22;
 const MARK: f32 = 0.74;
 const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 
-/// Meissa's sky: Acrux's, turned from warm to cool and dimmed.
-const MEISSA_HUE: f32 = 200.0;
-const MEISSA_SAT: f32 = 0.5;
-
 /// The engines the icons are drawn for, and the file suffix of each.
 const ENGINES: [(BackendKind, &str); 5] =
     [(BackendKind::Agy, "agy"), (BackendKind::Claude, "claude"), (BackendKind::Codex, "codex"), (BackendKind::Kimi, "kimi"), (BackendKind::Local, "local")];
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let meissa = std::env::args().any(|a| a == "--meissa");
-    if meissa {
-        // The general icon (website, docs) and one per engine in that engine's sky colours, dimmed
-        // (saturation 0.5) so it sits quietly in the TUI.
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("meissa/assets");
-        let general = Tokens::build(&Theme::deep_space(), None, MEISSA_HUE, MEISSA_SAT);
-        save_256(render(general, true)?, &dir.join("meissa.png"))?;
-        for (kind, name) in ENGINES {
-            let tokens = Tokens::build(&Theme::deep_space(), Some(kind), 0.0, MEISSA_SAT);
-            save_256(render(tokens, true)?, &dir.join(format!("meissa-{name}.png")))?;
-        }
-        println!("wrote {}", dir.display());
-        return Ok(());
-    }
-    let full = render(Tokens::build(&Theme::deep_space(), None, 0.0, 1.0), false)?;
+    let full = render(Tokens::build(&Theme::deep_space(), None, 0.0, 1.0))?;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icon");
     std::fs::create_dir_all(&dir)?;
     save_256(full.clone(), &dir.join("acrux-ai.png"))?;
     // The same icon in each engine's colours (Settings -> Look -> App icon).
     for (kind, name) in ENGINES {
         let tokens = Tokens::build(&Theme::deep_space(), Some(kind), 0.0, 1.0);
-        save_256(render(tokens, false)?, &dir.join(format!("acrux-ai-{name}.png")))?;
+        save_256(render(tokens)?, &dir.join(format!("acrux-ai-{name}.png")))?;
     }
 
     let frames = ICO_SIZES
@@ -66,8 +48,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The sky with the Acrux or Meissa mark, clipped to a rounded square, at `RENDER` px.
-fn render(tokens: Tokens, meissa: bool) -> Result<DynamicImage, Box<dyn std::error::Error>> {
+/// The sky with the Acrux mark, clipped to a rounded square, at `RENDER` px.
+fn render(tokens: Tokens) -> Result<DynamicImage, Box<dyn std::error::Error>> {
     let mut harness = Harness::builder()
         .with_size(vec2(RENDER, RENDER))
         .with_max_steps(4)
@@ -75,11 +57,7 @@ fn render(tokens: Tokens, meissa: bool) -> Result<DynamicImage, Box<dyn std::err
         .build_ui(move |ui| {
             let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(RENDER, RENDER));
             sky::paint(ui.painter(), rect, rect, &tokens.sky, 0.0, 0.0);
-            if meissa {
-                super::meissa::paint_mark(ui.painter(), rect.center(), RENDER * MARK, &tokens);
-            } else {
-                paint_acrux_mark(ui.painter(), rect.center(), RENDER * MARK, &tokens);
-            }
+            paint_acrux_mark(ui.painter(), rect.center(), RENDER * MARK, &tokens);
         });
     harness.run_ok();
     let mut full = harness.render()?;

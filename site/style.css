@@ -15,7 +15,7 @@
 @font-face { font-family: "Space Grotesk"; font-weight: 700; font-display: swap; src: url(fonts/space-grotesk-latin-700-normal.woff2) format("woff2"); }
 
 :root {
-  /* Orbit "deep space" theme with the agy ramp (src/orbit/theme.rs, as in meissa/site) */
+  /* Orbit "deep space" theme with the agy ramp (src/orbit/theme.rs, as in Meissa's site) */
   --bg: #120a16;
   --bg-1: #2c0f33;
   --bg-2: #3d1024;
