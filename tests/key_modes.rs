@@ -1,5 +1,8 @@
 //! The app's key modes end to end, on demo tabs: the same key means what its mode says.
 
+// egui_kittest needs `accesskit`, which Android builds don't have (see Cargo.toml).
+#![cfg(not(target_os = "android"))]
+
 use acrux::prelude::*;
 use acrux::ui::mode::Mode;
 use acrux::ui::{Overlay, Shell};
