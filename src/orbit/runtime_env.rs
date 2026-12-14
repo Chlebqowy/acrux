@@ -1,6 +1,6 @@
-//! In-memory `[Acrux runtime]` capability awareness (`ACRUX_CAPABILITIES.md`) and turn-scoped
-//! shell `changed_files_since` detection, ported from Orbit mobile (`agy-pocket/bridge/server.mjs`
-//! and `agy-pocket/bridge/ORBIT_CAPABILITIES.md`).
+//! The in-memory `[Acrux runtime]` note (pointing to the Acrux skills, `app_skills`) and
+//! turn-scoped shell `changed_files_since` detection, ported from Orbit mobile
+//! (`agy-pocket/bridge/server.mjs`).
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -19,70 +19,24 @@ pub const MAX_CHANGED_FILES: usize = 30;
 /// Directories skipped by the bounded non-git workspace walk (matching `WALK_SKIP_DIRS`).
 const WALK_SKIP_DIRS: &[&str] = &["node_modules", "target", "build", "dist", "__pycache__"];
 
-const CAPABILITIES_FILENAME: &str = "ACRUX_CAPABILITIES.md";
-
-const CAPABILITIES_MD: &str = r#"# Acrux Agent Capabilities & Runtime Reference
-
-You are running inside **Acrux** (`acrux-ai`), the desktop home for AI coding agents (`agy`, `claude`, `codex`, local models).
-
-A user can instead point an agent at its provider's HTTPS API with their own key (Settings -> Accounts -> Direct APIs: Anthropic, OpenAI, Gemini or an OpenAI-compatible endpoint). Those chats are text only, without tools.
-
-## Client Slash Commands
-
-Acrux intercepts the following commands before they reach the agent:
-
-- **Workspace & sessions**: `/cd <path>`, `/workspace`, `/rename <title>`, `/new`, `/resume`, `/clear`, `/halt`
-- **Agent & model**: `/backend`, `/model`, `/mode`, `/effort`, `/skills`
-- **Approval modes**: `auto` (auto-approve tool calls), `manual` (interactive Allow/Deny cards), `accept-edits`, `plan`
-- **Tabs & tools**: `/editor [path]`, `/files [path]`, `/terminal`, `/usage`, `/changes`, `/settings`
-- **App & sync**: `/theme`, `/cloud`, `/sync`, `/keys`, `/reconnect`
-
-## Chat, Files & Rich Preview
-
-- **Markdown rendering**: Chat messages render headings, lists, tables, blockquotes, inline code, and syntax-highlighted fenced code blocks natively.
-- **Touched files list**: Files read, written, edited, or linked via `file://` URLs appear in a collapsible file list below your message. Files modified by shell commands inside the workspace are also detected automatically (up to 30 per turn).
-- **Built-in Tabs**: Acrux has native **Agent**, **Editor** (visual + hex), **Files**, **Terminal**, **Usage**, and **App** tabs.
-
-## Interactive Turns & Approvals
-
-- Users can **queue follow-up messages** while a turn is running.
-- In `manual` mode, tool permission requests and `AskUserQuestion` prompts render as interactive cards directly above the composer.
-- **Cloud & Config Sync**: Conversations can be saved to Git-backed Cloud locations, and agent configurations can sync across devices via Settings -> Sync.
-"#;
-
-/// Materializes `ACRUX_CAPABILITIES.md` in Acrux's state directory (or config directory fallback),
-/// only writing when missing or changed. Returns its path.
-pub fn ensure_capabilities_file() -> Option<PathBuf> {
-    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
-    PATH.get_or_init(|| {
-        let dir = crate::state_dir().or_else(crate::config_dir)?;
-        let path = dir.join(CAPABILITIES_FILENAME);
-        let existing = std::fs::read_to_string(&path).ok();
-        if existing.as_deref() != Some(CAPABILITIES_MD) {
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(&path, CAPABILITIES_MD);
-        }
-        Some(path)
+/// Lightweight in-memory runtime note injected once per fresh session (matching
+/// `ORBIT_RUNTIME_NOTE` in `agy-pocket/bridge/server.mjs`). The guides themselves are the Acrux
+/// skills (`app_skills`), which the note points to.
+pub fn runtime_note() -> String {
+    static NOTE: OnceLock<String> = OnceLock::new();
+    NOTE.get_or_init(|| {
+        let skills = crate::orbit::app_skills::note_section(crate::orbit::app_skills::root().as_deref());
+        format!(
+            "[Acrux runtime] You are running inside Acrux (desktop agent UI). Acrux intercepts these client commands: /cd <path>, /rename <title>, /new, /resume, /clear, /halt, /theme, /backend, /model, /mode, /effort, /skills, /editor, /files, /terminal, /usage, /changes, /cloud, /sync, /settings, /reconnect. {skills}"
+        )
     })
     .clone()
 }
 
-/// Lightweight in-memory runtime capability note injected once per fresh session (matching
-/// `ORBIT_RUNTIME_NOTE` in `agy-pocket/bridge/server.mjs`).
-pub fn runtime_note() -> String {
-    let path_str = ensure_capabilities_file()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| CAPABILITIES_FILENAME.to_owned());
-    format!(
-        "[Acrux runtime] You are running inside Acrux (desktop agent UI). Acrux intercepts these client commands: /cd <path>, /rename <title>, /new, /resume, /clear, /halt, /theme, /backend, /model, /mode, /effort, /skills, /editor, /files, /terminal, /usage, /changes, /cloud, /sync, /settings, /reconnect. For full Acrux capabilities (file links, Markdown preview, editor/terminal integration, environment), read {path_str}."
-    )
-}
-
-/// Checks once whether the installed `claude` CLI accepts `--append-system-prompt` (matching
-/// `detectClaudeAppendPromptArgs` in `agy-pocket/bridge/server.mjs`).
-pub fn claude_supports_append_system_prompt(claude_bin: &str) -> bool {
-    static SUPPORTED: OnceLock<bool> = OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
+/// `claude --help`, read once (empty when it can't run).
+fn claude_help(claude_bin: &str) -> &'static str {
+    static HELP: OnceLock<String> = OnceLock::new();
+    HELP.get_or_init(|| {
         let mut cmd = Command::new(claude_bin);
         cmd.arg("--help")
             .stdin(Stdio::null())
@@ -95,15 +49,31 @@ pub fn claude_supports_append_system_prompt(claude_bin: &str) -> bool {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let Ok(out) = cmd.output() else {
-            return false;
+            return String::new();
         };
-        let combined = format!(
+        format!(
             "{}\n{}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
-        );
-        combined.contains("--append-system-prompt")
+        )
     })
+}
+
+/// Whether the installed `claude` CLI accepts `--append-system-prompt` (matching
+/// `detectClaudeAppendPromptArgs` in `agy-pocket/bridge/server.mjs`).
+pub fn claude_supports_append_system_prompt(claude_bin: &str) -> bool {
+    claude_help(claude_bin).contains("--append-system-prompt")
+}
+
+/// `--plugin-dir <acrux skills>` when the installed `claude` CLI has it, so the Acrux skills
+/// are `/acrux:<name>` skills there (matching `detectClaudePluginArgs` in `server.mjs`).
+pub fn claude_plugin_args(claude_bin: &str) -> Vec<String> {
+    match crate::orbit::app_skills::root() {
+        Some(root) if claude_help(claude_bin).contains("--plugin-dir") => {
+            vec!["--plugin-dir".to_owned(), root.display().to_string()]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Extracts shell command strings run during the current turn (matching `_reportChangedFiles`
@@ -328,10 +298,15 @@ mod tests {
     use crate::orbit::acp::ToolCallStatus;
 
     #[test]
-    fn runtime_note_mentions_acrux_and_capabilities_doc() {
+    fn runtime_note_points_to_the_skills_and_documents_its_commands() {
         let note = runtime_note();
         assert!(note.starts_with("[Acrux runtime]"));
-        assert!(note.contains(CAPABILITIES_FILENAME));
+        assert!(note.contains("Acrux skills"));
+        let guides: String = crate::orbit::app_skills::GUIDES.iter().map(|(_, t)| *t).collect();
+        let commands = note.split("client commands:").nth(1).unwrap().split(". ").next().unwrap();
+        for word in commands.split(", ").filter_map(|c| c.split_whitespace().next()) {
+            assert!(guides.contains(&format!("`{word}")), "{word} is in no Acrux skill");
+        }
     }
 
     #[test]

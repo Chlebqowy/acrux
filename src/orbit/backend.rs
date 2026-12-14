@@ -358,6 +358,7 @@ impl ClaudeClient {
         if runtime_note_in_system {
             cmd.args(["--append-system-prompt", &crate::orbit::runtime_env::runtime_note()]);
         }
+        cmd.args(crate::orbit::runtime_env::claude_plugin_args(claude_bin));
         cmd.current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
