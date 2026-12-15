@@ -6,6 +6,7 @@ pub mod commands;
 pub mod config;
 pub mod hex;
 pub mod highlight;
+mod persistence;
 mod protection;
 mod remote;
 mod view;
@@ -541,53 +542,6 @@ impl EditorPane {
         self.git_baseline = baseline.map(str::to_owned);
         self.draft = content.to_owned();
         self.reset_history(content);
-    }
-
-    /// Saves the buffer to disk. Returns `Ok(path)` or `Err(message)`.
-    pub fn save_file(&mut self, demo: bool) -> Result<String, String> {
-        if self.mode == EditorMode::Terminal {
-            // The buffer is older than what the terminal editor may have written.
-            return Err("Save in the terminal editor".into());
-        }
-        if self.unreadable {
-            return Err(self.file_error.clone().unwrap_or_else(|| "File could not be read".into()));
-        }
-        let Some(path) = self.open_path.clone() else {
-            return Err("No file path set (use > save <path> or Open)".into());
-        };
-        if demo {
-            if self.mode == EditorMode::Hex {
-                self.hex.mark_saved();
-            } else {
-                self.saved_content = self.draft.clone();
-            }
-            self.file_error = None;
-            return Ok(path);
-        }
-        if self.remote.is_some() {
-            // Not saved yet: `poll_remote` says when it is.
-            return Err(self.write_remote(&path));
-        }
-        let res = match self.mode {
-            EditorMode::Hex => std::fs::write(&path, &self.hex.bytes),
-            EditorMode::Visual | EditorMode::Preview | EditorMode::Terminal => std::fs::write(&path, &self.draft),
-        };
-        match res {
-            Ok(()) => {
-                if self.mode == EditorMode::Hex {
-                    self.hex.mark_saved();
-                } else {
-                    self.saved_content = self.draft.clone();
-                }
-                self.file_error = None;
-                Ok(path)
-            }
-            Err(e) => {
-                let err = format!("Could not save file: {e}");
-                self.file_error = Some(err.clone());
-                Err(err)
-            }
-        }
     }
 
     /// Starts loading `git show HEAD:<path>` in the background so opening files never blocks UI.

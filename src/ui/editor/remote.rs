@@ -12,7 +12,7 @@ use crate::orbit::remote::link::{PeerLink, Reply};
 enum Io {
     Read,
     /// What was sent, which is what is saved once the reply is there.
-    Write(Vec<u8>),
+    Write { path: String, data: Vec<u8> },
 }
 
 #[derive(Debug, Clone)]
@@ -27,7 +27,7 @@ pub struct PaneRemote {
 
 impl PaneRemote {
     pub(super) fn saving(&self) -> bool {
-        matches!(self.pending, Some((_, Io::Write(_))))
+        matches!(self.pending, Some((_, Io::Write { .. })))
     }
 
     pub(super) fn fresh(&self) -> Self {
@@ -38,7 +38,7 @@ impl PaneRemote {
     pub(super) fn status(&self) -> String {
         match &self.pending {
             Some((_, Io::Read)) => format!("Loading from {}…", self.link.name),
-            Some((_, Io::Write(_))) => format!("Saving to {}…", self.link.name),
+            Some((_, Io::Write { .. })) => format!("Saving to {}…", self.link.name),
             None => format!("On {}", self.link.name),
         }
     }
@@ -82,7 +82,7 @@ impl EditorPane {
         let mut message = message;
         message["cwd"] = json!(remote.base);
         let reply = remote.link.request(message);
-        remote.pending = Some((reply, Io::Write(data)));
+        remote.pending = Some((reply, Io::Write { path: path.to_owned(), data }));
         format!("Saving to {}…", remote.link.name)
     }
 
@@ -108,20 +108,17 @@ impl EditorPane {
                 }
                 None
             }
-            (Io::Write(data), Ok(reply)) => {
-                if let Some(path) = reply["path"].as_str() {
-                    self.open_path = Some(path.to_owned());
-                }
+            (Io::Write { path, data }, Ok(reply)) => {
+                self.open_path = Some(reply["path"].as_str().map(str::to_owned).unwrap_or(path));
+                self.file_error = None;
                 if self.mode == EditorMode::Hex {
-                    if self.hex.bytes == data {
-                        self.hex.mark_saved();
-                    }
+                    self.hex.saved = data;
                 } else {
-                    self.saved_content = String::from_utf8_lossy(&data).into_owned();
+                    self.saved_content = String::from_utf8(data).expect("sent UTF-8 draft");
                 }
                 Some(format!("Saved {} on {name}", leaf_name(self.open_path.as_deref().unwrap_or_default())))
             }
-            (Io::Write(_), Err(error)) => Some(format!("Not saved on {name}: {error}")),
+            (Io::Write { .. }, Err(error)) => Some(format!("Not saved on {name}: {error}")),
         }
     }
 }

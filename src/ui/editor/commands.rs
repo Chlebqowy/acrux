@@ -54,10 +54,8 @@ impl EditorState {
         let hex = self.active().mode == EditorMode::Hex;
         match cmd.as_str() {
             "save" | "w" => {
-                if !arg.is_empty() {
-                    self.active_mut().open_path = Some(arg.to_owned());
-                }
-                match self.active_mut().save_file(demo) {
+                let destination = (!arg.is_empty()).then_some(arg);
+                match self.active_mut().save_as(destination, demo) {
                     Ok(p) => Some(format!("Saved {}", leaf_name(&p))),
                     Err(e) => Some(e),
                 }
