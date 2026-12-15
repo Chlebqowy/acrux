@@ -91,6 +91,7 @@ pub struct EditorPane {
     pub open_path: Option<String>,
     pub mode: EditorMode,
     pub saved_content: String,
+    endings: persistence::LineEndings,
     pub git_baseline: Option<String>,
     /// Populated by a background thread running `git show HEAD:<file>` so opening a file never
     /// stalls the UI thread on subprocess I/O.
@@ -128,6 +129,7 @@ impl EditorPane {
             open_path: None,
             mode: EditorMode::Visual,
             saved_content: String::new(),
+            endings: Default::default(),
             git_baseline: None,
             pending_git_baseline: None,
             draft: String::new(),
@@ -512,6 +514,7 @@ impl EditorPane {
             }
             Ok(bytes) => match String::from_utf8(bytes) {
                 Ok(text) if !text.contains('\0') => {
+                    self.endings = persistence::LineEndings::detect(&text);
                     let normalized = text.replace("\r\n", "\n");
                     self.saved_content = normalized.clone();
                     self.draft = normalized;
@@ -801,6 +804,7 @@ impl EditorState {
             pane.file_error = active.file_error.clone();
         } else if let Some(cur_path) = self.active().open_path.clone() {
             pane.open_path = Some(cur_path);
+            pane.endings = self.active().endings.clone();
             pane.saved_content = self.active().saved_content.clone();
             pane.git_baseline = self.active().git_baseline.clone();
             pane.draft = self.active().draft.clone();

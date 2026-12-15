@@ -1,6 +1,49 @@
 //! Commit a destination and saved baseline together, only after the write succeeds.
 use super::{EditorMode, EditorPane};
 
+use std::borrow::Cow;
+
+/// TextEdit uses LF. Preserve existing line terminators by row, and use the first
+/// line's convention for additional lines in mixed files.
+#[derive(Clone, Debug, Default)]
+pub(super) enum LineEndings {
+    #[default]
+    Lf,
+    Crlf,
+    Mixed(Vec<bool>),
+}
+
+impl LineEndings {
+    pub(super) fn detect(text: &str) -> Self {
+        if !text.contains("\r\n") {
+            return Self::Lf;
+        }
+        let rows: Vec<_> = text.split_inclusive('\n').filter(|s| s.ends_with('\n'))
+            .map(|s| s.ends_with("\r\n")).collect();
+        if rows.iter().all(|&cr| cr) { Self::Crlf } else { Self::Mixed(rows) }
+    }
+
+    pub(super) fn encode<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        match self {
+            Self::Lf => Cow::Borrowed(text),
+            Self::Crlf => Cow::Owned(text.replace('\n', "\r\n")),
+            Self::Mixed(rows) => {
+                let mut out = String::with_capacity(text.len());
+                for (i, line) in text.split('\n').enumerate() {
+                    if i > 0 {
+                        if *rows.get(i - 1).unwrap_or(&rows[0]) {
+                            out.push('\r');
+                        }
+                        out.push('\n');
+                    }
+                    out.push_str(line);
+                }
+                Cow::Owned(out)
+            }
+        }
+    }
+}
+
 impl EditorPane {
     pub fn save_file(&mut self, demo: bool) -> Result<String, String> {
         self.save_as(None, demo)
@@ -20,7 +63,13 @@ impl EditorPane {
                 // poll_remote commits the path and the exact snapshot sent.
                 return Err(self.write_remote(&path));
             }
-            let bytes = if self.mode == EditorMode::Hex { &self.hex.bytes[..] } else { self.draft.as_bytes() };
+            let text;
+            let bytes = if self.mode == EditorMode::Hex {
+                &self.hex.bytes[..]
+            } else {
+                text = self.endings.encode(&self.draft);
+                text.as_bytes()
+            };
             if let Err(error) = std::fs::write(&path, bytes) {
                 let message = format!("Could not save file: {error}");
                 self.file_error = Some(message.clone());
@@ -45,6 +94,21 @@ impl EditorPane {
 #[cfg(test)]
 mod tests {
     use crate::ui::editor::{BarKind, EditorState};
+
+    #[test]
+    fn edits_preserve_line_endings_and_missing_final_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        let mut ed = EditorState::new();
+        for original in ["a\r\nb\r\nc", "a\nb\nc", "a\r\nb\nc"] {
+            std::fs::write(&path, original).unwrap();
+            ed.open_file(&path, None);
+            ed.active_mut().draft.push('!');
+            ed.active_mut().save_file(false).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{original}!"));
+            assert!(!ed.is_dirty());
+        }
+    }
 
     #[test]
     fn failed_save_as_keeps_original_destination_and_dirty_state() {

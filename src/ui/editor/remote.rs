@@ -73,7 +73,7 @@ impl EditorPane {
             let content = base64::engine::general_purpose::STANDARD.encode(&data);
             json!({ "type": "file:write_bytes", "path": path, "contentBase64": content })
         } else {
-            json!({ "type": "file:write", "path": path, "content": self.draft })
+            json!({ "type": "file:write", "path": path, "content": self.endings.encode(&self.draft) })
         };
         let Some(remote) = self.remote.as_mut() else { return String::new() };
         if remote.pending.is_some() {
