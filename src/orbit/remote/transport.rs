@@ -1,4 +1,4 @@
-//! Transport policy for outbound Orbit bridge connections.
+//! Transport policy for outbound Naron bridge connections.
 
 use anyhow::{Context, Result, ensure};
 use std::net::IpAddr;
@@ -23,16 +23,16 @@ impl Endpoint {
             Url::parse(address)
         } else {
             Url::parse(&format!("http://{address}"))
-        }.context("Invalid Orbit bridge address")?;
+        }.context("Invalid Naron bridge address")?;
         let secure = match url.scheme() {
             "https" | "wss" => true,
             "http" | "ws" => false,
-            _ => anyhow::bail!("Use an HTTP or HTTPS Orbit bridge address"),
+            _ => anyhow::bail!("Use an HTTP or HTTPS Naron bridge address"),
         };
         ensure!(url.username().is_empty() && url.password().is_none()
             && url.query().is_none() && url.fragment().is_none() && url.path() == "/",
             "Enter the bridge's base address without credentials or a path");
-        let host = match url.host().context("Orbit bridge address has no host")? {
+        let host = match url.host().context("Naron bridge address has no host")? {
             Host::Ipv4(ip) => ip.to_string(),
             Host::Ipv6(ip) => ip.to_string(),
             Host::Domain(host) => host.to_owned(),
@@ -41,20 +41,20 @@ impl Endpoint {
             "LAN peers require HTTPS. Pair again with the peer's secure pairing link.");
         Ok(Self {
             host,
-            port: url.port_or_known_default().context("Orbit bridge address has no port")?,
+            port: url.port_or_known_default().context("Naron bridge address has no port")?,
             secure,
             authority: url[Position::BeforeHost..Position::AfterPort].to_owned(),
         })
     }
 
     pub async fn connect(&self, fingerprint: Option<&str>) -> Result<Box<dyn BridgeStream>> {
-        ensure!(self.secure || fingerprint.is_none(), "A pinned Orbit bridge requires HTTPS");
+        ensure!(self.secure || fingerprint.is_none(), "A pinned Naron bridge requires HTTPS");
         #[cfg(test)]
         if self.secure && let Some(stream) = super::test_loopback::connect(&self.host, self.port) {
             return self.secure_stream(stream, fingerprint).await;
         }
         let stream = TcpStream::connect((self.host.as_str(), self.port))
-            .await.context("Could not reach the Orbit bridge")?;
+            .await.context("Could not reach the Naron bridge")?;
         if self.secure {
             return self.secure_stream(stream, fingerprint).await;
         }
@@ -69,7 +69,7 @@ impl Endpoint {
         };
         let name = rustls::pki_types::ServerName::try_from(self.host.clone())?;
         let tls = tokio_rustls::TlsConnector::from(config)
-            .connect(name, stream).await.context("Could not verify the Orbit bridge certificate")?;
+            .connect(name, stream).await.context("Could not verify the Naron bridge certificate")?;
         Ok(Box::new(tls))
     }
 }

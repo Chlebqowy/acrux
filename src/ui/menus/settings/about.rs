@@ -73,8 +73,8 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, state: Option<&AppState>, t: &Tokens
         });
     });
     section(ui, Category::Web, Icon::Phone, "On a phone or tablet?", "Acrux is for desktops only", t, |ui| {
-        hint(ui, "Get Orbit, the mobile app (Android). It can connect to this computer: see Bridges.", t);
-        if button(ui, Btn::Primary, Some(Icon::Globe), "Get Orbit", true, t) {
+        hint(ui, "Get Naron, the mobile app (Android). It can connect to this computer: see Bridges.", t);
+        if button(ui, Btn::Primary, Some(Icon::Globe), "Get Naron", true, t) {
             asked = Some(Ask::OpenUrl(crate::ui::system::ORBIT_URL.to_owned()));
         }
     });

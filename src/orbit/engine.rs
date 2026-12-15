@@ -1575,7 +1575,7 @@ pub(crate) async fn connect_peer(
             state.background_tasks.clear();
             state.session_id = None;
             *client = Some(AgentClient::RemotePhone(peer));
-            state.set_toast("Connected to Orbit peer");
+            state.set_toast("Connected to Naron peer");
         }
         Err(error) => {
             if !state.remote_peer {
@@ -1968,7 +1968,7 @@ pub(crate) async fn execute_slash_command(
                                     text: format!("Saved cloud conversation `{}` (`{}`). Configure `/cloud repo <git-url>` to push across PC & phone.", conv.title, conv.id),
                                     is_error: false,
                                 });
-                                state.set_toast("Saved to Orbit Cloud");
+                                state.set_toast("Saved to Naron Cloud");
                             }
                         }
                         Err(e) => {

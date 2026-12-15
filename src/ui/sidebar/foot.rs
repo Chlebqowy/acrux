@@ -45,10 +45,10 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
                 rest.split(['/', '?', '#']).next().and_then(|host| host.rsplit('@').next())
             });
             let label = address.filter(|_| !v.hide_peer_address)
-                .map_or_else(|| "Orbit peer".to_owned(), |host| format!("Orbit peer · {host}"));
-            (Btn::Secondary, "Orbit peer".to_owned(), format!("{label}. Click to host this tab (Ctrl+Shift+L)"))
+                .map_or_else(|| "Naron peer".to_owned(), |host| format!("Naron peer · {host}"));
+            (Btn::Secondary, "Naron peer".to_owned(), format!("{label}. Click to host this tab (Ctrl+Shift+L)"))
         }
-        Some(_) => (Btn::Secondary, "Link phone".to_owned(), "Host the bridge for Orbit on your phone (Ctrl+Shift+L)".to_owned()),
+        Some(_) => (Btn::Secondary, "Link phone".to_owned(), "Host the bridge for Naron on your phone (Ctrl+Shift+L)".to_owned()),
         None => (Btn::Secondary, "Link phone".to_owned(), "Open an agent tab first".to_owned()),
     };
     let r = sm_button(ui, bridge, kind, Some((Icon::Phone, 14.0)), &label, s.is_some(), t);

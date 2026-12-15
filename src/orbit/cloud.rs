@@ -583,7 +583,7 @@ pub fn init_location(location: &CloudLocation) -> (bool, String) {
     let readme = root.join("README.md");
     if !readme.exists() {
         let text = format!(
-            "# Orbit Cloud Conversations ({})\n\nSynced Orbit conversation snapshots are stored in `conversations/`.\n",
+            "# Naron Cloud Conversations ({})\n\nSynced Naron conversation snapshots are stored in `conversations/`.\n",
             location.name
         );
         if let Err(e) = fs::write(&readme, text) {
@@ -594,7 +594,7 @@ pub fn init_location(location: &CloudLocation) -> (bool, String) {
     if !keep.exists() && let Err(e) = fs::write(keep, "") {
         return (false, format!("write failed: {e}"));
     }
-    if !commit(&root, &["README.md", "conversations"], &format!("Initialize Orbit cloud conversations ({})", location.name), &mut logs) {
+    if !commit(&root, &["README.md", "conversations"], &format!("Initialize Naron cloud conversations ({})", location.name), &mut logs) {
         return finish(false, logs, "Cloud commit failed.");
     }
     if location.repo_url.trim().is_empty() {

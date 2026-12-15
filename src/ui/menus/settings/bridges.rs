@@ -27,7 +27,7 @@ pub fn show(
 ) -> Option<Ask> {
     let mut asked = None;
     form.peer = form.peer.min(form.peers.len() - 1);
-    section(ui, Category::Read, Icon::Orbit, "Bridge peers & pairing", "Other machines running Orbit", t, |ui| {
+    section(ui, Category::Read, Icon::Orbit, "Bridge peers & pairing", "Other machines running Naron", t, |ui| {
         let mut add = false;
         row(ui, |ui| {
             for (i, peer) in form.peers.iter().enumerate() {
@@ -43,7 +43,7 @@ pub fn show(
             form.add_peer(Peer { name, url: "https://192.168.1.100:8787".into(), ..Peer::default() });
         }
         field(ui, "Link type", t, |ui| {
-            segmented(ui, &["Orbit bridge", "Claude Remote Control"], &mut form.link_type, t);
+            segmented(ui, &["Naron bridge", "Claude Remote Control"], &mut form.link_type, t);
         });
         if form.link_type == 0 {
             field(ui, "Quick pair (paste a pairing link from another device)", t, |ui| {

@@ -92,7 +92,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> (bool, bool) {
                     });
                     hint(
                         ui,
-                        "PC only — uses fonts installed on this computer or local .ttf/.otf files. Not available on Orbit mobile / Android.",
+                        "PC only — uses fonts installed on this computer or local .ttf/.otf files. Not available on Naron mobile / Android.",
                         t,
                     );
                     if current_mode.is_pc_only() && current_mode != FontMode::Custom {

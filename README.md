@@ -6,7 +6,7 @@
 Website and downloads: **https://chlebqowy.github.io/acrux/**
 
 > [!IMPORTANT]
-> **On a phone or tablet? Don't install this. Get [Orbit](https://chlebqowy.github.io/orbit/)**, the
+> **On a phone or tablet? Don't install this. Get [Naron](https://chlebqowy.github.io/orbit/)**, the
 > mobile app (Android only; there is no iOS version). Acrux is for desktops: Linux, macOS and
 > Windows. It can still be controlled *from* Orbit (Settings > Bridges).
 
