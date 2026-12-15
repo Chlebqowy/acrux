@@ -38,13 +38,15 @@ pub fn install_page(kind: BackendKind) -> Option<&'static str> {
     }
 }
 
-/// Signing in to an agent (Orbit Deck's `run_interactive_auth`). Local models need none.
+/// Signing in to an agent (Orbit Deck's `run_interactive_auth`). Kimi's is its own TUI's `/login`
+/// (opened in a terminal tab, as on mobile); local models need none.
 pub fn sign_in_command(kind: BackendKind) -> Option<&'static str> {
     match kind {
         BackendKind::Agy => Some("agy acp --login"),
         BackendKind::Claude => Some("claude auth login"),
         BackendKind::Codex => Some("codex login"),
-        BackendKind::Kimi | BackendKind::Local => None,
+        BackendKind::Kimi => Some("kimi"),
+        BackendKind::Local => None,
     }
 }
 
@@ -87,7 +89,7 @@ mod tests {
 
     #[test]
     fn every_hosted_agent_can_sign_in() {
-        for kind in [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex] {
+        for kind in [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Kimi] {
             assert!(sign_in_command(kind).is_some());
         }
         assert!(sign_in_command(BackendKind::Local).is_none());

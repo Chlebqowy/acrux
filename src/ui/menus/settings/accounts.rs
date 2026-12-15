@@ -196,12 +196,14 @@ pub fn poll(acrux: &mut Acrux) {
     }
 }
 
-/// The agent's name in `auth:*` messages.
-fn id(kind: BackendKind) -> &'static str {
+/// The agent's name in `auth:*` messages. Kimi signs in inside its own TUI and a local model needs
+/// none, so neither may ever reach (or cancel) agy's sign-in.
+fn id(kind: BackendKind) -> Option<&'static str> {
     match kind {
-        BackendKind::Claude => "claude",
-        BackendKind::Codex => "codex",
-        BackendKind::Agy | BackendKind::Local | BackendKind::Kimi => "agy",
+        BackendKind::Claude => Some("claude"),
+        BackendKind::Codex => Some("codex"),
+        BackendKind::Agy => Some("agy"),
+        BackendKind::Local | BackendKind::Kimi => None,
     }
 }
 
@@ -211,6 +213,13 @@ pub fn sign_in(acrux: &mut Acrux, kind: BackendKind) {
         acrux.set_toast(format!("{} needs no sign-in", kind.label()));
         return;
     }
+    let Some(name) = id(kind) else {
+        // Mobile does the same: Kimi's own TUI runs `/login`, we never handle its credentials.
+        acrux.open_terminal(None, terminal::Shell::Agent(kind));
+        acrux.overlay = Overlay::None;
+        acrux.set_toast(format!("Run /login in the {} terminal", kind.label()));
+        return;
+    };
     if lock(&acrux.menus.form.accounts.live).auth_running {
         acrux.set_toast("A sign-in is already running: stop it first");
         return;
@@ -225,16 +234,17 @@ pub fn sign_in(acrux: &mut Acrux, kind: BackendKind) {
     let cwd = std::env::current_dir().unwrap_or_default();
     acrux.rt.spawn(async move {
         let bins = Arc::new(RemoteBins::default());
-        link.auth.start(id(kind), "", &cwd, bins, link.events.clone()).await;
+        link.auth.start(name, "", &cwd, bins, link.events.clone()).await;
     });
 }
 
 pub fn reply(acrux: &mut Acrux, text: String) {
     let Some(kind) = lock(&acrux.menus.form.accounts.live).auth_backend else { return };
+    let Some(name) = id(kind) else { return };
     let Some(link) = acrux.menus.form.accounts.link.clone() else { return };
     let toast = acrux.toast_tx.clone();
     acrux.rt.spawn(async move {
-        if let Err(error) = link.auth.send_input(id(kind), text).await {
+        if let Err(error) = link.auth.send_input(name, text).await {
             let _ = toast.send(error);
         }
     });
@@ -249,9 +259,9 @@ pub fn stop(acrux: &mut Acrux) {
         live.auth_logs.push_str("\nStopped.\n");
         live.auth_backend
     };
-    if let (Some(kind), Some(link)) = (kind, acrux.menus.form.accounts.link.clone()) {
+    if let (Some(name), Some(link)) = (kind.and_then(id), acrux.menus.form.accounts.link.clone()) {
         acrux.rt.spawn(async move {
-            link.auth.cancel(id(kind)).await;
+            link.auth.cancel(name).await;
         });
     }
 }
