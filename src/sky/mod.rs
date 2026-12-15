@@ -714,7 +714,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn frame_time() {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0));
         let pal = demo_palette(World::Claude, true);
@@ -722,7 +721,9 @@ mod tests {
             let p = ctx.layer_painter(egui::LayerId::background());
             let t = std::time::Instant::now();
             for i in 0..100 {
+                let before = ctx.graphics(|g| g.get(p.layer_id()).map_or(0, |l| l.next_idx().0));
                 paint(&p, rect, rect, &pal, i as f64 * 0.016, 1.0);
+                assert!(ctx.graphics(|g| g.get(p.layer_id()).unwrap().next_idx().0) > before);
             }
             eprintln!("paint avg: {:?}", t.elapsed() / 100);
         });

@@ -1265,10 +1265,22 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn live_scan_smoke() {
+        if std::env::var_os("ACRUX_LIVE_USAGE").is_none()
+            && crate::test_profile::isolated(|cmd, home| {
+                cmd.env("PATH", home);
+            })
+        {
+            return;
+        }
         let mut tracker = UsageTracker::new("agy".into(), true);
         let snap = tracker.scan(true, 0, 0);
+        assert!(snap.updated_at > 0.0);
+        for agent in [&snap.agy, &snap.claude, &snap.codex] {
+            for pct in [agent.pct_5h, agent.pct_7d].into_iter().flatten() {
+                assert!(pct.is_finite() && pct >= 0.0);
+            }
+        }
         println!("AGY:    {:?}", snap.agy);
         println!("CLAUDE: {:?}", snap.claude);
         println!("CODEX:  {:?}", snap.codex);

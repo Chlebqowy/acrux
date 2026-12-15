@@ -67,8 +67,12 @@ impl fmt::Display for Severity {
 /// Build one with [`AppError::msg`] / [`AppError::new`], or convert any `std::error::Error`
 /// with `?`. Chain setters to add detail:
 ///
-/// ```ignore
-/// AppError::msg("could not load file").kind(ErrorKind::Io).warning().origin("files").here()
+/// ```
+/// use acrux::error::{AppError, ErrorKind, Severity};
+/// let err = AppError::msg("could not load file").kind(ErrorKind::Io).warning().origin("files").here();
+/// assert_eq!(err.severity, Severity::Warning);
+/// assert_eq!(err.kind, ErrorKind::Io);
+/// assert!(err.location.is_some());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]

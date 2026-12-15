@@ -505,10 +505,18 @@ mod tests {
         assert_eq!(text.tooltip, "Context used: 74.0k tokens");
     }
 
-    /// Prints what the newest real transcripts add up to: `cargo test print_real -- --ignored --nocapture`.
+    /// Also cross-check any transcripts explicitly supplied by session ID.
     #[test]
-    #[ignore = "reads this machine's transcripts"]
     fn print_real() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let mut reader = Transcript { path: Some(path.clone()), ..Transcript::new(BackendKind::Claude, "s") };
+        std::fs::write(&path, format!("{}\n{}\n", claude("a", 12, 0, 0, 3), claude("b", 20, 0, 0, 9))).unwrap();
+        assert_eq!(reader.read().unwrap().0.input, 32);
+        std::fs::write(&path, format!("{}\n", claude("c", 1, 0, 0, 2))).unwrap();
+        let (usage, changed) = reader.read().unwrap();
+        assert!(changed);
+        assert_eq!((usage.input, usage.output), (1, 2));
         for var in ["CLAUDE", "CODEX", "AGY"] {
             let Ok(id) = std::env::var(format!("ACRUX_USAGE_{var}")) else { continue };
             let backend = BackendKind::parse(&var.to_lowercase()).unwrap();

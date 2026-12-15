@@ -1449,14 +1449,23 @@ mod tests {
 
 #[cfg(test)]
 mod crosscheck {
-    /// `CLAUDE_DIR=... cargo test crosscheck -- --ignored --nocapture`
+    /// `CLAUDE_DIR=... cargo test crosscheck -- --nocapture`
     #[test]
-    #[ignore]
     fn print_totals() {
-        let Ok(dir) = std::env::var("CLAUDE_DIR") else {
-            return;
-        };
-        let d = super::load(std::path::Path::new(&dir)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let sample = r#"{"type":"assistant","timestamp":"2026-01-01T10:00:00Z","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":123,"output_tokens":45}}}"#;
+        std::fs::write(root.path().join("sample.jsonl"), format!("{sample}\n{sample}\n")).unwrap();
+        let totals = crosscheck(root.path());
+        assert_eq!(totals.calls, 1);
+        assert_eq!(totals.total_tokens(), 168);
+        assert!(totals.total_cost() > 0.0);
+        if let Some(dir) = std::env::var_os("CLAUDE_DIR") {
+            crosscheck(std::path::Path::new(&dir));
+        }
+    }
+
+    fn crosscheck(dir: &std::path::Path) -> super::Tot {
+        let d = super::load(dir).unwrap();
         let mut t = super::Tot::default();
         for c in &d.calls {
             t.add(c);
@@ -1474,5 +1483,6 @@ mod crosscheck {
             *cats.entry(d.agents[c.agent as usize].category.clone()).or_default() += c.total_cost();
         }
         println!("{cats:?}");
+        t
     }
 }

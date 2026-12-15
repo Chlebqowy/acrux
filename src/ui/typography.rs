@@ -4,8 +4,14 @@
 //! (`AESTHETIC.md`, `android-egui` drawer/chat/composer); `docs/design/typography.md` explains
 //! which role goes where. Don't build a `FontId` or pick a text colour anywhere else.
 //!
-//! ```ignore
+//! ```
+//! # use acrux::{orbit::theme::Theme, ui::{style::Tokens, typography::{Ink, META}}};
+//! # let t = Tokens::build(&Theme::deep_space(), None, 0.0, 1.0);
+//! # let mut output = egui::Context::default().run_ui(Default::default(), |ui| {
 //! let g = META.galley(ui, "2h ago", t.ink(Ink::Muted));
+//! assert_eq!(g.text(), "2h ago");
+//! # });
+//! # output.textures_delta.clear();
 //! ```
 
 use egui::Color32;
