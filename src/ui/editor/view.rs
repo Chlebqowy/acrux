@@ -865,8 +865,7 @@ fn show_pane(
                         move_shapes_before(ui.ctx(), text_layer, text_start, aura_start, aura_end);
 
                         if output.response.changed() {
-                            let snap = pane.draft.clone();
-                            pane.record_edit(&snap);
+                            pane.record_draft();
                         }
                     });
                 });

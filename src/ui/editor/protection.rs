@@ -23,7 +23,7 @@ impl EditorPane {
             self.hex.load(self.hex.saved.clone());
         } else {
             self.draft.clone_from(&self.saved_content);
-            self.reset_history(&self.saved_content.clone());
+            self.history = super::history::History::new(self.saved_content.clone());
         }
         self.file_error = None;
         Some("Discarded changes".into())

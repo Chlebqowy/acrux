@@ -6,6 +6,7 @@ pub mod commands;
 pub mod config;
 pub mod hex;
 pub mod highlight;
+mod history;
 mod persistence;
 mod protection;
 mod remote;
@@ -27,7 +28,6 @@ use highlight::{
 
 pub use view::show;
 
-const MAX_HISTORY: usize = 100;
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;
 const MIN_FONT_SIZE: f32 = 8.0;
 const MAX_FONT_SIZE: f32 = 24.0;
@@ -101,8 +101,7 @@ pub struct EditorPane {
     pub term: PaneTerminal,
     pub file_error: Option<String>,
     pub unreadable: bool,
-    history: Vec<String>,
-    history_idx: usize,
+    history: history::History<String>,
     pub find_open: bool,
     pub find_query: String,
     pub focus_find: bool,
@@ -137,8 +136,7 @@ impl EditorPane {
             term: PaneTerminal::default(),
             file_error: None,
             unreadable: false,
-            history: vec![String::new()],
-            history_idx: 0,
+            history: history::History::new(String::new()),
             find_open: false,
             find_query: String::new(),
             focus_find: false,
@@ -250,50 +248,38 @@ impl EditorPane {
     }
 
     pub fn reset_history(&mut self, text: &str) {
-        self.history.clear();
-        self.history.push(text.to_owned());
-        self.history_idx = 0;
+        self.history = history::History::new(text.to_owned());
     }
 
-    pub fn record_edit(&mut self, next: &str) {
-        if self.history.get(self.history_idx).map(String::as_str) == Some(next) {
-            return;
-        }
-        self.history.truncate(self.history_idx + 1);
-        self.history.push(next.to_owned());
-        if self.history.len() > MAX_HISTORY {
-            self.history.remove(0);
-        }
-        self.history_idx = self.history.len().saturating_sub(1);
+    fn record_draft(&mut self) {
+        self.history.record(&self.draft);
     }
 
     pub fn can_undo(&self) -> bool {
-        if self.mode == EditorMode::Hex { self.hex.can_undo() } else { self.history_idx > 0 }
+        if self.mode == EditorMode::Hex { self.hex.can_undo() } else { self.history.can_undo() }
     }
 
     pub fn can_redo(&self) -> bool {
         if self.mode == EditorMode::Hex {
             self.hex.can_redo()
         } else {
-            self.history_idx + 1 < self.history.len()
+            self.history.can_redo()
         }
     }
 
     pub fn undo(&mut self) {
         if self.mode == EditorMode::Hex {
             self.hex.undo();
-        } else if self.history_idx > 0 {
-            self.history_idx -= 1;
-            self.draft = self.history[self.history_idx].clone();
+        } else if let Some(text) = self.history.undo() {
+            self.draft = text;
         }
     }
 
     pub fn redo(&mut self) {
         if self.mode == EditorMode::Hex {
             self.hex.redo();
-        } else if self.history_idx + 1 < self.history.len() {
-            self.history_idx += 1;
-            self.draft = self.history[self.history_idx].clone();
+        } else if let Some(text) = self.history.redo() {
+            self.draft = text;
         }
     }
 
@@ -367,8 +353,7 @@ impl EditorPane {
         }
         if changed {
             self.draft = lines.join("\n");
-            let snap = self.draft.clone();
-            self.record_edit(&snap);
+            self.record_draft();
         }
     }
 
@@ -385,8 +370,7 @@ impl EditorPane {
         self.draft = lines.join("\n");
         self.active_line = (self.active_line + 1).min(self.total_lines());
         self.extra_lines.clear();
-        let snap = self.draft.clone();
-        self.record_edit(&snap);
+        self.record_draft();
     }
 
     /// Cuts all active lines and returns the cut text (for the clipboard).
@@ -407,8 +391,7 @@ impl EditorPane {
         self.draft = lines.join("\n");
         self.active_line = self.active_line.min(self.total_lines()).max(1);
         self.extra_lines.clear();
-        let snap = self.draft.clone();
-        self.record_edit(&snap);
+        self.record_draft();
         cut.join("\n")
     }
 
@@ -422,8 +405,7 @@ impl EditorPane {
             self.draft = lines.join("\n");
             self.active_line = target as usize + 1;
             self.pending_cursor_line = Some(self.active_line);
-            let snap = self.draft.clone();
-            self.record_edit(&snap);
+            self.record_draft();
         }
     }
 
@@ -453,8 +435,7 @@ impl EditorPane {
             }
         }
         self.draft = lines.join("\n");
-        let snap = self.draft.clone();
-        self.record_edit(&snap);
+        self.record_draft();
     }
 
     /// Replaces all occurrences of `from` with `to`, returning the count.
@@ -465,8 +446,7 @@ impl EditorPane {
         let count = self.draft.matches(from).count();
         if count > 0 {
             self.draft = self.draft.replace(from, to);
-            let snap = self.draft.clone();
-            self.record_edit(&snap);
+            self.record_draft();
         }
         count
     }
@@ -519,7 +499,7 @@ impl EditorPane {
                     self.saved_content = normalized.clone();
                     self.draft = normalized;
                     self.git_baseline = None;
-                    self.reset_history(&self.saved_content.clone());
+                    self.history = history::History::new(self.saved_content.clone());
                     return true;
                 }
                 _ => {
@@ -810,7 +790,7 @@ impl EditorState {
             pane.draft = self.active().draft.clone();
             pane.unreadable = self.active().unreadable;
             pane.file_error = self.active().file_error.clone();
-            pane.reset_history(&pane.draft.clone());
+            pane.history = self.active().history.clone();
         }
         let at = (self.active_pane + 1).min(self.panes.len());
         self.panes.insert(at, pane);
@@ -1217,7 +1197,7 @@ mod tests {
         let pane = editor.active_mut();
         pane.load_demo("README.md", EditorMode::Visual, "# Saved", None);
         pane.draft = "# Draft".into();
-        pane.record_edit("# Draft");
+        pane.record_draft();
         assert!(pane.switch_text_mode(EditorMode::Preview));
         let ctx = egui::Context::default();
         let mut term = pane.clone();
