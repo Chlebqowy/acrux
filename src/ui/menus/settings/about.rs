@@ -6,6 +6,7 @@ use super::Ask;
 use super::kit::{button, checkbox, hint, pair, pre, row, section};
 use super::versions;
 use crate::ui::Acrux;
+use crate::orbit::backend::BackendKind;
 use crate::orbit::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::sidebar::AGENTS;
@@ -45,10 +46,8 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, state: Option<&AppState>, t: &Tokens
             let status = state.and_then(|s| s.availability(kind)).map_or("Not checked", |a| a.label());
             let version = match peer {
                 Some(s) => s.peer_versions(Some(kind)).map(str::to_owned),
-                None => versions::TOOLS
-                    .iter()
-                    .position(|(_, bin)| *bin == kind.short_label())
-                    .and_then(|i| versions::result().and_then(|v| v.get(i).cloned().flatten())),
+                None if kind == BackendKind::Local => versions::local(),
+                None => versions::of(kind.short_label()),
             };
             pair(ui, kind.label(), &version.map_or_else(|| status.to_owned(), |v| format!("{v} · {status}")), t);
         }

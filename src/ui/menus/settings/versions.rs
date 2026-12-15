@@ -1,13 +1,32 @@
 //! Installed CLI versions for Settings → About (Orbit's "Refresh detected CLI versions"):
-//! `agy`, `claude`, `codex` and `micro` are asked for `--version` on a background thread.
+//! `agy`, `claude`, `codex`, `kimi`, `micro` and the local-model tools (`ollama`, `coder`) are asked for `--version` on a background thread.
 
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The tools probed, as `(label, binary)`.
-pub const TOOLS: [(&str, &str); 4] =
-    [("Antigravity (agy)", "agy"), ("Claude Code", "claude"), ("Codex", "codex"), ("Micro editor", "micro")];
+pub const TOOLS: [(&str, &str); 7] = [
+    ("Antigravity (agy)", "agy"),
+    ("Claude Code", "claude"),
+    ("Codex", "codex"),
+    ("Kimi Code CLI", "kimi"),
+    ("Micro editor", "micro"),
+    ("Ollama", "ollama"),
+    ("Coder", "coder"),
+];
+
+/// The version of the tool with this binary name, once probed.
+pub fn of(bin: &str) -> Option<String> {
+    let i = TOOLS.iter().position(|(_, b)| *b == bin)?;
+    result()?.get(i).cloned().flatten()
+}
+
+/// The Local LLM row's text, as Orbit's bridge words it: `ollama 0.5.1 · coder 2.0` (`None`: neither).
+pub fn local() -> Option<String> {
+    let parts: Vec<String> = ["ollama", "coder"].iter().filter_map(|bin| of(bin).map(|v| format!("{bin} {v}"))).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
 
 /// `None` until the first probe finishes. Each entry is the version, or `None` if not installed.
 static FOUND: Mutex<Option<Vec<Option<String>>>> = Mutex::new(None);
