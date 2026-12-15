@@ -11,6 +11,7 @@ use egui::{
 use super::navigation::{char_index_to_line_col, line_col_to_char_index, line_start_char_index};
 use super::super::tip::Tip;
 use super::config::MicroAction;
+use super::Message;
 use super::highlight::{
     DiffMark, HighlightOpts, build_editor_layout_job, find_matches, matching_bracket_line,
     parse_goto_line,
@@ -122,7 +123,7 @@ pub fn show(
     tab_id: u64,
     demo: bool,
 ) -> Option<String> {
-    let mut toast: Option<String> = None;
+    let mut toast: Option<Message> = None;
     let base_id = Id::unique(("acrux-editor", tab_id));
     // Every gap is an explicit `GAP`; egui's own spacing would push the footer out of the tab.
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -333,7 +334,7 @@ pub fn show(
             toast = Some(msg);
         }
     } else if want_close {
-        toast = ed.close_active_pane();
+        toast = ed.close_active_pane().map(Message::Error);
     } else if want_switch_kind {
         let line = if ed.hex_tab { "text" } else { "hex" };
         toast = ed.run_bar_command(BarKind::Command, line, &ctx, demo);
@@ -342,7 +343,7 @@ pub fn show(
     } else if let Some(EditorMode::Terminal) = want_mode {
         let preferred = ed.term_editor.clone();
         if let Err(msg) = ed.active_mut().open_term(&preferred, demo, &ctx) {
-            toast = Some(msg);
+            toast = Some(Message::Error(msg));
         }
     } else if let Some(mode) = want_mode {
         ed.active_mut().switch_text_mode(mode);
@@ -482,9 +483,11 @@ pub fn show(
 
     // 7b. Micro's info bar: the last message (saved, errors) where the command bar goes.
     if ed.cmd_bar.is_none()
-        && let Some((msg, error, _)) = ed.info.clone()
+        && let Some((message, _)) = &ed.info
     {
         ui.add_space(GAP);
+        let msg = message.text();
+        let error = matches!(message, Message::Error(_));
         let mut dismiss = false;
         let tone = if error { t.danger } else { t.success };
         // The same floating glass as the status bar below it, as micro's info line.
@@ -499,7 +502,7 @@ pub fn show(
         row_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             dismiss = TuiKey::new("", KeyLook::Tone(t.muted)).icon(Icon::Close, 11.0).show(ui, t).clicked();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(egui::Label::new(CODE_LINE.rich(&msg).color(t.text)).truncate());
+                ui.add(egui::Label::new(CODE_LINE.rich(msg).color(t.text)).truncate());
             });
         });
         if dismiss {
@@ -516,7 +519,7 @@ pub fn show(
     // Messages go to the info bar, not a toast.
     if let Some(msg) = toast.take() {
         let now = ui.input(|i| i.time);
-        ed.info = Some((msg.clone(), super::commands::is_error(&msg), now));
+        ed.info = Some((msg, now));
     }
     None
 }
@@ -1076,7 +1079,7 @@ fn show_command_bar(
     t: &Tokens,
     base_id: Id,
     demo: bool,
-) -> Option<String> {
+) -> Option<Message> {
     let hex_tab = ed.hex_tab;
     let completion = ed.cmd_bar.as_ref().and_then(|b| ed.complete_command(&b.input));
     let history = ed.cmd_history.clone();

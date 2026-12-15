@@ -5,7 +5,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::highlight::leaf_name;
-use super::{EditorMode, EditorPane, EditorState};
+use super::{EditorMode, EditorPane, EditorState, Message};
 use crate::orbit::remote::link::{PeerLink, Reply};
 
 #[derive(Debug, Clone)]
@@ -74,7 +74,7 @@ impl EditorPane {
     }
 
     /// Sends the buffer; returns what to say meanwhile.
-    pub(super) fn write_remote(&mut self, path: &str) -> String {
+    pub(super) fn write_remote(&mut self, path: &str) -> Result<String, String> {
         let hex = self.mode == EditorMode::Hex;
         let data = if hex { self.hex.bytes.clone() } else { self.draft.clone().into_bytes() };
         let message = if hex {
@@ -83,18 +83,18 @@ impl EditorPane {
         } else {
             json!({ "type": "file:write", "path": path, "content": self.endings.encode(&self.draft) })
         };
-        let Some(remote) = self.remote.as_mut() else { return String::new() };
+        let remote = self.remote.as_mut().ok_or("No linked computer")?;
         if remote.pending.is_some() {
-            return format!("Still waiting for {}", remote.link.name);
+            return Err(format!("Still waiting for {}", remote.link.name));
         }
         let mut message = message;
         message["cwd"] = json!(remote.base);
         let reply = remote.link.request(message);
         remote.pending = Some((reply, Io::Write { path: path.to_owned(), data }));
-        format!("Saving to {}…", remote.link.name)
+        Ok(format!("Saving to {}…", remote.link.name))
     }
 
-    fn poll_remote(&mut self) -> Option<String> {
+    fn poll_remote(&mut self) -> Option<Message> {
         let remote = self.remote.as_mut()?;
         let result = remote.pending.as_ref()?.0.take()?;
         let (_, io) = remote.pending.take()?;
@@ -124,9 +124,9 @@ impl EditorPane {
                 } else {
                     self.saved_content = String::from_utf8(data).expect("sent UTF-8 draft");
                 }
-                Some(format!("Saved {} on {name}", leaf_name(self.open_path.as_deref().unwrap_or_default())))
+                Some(Message::Info(format!("Saved {} on {name}", leaf_name(self.open_path.as_deref().unwrap_or_default()))))
             }
-            (Io::Write { .. }, Err(error)) => Some(format!("Not saved on {name}: {error}")),
+            (Io::Write { .. }, Err(error)) => Some(Message::Error(format!("Not saved on {name}: {error}"))),
         }
     }
 }
@@ -160,7 +160,7 @@ impl EditorState {
     }
 
     /// Takes in what has arrived; returns a message to toast.
-    pub(super) fn poll_remote(&mut self) -> Option<String> {
+    pub(super) fn poll_remote(&mut self) -> Option<Message> {
         let mut toast = None;
         let mut output = None;
         for index in 0..self.panes.len() {

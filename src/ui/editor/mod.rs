@@ -29,6 +29,22 @@ use highlight::{
 };
 
 pub use view::show;
+pub use persistence::SaveOutcome;
+
+/// Styling follows the outcome of an operation regardless of the displayed wording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Message {
+    Info(String),
+    Error(String),
+}
+
+impl Message {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Info(text) | Self::Error(text) => text,
+        }
+    }
+}
 
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;
 const MIN_FONT_SIZE: f32 = 8.0;
@@ -620,8 +636,8 @@ pub struct EditorState {
     pub hex_tab: bool,
     /// A file this tab wants opened in another tab (`true`: a hex tab), for the app to do.
     pub pending_open: Option<(PathBuf, bool)>,
-    /// The message line above the status bar (micro's info bar): text, error, time shown.
-    pub info: Option<(String, bool, f64)>,
+    /// The message line above the status bar (micro's info bar): outcome and time shown.
+    pub info: Option<(Message, f64)>,
     /// Command bar lines already run, oldest first (Up / Down in the bar).
     pub cmd_history: Vec<String>,
     pub want_close_tab: bool,
@@ -791,7 +807,7 @@ impl EditorState {
     }
 
     /// Executes a micro action on the active pane; returns an optional toast message.
-    pub fn apply_action(&mut self, action: MicroAction, ctx: &egui::Context, demo: bool) -> Option<String> {
+    pub fn apply_action(&mut self, action: MicroAction, ctx: &egui::Context, demo: bool) -> Option<Message> {
         if self.active().mode == EditorMode::Preview
             && !matches!(
                 action,
@@ -830,28 +846,25 @@ impl EditorState {
                 MicroAction::JumpLine => return self.open_bar("goto "),
                 MicroAction::FindNext | MicroAction::FindPrevious => {
                     let found = hex.find_again(action == MicroAction::FindNext);
-                    return (!found).then(|| "No match (use find first)".to_owned());
+                    return (!found).then(|| Message::Error("No match (use find first)".into()));
                 }
                 _ => {}
             }
         }
         match action {
-            MicroAction::Save => match self.active_mut().save_file(demo) {
-                Ok(p) => Some(format!("Saved {}", leaf_name(&p))),
-                Err(e) => Some(e),
-            },
-            MicroAction::Quit => self.close_active_pane(),
+            MicroAction::Save => self.save_command(None, demo, false),
+            MicroAction::Quit => self.close_active_pane().map(Message::Error),
             MicroAction::OpenFile => self.pick_and_open_file(),
             MicroAction::Reload => {
                 if let Some(reason) = self.active().protected() {
-                    return Some(reason);
+                    return Some(Message::Error(reason));
                 }
                 if let Some(p) = self.active().open_path.clone() {
                     let mode = self.active().mode;
                     if !demo {
                         self.active_mut().load_file(Path::new(&p), mode);
                     }
-                    Some(format!("Reloaded {}", leaf_name(&p)))
+                    self.open_feedback("Reloaded", &p)
                 } else {
                     None
                 }
@@ -937,7 +950,7 @@ impl EditorState {
                     self.prev_split();
                     None
                 } else {
-                    Some("Only one split open (use > vsplit)".into())
+                    Some(Message::Error("Only one split open (use > vsplit)".into()))
                 }
             }
             MicroAction::NextSplit => {
@@ -945,7 +958,7 @@ impl EditorState {
                     self.next_split();
                     None
                 } else {
-                    Some("Only one split open (use > vsplit)".into())
+                    Some(Message::Error("Only one split open (use > vsplit)".into()))
                 }
             }
             MicroAction::VSplit => {
@@ -1016,15 +1029,15 @@ impl EditorState {
     }
 
     /// Opens the command bar with `input` already typed.
-    pub fn open_bar(&mut self, input: &str) -> Option<String> {
+    pub fn open_bar(&mut self, input: &str) -> Option<Message> {
         self.cmd_bar = Some(CommandBar { kind: BarKind::Command, input: input.to_owned(), focus_requested: true, hist: None });
         None
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn pick_and_open_file(&mut self) -> Option<String> {
+    pub fn pick_and_open_file(&mut self) -> Option<Message> {
         if let Some(reason) = self.active().protected() {
-            return Some(reason);
+            return Some(Message::Error(reason));
         }
         // The system's dialog only sees this computer.
         if self.active().remote.is_some() {
@@ -1045,11 +1058,11 @@ impl EditorState {
         for extra in files.iter().skip(1) {
             self.split_pane(vertical, Some(extra));
         }
-        Some(format!("Opened {}", leaf_name(&files[0].to_string_lossy())))
+        self.open_feedback("Opened", &files[0].to_string_lossy())
     }
 
     #[cfg(target_os = "android")]
-    pub fn pick_and_open_file(&mut self) -> Option<String> {
+    pub fn pick_and_open_file(&mut self) -> Option<Message> {
         self.cmd_bar = Some(CommandBar {
             kind: BarKind::Command,
             input: "open ".to_owned(),
@@ -1060,7 +1073,7 @@ impl EditorState {
     }
 
     /// Runs a `CommandMode` (`>`) or `ShellMode` (`$`) command line.
-    pub fn run_bar_command(&mut self, kind: BarKind, raw: &str, ctx: &egui::Context, demo: bool) -> Option<String> {
+    pub fn run_bar_command(&mut self, kind: BarKind, raw: &str, ctx: &egui::Context, demo: bool) -> Option<Message> {
         let line = raw.trim();
         if line.is_empty() {
             return None;
@@ -1249,7 +1262,7 @@ mod tests {
         let mut ed = EditorState::demo();
         assert_eq!(ed.complete_command("fi").as_deref(), Some("find"));
         assert_eq!(ed.complete_command("sav").as_deref(), Some("save "));
-        assert!(ed.run_bar_command(BarKind::Command, "nope", &ctx, true).unwrap().starts_with("Unknown"));
+        assert!(matches!(ed.run_bar_command(BarKind::Command, "nope", &ctx, true), Some(Message::Error(_))));
         ed.run_bar_command(BarKind::Command, "term", &ctx, true);
         assert_eq!(ed.cmd_bar.as_ref().map(|b| b.kind), Some(BarKind::Shell));
         ed.run_bar_command(BarKind::Command, "goto 3:2", &ctx, true);

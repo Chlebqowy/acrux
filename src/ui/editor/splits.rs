@@ -137,7 +137,7 @@ mod tests {
         let _ = ed.active_mut().save_as(Some("two.rs"), false);
         ed.prev_split();
         assert!(ed.close_active_pane().unwrap().starts_with("Wait"));
-        assert!(ed.poll_remote().unwrap().contains("Not saved"));
+        assert!(ed.poll_remote().unwrap().text().contains("Not saved"));
         assert_eq!(ed.open_path(), Some("one.rs"));
         assert!(ed.active().draft.ends_with('!'));
     }

@@ -7,7 +7,7 @@ use std::path::Path;
 use super::config::MicroAction;
 use super::hex::{parse_bytes, parse_hex_bytes, parse_offset};
 use super::highlight::{find_matches, leaf_name};
-use super::{EditorMode, EditorState};
+use super::{EditorMode, EditorState, Message, SaveOutcome};
 
 /// Commands of the text editor, for completion and help.
 pub const TEXT_COMMANDS: &[&str] = &[
@@ -21,14 +21,23 @@ pub const HEX_COMMANDS: &[&str] = &[
     "delete", "truncate", "undo", "redo", "reload", "discard", "term", "run", "text", "help",
 ];
 
-/// Whether an info message is an error (shown red in the info bar).
-pub fn is_error(msg: &str) -> bool {
-    ["Unsaved", "Wait for", "Could not", "Unknown", "Usage", "No match", "Save changes", "Only one", "Not ", "Invalid", "Failed", "No file"]
-        .iter()
-        .any(|p| msg.starts_with(p))
-}
-
 impl EditorState {
+    pub(super) fn save_command(&mut self, path: Option<&str>, demo: bool, close: bool) -> Option<Message> {
+        match self.active_mut().save_as(path, demo) {
+            Ok(SaveOutcome::Saved(_)) if close => self.close_active_pane().map(Message::Error),
+            Ok(SaveOutcome::Saved(path)) => Some(Message::Info(format!("Saved {}", leaf_name(&path)))),
+            Ok(SaveOutcome::Pending(status)) => Some(Message::Info(status)),
+            Err(error) => Some(Message::Error(error)),
+        }
+    }
+
+    pub(super) fn open_feedback(&self, verb: &str, path: &str) -> Option<Message> {
+        if let Some(error) = &self.active().file_error {
+            return Some(Message::Error(error.clone()));
+        }
+        self.active().remote.is_none().then(|| Message::Info(format!("{verb} {}", leaf_name(path))))
+    }
+
     fn command_names(&self) -> &'static [&'static str] {
         if self.hex_tab { HEX_COMMANDS } else { TEXT_COMMANDS }
     }
@@ -47,38 +56,25 @@ impl EditorState {
         Some(if names.len() == 1 { format!("{first} ") } else { first[..common].to_owned() })
     }
 
-    pub(super) fn run_micro_command(&mut self, line: &str, ctx: &egui::Context, demo: bool) -> Option<String> {
+    pub(super) fn run_micro_command(&mut self, line: &str, ctx: &egui::Context, demo: bool) -> Option<Message> {
         let (cmd, rest) = line.trim_start_matches('>').trim_start().split_once(char::is_whitespace).unwrap_or((line, ""));
         let arg = rest.trim();
         let cmd = cmd.trim_start_matches('>').to_ascii_lowercase();
         let hex = self.active().mode == EditorMode::Hex;
         match cmd.as_str() {
-            "save" | "w" => {
-                let destination = (!arg.is_empty()).then_some(arg);
-                match self.active_mut().save_as(destination, demo) {
-                    Ok(p) => Some(format!("Saved {}", leaf_name(&p))),
-                    Err(e) => Some(e),
-                }
-            }
-            "quit" | "q" | "quitall" | "qa" => self.close_active_pane(),
+            "save" | "w" => self.save_command((!arg.is_empty()).then_some(arg), demo, false),
+            "quit" | "q" | "quitall" | "qa" => self.close_active_pane().map(Message::Error),
             "discard" if arg.is_empty() => self.active_mut().discard(),
-            "wq" => {
-                // A pane that couldn't save (or is still saving) stays.
-                let res = self.active_mut().save_file(demo);
-                if res.is_ok() {
-                    self.close_active_pane();
-                }
-                res.err()
-            }
+            "wq" => self.save_command(None, demo, true),
             "open" | "e" => {
                 if let Some(reason) = self.active().protected() {
-                    return Some(reason);
+                    return Some(Message::Error(reason));
                 }
                 if arg.is_empty() {
                     self.pick_and_open_file()
                 } else {
                     self.open_file(Path::new(arg), None);
-                    self.active().remote.is_none().then(|| format!("Opened {}", leaf_name(arg)))
+                    self.open_feedback("Opened", arg)
                 }
             }
             "vsplit" | "hsplit" => {
@@ -109,13 +105,13 @@ impl EditorState {
             "hex" | "text" => {
                 let want_hex = cmd == "hex";
                 if self.hex_tab == want_hex {
-                    return Some(format!("Already in a {} tab", if want_hex { "hex" } else { "text" }));
+                    return Some(Message::Info(format!("Already in a {} tab", if want_hex { "hex" } else { "text" })));
                 }
                 let Some(path) = self.active().open_path.clone() else {
-                    return Some("No file open".into());
+                    return Some(Message::Error("No file open".into()));
                 };
                 if self.active().is_dirty() {
-                    return Some("Save changes before reopening the file".into());
+                    return Some(Message::Error("Save changes before reopening the file".into()));
                 }
                 self.pending_open = Some((path.into(), want_hex));
                 None
@@ -128,12 +124,12 @@ impl EditorState {
                         self.active_mut().goto_position(n, col.trim().parse().unwrap_or(1));
                         None
                     }
-                    Err(_) => Some("Usage: goto <line>[:col]".into()),
+                    Err(_) => Some(Message::Error("Usage: goto <line>[:col]".into())),
                 }
             }
             "find" => {
                 if arg.is_empty() {
-                    return Some("Usage: find <text>".into());
+                    return Some(Message::Error("Usage: find <text>".into()));
                 }
                 let p = self.active_mut();
                 p.find_query = arg.to_owned();
@@ -144,14 +140,14 @@ impl EditorState {
                         p.goto_position(hit.0, hit.1);
                         None
                     }
-                    None => Some(format!("No match: {arg}")),
+                    None => Some(Message::Error(format!("No match: {arg}"))),
                 }
             }
             "findnext" => self.apply_action(MicroAction::FindNext, ctx, demo),
             "findprevious" | "findprev" => self.apply_action(MicroAction::FindPrevious, ctx, demo),
             "set" | "setlocal" => {
                 let Some((k, v)) = arg.split_once(char::is_whitespace) else {
-                    return Some(format!("Usage: {cmd} <option> <value>"));
+                    return Some(Message::Error(format!("Usage: {cmd} <option> <value>")));
                 };
                 match self.settings.set_option(k.trim(), v.trim()) {
                     Ok(msg) => {
@@ -159,39 +155,39 @@ impl EditorState {
                             let w = self.settings.softwrap;
                             self.active_mut().wrap = w;
                         }
-                        Some(msg)
+                        Some(Message::Info(msg))
                     }
-                    Err(e) => Some(e),
+                    Err(e) => Some(Message::Error(e)),
                 }
             }
             "toggle" => match arg.to_ascii_lowercase().as_str() {
                 "softwrap" => self.apply_action(MicroAction::ToggleSoftWrap, ctx, demo),
-                _ => Some("Usage: toggle softwrap".into()),
+                _ => Some(Message::Error("Usage: toggle softwrap".into())),
             },
             "replace" | "replaceall" => {
                 let Some((from, to)) = arg.split_once(char::is_whitespace) else {
-                    return Some("Usage: replace <old> <new>".into());
+                    return Some(Message::Error("Usage: replace <old> <new>".into()));
                 };
                 let n = self.active_mut().replace_all(from.trim(), to.trim());
-                Some(format!("Replaced {n} occurrence(s)"))
+                Some(Message::Info(format!("Replaced {n} occurrence(s)")))
             }
             other => match MicroAction::parse(other) {
                 Some(action) => self.apply_action(action, ctx, demo),
-                None => Some(format!("Unknown command: {other}")),
+                None => Some(Message::Error(format!("Unknown command: {other}"))),
             },
         }
     }
 
-    fn run_hex_command(&mut self, cmd: &str, arg: &str) -> Option<String> {
+    fn run_hex_command(&mut self, cmd: &str, arg: &str) -> Option<Message> {
         let hex = &mut self.active_mut().hex;
-        let need = |what: &str| Some(format!("Usage: {what}"));
+        let need = |what: &str| Some(Message::Error(format!("Usage: {what}")));
         match cmd {
             "goto" => match parse_offset(arg, hex.cursor) {
                 Some(at) if at < hex.bytes.len() => {
                     hex.goto(at);
                     None
                 }
-                Some(_) => Some("Invalid offset: past the end of the file".into()),
+                Some(_) => Some(Message::Error("Invalid offset: past the end of the file".into())),
                 None => need("goto <offset>  (255, 0xFF, +16, -16)"),
             },
             "find" => {
@@ -202,15 +198,15 @@ impl EditorState {
                     Some(text) => text.bytes().collect(),
                     None => parse_hex_bytes(arg).unwrap_or_else(|| arg.bytes().collect()),
                 };
-                (!hex.find(&pattern, true)).then(|| "No match".to_owned())
+                (!hex.find(&pattern, true)).then(|| Message::Error("No match".to_owned()))
             }
             "findnext" | "findprevious" | "findprev" => {
-                (!hex.find_again(cmd == "findnext")).then(|| "No match (use find first)".to_owned())
+                (!hex.find_again(cmd == "findnext")).then(|| Message::Error("No match (use find first)".to_owned()))
             }
             "insert" => match parse_hex_bytes(arg) {
                 Some(bytes) => {
                     hex.insert(&bytes, false);
-                    Some(format!("Inserted {} byte(s)", bytes.len()))
+                    Some(Message::Info(format!("Inserted {} byte(s)", bytes.len())))
                 }
                 None => need("insert <hex bytes>"),
             },
@@ -235,8 +231,8 @@ impl EditorState {
                 }
                 _ => need("truncate <length>"),
             },
-            "set" | "setlocal" | "toggle" => Some("Not available in a hex tab".into()),
-            other => Some(format!("Unknown command: {other}")),
+            "set" | "setlocal" | "toggle" => Some(Message::Error("Not available in a hex tab".into())),
+            other => Some(Message::Error(format!("Unknown command: {other}"))),
         }
     }
 }

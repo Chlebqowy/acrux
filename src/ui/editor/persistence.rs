@@ -47,8 +47,14 @@ impl LineEndings {
     }
 }
 
+#[derive(Debug)]
+pub enum SaveOutcome {
+    Saved(String),
+    Pending(String),
+}
+
 impl EditorPane {
-    pub fn save_file(&mut self, demo: bool) -> Result<String, String> {
+    pub fn save_file(&mut self, demo: bool) -> Result<SaveOutcome, String> {
         self.save_as(None, demo)
     }
 
@@ -56,7 +62,7 @@ impl EditorPane {
         &mut self,
         destination: Option<&str>,
         demo: bool,
-    ) -> Result<String, String> {
+    ) -> Result<SaveOutcome, String> {
         if self.mode == EditorMode::Terminal {
             return Err("Save in the terminal editor".into());
         }
@@ -70,7 +76,7 @@ impl EditorPane {
         if !demo {
             if self.remote.is_some() {
                 // poll_remote commits the path and the exact snapshot sent.
-                return Err(self.write_remote(&path));
+                return self.write_remote(&path).map(SaveOutcome::Pending);
             }
             let text;
             let bytes = if self.mode == EditorMode::Hex {
@@ -96,7 +102,7 @@ impl EditorPane {
         }
         self.open_path = Some(path.clone());
         self.file_error = None;
-        Ok(path)
+        Ok(SaveOutcome::Saved(path))
     }
 }
 
