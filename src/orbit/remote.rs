@@ -36,6 +36,7 @@ mod setup;
 mod skills_list;
 mod sync;
 mod transport;
+mod unhandled;
 use auth::AuthManager;
 pub use diagnostics::{RemoteBins, limits_to_bridge_json};
 use diagnostics::VersionCache;
@@ -1005,8 +1006,8 @@ async fn run_ws_session(
                                 let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
                                 if let Some(result) = files::handle(&msg, &workspace) {
                                     reply(result.unwrap_or_else(|message| json!({ "type": "bridge:error", "message": message })));
-                                } else {
-                                    let _ = other;
+                                } else if let Some(answer) = unhandled::answer(other) {
+                                    reply(answer);
                                 }
                             }
                         }
