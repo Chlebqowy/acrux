@@ -127,13 +127,17 @@ pub fn full_url(url: &str) -> bool {
     !url.contains(char::is_whitespace) && ["http://", "https://"].iter().any(|p| url.starts_with(p) && url.len() > p.len())
 }
 
-/// `orbit://pair?url=…&token=…&label=…` or a `<url> <token>` line (mobile's `parse_pairing`).
+/// `orbit://pair?url=…&token=…&label=…` (or `naron://`) or a `<url> <token>` line (mobile's `parse_pairing`).
 /// The second value is the invitation of a link that still has to be confirmed on both sides.
 pub fn parse_pairing(text: &str) -> Option<(Peer, Option<String>)> {
     let text = text.trim();
     let mut peer = Peer::default();
     let mut invite = None;
-    if let Some(query) = text.strip_prefix("orbit://pair?") {
+    // `naron://` links come from installed Naron versions; the scheme is case-insensitive.
+    let query = ["orbit://pair?", "naron://pair?"].iter().find_map(|scheme| {
+        text.get(..scheme.len()).filter(|head| head.eq_ignore_ascii_case(scheme)).map(|_| &text[scheme.len()..])
+    });
+    if let Some(query) = query {
         for (key, value) in query.split('&').filter_map(|kv| kv.split_once('=')) {
             let value = percent_decode(value);
             match key {

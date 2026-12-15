@@ -277,6 +277,9 @@ mod tests {
         assert_eq!((p.url.as_str(), p.token.as_str(), p.name.as_str(), invite), ("http://10.0.0.2:8787", "a b", "Work", None));
         assert_eq!(parse_pairing("http://pc:1 tok").unwrap().0.token, "tok");
         assert!(parse_pairing("nonsense").is_none());
+        let (n, invite) = parse_pairing("NARON://Pair?url=https%3A%2F%2Fpc%3A1&invite=zz&label=Old").unwrap();
+        assert_eq!((n.url.as_str(), n.name.as_str(), invite.as_deref()), ("https://pc:1", "Old", Some("zz")));
+        assert!(parse_pairing("Orbit://pair?url=http%3A%2F%2Fpc%3A1&token=t").is_some());
         let link = crate::orbit::remote::invitation_link("https://10.0.0.2:8787", "cd", "ab", "My PC");
         let (back, invite) = parse_pairing(&link).unwrap();
         assert_eq!((back.url.as_str(), back.name.as_str(), invite.as_deref()), ("https://10.0.0.2:8787", "My PC", Some("cd")));
