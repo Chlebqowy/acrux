@@ -11,6 +11,7 @@ mod navigation;
 mod persistence;
 mod protection;
 mod remote;
+mod shell;
 mod splits;
 mod view;
 
@@ -640,6 +641,7 @@ pub struct EditorState {
     pub bindings: MicroBindings,
     pub cmd_bar: Option<CommandBar>,
     pub shell_output: Option<String>,
+    local_shell: Option<shell::CommandOutput>,
     pub help_open: bool,
     /// A hex tab (`/hex`): every file opens as bytes, with its own toolbar and keys.
     pub hex_tab: bool,
@@ -673,6 +675,7 @@ impl EditorState {
             bindings,
             cmd_bar: None,
             shell_output: None,
+            local_shell: None,
             help_open: false,
             hex_tab: false,
             pending_open: None,
@@ -1109,16 +1112,7 @@ impl EditorState {
                     self.shell_remote(line);
                     return None;
                 }
-                let cwd = self
-                    .active()
-                    .open_path
-                    .as_deref()
-                    .and_then(|p| Path::new(p).parent())
-                    .filter(|p| p.is_dir())
-                    .map(Path::to_path_buf)
-                    .or_else(|| std::env::current_dir().ok());
-                let output = run_shell_command(line, cwd.as_deref());
-                self.shell_output = Some(format!("$ {line}\n{output}"));
+                self.start_local_shell(line, ctx);
                 None
             }
             BarKind::Command => self.run_micro_command(line, ctx, demo),
@@ -1129,38 +1123,6 @@ impl EditorState {
 impl Default for EditorState {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-fn run_shell_command(cmd: &str, cwd: Option<&Path>) -> String {
-    #[cfg(windows)]
-    let mut proc = {
-        let mut c = hidden_command("powershell");
-        c.args(["-NoProfile", "-Command", cmd]);
-        c
-    };
-    #[cfg(not(windows))]
-    let mut proc = {
-        let mut c = std::process::Command::new("sh");
-        c.args(["-c", cmd]);
-        c
-    };
-    if let Some(dir) = cwd {
-        proc.current_dir(dir);
-    }
-    match proc.output() {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let combined = format!("{stdout}{stderr}");
-            let trimmed = combined.trim();
-            if trimmed.is_empty() {
-                format!("(exited with {})", out.status)
-            } else {
-                trimmed.chars().take(1200).collect()
-            }
-        }
-        Err(e) => format!("Failed to run command: {e}"),
     }
 }
 

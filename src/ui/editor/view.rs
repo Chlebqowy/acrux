@@ -130,6 +130,7 @@ pub fn show(
     let footer = Rect::from_min_max(pos2(area.left() + FOOTER_PAD.x, foot_end.y - FOOTER_H), foot_end);
 
     let ctx = ui.ctx().clone();
+    ed.poll_local_shell();
     let keys = keyboard(ui, ed, base_id, demo);
     let feedback = ed.poll_remote().or(keys);
     let guide_cards = crate::ui::mode::guide_cards(ui.ctx());
