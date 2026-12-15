@@ -120,12 +120,17 @@ pub fn find_matches(text: &str, query: &str) -> Vec<(usize, usize, String)> {
     let mut hits = Vec::new();
     for (idx, line) in text.split('\n').enumerate() {
         let low = line.to_lowercase();
-        let mut offset = 0;
-        while let Some(pos) = low[offset..].find(&q_low) {
-            let byte_col = offset + pos;
-            let char_col = low[..byte_col].chars().count() + 1;
+        // A lowercase expansion such as İ → i + combining dot still occupies one source column.
+        let mut source = line.chars();
+        let mut folded_end = 0;
+        let mut char_col = 0;
+        for (byte_col, _) in low.match_indices(&q_low) {
+            while folded_end <= byte_col {
+                let Some(ch) = source.next() else { break };
+                folded_end += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+                char_col += 1;
+            }
             hits.push((idx + 1, char_col, line.trim().chars().take(60).collect()));
-            offset = byte_col + q_low.len().max(1);
             if hits.len() >= 500 {
                 return hits;
             }
@@ -381,6 +386,8 @@ mod tests {
 
     #[test]
     fn search_goto_brackets_and_diff_work() {
+        let hits = find_matches("İ🪐XX", "x");
+        assert_eq!((hits[0].1, hits[1].1), (3, 4));
         let hits = find_matches("alpha beta\ngamma BETA\n", "beta");
         assert_eq!(hits.len(), 2);
         assert_eq!((hits[0].0, hits[0].1), (1, 7));
