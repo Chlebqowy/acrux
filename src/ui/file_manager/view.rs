@@ -1,7 +1,8 @@
 //! File manager tab UI, ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`)
 //! and adapted to Acrux's [`Tokens`], [`fx`], and desktop keyboard/arrow navigation.
 
-use std::path::PathBuf;
+mod request;
+use request::Request;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
@@ -10,8 +11,8 @@ use egui::{
 };
 
 use super::super::tip::Tip;
-use super::{CreateKind, EntryStyle, FileAction, FileManagerState, open_in_editor_by_default};
-use crate::ui::editor::{highlight::leaf_name, is_previewable};
+use super::{CreateKind, EntryStyle, FileAction, FileManagerState};
+use crate::ui::editor::highlight::leaf_name;
 use crate::ui::fonts::{Family::Mono, TextStyle, Weight::W700};
 use crate::ui::fx::selected_line::paint_selected_line;
 use crate::ui::fx::{self, Fx};
@@ -45,47 +46,10 @@ fn toolbar(ui: &mut Ui, id: Id, left: impl FnOnce(&mut Ui)) {
         });
 }
 
-/// Draws the File Manager tab inside the body area.
-#[allow(clippy::too_many_arguments)]
-pub fn show(
-    ui: &mut Ui,
-    fm: &mut FileManagerState,
-    recent_files: &[String],
-    t: &Tokens,
-    frost: Option<fx::Frost>,
-    tab_id: u64,
-    keyboard_active: bool,
-) -> Vec<FileAction> {
-    let area = crate::ui::mode::files_area(ui.ctx(), ui.available_rect_before_wrap());
-    let mut area_ui = ui.new_child(UiBuilder::new().max_rect(area));
-    area_ui.set_clip_rect(area.intersect(ui.clip_rect()));
-    let ui = &mut area_ui;
-
-    let mut actions = Vec::new();
-    if let Some(toast) = fm.poll() {
-        actions.push(FileAction::Toast(toast));
-    }
-    // Recent files are this computer's.
-    let recent_files = if fm.remote.is_some() { &[] } else { recent_files };
-    let base_id = Id::unique(("acrux-files", tab_id));
-    let path_id = base_id.with("files-path");
-    let new_item_id = base_id.with("files-new-item");
-
-    let mut go_dir: Option<String> = None;
-    let mut go_up = false;
-    let mut go_home = false;
-    let mut do_refresh = false;
-    let mut open_editor: Option<String> = None;
-    let mut open_preview: Option<String> = None;
-    let mut open_external: Option<String> = None;
-    let mut open_terminal: Option<String> = None;
-    let mut link_file: Option<String> = None;
-    let mut trash_file: Option<String> = None;
-    let mut create_req: Option<(CreateKind, String)> = None;
-
+fn keyboard(ui: &Ui, fm: &mut FileManagerState, path_id: Id, new_item_id: Id, pending: &mut Request) {
     // Path bar focus and open-in-terminal shortcuts work anywhere in Files mode (even while typing).
     let typing = ui.memory(|m| m.focused().is_some_and(|id| id == path_id || id == new_item_id));
-    if keyboard_active {
+    {
         let ctrl_l = ui.input_mut(|i| {
             i.consume_key(Modifiers::COMMAND, Key::L) || i.consume_key(Modifiers::CTRL, Key::L)
         });
@@ -95,13 +59,13 @@ pub fn show(
             fm.focus_path = true;
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         } else if alt_t {
-            open_terminal = Some(fm.cwd.to_string_lossy().into_owned());
+            pending.queue(Request::Terminal(fm.cwd.to_string_lossy().into_owned()));
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         }
     }
 
     // Arrow-key & keyboard navigation when the body has focus and no text field is active.
-    if keyboard_active && !typing && !fm.focus_path {
+    if !typing && !fm.focus_path {
         let consume = |key: Key, mods: Modifiers| ui.input_mut(|i| i.consume_key(mods, key));
         let consume_slash = || {
             let key = consume(Key::Slash, Modifiers::NONE) || consume(Key::Slash, Modifiers::SHIFT);
@@ -134,38 +98,34 @@ pub fn show(
         } else if consume(Key::ArrowLeft, Modifiers::NONE)
             || consume(Key::Backspace, Modifiers::NONE)
         {
-            go_up = true;
+            pending.queue(Request::Up);
         } else if consume(Key::ArrowRight, Modifiers::NONE)
             || consume(Key::Enter, Modifiers::NONE)
         {
             if let Some((entry, is_dir)) = fm.selected_entry() {
                 if is_dir {
-                    go_dir = Some(entry.path.clone());
-                } else if is_previewable(&entry.path) {
-                    open_preview = Some(entry.path.clone());
-                } else if open_in_editor_by_default(&entry.path) {
-                    open_editor = Some(entry.path.clone());
+                    pending.queue(Request::Browse(entry.path.clone()));
                 } else {
-                    open_external = Some(entry.path.clone());
+                    pending.queue(Request::open(&entry.path));
                 }
             }
         } else if consume(Key::E, Modifiers::NONE) {
             if let Some((entry, false)) = fm.selected_entry() {
-                open_editor = Some(entry.path.clone());
+                pending.queue(Request::Editor(entry.path.clone()));
             }
         } else if consume(Key::O, Modifiers::NONE) {
             if let Some((entry, _)) = fm.selected_entry() {
-                open_external = Some(entry.path.clone());
+                pending.queue(Request::External(entry.path.clone()));
             }
         } else if consume(Key::C, Modifiers::NONE) {
             if let Some((entry, false)) = fm.selected_entry() {
-                link_file = Some(entry.path.clone());
+                pending.queue(Request::Link(entry.path.clone()));
             }
         } else if consume(Key::Delete, Modifiers::NONE) {
             if let Some((entry, false)) = fm.selected_entry() {
                 let p = entry.path.clone();
                 if fm.confirm_trash.as_deref() == Some(p.as_str()) {
-                    trash_file = Some(p);
+                    pending.queue(Request::Trash(p));
                 } else {
                     fm.confirm_trash = Some(p);
                 }
@@ -185,17 +145,49 @@ pub fn show(
                 Some((entry, true)) => entry.path.clone(),
                 _ => fm.cwd.to_string_lossy().into_owned(),
             };
-            open_terminal = Some(target);
+            pending.queue(Request::Terminal(target));
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         } else if consume(Key::T, Modifiers::NONE) {
-            open_terminal = Some(fm.cwd.to_string_lossy().into_owned());
+            pending.queue(Request::Terminal(fm.cwd.to_string_lossy().into_owned()));
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         } else if consume(Key::R, Modifiers::NONE) {
-            do_refresh = true;
+            pending.queue(Request::Refresh);
         } else if consume(Key::P, Modifiers::NONE) || consume_slash() {
             fm.focus_path = true;
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         }
+    }
+}
+
+/// Draws the File Manager tab inside the body area.
+#[allow(clippy::too_many_arguments)]
+pub fn show(
+    ui: &mut Ui,
+    fm: &mut FileManagerState,
+    recent_files: &[String],
+    t: &Tokens,
+    frost: Option<fx::Frost>,
+    tab_id: u64,
+    keyboard_active: bool,
+) -> Vec<FileAction> {
+    let area = crate::ui::mode::files_area(ui.ctx(), ui.available_rect_before_wrap());
+    let mut area_ui = ui.new_child(UiBuilder::new().max_rect(area));
+    area_ui.set_clip_rect(area.intersect(ui.clip_rect()));
+    let ui = &mut area_ui;
+
+    let mut actions = Vec::new();
+    if let Some(toast) = fm.poll() {
+        actions.push(FileAction::Toast(toast));
+    }
+    // Recent files are this computer's.
+    let recent_files = if fm.remote.is_some() { &[] } else { recent_files };
+    let base_id = Id::unique(("acrux-files", tab_id));
+    let path_id = base_id.with("files-path");
+    let new_item_id = base_id.with("files-new-item");
+
+    let mut pending = Request::default();
+    if keyboard_active {
+        keyboard(ui, fm, path_id, new_item_id, &mut pending);
     }
 
     // Toolbar (mobile `.tui-toolbar`: Home, Up, + File, + Folder, Refresh, recent files)
@@ -209,7 +201,7 @@ pub fn show(
             .tip("Go to home directory")
             .clicked()
         {
-            go_home = true;
+            pending.queue(Request::Home);
         }
         if fm.parent.is_some()
             && TuiKey::new("Up", KeyLook::Tone(t.info))
@@ -217,7 +209,7 @@ pub fn show(
                 .tip("Parent directory (← / Backspace)")
                 .clicked()
         {
-            go_up = true;
+            pending.queue(Request::Up);
         }
         for (kind, label, tip) in [
             (CreateKind::File, "File", "New file (N)"),
@@ -242,7 +234,7 @@ pub fn show(
             .tip("Open current folder in terminal (T / Alt+T / F5)")
             .clicked()
         {
-            open_terminal = Some(fm.cwd.to_string_lossy().into_owned());
+            pending.queue(Request::Terminal(fm.cwd.to_string_lossy().into_owned()));
         }
         if TuiKey::new("Refresh", KeyLook::Tone(t.muted))
             .icon(Icon::Refresh, 12.0)
@@ -250,7 +242,7 @@ pub fn show(
             .tip("Refresh directory (R)")
             .clicked()
         {
-            do_refresh = true;
+            pending.queue(Request::Refresh);
         }
         for path in recent_files.iter().take(3) {
             let selected = fm.selected_entry().is_some_and(|(e, _)| e.path == *path);
@@ -262,13 +254,7 @@ pub fn show(
                 .tip(path)
                 .clicked()
             {
-                if is_previewable(path) {
-                    open_preview = Some(path.clone());
-                } else if open_in_editor_by_default(path) {
-                    open_editor = Some(path.clone());
-                } else {
-                    open_external = Some(path.clone());
-                }
+                pending.queue(Request::open(path));
             }
         }
     });
@@ -319,7 +305,7 @@ pub fn show(
                 true,
             );
             if submitted {
-                go_dir = Some(fm.path_input.trim().to_owned());
+                pending.queue(Request::Browse(fm.path_input.trim().to_owned()));
                 ui.ctx().memory_mut(|m| m.surrender_focus(path_id));
             } else if escaped {
                 field_escaped = true;
@@ -328,7 +314,7 @@ pub fn show(
             }
             let (go_rect, _) = ui.allocate_exact_size(vec2(go_w, 34.0), Sense::hover());
             if widgets::button(ui, go_rect, Btn::Secondary, t.surface.ctrl_radius, None, "Go", true, t).clicked() {
-                go_dir = Some(fm.path_input.trim().to_owned());
+                pending.queue(Request::Browse(fm.path_input.trim().to_owned()));
             }
         });
 
@@ -358,7 +344,7 @@ pub fn show(
                     widgets::button(ui, cancel_rect, Btn::Ghost, t.surface.ctrl_radius, None, "Cancel", true, t).clicked();
 
                 if (create_clicked || submitted) && can_create {
-                    create_req = Some((kind, fm.new_name.trim().to_owned()));
+                    pending.queue(Request::Create(kind, fm.new_name.trim().to_owned()));
                     ui.ctx().memory_mut(|m| m.surrender_focus(new_item_id));
                 } else if cancel_clicked || escaped {
                     field_escaped |= escaped;
@@ -415,13 +401,13 @@ pub fn show(
                                 ui.set_width(entry_width);
                                 if entry_row(ui, t, &d.path, &d.name, true, selected, d.ls_style).clicked() {
                                     fm.selected_idx = i;
-                                    go_dir = Some(d.path.clone());
+                                    pending.queue(Request::Browse(d.path.clone()));
                                 }
                             });
                             let tip = format!("Open {} in terminal (Shift+T)", d.name);
                             if action_button(ui, t, Icon::Terminal, &tip, t.text2, true) {
                                 fm.selected_idx = i;
-                                open_terminal = Some(d.path.clone());
+                                pending.queue(Request::Terminal(d.path.clone()));
                             }
                         });
                     });
@@ -450,13 +436,7 @@ pub fn show(
                                 ui.set_width(entry_width);
                                 if entry_row(ui, t, &f.path, &f.name, false, selected, f.ls_style).clicked() {
                                     fm.selected_idx = idx;
-                                    if is_previewable(&f.path) {
-                                        open_preview = Some(f.path.clone());
-                                    } else if open_in_editor_by_default(&f.path) {
-                                        open_editor = Some(f.path.clone());
-                                    } else {
-                                        open_external = Some(f.path.clone());
-                                    }
+                                    pending.queue(Request::open(&f.path));
                                 }
                             });
 
@@ -464,17 +444,17 @@ pub fn show(
                             let tip = format!("Open {} in default app (O)", f.name);
                             if action_button(ui, t, Icon::External, &tip, plain, true) {
                                 fm.selected_idx = idx;
-                                open_external = Some(f.path.clone());
+                                pending.queue(Request::External(f.path.clone()));
                             }
                             let tip = format!("Link {} to chat (C)", f.name);
                             if action_button(ui, t, Icon::Send, &tip, plain, true) {
                                 fm.selected_idx = idx;
-                                link_file = Some(f.path.clone());
+                                pending.queue(Request::Link(f.path.clone()));
                             }
                             let tip = format!("Edit {} (E)", f.name);
                             if action_button(ui, t, Icon::Pencil, &tip, plain, true) {
                                 fm.selected_idx = idx;
-                                open_editor = Some(f.path.clone());
+                                pending.queue(Request::Editor(f.path.clone()));
                             }
                             let (icon, tint, tip) = if confirming {
                                 (Icon::Check, t.danger, format!("Confirm moving {} to Trash", f.name))
@@ -484,7 +464,7 @@ pub fn show(
                             if action_button(ui, t, icon, &tip, tint, true) {
                                 fm.selected_idx = idx;
                                 if confirming {
-                                    trash_file = Some(f.path.clone());
+                                    pending.queue(Request::Trash(f.path.clone()));
                                 } else {
                                     fm.confirm_trash = Some(f.path.clone());
                                 }
@@ -526,53 +506,7 @@ pub fn show(
         fm.creating = None;
     }
 
-    // Apply deferred actions
-    if let Some(path) = trash_file {
-        match fm.trash_item(&path) {
-            Ok(msg) => actions.push(FileAction::Toast(msg)),
-            Err(err) => {
-                fm.dir_error = err.clone();
-                actions.push(FileAction::Toast(err));
-            }
-        }
-    } else if let Some(dir) = open_terminal {
-        fm.confirm_trash = None;
-        actions.push(FileAction::OpenTerminal(PathBuf::from(dir)));
-    } else if let Some(path) = open_external {
-        fm.confirm_trash = None;
-        actions.push(FileAction::OpenExternal(PathBuf::from(path)));
-    } else if let Some(path) = link_file {
-        fm.confirm_trash = None;
-        actions.push(FileAction::LinkToChat(path));
-    } else if let Some(path) = open_preview {
-        fm.confirm_trash = None;
-        actions.push(FileAction::OpenPreview(PathBuf::from(path)));
-    } else if let Some(path) = open_editor {
-        fm.confirm_trash = None;
-        actions.push(FileAction::OpenEditor(PathBuf::from(path)));
-    } else if let Some((kind, name)) = create_req {
-        match fm.create_item(kind, &name) {
-            // `poll` reports it once the other computer has done it.
-            Ok(_) if fm.remote.is_some() => {}
-            Ok(created) => {
-                let what = if kind == CreateKind::File { "Created file" } else { "Created folder" };
-                actions.push(FileAction::Toast(format!("{what} {}", leaf_name(&created.to_string_lossy()))));
-            }
-            Err(err) => {
-                fm.dir_error = err.clone();
-                actions.push(FileAction::Toast(err));
-            }
-        }
-    } else if go_home {
-        fm.go_home();
-    } else if go_up {
-        fm.go_up();
-    } else if do_refresh {
-        fm.refresh();
-    } else if let Some(dir) = go_dir {
-        fm.browse_str(&dir);
-    }
-
+    actions.extend(pending.apply(fm));
     actions
 }
 
@@ -746,6 +680,7 @@ fn entry_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use crate::orbit::config::ThemeMode;
     use crate::orbit::theme::Theme;
     use egui::{Event, Pos2, RawInput};
