@@ -8,6 +8,8 @@
 //! (`ui::conversation`). All text is selectable.
 
 mod cache;
+mod tool_groups;
+use tool_groups::{Group, ToolGroups};
 mod file_row;
 
 use std::hash::{Hash, Hasher};
@@ -613,179 +615,6 @@ fn draw_part(
     }
 }
 
-/// Opens the fold `id_salt` when conversation-mode navigation lands on one of `parts`.
-fn reveal_into(ui: &Ui, id_salt: &str, parts: &[usize], cursor: Option<usize>, reading: &Reading, reading_mode: bool, default_open: bool) {
-    if reading_mode && reading.reveal && cursor.is_some_and(|c| parts.contains(&c)) {
-        chat_fold::set_open(ui.ctx(), ui.make_persistent_id(id_salt), default_open, true);
-    }
-}
-
-/// Collapsible skills/tools used section for an assistant turn: regular tools only, sub-agents
-/// render in [`subagents_block`] (copied 1:1 from Orbit mobile
-/// `agy-pocket/android-egui/src/chat.rs:tools_block`).
-#[allow(clippy::too_many_arguments)]
-fn tools_block(
-    ui: &mut Ui,
-    s: &AppState,
-    t: &Tokens,
-    fx: Fx,
-    tool_parts: &[(usize, Part, &ToolCallRecord)],
-    tools: TurnTools<'_>,
-    split: &ToolPartition,
-    cursor: Option<usize>,
-    clicked: bool,
-    reading: &mut Reading,
-    reading_mode: bool,
-    guide_cards: &[Rect],
-    default_open: bool,
-    cmds: &mut Vec<Cmd>,
-) {
-    let summary = chat_fold::summarize_tool_indices(tools.calls, &split.regular_all);
-    let running_tag = (summary.running > 0).then(|| format!("{} running", summary.running));
-    let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
-    let mut badges = Vec::with_capacity(2);
-    if let Some(tag) = &running_tag {
-        badges.push(FoldBadge { text: tag, color: t.info });
-    }
-    if let Some(tag) = &failed_tag {
-        badges.push(FoldBadge { text: tag, color: t.danger });
-    }
-    let parts: Vec<usize> = split.regular_all.iter().map(|&i| tool_parts[i].0).collect();
-    reveal_into(ui, "tools-open", &parts, cursor, reading, reading_mode, default_open);
-    let open = avoid_guide(ui, guide_cards, |ui| {
-        FoldPill {
-            id_salt: "tools-open",
-            default_open,
-            icon: Icon::Wrench,
-            tone: tool::tone(Category::Other, t).0,
-            label: &summary.label,
-            badges: &badges,
-            pulse: (summary.running > 0).then_some((t.info, fx)),
-        }
-        .show(ui)
-    })
-    .inner;
-
-    if open {
-        ui.add_space(8.0);
-        tool_cards(ui, s, t, fx, tool_parts, tools, &split.regular_roots, cursor, clicked, reading, reading_mode, guide_cards, cmds);
-    }
-}
-
-/// Shell commands the agent left running in the background, apart from the other tools.
-#[allow(clippy::too_many_arguments)]
-fn background_block(
-    ui: &mut Ui,
-    s: &AppState,
-    t: &Tokens,
-    fx: Fx,
-    tool_parts: &[(usize, Part, &ToolCallRecord)],
-    tools: TurnTools<'_>,
-    split: &ToolPartition,
-    cursor: Option<usize>,
-    clicked: bool,
-    reading: &mut Reading,
-    reading_mode: bool,
-    guide_cards: &[Rect],
-    cmds: &mut Vec<Cmd>,
-) {
-    let summary = chat_fold::summarize_tool_indices(tools.calls, &split.background_roots);
-    let label = if summary.total == 1 { "1 background command".to_owned() } else { format!("{} background commands", summary.total) };
-    let starting_tag = (summary.running > 0).then(|| format!("{} starting", summary.running));
-    let failed_tag = (summary.failed > 0).then(|| format!("{} failed", summary.failed));
-    let mut badges = Vec::with_capacity(2);
-    if let Some(tag) = &starting_tag {
-        badges.push(FoldBadge { text: tag, color: t.info });
-    }
-    if let Some(tag) = &failed_tag {
-        badges.push(FoldBadge { text: tag, color: t.danger });
-    }
-    let parts: Vec<usize> = split.background_roots.iter().map(|&i| tool_parts[i].0).collect();
-    reveal_into(ui, "background-open", &parts, cursor, reading, reading_mode, true);
-    let open = avoid_guide(ui, guide_cards, |ui| {
-        FoldPill {
-            id_salt: "background-open",
-            default_open: true,
-            icon: Icon::Terminal,
-            tone: tool::tone(Category::Exec, t).0,
-            label: &label,
-            badges: &badges,
-            pulse: (summary.running > 0).then_some((t.info, fx)),
-        }
-        .show(ui)
-    })
-    .inner;
-
-    if open {
-        ui.add_space(8.0);
-        tool_cards(ui, s, t, fx, tool_parts, tools, &split.background_roots, cursor, clicked, reading, reading_mode, guide_cards, cmds);
-    }
-}
-
-/// Sub-agent cards, with a pill to reveal cards hidden by the visibility preference.
-#[allow(clippy::too_many_arguments)]
-fn subagents_block(
-    ui: &mut Ui,
-    s: &AppState,
-    t: &Tokens,
-    fx: Fx,
-    tool_parts: &[(usize, Part, &ToolCallRecord)],
-    tools: TurnTools<'_>,
-    split: &ToolPartition,
-    cursor: Option<usize>,
-    clicked: bool,
-    reading: &mut Reading,
-    reading_mode: bool,
-    guide_cards: &[Rect],
-    mode: SubagentVisibility,
-    cmds: &mut Vec<Cmd>,
-) {
-    let visible_by_default: Vec<_> = split.visible_subagents(mode, false).collect();
-    if reading_mode && reading.reveal
-        && let Some(cursor) = cursor
-        && split.visible_subagents(mode, true).any(|i| tool_parts[i].0 == cursor && !visible_by_default.contains(&i))
-    {
-        let id = ui.make_persistent_id("subagents-open");
-        chat_fold::set_fold_value(ui.ctx(), id, (mode, false), (mode, true));
-    }
-    let expanded = avoid_guide(ui, guide_cards, |ui| {
-        chat_subagents::show_subagents_fold_header(ui, t, split, mode, fx)
-    })
-    .inner;
-    let visible: Vec<_> = split.visible_subagents(mode, expanded).collect();
-    if !visible.is_empty() {
-        ui.add_space(8.0);
-        tool_cards(ui, s, t, fx, tool_parts, tools, &visible, cursor, clicked, reading, reading_mode, guide_cards, cmds);
-    }
-}
-
-/// The root tool cards `roots` (indices into the turn's calls), each with its nested calls.
-#[allow(clippy::too_many_arguments)]
-fn tool_cards(
-    ui: &mut Ui,
-    s: &AppState,
-    t: &Tokens,
-    fx: Fx,
-    tool_parts: &[(usize, Part, &ToolCallRecord)],
-    tools: TurnTools<'_>,
-    roots: &[usize],
-    cursor: Option<usize>,
-    clicked: bool,
-    reading: &mut Reading,
-    reading_mode: bool,
-    guide_cards: &[Rect],
-    cmds: &mut Vec<Cmd>,
-) {
-    ui.vertical(|ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 8.0;
-        for &root in roots {
-            let (part_idx, part, _) = tool_parts[root];
-            draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, Some(tools), cmds);
-        }
-    });
-}
-
 /// Collapsible files modified/touched section for an assistant turn (copied 1:1 from Orbit mobile
 /// `agy-pocket/android-egui/src/chat.rs:files_block`).
 fn files_block(
@@ -945,29 +774,17 @@ fn stream_parts(
         });
         let split = &derived.split;
         let touched = &derived.touched;
-        let tools = TurnTools { calls: &records, split };
+        let groups = ToolGroups {
+            state: s, t, fx, parts: &tool_parts, tools: TurnTools { calls: &records, split },
+            cursor, clicked, reading_mode, guide_cards,
+        };
 
         // Everything the agent did in the turn, under its avatar and name, along its line.
         let message = ui.push_id(("turn-message", turn_idx), |ui| {
             agent_message(ui, t, author, |ui| {
                 if split.has_regular_tools() {
                     ui.push_id(("turn-tools", turn_idx), |ui| {
-                        tools_block(
-                            ui,
-                            s,
-                            t,
-                            fx,
-                            &tool_parts,
-                            tools,
-                            split,
-                            cursor,
-                            clicked,
-                            reading,
-                            reading_mode,
-                            guide_cards,
-                            fold.tools_expanded,
-                            &mut out.cmds,
-                        );
+                        groups.show(ui, Group::Regular { default_open: fold.tools_expanded }, reading, &mut out.cmds);
                     });
                 }
 
@@ -977,42 +794,13 @@ fn stream_parts(
 
                 if !split.background_roots.is_empty() {
                     ui.push_id(("turn-background", turn_idx), |ui| {
-                        background_block(
-                            ui,
-                            s,
-                            t,
-                            fx,
-                            &tool_parts,
-                            tools,
-                            split,
-                            cursor,
-                            clicked,
-                            reading,
-                            reading_mode,
-                            guide_cards,
-                            &mut out.cmds,
-                        );
+                        groups.show(ui, Group::Background, reading, &mut out.cmds);
                     });
                 }
 
                 if split.has_subagents() {
                     ui.push_id(("turn-subagents", turn_idx), |ui| {
-                        subagents_block(
-                            ui,
-                            s,
-                            t,
-                            fx,
-                            &tool_parts,
-                            tools,
-                            split,
-                            cursor,
-                            clicked,
-                            reading,
-                            reading_mode,
-                            guide_cards,
-                            fold.subagents,
-                            &mut out.cmds,
-                        );
+                        groups.subagents(ui, fold.subagents, reading, &mut out.cmds);
                     });
                 }
 
