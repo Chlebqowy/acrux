@@ -3,6 +3,7 @@
 //! keyboard input (no mobile composer bar).
 
 pub(crate) mod editor;
+mod input;
 pub(crate) mod prompt;
 pub mod pty;
 mod remote;
