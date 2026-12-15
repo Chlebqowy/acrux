@@ -32,7 +32,7 @@ A user can instead point an agent at its provider's HTTPS API with their own key
 Acrux intercepts the following commands before they reach the agent:
 
 - **Workspace & sessions**: `/cd <path>`, `/workspace`, `/rename <title>`, `/new`, `/resume`, `/clear`, `/halt`
-- **Agent & model**: `/backend`, `/model`, `/mode`, `/effort`, `/skills`
+- **Agent & model**: `/backend`, `/model`, `/mode`, `/auto`, `/manual`, `/accept-edits`, `/effort`, `/skills`
 - **Approval modes**: `auto` (auto-approve tool calls), `manual` (interactive Allow/Deny cards), `accept-edits`, `plan`
 - **Tabs & tools**: `/editor [path]`, `/files [path]`, `/terminal`, `/usage`, `/changes`, `/settings`
 - **App & sync**: `/theme`, `/cloud`, `/sync`, `/keys`, `/reconnect`
@@ -114,7 +114,7 @@ pub fn runtime_note() -> String {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| CAPABILITIES_FILENAME.to_owned());
     format!(
-        "[Acrux runtime] You are running inside Acrux (desktop agent UI). Acrux intercepts these client commands: /cd <path>, /rename <title>, /new, /resume, /clear, /halt, /theme, /backend, /model, /mode, /effort, /skills, /editor, /files, /terminal, /usage, /changes, /cloud, /sync, /settings, /reconnect. For full Acrux capabilities (file links, Markdown preview, editor/terminal integration, environment), read {path_str}."
+        "[Acrux runtime] You are running inside Acrux (desktop agent UI). Acrux intercepts these client commands: /cd <path>, /rename <title>, /new, /resume, /clear, /halt, /theme, /backend, /model, /mode, /auto, /manual, /accept-edits, /effort, /skills, /editor, /files, /terminal, /usage, /changes, /cloud, /sync, /settings, /reconnect. For full Acrux capabilities (file links, Markdown preview, editor/terminal integration, environment), read {path_str}."
     )
 }
 

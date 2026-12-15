@@ -64,6 +64,8 @@ pub enum Run {
     /// A menu of `ui::menus` (which binds its own key).
     Menu(&'static str),
     Agent(BackendKind),
+    /// `/auto`, `/manual` or `/accept-edits`: the engine switches to that mode if the agent offers it.
+    Mode(&'static str),
     Workspace,
     OpenFolder,
     NewSession,
@@ -266,6 +268,9 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Skills", "/skills", "ctrl+shift+s", Run::Skills),
     cmd(CHAT, "Model", "/model", "ctrl+m", Run::Menu(menus::MODEL)),
     cmd(CHAT, "Mode", "/mode", "ctrl+o", Run::Menu(menus::MODE)),
+    cmd(CHAT, "Auto-approve mode", "/auto", "", Run::Mode("/auto")),
+    cmd(CHAT, "Manual approval mode", "/manual", "", Run::Mode("/manual")),
+    cmd(CHAT, "Accept-edits mode", "/accept-edits", "", Run::Mode("/accept-edits")),
     cmd(CHAT, "Reasoning effort", "/effort", "ctrl+e", Run::Menu(menus::EFFORT)),
     cmd(CHAT, "Suggestion: map this repo", "/suggest-1", "shift+f1", Run::Suggest(0)),
     cmd(CHAT, "Suggestion: run the tests", "/suggest-2", "shift+f2", Run::Suggest(1)),
@@ -488,7 +493,7 @@ pub fn intercept(line: &str) -> Option<Action> {
         return Some(action(line));
     }
     let run = find(line)?.run;
-    let elsewhere = matches!(run, Run::Agent(_) | Run::NewSession | Run::Pause | Run::Remote);
+    let elsewhere = matches!(run, Run::Agent(_) | Run::Mode(_) | Run::NewSession | Run::Pause | Run::Remote);
     (!elsewhere).then(|| action(line))
 }
 
@@ -890,6 +895,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         }
         Run::OpenFolder => sidebar::apply(acrux, sidebar::Act::ChooseFolder, &ctx),
         Run::NewSession => sidebar::apply(acrux, sidebar::Act::NewSession, &ctx),
+        Run::Mode(command) => acrux.send(Cmd::Submit((*command).to_owned())),
         Run::Pause => acrux.send(Cmd::Palette("toggle_pause".to_owned())),
         Run::Remote => acrux.send(Cmd::ToggleRemote),
         Run::PairDecision(accept) => acrux.send(Cmd::PairDecision(accept)),

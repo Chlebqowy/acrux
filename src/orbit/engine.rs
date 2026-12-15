@@ -2135,6 +2135,17 @@ pub(crate) async fn execute_slash_command(
                 state.open_picker(PickerKind::Mode);
             }
         }
+        // Mobile's `execute_command` sets the approval mode with these; an agent that doesn't
+        // offer the mode (Codex, Kimi's `yolo`, the local chat) keeps its own.
+        "/auto" | "/manual" | "/accept-edits" => {
+            let wanted = head.trim_start_matches('/');
+            if let Some(found) = state.modes.iter().find(|m| m.id == wanted) {
+                let (id, name) = (found.id.clone(), found.name.clone());
+                apply_mode_selection(&id, &name, state, client, bins, acp_tx).await;
+            } else {
+                state.set_toast(format!("{} has no {wanted} mode: /mode lists its modes", state.backend.label()));
+            }
+        }
         "/effort" => {
             if let Some(wanted) = rest_args.first() {
                 if !choose_effort(state, client, wanted) {
