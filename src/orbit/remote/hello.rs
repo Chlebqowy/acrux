@@ -13,10 +13,11 @@ use crate::orbit::modes;
 use crate::orbit::state::{AppState, ConnectionState, QueuedPrompt, StreamItem};
 use crate::orbit::usage::LimitsSnapshot;
 
-const AGENTS: [(BackendKind, &str); 4] = [
+const AGENTS: [(BackendKind, &str); 5] = [
     (BackendKind::Agy, "agyAvailable"),
     (BackendKind::Claude, "claudeAvailable"),
     (BackendKind::Codex, "codexAvailable"),
+    (BackendKind::Kimi, "kimiAvailable"),
     (BackendKind::Local, "localAvailable"),
 ];
 
@@ -309,5 +310,26 @@ impl AppState {
         if let Some(index) = self.effort_levels.iter().position(|e| e.eq_ignore_ascii_case(&row.effort)) {
             self.effort_idx = index;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_linked_computers_kimi_models_and_version_show() {
+        let hello = json!({
+            "agyAvailable": true, "claudeAvailable": false, "codexAvailable": false,
+            "kimiAvailable": true, "localAvailable": false,
+            "availableModelsByBackend": { "kimi": [{ "id": "kimi-k2", "name": "Kimi K2" }] },
+            "versionInfo": { "agents": { "kimi": { "installed": true, "version": "1.2.3" } } },
+        });
+        let info = parse(&hello);
+        assert_eq!(info.available.get(&BackendKind::Kimi), Some(&true));
+        assert_eq!(info.models[&BackendKind::Kimi][0].name, "Kimi K2");
+        assert_eq!(info.versions.get(&BackendKind::Kimi).map(String::as_str), Some("1.2.3"));
     }
 }
