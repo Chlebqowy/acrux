@@ -33,6 +33,11 @@ impl Default for RemoteBins {
     }
 }
 
+/// Kimi Code's binary: `$KIMI_BIN` or `kimi` (`config.kimiBin` of Orbit's bridge).
+pub fn kimi_bin() -> String {
+    std::env::var("KIMI_BIN").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "kimi".to_owned())
+}
+
 /// Shared cache for `collect_version_info` (matches `cachedVersionInfo` / `cachedVersionAt`).
 #[derive(Clone, Default)]
 pub struct VersionCache {
@@ -293,10 +298,12 @@ pub async fn collect_version_info(bins: &RemoteBins, force: bool, cache: &Versio
     }
 
     let coder_bin = if cfg!(target_os = "windows") { "coder.cmd" } else { "coder" };
-    let (agy, claude, codex, micro, ollama, coder) = tokio::join!(
+    let kimi_bin = kimi_bin();
+    let (agy, claude, codex, kimi, micro, ollama, coder) = tokio::join!(
         probe_cli_version(&bins.agy, &["--version"], Duration::from_secs(10)),
         probe_cli_version(&bins.claude, &["--version"], Duration::from_secs(10)),
         probe_cli_version(&bins.codex, &["--version"], Duration::from_secs(10)),
+        probe_cli_version(&kimi_bin, &["--version"], Duration::from_secs(10)),
         probe_cli_version("micro", &["--version"], Duration::from_secs(8)),
         probe_cli_version("ollama", &["--version"], Duration::from_secs(3)),
         probe_cli_version(coder_bin, &["--version"], Duration::from_secs(3)),
@@ -316,6 +323,8 @@ pub async fn collect_version_info(bins: &RemoteBins, force: bool, cache: &Versio
     let claude_installed = claude.0 || find_on_path(&bins.claude).is_some();
     let codex_ver = version_of(&codex);
     let codex_installed = codex.0 || find_on_path(&bins.codex).is_some();
+    let kimi_ver = version_of(&kimi);
+    let kimi_installed = kimi.0 || find_on_path(&kimi_bin).is_some();
     let micro_ver = version_of(&micro);
 
     let mut local_parts = Vec::new();
@@ -343,6 +352,7 @@ pub async fn collect_version_info(bins: &RemoteBins, force: bool, cache: &Versio
             "agy": { "installed": agy_installed, "version": agy_ver },
             "claude": { "installed": claude_installed, "version": claude_ver },
             "codex": { "installed": codex_installed, "version": codex_ver },
+            "kimi": { "installed": kimi_installed, "version": kimi_ver },
             "local": { "installed": local_installed, "version": local_ver },
         },
         "editors": {

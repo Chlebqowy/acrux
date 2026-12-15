@@ -2387,7 +2387,7 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         queued_prompts: state.queued_prompts.iter().map(|q| q.text.clone()).collect(),
         queue_edit_ids: queue_edit_ids(state),
         limits: state.limits.clone(),
-        available: [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Local]
+        available: [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Kimi, BackendKind::Local]
             .into_iter()
             .filter(|_| !state.agent_registry.statuses.is_empty())
             .map(|kind| (kind, state.agent_registry.is_installed(kind)))

@@ -245,10 +245,13 @@ impl TuiRequest {
         let cwd = files::resolve_dir(raw_cwd, workspace);
         let cols = get("cols").parse::<u16>().unwrap_or(80).clamp(1, 500);
         let rows = get("rows").parse::<u16>().unwrap_or(28).clamp(1, 200);
+        // Orbit's bridge starts agy for anything unknown; here an unknown agent is an error.
         let backend = match get("backend") {
+            "" | "agy" => "agy",
             "claude" => "claude",
             "codex" => "codex",
-            _ => "agy",
+            "kimi" => "kimi",
+            _ => "",
         }
         .to_owned();
         let cmd_kind = get("cmd");
@@ -262,6 +265,9 @@ impl TuiRequest {
             "agent"
         }
         .to_owned();
+        if kind == "agent" && backend.is_empty() {
+            return Err("Unknown agent");
+        }
         let fresh = get("fresh") == "1";
 
         let shell_id = (kind == "shell").then(|| params.get("shellId")).flatten();
@@ -669,9 +675,11 @@ fn build_pty_launch(
         return Ok((program, final_args, label, Some(resolved_file)));
     }
 
+    let kimi = super::diagnostics::kimi_bin();
     let raw_bin = match req.backend.as_str() {
         "claude" => &bins.claude,
         "codex" => &bins.codex,
+        "kimi" => &kimi,
         _ => &bins.agy,
     };
     let (program, args) = resolve_program(raw_bin, Vec::new());
@@ -761,6 +769,12 @@ mod tests {
         assert_eq!(editor.editor, "micro");
 
         assert!(TuiRequest::from_query("cmd=shell&shellId=BAD_ID", &ws).is_err());
+
+        // Kimi has its own TUI; an unknown agent is refused instead of starting agy.
+        assert_eq!(TuiRequest::from_query("backend=kimi", &ws).unwrap().key, "tui:kimi");
+        assert_eq!(TuiRequest::from_query("", &ws).unwrap().key, "tui:agy");
+        assert!(TuiRequest::from_query("backend=gemini", &ws).is_err());
+        assert!(TuiRequest::from_query("backend=gemini&cmd=shell", &ws).is_ok());
     }
 
     #[tokio::test]

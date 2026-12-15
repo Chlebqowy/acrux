@@ -5,6 +5,7 @@
 use super::auth::{cli_command, run_piped};
 use super::diagnostics::{self, RemoteBins, VersionCache};
 use crate::orbit::agents::find_on_path;
+use crate::orbit::backend::BackendKind;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,17 +13,30 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast;
 
+const KIMI_PACKAGE: &str = "@moonshot-ai/kimi-code@latest";
+
 /// The command one `setup:*` message runs, or why it can't.
 fn plan(msg: &Value, bins: &RemoteBins) -> Result<(&'static str, String, Vec<String>), &'static str> {
     let npm = |target, package: &str| {
         Ok((target, "npm".to_owned(), vec!["install".to_owned(), "-g".to_owned(), package.to_owned()]))
     };
+    // `--force`, as Settings installs it (`ui::system`).
+    let kimi = || {
+        let args = ["install", "-g", "--force", KIMI_PACKAGE].map(str::to_owned).to_vec();
+        Ok(("kimi", "npm".to_owned(), args))
+    };
     match msg["type"].as_str().unwrap_or_default() {
         "setup:install_codex" => npm("codex", "@openai/codex"),
         "setup:install_claude" => npm("claude", "@anthropic-ai/claude-code"),
-        "setup:install_agy" => Err("Automated Termux glibc + agy setup is only for Android Termux."),
+        "setup:install_kimi" => kimi(),
+        // The official installer (`ui::system`), as the bridge runs one on Linux and macOS.
+        "setup:install_agy" => match crate::ui::system::install_command(BackendKind::Agy, false) {
+            Some(command) if cfg!(unix) => Ok(("agy", "sh".to_owned(), vec!["-c".to_owned(), command.to_owned()])),
+            _ => Err("Install Antigravity from its official page on this computer."),
+        },
         "setup:update" => match msg["target"].as_str() {
             Some("codex") => npm("codex", "@openai/codex@latest"),
+            Some("kimi") => kimi(),
             Some("claude") => Ok(("claude", bins.claude.clone(), vec!["update".to_owned()])),
             Some("agy") => Ok(("agy", bins.agy.clone(), vec!["update".to_owned()])),
             _ => Err("Unknown update target"),
@@ -43,11 +57,12 @@ pub fn start(msg: &Value, bins: Arc<RemoteBins>, versions: VersionCache, everyon
     tokio::spawn(async move {
         let code = run_piped(cli_command(&program, &args), &everyone).await;
         let bin = match target {
-            "claude" => &bins.claude,
-            "codex" => &bins.codex,
-            _ => &bins.agy,
+            "claude" => bins.claude.clone(),
+            "codex" => bins.codex.clone(),
+            "kimi" => diagnostics::kimi_bin(),
+            _ => bins.agy.clone(),
         };
-        let available = find_on_path(bin).is_some();
+        let available = find_on_path(&bin).is_some();
         let mut done = json!({ "type": "setup:done", "target": target, "ok": code == 0 && available, "exitCode": code });
         done[format!("{target}Available")] = json!(available);
         let _ = everyone.send(done.to_string());
@@ -123,4 +138,23 @@ pub fn pairing_info(url: &str, port: u16, fingerprint: &str, label: &str, link: 
         "primaryUrl": url,
         "pairingUri": link,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plans_cover_kimi_and_the_agy_installer() {
+        let bins = RemoteBins::default();
+        let kimi = plan(&json!({ "type": "setup:install_kimi" }), &bins).unwrap();
+        assert_eq!((kimi.0, kimi.1.as_str(), kimi.2.last().map(String::as_str)), ("kimi", "npm", Some(KIMI_PACKAGE)));
+        assert_eq!(plan(&json!({ "type": "setup:update", "target": "kimi" }), &bins).unwrap().0, "kimi");
+        assert!(plan(&json!({ "type": "setup:update", "target": "nope" }), &bins).is_err());
+        #[cfg(unix)]
+        {
+            let agy = plan(&json!({ "type": "setup:install_agy" }), &bins);
+            assert_eq!(cfg!(any(target_os = "linux", target_os = "macos")), agy.is_ok());
+        }
+    }
 }
