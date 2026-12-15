@@ -533,8 +533,13 @@ mod tests {
 
     #[cfg(all(unix, not(target_os = "android")))]
     #[test]
-    #[ignore = "requires SHELL pointing to fish and bash installed on PATH"]
     fn interactive_fish_and_separate_bash() {
+        if crate::test_profile::isolated(|cmd, _| {
+            let fish = crate::orbit::agents::find_on_path("fish").expect("install fish for PTY tests");
+            cmd.env("SHELL", fish);
+        }) {
+            return;
+        }
         for (shell, command) in [
             (Shell::Default, "echo (math 24680 + 13579) $version"),
             (Shell::parse("bash").unwrap(), "echo $((24680 + 13579)) $BASH_VERSION"),
@@ -561,8 +566,12 @@ mod tests {
 
     #[cfg(all(unix, not(target_os = "android")))]
     #[test]
-    #[ignore = "requires PATH with no bash executable"]
     fn missing_bash_reports_launch_error() {
+        if crate::test_profile::isolated(|cmd, home| {
+            cmd.env("PATH", home);
+        }) {
+            return;
+        }
         assert!(Shell::available().contains(&Shell::Bash));
         let term = TerminalState::new(String::new(), Shell::Bash, Arc::new(|| {}));
         assert!(matches!(term.status, TerminalStatus::Error(ref message) if message.contains("bash")));

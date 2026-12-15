@@ -30,6 +30,8 @@ pub mod orbit;
 pub mod setup;
 pub mod sky;
 mod storage;
+#[cfg(test)]
+mod test_profile;
 pub mod telemetry;
 pub mod theme;
 pub mod ui;
