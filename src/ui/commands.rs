@@ -796,21 +796,15 @@ fn fold(acrux: &mut Acrux) {
     }
 }
 
+mod actions;
+
 fn run(acrux: &mut Acrux, run: Run) {
     let ctx = acrux.ctx.clone();
-    let state = acrux.active_state();
     match run {
-        Run::Keys => {
-            close_all(acrux);
-            leave_text(acrux);
-            acrux.sidebar.show_keys = true;
-            sidebar::focus_section(acrux, Section::Commands, false);
-        }
+        Run::Keys => actions::show_keys(acrux),
         Run::HideKeys => {
             acrux.sidebar.show_keys = false;
-            close_all(acrux);
-            acrux.focus_composer = acrux.focused().is_some_and(|t| t.agent().is_some());
-            acrux.tool_focused = None;
+            actions::leave(acrux);
         }
         Run::Fold => fold(acrux),
         Run::Sidebar => sidebar::apply(acrux, sidebar::Act::Collapse, &ctx),
@@ -819,45 +813,17 @@ fn run(acrux: &mut Acrux, run: Run) {
             agent_tab(acrux);
             acrux.focus_composer = true;
         }
-        Run::FocusConversation => {
-            agent_tab(acrux);
-            leave_text(acrux);
-            acrux.read_conversation = true;
-        }
+        Run::FocusConversation => actions::focus_conversation(acrux),
         Run::Touched => {
-            agent_tab(acrux);
-            leave_text(acrux);
-            acrux.read_conversation = true;
+            actions::focus_conversation(acrux);
             if let Some(s) = acrux.active_state() {
                 conversation::panel::open(acrux, &s, true);
             }
         }
-        Run::ModeFiles => {
-            let cycle = acrux.mode == Mode::Files;
-            go_tab(acrux, |t| t.files().is_some(), |a| a.open_files(None), cycle);
-            leave_text(acrux);
-            acrux.mode_card = true;
-        }
-        Run::ModeTerminal => {
-            let cycle = acrux.mode == Mode::Terminal;
-            go_tab(acrux, |t| t.terminal().is_some(), |a| a.open_terminal(None, terminal::Shell::Default), cycle);
-            leave_text(acrux);
-            if let Some(term) = acrux.focused_mut().and_then(|t| t.terminal_mut()) {
-                term.focus_requested = true;
-            }
-            acrux.mode_card = true;
-        }
-        Run::ModeEditor => {
-            let cycle = acrux.mode == Mode::Editor;
-            go_tab(acrux, |t| t.editor().is_some(), |a| a.open_editor(None, None), cycle);
-            acrux.focus_composer = false;
-            acrux.mode_card = true;
-        }
-        Run::Leave => {
-            close_all(acrux);
-            acrux.focus_composer = acrux.focused().is_some_and(|t| t.agent().is_some());
-            acrux.tool_focused = None;
-        }
+        Run::ModeFiles => actions::focus_files(acrux),
+        Run::ModeTerminal => actions::focus_terminal(acrux),
+        Run::ModeEditor => actions::focus_editor(acrux),
+        Run::Leave => actions::leave(acrux),
         Run::FocusSidebar => {
             close_all(acrux);
             leave_text(acrux);
@@ -874,15 +840,8 @@ fn run(acrux: &mut Acrux, run: Run) {
             leave_text(acrux);
             sidebar::focus_section(acrux, Section::Sessions, false);
         }
-        Run::RenameSession => {
-            acrux.overlay = Overlay::None;
-            leave_text(acrux);
-            if !sidebar::rename_current(acrux) {
-                acrux.focus_composer = true;
-                acrux.set_toast(NO_SESSION);
-            }
-        }
-        Run::Login => match &state {
+        Run::RenameSession => actions::rename_session(acrux),
+        Run::Login => match acrux.active_state() {
             Some(s) if s.remote_peer => acrux.set_toast("Sign in on the linked computer"),
             Some(s) => {
                 let agent = s.backend;
@@ -896,13 +855,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             leave_text(acrux);
             menus::open_remote_control(acrux);
         }
-        Run::Workspace => {
-            // The picker belongs to an agent tab: from a tool tab or the usage view, go to one.
-            if acrux.active_state().is_none() {
-                agent_tab(acrux);
-            }
-            menus::open_workspace(acrux);
-        }
+        Run::Workspace => actions::workspace(acrux),
         Run::FocusInspector => {
             close_all(acrux);
             leave_text(acrux);
@@ -931,7 +884,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::Menu(name) => menus::toggle(acrux, name),
         Run::Restart(request) => super::restart::request(acrux, request),
         Run::Agent(kind) => {
-            if state.as_ref().is_none_or(|s| s.backend != kind) {
+            if acrux.active_state().as_ref().is_none_or(|s| s.backend != kind) {
                 sidebar::apply(acrux, sidebar::Act::Agent(kind), &ctx);
             }
         }
@@ -941,7 +894,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::Remote => acrux.send(Cmd::ToggleRemote),
         Run::PairDecision(accept) => acrux.send(Cmd::PairDecision(accept)),
         Run::ForgetDevices => acrux.send(Cmd::ForgetDevices),
-        Run::CopyUrl => match state.as_ref().and_then(|s| s.remote_url.clone()) {
+        Run::CopyUrl => match acrux.active_state().as_ref().and_then(|s| s.remote_url.clone()) {
             Some(url) => {
                 ctx.copy_text(url);
                 acrux.set_toast("Copied the phone link URL");
@@ -953,48 +906,10 @@ fn run(acrux: &mut Acrux, run: Run) {
             ctx.data_mut(|d| d.insert_temp(scroll_id(INSPECTOR), pages));
         }
         Run::Thought => acrux.send(Cmd::Palette("toggle_thought".to_owned())),
-        Run::Tool(step) => {
-            let n = state.as_ref().map_or(0, |s| s.tools.len());
-            if n > 0 {
-                let current = acrux.inspector.tool.map_or(n - 1, |i| i.min(n - 1));
-                acrux.inspector.tool = Some(current.saturating_add_signed(step).min(n - 1));
-                acrux.inspector.reveal = true;
-            }
-        }
-        Run::ToggleTool => {
-            if let Some(s) = &state {
-                let last = s.tools.len().saturating_sub(1);
-                let i = acrux.inspector.tool.map_or(last, |i| i.min(last));
-                if let Some(tool) = s.tools.get(i) {
-                    acrux.send(Cmd::ToggleTool(tool.id.clone()));
-                }
-            }
-        }
-        Run::CopyReply => {
-            let reply = state.as_ref().and_then(|s| {
-                s.items.iter().rev().find_map(|item| match item {
-                    StreamItem::Assistant { markdown, .. } if !markdown.is_empty() => Some(markdown.clone()),
-                    _ => None,
-                })
-            });
-            match reply {
-                Some(text) => {
-                    ctx.copy_text(text);
-                    acrux.set_toast("Copied the last reply");
-                }
-                None => acrux.set_toast("No reply to copy yet"),
-            }
-        }
-        Run::Permission(kinds) => {
-            if let Some(req) = state.as_ref().and_then(|s| s.pending_permission.as_ref()) {
-                // On a question, "Allow" sends the picks.
-                let allows = kinds[0].starts_with("allow");
-                match acrux.menus.picks.answers(req) {
-                    Some(answers) if allows && !answers.is_empty() => acrux.send(Cmd::Answer(answers)),
-                    _ => acrux.send(Cmd::Permission(kinds.to_vec())),
-                }
-            }
-        }
+        Run::Tool(step) => actions::step_tool(acrux, step),
+        Run::ToggleTool => actions::toggle_tool(acrux),
+        Run::CopyReply => actions::copy_reply(acrux),
+        Run::Permission(kinds) => actions::permission(acrux, kinds),
         Run::Card(card) => {
             if !acrux.prefs.show_inspector {
                 inspector::toggle(acrux);
@@ -1004,7 +919,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::LastTab => tabs::run(acrux, TabCmd::Last),
         Run::Notice(what) => super::notices::apply(acrux, None, what),
         Run::Suggest(i) => {
-            if state.as_ref().is_some_and(|s| s.items.is_empty())
+            if acrux.active_state().as_ref().is_some_and(|s| s.items.is_empty())
                 && let Some(prompt) = home::suggestion(i)
             {
                 acrux.send(Cmd::Submit(prompt.to_owned()));
@@ -1019,31 +934,8 @@ fn run(acrux: &mut Acrux, run: Run) {
             cloud::job(acrux, job, location, None);
         }
         Run::CloudNext => cloud::next_location(acrux),
-        Run::ToggleGuideFit => {
-            let next = acrux.toggle_guide_fit();
-            let desc = match next {
-                super::fx::GuideFit::Morph => "Morph around mode guide",
-                super::fx::GuideFit::Shrink => "Shrink clear of mode guide",
-            };
-            acrux.set_toast(desc);
-        }
-        Run::PanelZoom(delta) => {
-            if let Some(tab) = acrux.focused_mut() {
-                if let Some(term) = tab.terminal_mut() {
-                    if delta == 0.0 {
-                        term.reset_zoom();
-                    } else {
-                        term.zoom_by(delta);
-                    }
-                } else if let Some(ed) = tab.editor_mut() {
-                    if delta == 0.0 {
-                        ed.active_mut().reset_zoom();
-                    } else {
-                        ed.active_mut().zoom_by(delta);
-                    }
-                }
-            }
-        }
+        Run::ToggleGuideFit => actions::toggle_guide_fit(acrux),
+        Run::PanelZoom(delta) => actions::panel_zoom(acrux, delta),
         // `Tab` lines are handled by `tabs::parse` in the hook.
         Run::Tab | Run::Info => {}
     }
