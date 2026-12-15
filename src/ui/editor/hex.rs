@@ -214,7 +214,7 @@ impl HexEditorState {
     /// Inserts `data` before the cursor (after it when `after`), leaving the cursor on the first
     /// inserted byte.
     pub fn insert(&mut self, data: &[u8], after: bool) {
-        if data.is_empty() {
+        if data.is_empty() || data.len() > MAX_HEX_BYTES.saturating_sub(self.bytes.len()) {
             return;
         }
         let at = if after && !self.bytes.is_empty() { self.cursor + 1 } else { self.cursor }.min(self.bytes.len());
@@ -230,6 +230,9 @@ impl HexEditorState {
 
     /// Overwrites bytes from the cursor on with `data` (growing the file at its end).
     pub fn overwrite_with(&mut self, data: &[u8]) {
+        if data.len() > MAX_HEX_BYTES.saturating_sub(self.cursor) {
+            return;
+        }
         for &b in data {
             if self.cursor >= self.bytes.len() {
                 self.bytes.push(b);
@@ -262,7 +265,7 @@ impl HexEditorState {
     /// Deletes `count` bytes from the cursor on.
     pub fn delete_count(&mut self, count: usize) {
         if self.cursor < self.bytes.len() && count > 0 {
-            let end = (self.cursor + count).min(self.bytes.len());
+            let end = self.cursor.saturating_add(count).min(self.bytes.len());
             self.bytes.drain(self.cursor..end);
             self.anchor = None;
             self.reveal = true;

@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::config::MicroAction;
-use super::hex::{parse_bytes, parse_hex_bytes, parse_offset};
+use super::hex::{MAX_HEX_BYTES, parse_bytes, parse_hex_bytes, parse_offset};
 use super::highlight::{find_matches, leaf_name};
 use super::{EditorMode, EditorState, Message, SaveOutcome};
 
@@ -212,6 +212,9 @@ impl EditorState {
                 (!hex.find_again(cmd == "findnext")).then(|| Message::Error("No match (use find first)".to_owned()))
             }
             "insert" => match parse_hex_bytes(arg) {
+                Some(bytes) if bytes.len() > MAX_HEX_BYTES.saturating_sub(hex.bytes.len()) => {
+                    Some(Message::Error("Insert exceeds the hex file size limit".into()))
+                }
                 Some(bytes) => {
                     hex.insert(&bytes, false);
                     Some(Message::Info(format!("Inserted {} byte(s)", bytes.len())))
@@ -223,12 +226,25 @@ impl EditorState {
                 let Some(value) = parse_bytes(value, false).first().copied().filter(|_| !value.is_empty()) else {
                     return need("fill <byte> [count]");
                 };
-                let count = count.trim().parse::<usize>().unwrap_or_else(|_| hex.selection().count());
-                hex.overwrite_with(&vec![value; count.max(1)]);
+                let count = if count.trim().is_empty() {
+                    hex.selection().count()
+                } else {
+                    let Ok(count) = count.trim().parse::<usize>() else { return need("fill <byte> [count]") };
+                    count
+                };
+                if count == 0 || count > MAX_HEX_BYTES.saturating_sub(hex.cursor) {
+                    return Some(Message::Error("Fill count is outside the hex file size limit".into()));
+                }
+                hex.overwrite_with(&vec![value; count]);
                 None
             }
             "delete" => {
-                let count = arg.parse::<usize>().unwrap_or_else(|_| hex.selection().count());
+                let count = if arg.is_empty() {
+                    hex.selection().count()
+                } else {
+                    let Ok(count) = arg.parse::<usize>() else { return need("delete [count]") };
+                    count
+                };
                 hex.delete_count(count);
                 None
             }
@@ -242,5 +258,24 @@ impl EditorState {
             "set" | "setlocal" | "toggle" => Some(Message::Error("Not available in a hex tab".into())),
             other => Some(Message::Error(format!("Unknown command: {other}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_hex_counts_do_not_allocate_or_wrap() {
+        let mut ed = EditorState::new_hex();
+        ed.active_mut().hex.load(vec![1, 2]);
+        ed.active_mut().hex.goto(1);
+        for count in [MAX_HEX_BYTES, usize::MAX] {
+            assert!(matches!(ed.run_hex_command("fill", &format!("ff {count}")), Some(Message::Error(_))));
+        }
+        assert!(matches!(ed.run_hex_command("delete", "invalid"), Some(Message::Error(_))));
+        assert_eq!(ed.active().hex.bytes, [1, 2]);
+        ed.run_hex_command("delete", &usize::MAX.to_string());
+        assert_eq!(ed.active().hex.bytes, [1]);
     }
 }
