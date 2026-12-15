@@ -22,6 +22,7 @@ pub mod devices;
 pub mod pair;
 pub mod peers;
 pub(crate) mod diagnostics;
+mod config_repo;
 mod editor_info;
 mod files;
 pub mod hello;
@@ -968,6 +969,11 @@ async fn run_ws_session(
                                     cancelled,
                                 });
                                 reply(json!({ "type": "permission:ack", "ok": true }));
+                            }
+                            kind if config_repo::is_config_host(kind) => {
+                                let msg = msg.clone();
+                                let done = tokio::task::spawn_blocking(move || config_repo::handle(&msg)).await;
+                                reply(done.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
                             }
                             "editor:config" => reply(editor_info::config()),
                             "file:baseline" => {

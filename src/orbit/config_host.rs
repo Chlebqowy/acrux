@@ -19,7 +19,7 @@ pub fn take_pulled() -> bool {
     PULLED.swap(false, Ordering::SeqCst)
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0");
     #[cfg(windows)]
@@ -40,11 +40,24 @@ fn repository(url: &str) -> Result<String, String> {
 
 /// The local checkout at the remote branch's state (empty if the branch is new).
 fn checkout(url: &str, branch: &str) -> Result<PathBuf, String> {
+    checkout_in("config-repo", "acrux-config", url, branch)
+}
+
+/// `checkout` in the config folder's `folder`; `example` names a good branch in the error.
+pub(crate) fn checkout_in(folder: &str, example: &str, url: &str, branch: &str) -> Result<PathBuf, String> {
     let branch = branch.trim();
-    if branch.is_empty() || branch.starts_with('-') || matches!(branch, "main" | "master") {
-        return Err("Use a branch of its own, such as acrux-config".to_owned());
+    // As Orbit's bridge (`config-host.mjs`) checks it: a branch of its own, and a plain ref name.
+    if branch.is_empty()
+        || branch.starts_with('-')
+        || matches!(branch, "main" | "master")
+        || branch.contains(char::is_whitespace)
+        || branch.contains(['~', '^', ':', '?', '*', '[', '\\'])
+        || branch.contains("..")
+        || branch.contains("@{")
+    {
+        return Err(format!("Use a branch of its own, such as {example}"));
     }
-    let dir = crate::config_dir().ok_or("No config folder")?.join("config-repo");
+    let dir = crate::config_dir().ok_or("No config folder")?.join(folder);
     // A fresh clone each time: nothing local to merge or to go stale.
     if dir.exists() {
         remove_tree(&dir).map_err(|e| format!("Could not clear {}: {e}", dir.display()))?;
