@@ -1,5 +1,8 @@
 //! The conversation view, headless: formatted markdown replies over the whole section; and,
-//! ignored by default, a real exchange with Claude Code.
+//! a two-turn Claude CLI exchange using a local fixture or a signed-in CLI.
+
+#[path = "../src/test_profile.rs"]
+mod test_profile;
 
 use std::time::{Duration, Instant};
 
@@ -390,11 +393,22 @@ fn conversation_stays_clear_of_mode_guide_on_narrow_and_wide_windows() {
     }
 }
 
-/// Needs a signed-in `claude` and spends a little of its quota:
-/// `cargo test --test conversation -- --ignored`
+/// Set ACRUX_LIVE_CLAUDE=1 to run the same assertions against a signed-in CLI.
+/// That mode uses a little account quota.
 #[test]
-#[ignore = "talks to the real Claude Code"]
 fn a_prompt_gets_a_reply_from_claude() {
+    let live = std::env::var("ACRUX_LIVE_CLAUDE").as_deref() == Ok("1");
+    if !live && test_profile::isolated(|cmd, home| {
+        let cli = home.join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+        let status = std::process::Command::new("rustc")
+            .args(["--edition=2024", "tests/fixtures/claude.rs", "-o"])
+            .arg(cli)
+            .status().unwrap();
+        assert!(status.success());
+        cmd.env("PATH", home).env_remove("ANTHROPIC_API_KEY").env("TEMP", home).env("TMP", home);
+    }) {
+        return;
+    }
     let rt = tokio::runtime::Runtime::new().unwrap();
     let config = AppConfig { auto_sync_cloud: false, auto_sync_agent_setup: false, ..AppConfig::default() };
     let globals = core::demo_globals(&config, std::sync::Arc::new(|| {}));
@@ -404,10 +418,9 @@ fn a_prompt_gets_a_reply_from_claude() {
     let wait = |what: &str, done: &dyn Fn(&acrux::orbit::state::AppState) -> bool| {
         let start = Instant::now();
         while !done(&tab.state()) {
-            if start.elapsed() > Duration::from_secs(60) {
+            if start.elapsed() > Duration::from_secs(if live { 60 } else { 10 }) {
                 let s = tab.state();
-                let log: Vec<_> = s.acp_log.iter().map(|e| format!("{:?} {}", e.direction, e.payload)).collect();
-                panic!("{what}: {:?} items {} {}", s.error_banner, s.items.len(), log.join("\n"));
+                panic!("{what}: {:?}, {} items, {} protocol events", s.error_banner, s.items.len(), s.acp_log.len());
             }
             std::thread::sleep(Duration::from_millis(100));
         }

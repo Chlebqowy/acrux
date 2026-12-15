@@ -1,0 +1,35 @@
+//! A local two-turn stream-json peer. Use the same CLI pipes and transcript
+//! discovery as a live session, with no account, model, or network dependency.
+use std::io::{BufRead, Write};
+
+fn main() {
+    if !std::env::args().any(|arg| arg == "-p") {
+        println!("Claude Code fixture --append-system-prompt");
+        return;
+    }
+    let project = std::env::current_dir().unwrap().join(".claude/projects/test");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut log = std::fs::File::create(project.join("acrux-fixture.jsonl")).unwrap();
+    let mut turns = 0;
+    for line in std::io::stdin().lock().lines() {
+        let line = line.unwrap();
+        if line.contains("acrux-models") {
+            println!(r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"acrux-models","response":{{"models":[]}}}}}}"#);
+            continue;
+        }
+        if !line.contains(r#""type":"user""#) {
+            continue;
+        }
+        turns += 1;
+        match turns {
+            1 => assert!(line.contains("Reply with only the word pineapple.")),
+            2 => assert!(line.contains("Which word did you just reply with?")),
+            _ => panic!("unexpected extra turn"),
+        }
+        println!(r#"{{"type":"system","subtype":"init","session_id":"acrux-fixture","model":"claude-opus-5-5"}}"#);
+        let assistant = format!(r#"{{"type":"assistant","session_id":"acrux-fixture","message":{{"id":"m{turns}","model":"claude-opus-5-5","content":[{{"type":"text","text":"pineapple"}}],"usage":{{"input_tokens":1200,"output_tokens":3}}}}}}"#);
+        writeln!(log, "{line}\n{assistant}").unwrap();
+        println!("{assistant}");
+        println!(r#"{{"type":"result","subtype":"success","total_cost_usd":0.0{turns},"modelUsage":{{"claude-opus-5-5":{{"contextWindow":200000}}}}}}"#);
+    }
+}
