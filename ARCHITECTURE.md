@@ -24,6 +24,17 @@ cargo run --example screenshot -- --out screenshots/main.png [--size 960x640] [-
 cargo run --example icon     # re-render assets/icon/acrux-ai.{png,ico}; commit them
 ```
 
+The default suite runs the PTY tests in isolated child processes. Install fish and Bash on
+desktop Unix. The missing-shell case gets its own empty `PATH`. Bridge tests use TCP when
+available. If the OS denies an ephemeral localhost bind, `remote/test_loopback.rs` connects the
+same TLS and WebSocket endpoints with in-memory streams in test builds.
+
+The two-turn conversation test uses a local stream-json CLI (`tests/fixtures/claude.rs`).
+To exercise a signed-in Claude CLI with the same assertions, run
+`ACRUX_LIVE_CLAUDE=1 cargo test --test conversation a_prompt_gets_a_reply_from_claude`.
+This consumes account quota. Use `ACRUX_LIVE_USAGE=1 cargo test live_scan_smoke` to scan
+the current profile. The default usage test scans an isolated profile without credentials.
+
 Build size: worktrees under `.claude/worktrees/` share `target-wt/` through the untracked
 `.claude/worktrees/.cargo/config.toml` (`[build] target-dir = "../../target-wt"`; recreate it if that
 folder is wiped). Old build units are deleted daily by the `cargo-prune` scheduled task
@@ -163,6 +174,8 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
                     `view.rs`, `mod.rs`). `commands.rs` is micro's command bar (Tab completes,
                     Up/Down history; micro action names also work; `term [cmd]` opens the shell bar (or runs cmd)).
+                    `view/toolbar.rs` collects and applies toolbar actions. Commands and remote completions
+                    return typed messages for the info bar. A queued remote save remains pending until acknowledged.
                     `navigation.rs` translates one-based search and goto positions to egui character indices.
                     `splits.rs` propagates edits between views at frame and focus boundaries.
                     `history.rs` shares immutable undo snapshots with a 32 MiB budget and
@@ -191,6 +204,7 @@ src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [
                     X11 check: `apphost/examples/x11_keys.rs` under `xvfb-run` (needs xterm, xdotool).
 src/ui/app_icon.rs  Settings -> Look -> App icon: the icon in any agent's colours (PNGs from
                     `cargo run --example icon`), set on the window and, on Linux, in hicolor
+src/ui/terminal/input.rs  terminal pointer selection, context menu, keyboard events and escape sequences
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
@@ -202,6 +216,7 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
                     `$SHELL` or native Bash via `/terminal bash`). The PTY answers primary device
                     attributes queries during interactive Fish startup; the toolbar's first key and Alt+Shift+J cycle the agent's TUI and the shells,
                     parked sessions keep running; a PTY is closed off the UI thread (`pty.rs`, `view.rs`, `mod.rs`)
+src/ui/file_manager/view/request.rs  resolves keyboard and pointer requests after rendering the directory
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
                     local directory browsing, `LS_COLORS` file/type colouring (`ls_colors.rs` via
@@ -261,6 +276,7 @@ src/ui/menus/settings/  the Settings window (Ctrl+, / sidebar gear / /settings):
                     too (`menus::show_without_agent`)
 src/ui/system.rs    platform helpers for Settings: the install/sign-in command constants and reading
                     the OS UI font
+src/ui/commands/actions.rs  multi-step focus, tool, permission and panel commands dispatched by `run`
 src/ui/commands.rs  ★ every app command and key in ONE table (`COMMANDS`): the keymap, the `/commands`
                     typed in the composer (`intercept`), the slash menu/sidebar list (`advertise`) and
                     the sidebar's keys pane all read it. `Run` = what it does. Add a row here for any new action
@@ -359,6 +375,7 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
+src/ui/stream/tool_groups.rs  shared fold headers, navigation and nested cards for one assistant turn
 src/ui/stream/cache.rs  per-turn height, file and tool caches keyed by complete content
 src/ui/stream.rs    the conversation: prompts (mobile's user bubbles) and agent responses (mobile's
                     `chat.rs:message_view` — 28 px glowing circular avatar, Display author name,
