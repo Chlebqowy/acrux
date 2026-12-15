@@ -30,6 +30,7 @@ pub(crate) mod peer_ops;
 mod rc;
 mod pty;
 mod setup;
+mod skills_list;
 mod sync;
 mod transport;
 use auth::AuthManager;
@@ -966,6 +967,10 @@ async fn run_ws_session(
                                     cancelled,
                                 });
                                 reply(json!({ "type": "permission:ack", "ok": true }));
+                            }
+                            "skills:list" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                reply(skills_list::reply(&msg, &workspace));
                             }
                             "session:history" => {
                                 let s = snapshot.lock().await.clone();
