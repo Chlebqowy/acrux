@@ -244,7 +244,12 @@ src/ui/cloud.rs     cloud conversations (mobile's Cloud section): the list, save
                     background jobs; one or more private Git repos (`orbit/cloud.rs`, `AppConfig::locations`,
                     folders and JSON schema — including `locationId`, `locationName`, and per-message
                     `toolCalls` for used tools/skills/sub-agents — matching Orbit's bridge 1:1). Drawn by
-                    `ui/sidebar/cloud.rs` under the sessions
+                    `ui/sidebar/cloud.rs` under the sessions. The checkouts live in
+                    `$XDG_DATA_HOME/naron/{cloud,cloud-locations}`, the folders Naron's bridge uses
+                    (`storage::cloud_dir`); an old `.../orbit/<name>` or `~/.orbit-cloud*` is moved
+                    there once, set aside whole (`legacy-backup-N`) if the target exists, never merged or
+                    deleted, left in use if the move fails, and untouched behind a symlink or when
+                    `XDG_DATA_HOME` is redirected
 src/ui/menus/       floating menus copied from mobile: mod (keys, which is open, placement above
                     the composer), list (slash / model / mode / effort / agent / session menus),
                     skills (`/skills`, Ctrl+Shift+S: inserts a skill's invocation into the draft;

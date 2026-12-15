@@ -88,19 +88,51 @@ pub(crate) fn state_dir() -> Option<PathBuf> {
     state_path()
 }
 
+/// The folder of a cloud checkout (`cloud`, `cloud-locations`), shared with Naron's bridge:
+/// `$XDG_DATA_HOME/naron/<name>`. A checkout still in `.../orbit/<name>` or in the home folder's
+/// `legacy_name` is moved there, never over or into an existing folder; whatever can't be moved
+/// stays in use where it is.
 pub(crate) fn cloud_dir(legacy_name: &str, name: &str) -> Option<PathBuf> {
-    let path =
-        private_dir("data").or_else(|| data_home().map(|base| base.join("orbit")))?.join(name);
-    let Some(source) = home().map(|base| base.join(legacy_name)) else {
-        return Some(path);
+    let private = private_dir("data");
+    let base = match &private {
+        Some(base) => base.clone(),
+        None => data_home()?.join("naron"),
     };
-    if redirected("XDG_DATA_HOME", ".local/share") {
-        return Some(path);
+    let dest = base.join(name);
+    let mut old = Vec::new();
+    if private.is_none() {
+        old.extend(data_home().map(|data| data.join("orbit").join(name)));
     }
-    if move_entry(&source, &path).is_err() && source.exists() && !path.exists() {
-        return Some(source);
+    // A redirected XDG folder (a test run, a temporary profile) never moves anything, and the
+    // real home folder's legacy checkout is not its business.
+    let moving = !redirected("XDG_DATA_HOME", ".local/share");
+    if moving {
+        old.extend(home().map(|base| base.join(legacy_name)));
     }
-    Some(path)
+    Some(settle_checkout(&dest, &old, moving))
+}
+
+/// Moves the first existing of `old` (in order) to `dest` when `moving`, then returns the folder
+/// to use: `dest` once it exists, else an old one that is still there, else `dest` (to be made).
+fn settle_checkout(dest: &Path, old: &[PathBuf], moving: bool) -> PathBuf {
+    if moving {
+        for source in old {
+            if safe_to_move(source, dest) {
+                let _ = move_entry(source, dest);
+            }
+        }
+    }
+    if matches!(entry_exists(dest), Ok(true)) {
+        return dest.to_owned();
+    }
+    old.iter().find(|source| matches!(entry_exists(source), Ok(true))).map_or_else(|| dest.to_owned(), |s| s.clone())
+}
+
+/// A folder is not moved when the source or either parent is a symlink: the rename would act
+/// on whatever the link points to.
+fn safe_to_move(source: &Path, dest: &Path) -> bool {
+    let link = |path: Option<&Path>| path.is_some_and(|p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()));
+    !link(Some(source)) && !link(source.parent()) && !link(dest.parent())
 }
 
 fn migrate_acrux(config: &Path, state: Option<&Path>) {
@@ -239,5 +271,91 @@ mod tests {
         assert_eq!(fs::read_to_string(target.join("legacy-backup-1/prefs.toml"))?, "old");
         assert_eq!(fs::read_dir(legacy)?.count(), 0);
         fs::remove_dir_all(base)
+    }
+
+    fn scratch(label: &str) -> PathBuf {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("acrux-{label}-{}-{stamp}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn checkout(dir: &Path, text: &str) {
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join(".git/HEAD"), text).unwrap();
+    }
+
+    #[test]
+    fn an_orbit_checkout_moves_to_naron() {
+        let base = scratch("cloud-move");
+        let (old, dest) = (base.join("orbit/cloud"), base.join("naron/cloud"));
+        checkout(&old, "mine");
+        assert_eq!(settle_checkout(&dest, std::slice::from_ref(&old), true), dest);
+        assert_eq!(fs::read_to_string(dest.join(".git/HEAD")).unwrap(), "mine");
+        assert!(!old.exists());
+        // Nothing left to move: the same answer again.
+        assert_eq!(settle_checkout(&dest, &[old], true), dest);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_existing_naron_checkout_is_never_overwritten_or_merged() {
+        let base = scratch("cloud-keep");
+        let (old, dest) = (base.join("orbit/cloud"), base.join("naron/cloud"));
+        checkout(&old, "old");
+        checkout(&dest, "current");
+        fs::write(dest.join("note.txt"), "keep").unwrap();
+        assert_eq!(settle_checkout(&dest, std::slice::from_ref(&old), true), dest);
+        assert_eq!(fs::read_to_string(dest.join(".git/HEAD")).unwrap(), "current");
+        assert_eq!(fs::read_to_string(dest.join("note.txt")).unwrap(), "keep");
+        // The old copy is set aside whole, not deleted and not merged.
+        assert_eq!(fs::read_to_string(base.join("naron/legacy-backup-1/cloud/.git/HEAD")).unwrap(), "old");
+        assert!(!old.exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_failed_move_keeps_the_old_folder_in_use() {
+        let base = scratch("cloud-fail");
+        let old = base.join("orbit/cloud");
+        checkout(&old, "mine");
+        // The destination's parent is a file, so nothing can be created there.
+        fs::write(base.join("naron"), "in the way").unwrap();
+        let dest = base.join("naron/cloud");
+        assert_eq!(settle_checkout(&dest, std::slice::from_ref(&old), true), old);
+        assert_eq!(fs::read_to_string(old.join(".git/HEAD")).unwrap(), "mine");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_redirected_data_folder_moves_nothing_but_keeps_using_the_old_checkout() {
+        let base = scratch("cloud-redirect");
+        let (old, dest) = (base.join("orbit/cloud"), base.join("naron/cloud"));
+        checkout(&old, "mine");
+        assert_eq!(settle_checkout(&dest, std::slice::from_ref(&old), false), old);
+        assert!(old.join(".git/HEAD").exists() && !dest.exists());
+        assert_eq!(settle_checkout(&dest, &[base.join("orbit/none")], false), dest);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_behind_a_symlink_is_not_moved() {
+        use std::os::unix::fs::symlink;
+        let base = scratch("cloud-link");
+        let real = base.join("elsewhere/cloud");
+        checkout(&real, "mine");
+        fs::create_dir_all(base.join("orbit")).unwrap();
+        let (old, dest) = (base.join("orbit/cloud"), base.join("naron/cloud"));
+        symlink(&real, &old).unwrap();
+        assert_eq!(settle_checkout(&dest, std::slice::from_ref(&old), true), old);
+        assert!(!dest.exists() && real.join(".git/HEAD").exists());
+        // The same when the parent folder is the link.
+        fs::remove_file(&old).unwrap();
+        fs::remove_dir(base.join("orbit")).unwrap();
+        symlink(base.join("elsewhere"), base.join("orbit")).unwrap();
+        assert_eq!(settle_checkout(&dest, std::slice::from_ref(&old), true), old);
+        assert!(!dest.exists() && real.join(".git/HEAD").exists());
+        fs::remove_dir_all(base).unwrap();
     }
 }
