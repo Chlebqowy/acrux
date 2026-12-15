@@ -10,7 +10,10 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+#[cfg(not(test))]
 use tokio::net::TcpListener;
+#[cfg(test)]
+mod test_loopback;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
@@ -243,6 +246,9 @@ impl RemoteServer {
         let acceptor = tokio_rustls::TlsAcceptor::from(config);
         let id = NEXT_SERVER_ID.fetch_add(1, Ordering::Relaxed);
         let cmd_tx = RemoteSender { server_id: id, events };
+        #[cfg(test)]
+        let mut listener = test_loopback::Listener::bind(address).await?;
+        #[cfg(not(test))]
         let listener = TcpListener::bind(address)
             .await
             .with_context(|| format!("Failed to bind remote control server on {address}"))?;
@@ -1902,6 +1908,17 @@ mod tests {
         }).await.unwrap();
     }
 
+    async fn next_pair_event(client: &PairClient) -> PairEvent {
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+            loop {
+                if let Some(event) = client.poll().next() {
+                    return event;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("timed out waiting for a pairing event")
+    }
+
     #[tokio::test]
     async fn pairing_needs_both_sides_and_forgetting_revokes() {
         let dir = tempfile::tempdir().unwrap();
@@ -1919,19 +1936,14 @@ mod tests {
             let client = PairClient::start(&server.lan_url, &current, &server.fingerprint, || {}).unwrap();
             let asked = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
             let Some(RemoteCommand::PairRequest { code }) = asked.for_server(Some(&server)) else { panic!("no request") };
+            // The UI can confirm only after it has displayed the host's code.
+            assert!(matches!(next_pair_event(&client).await, PairEvent::Code(shown) if shown == code));
             client.confirm();
             server.decide_pairing(accept);
             let ended = tokio::time::timeout(HANDSHAKE_TIMEOUT, remote_rx.recv()).await.unwrap().unwrap();
             assert!(matches!(ended.for_server(Some(&server)), Some(RemoteCommand::PairEnded { linked, .. }) if linked == accept));
-            let mut heard = Vec::new();
-            for _ in 0..100 {
-                heard.extend(client.poll());
-                if heard.len() >= 2 { break; }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            assert!(matches!(&heard[0], PairEvent::Code(shown) if *shown == code));
-            match &heard[1] {
-                PairEvent::Linked(new) if accept => token.clone_from(new),
+            match next_pair_event(&client).await {
+                PairEvent::Linked(new) if accept => token = new,
                 PairEvent::Error(_) if !accept => {}
                 _ => panic!("wrong outcome"),
             }

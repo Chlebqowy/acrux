@@ -49,20 +49,28 @@ impl Endpoint {
 
     pub async fn connect(&self, fingerprint: Option<&str>) -> Result<Box<dyn BridgeStream>> {
         ensure!(self.secure || fingerprint.is_none(), "A pinned Orbit bridge requires HTTPS");
+        #[cfg(test)]
+        if self.secure && let Some(stream) = super::test_loopback::connect(&self.host, self.port) {
+            return self.secure_stream(stream, fingerprint).await;
+        }
         let stream = TcpStream::connect((self.host.as_str(), self.port))
             .await.context("Could not reach the Orbit bridge")?;
         if self.secure {
-            let config = match fingerprint {
-                Some(pin) => crate::orbit::tls::client_config(pin)?,
-                None => crate::orbit::tls::public_client_config(),
-            };
-            let name = rustls::pki_types::ServerName::try_from(self.host.clone())?;
-            let tls = tokio_rustls::TlsConnector::from(config)
-                .connect(name, stream).await.context("Could not verify the Orbit bridge certificate")?;
-            return Ok(Box::new(tls));
+            return self.secure_stream(stream, fingerprint).await;
         }
         ensure!(stream.peer_addr()?.ip().is_loopback(), "Plain HTTP is only available for loopback forwarding");
         Ok(Box::new(stream))
+    }
+
+    async fn secure_stream(&self, stream: impl BridgeStream + 'static, fingerprint: Option<&str>) -> Result<Box<dyn BridgeStream>> {
+        let config = match fingerprint {
+            Some(pin) => crate::orbit::tls::client_config(pin)?,
+            None => crate::orbit::tls::public_client_config(),
+        };
+        let name = rustls::pki_types::ServerName::try_from(self.host.clone())?;
+        let tls = tokio_rustls::TlsConnector::from(config)
+            .connect(name, stream).await.context("Could not verify the Orbit bridge certificate")?;
+        Ok(Box::new(tls))
     }
 }
 
