@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(ed.panes[0].draft, ed.panes[1].draft);
         assert!(!ed.active().draft.is_empty());
         ed.active_mut().draft.push('!');
-        let _ = ed.active_mut().save_as(Some("two.rs"), false);
+        let _ = ed.active_mut().save_as(Some("two.rs"), false, false);
         ed.prev_split();
         assert!(ed.close_active_pane().unwrap().starts_with("Wait"));
         assert!(ed.poll_remote().unwrap().text().contains("Not saved"));

@@ -28,7 +28,7 @@ impl EditorState {
         {
             return Some(Message::Error(format!("Already open in another document: {destination}")));
         }
-        match self.active_mut().save_as(path, demo) {
+        match self.active_mut().save_as(path, demo, close) {
             Ok(SaveOutcome::Saved(_)) if close => self.close_active_pane().map(Message::Error),
             Ok(SaveOutcome::Saved(path)) => Some(Message::Info(format!("Saved {}", leaf_name(&path)))),
             Ok(SaveOutcome::Pending(status)) => Some(Message::Info(status)),

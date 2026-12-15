@@ -104,10 +104,10 @@ impl EditorState {
 
 impl EditorPane {
     pub fn save_file(&mut self, demo: bool) -> Result<SaveOutcome, String> {
-        self.save_as(None, demo)
+        self.save_as(None, demo, false)
     }
 
-    pub(super) fn save_as(&mut self, destination: Option<&str>, demo: bool) -> Result<SaveOutcome, String> {
+    pub(super) fn save_as(&mut self, destination: Option<&str>, demo: bool, close: bool) -> Result<SaveOutcome, String> {
         if self.mode == EditorMode::Terminal {
             return Err("Save in the terminal editor".into());
         }
@@ -119,7 +119,7 @@ impl EditorPane {
         if !demo {
             if self.remote.is_some() {
                 // poll_remote commits the path and the exact snapshot sent.
-                return self.write_remote(&path).map(SaveOutcome::Pending);
+                return self.write_remote(&path, close).map(SaveOutcome::Pending);
             }
             let text;
             let bytes = if self.mode == EditorMode::Hex {

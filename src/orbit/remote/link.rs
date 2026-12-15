@@ -82,6 +82,13 @@ impl std::fmt::Debug for PeerLink {
 pub struct Reply(Arc<Mutex<std_mpsc::Receiver<Result<Value, String>>>>);
 
 impl Reply {
+    #[cfg(test)]
+    pub(crate) fn ready(value: Value) -> Self {
+        let (tx, rx) = std_mpsc::channel();
+        tx.send(Ok(value)).unwrap();
+        Self(Arc::new(Mutex::new(rx)))
+    }
+
     /// The reply, once; `None` while it is still coming.
     pub fn take(&self) -> Option<Result<Value, String>> {
         match self.0.lock().map(|rx| rx.try_recv()) {

@@ -12,7 +12,7 @@ use crate::orbit::remote::link::{PeerLink, Reply};
 enum Io {
     Read,
     /// What was sent, which is what is saved once the reply is there.
-    Write { path: String, data: Vec<u8> },
+    Write { path: String, data: Vec<u8>, close_pane: Option<u64> },
 }
 
 #[derive(Debug, Clone)]
@@ -77,7 +77,7 @@ impl EditorPane {
     }
 
     /// Sends the buffer; returns what to say meanwhile.
-    pub(super) fn write_remote(&mut self, path: &str) -> Result<String, String> {
+    pub(super) fn write_remote(&mut self, path: &str, close: bool) -> Result<String, String> {
         let hex = self.mode == EditorMode::Hex;
         let data = if hex { self.hex.bytes.clone() } else { self.draft.clone().into_bytes() };
         let message = if hex {
@@ -93,11 +93,11 @@ impl EditorPane {
         let mut message = message;
         message["cwd"] = json!(remote.base);
         let reply = remote.link.request(message);
-        remote.pending = Some((reply, Io::Write { path: path.to_owned(), data }));
+        remote.pending = Some((reply, Io::Write { path: path.to_owned(), data, close_pane: close.then_some(self.id) }));
         Ok(format!("Saving to {}…", remote.link.name))
     }
 
-    fn poll_remote(&mut self) -> Option<Message> {
+    fn poll_remote(&mut self, completed_quits: &mut Vec<u64>) -> Option<Message> {
         let remote = self.remote.as_mut()?;
         let result = remote.pending.as_ref()?.0.take()?;
         let (_, io) = remote.pending.take()?;
@@ -119,13 +119,19 @@ impl EditorPane {
                 }
                 None
             }
-            (Io::Write { path, data }, Ok(reply)) => {
+            (Io::Write { path, data, close_pane }, Ok(reply)) => {
                 self.open_path = Some(reply["path"].as_str().map(str::to_owned).unwrap_or(path));
                 self.file_error = None;
                 if self.mode == EditorMode::Hex {
                     self.hex.saved = data;
                 } else {
                     self.saved_content = String::from_utf8(data).expect("sent UTF-8 draft");
+                }
+                if let Some(id) = close_pane {
+                    if self.is_dirty() {
+                        return Some(Message::Info(format!("Saved on {name}. Newer edits remain unsaved.")));
+                    }
+                    completed_quits.push(id);
                 }
                 Some(Message::Info(format!("Saved {} on {name}", leaf_name(self.open_path.as_deref().unwrap_or_default()))))
             }
@@ -166,10 +172,11 @@ impl EditorState {
     pub(super) fn poll_remote(&mut self) -> Option<Message> {
         let mut toast = None;
         let mut output = None;
+        let mut completed_quits = Vec::new();
         for index in 0..self.panes.len() {
             let pane = &mut self.panes[index];
             let pending = pane.remote.as_ref().is_some_and(|r| r.pending.is_some());
-            toast = pane.poll_remote().or(toast);
+            toast = pane.poll_remote(&mut completed_quits).or(toast);
             if pending && pane.remote.as_ref().is_some_and(|r| r.pending.is_none()) {
                 self.sync_document(index);
             }
@@ -185,9 +192,72 @@ impl EditorState {
                 output = Some(format!("$ {line}\n{}", text.trim().chars().take(1200).collect::<String>()));
             }
         }
+        // The request may have moved to another view of the same document.
+        // Remove the original pane only after all views have received the saved baseline.
+        for id in completed_quits {
+            let Some(index) = self.panes.iter().position(|pane| pane.id == id) else { continue };
+            if index == self.active_pane {
+                if let Some(reason) = self.close_active_pane() {
+                    toast = Some(Message::Error(reason));
+                }
+            } else if self.panes[index].protected().is_none() {
+                self.panes.remove(index);
+                if index < self.active_pane {
+                    self.active_pane -= 1;
+                }
+            }
+        }
         if output.is_some() {
             self.shell_output = output;
         }
         toast
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::editor::BarKind;
+
+    fn pending_quit() -> EditorState {
+        let mut ed = EditorState::new();
+        ed.link(PeerLink::demo("https://studio-linux.local:8787"), "/work".into());
+        ed.open_file(std::path::Path::new("one.rs"), None);
+        ed.poll_remote();
+        ed.active_mut().draft.push('!');
+        ed.run_bar_command(BarKind::Command, "wq", &egui::Context::default(), false);
+        assert!(!ed.want_close_tab);
+        ed
+    }
+
+    fn acknowledge(ed: &mut EditorState) {
+        let remote = ed.active_mut().remote.as_mut().unwrap();
+        remote.pending.as_mut().unwrap().0 = Reply::ready(json!({"path": "one.rs"}));
+        ed.poll_remote();
+    }
+
+    #[test]
+    fn remote_quit_closes_only_the_saved_view_after_success() {
+        let mut ed = pending_quit();
+        acknowledge(&mut ed);
+        assert!(ed.want_close_tab);
+        let mut ed = pending_quit();
+        ed.split_pane(true, None);
+        let focused = ed.active().id;
+        acknowledge(&mut ed);
+        assert_eq!(ed.panes.len(), 1);
+        assert_eq!(ed.active().id, focused);
+        assert!(!ed.is_dirty() && !ed.want_close_tab);
+    }
+
+    #[test]
+    fn remote_quit_keeps_failed_or_edited_buffers_open() {
+        let mut ed = pending_quit();
+        assert!(matches!(ed.poll_remote(), Some(Message::Error(_))));
+        assert!(ed.is_dirty() && !ed.want_close_tab);
+        let mut ed = pending_quit();
+        ed.active_mut().draft.push('?');
+        acknowledge(&mut ed);
+        assert!(ed.is_dirty() && !ed.want_close_tab);
     }
 }
