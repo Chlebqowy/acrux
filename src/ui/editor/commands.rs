@@ -125,10 +125,7 @@ impl EditorState {
                 let (line, col) = arg.split_once(':').unwrap_or((arg, ""));
                 match line.trim().parse::<usize>() {
                     Ok(n) => {
-                        self.active_mut().goto_line(n);
-                        if let Ok(c) = col.trim().parse::<usize>() {
-                            self.active_mut().active_col = c.max(1);
-                        }
+                        self.active_mut().goto_position(n, col.trim().parse().unwrap_or(1));
                         None
                     }
                     Err(_) => Some("Usage: goto <line>[:col]".into()),
@@ -144,8 +141,7 @@ impl EditorState {
                 p.match_idx = 0;
                 match find_matches(&p.draft, arg).first() {
                     Some(hit) => {
-                        let ln = hit.0;
-                        p.goto_line(ln);
+                        p.goto_position(hit.0, hit.1);
                         None
                     }
                     None => Some(format!("No match: {arg}")),

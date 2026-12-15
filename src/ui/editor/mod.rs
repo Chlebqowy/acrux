@@ -7,6 +7,7 @@ pub mod config;
 pub mod hex;
 pub mod highlight;
 mod history;
+mod navigation;
 mod persistence;
 mod protection;
 mod remote;
@@ -117,7 +118,7 @@ pub struct EditorPane {
     /// Extra visual rows of each wrapped line, for the gutter (from the last frame).
     pub wrap_rows: Vec<usize>,
     pub font_size: f32,
-    pub pending_cursor_line: Option<usize>,
+    pending_cursor: Option<(usize, usize)>,
     pub focus_editor: bool,
     /// The file is on the linked computer; `open_path` is a path of its own.
     pub remote: Option<remote::PaneRemote>,
@@ -150,7 +151,7 @@ impl EditorPane {
             wrap: settings.softwrap,
             wrap_rows: Vec::new(),
             font_size: DEFAULT_FONT_SIZE,
-            pending_cursor_line: None,
+            pending_cursor: None,
             focus_editor: true,
             remote: None,
         }
@@ -407,7 +408,7 @@ impl EditorPane {
             lines.swap(idx, target as usize);
             self.draft = lines.join("\n");
             self.active_line = target as usize + 1;
-            self.pending_cursor_line = Some(self.active_line);
+            self.pending_cursor = Some((self.active_line, 1));
             self.record_draft();
         }
     }
@@ -471,7 +472,7 @@ impl EditorPane {
         self.active_line = 1;
         self.active_col = 1;
         self.match_idx = 0;
-        self.pending_cursor_line = Some(1);
+        self.pending_cursor = Some((1, 1));
         if self.remote.is_some() {
             self.read_remote();
             return;
@@ -565,11 +566,7 @@ impl EditorPane {
         compute_diff_marks(base, &self.draft)
     }
 
-    pub fn goto_line(&mut self, line: usize) {
-        let clamped = line.clamp(1, self.total_lines());
-        self.active_line = clamped;
-        self.pending_cursor_line = Some(clamped);
-    }
+
 }
 
 /// A child process that doesn't flash a console window over the app on Windows.
@@ -913,22 +910,10 @@ impl EditorState {
                 }
                 None
             }
-            MicroAction::FindNext => {
+            MicroAction::FindNext | MicroAction::FindPrevious => {
                 let p = self.active_mut();
                 let hits = find_matches(&p.draft, &p.find_query);
-                if !hits.is_empty() {
-                    p.match_idx = (p.match_idx + 1) % hits.len();
-                    p.goto_line(hits[p.match_idx].0);
-                }
-                None
-            }
-            MicroAction::FindPrevious => {
-                let p = self.active_mut();
-                let hits = find_matches(&p.draft, &p.find_query);
-                if !hits.is_empty() {
-                    p.match_idx = if p.match_idx == 0 { hits.len() - 1 } else { p.match_idx - 1 };
-                    p.goto_line(hits[p.match_idx].0);
-                }
+                p.step_match(&hits, action == MicroAction::FindNext);
                 None
             }
             MicroAction::JumpLine => {

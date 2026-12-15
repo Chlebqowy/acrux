@@ -8,6 +8,7 @@ use egui::{
     StrokeKind, TextFormat, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::navigation::{char_index_to_line_col, line_col_to_char_index, line_start_char_index};
 use super::super::tip::Tip;
 use super::config::MicroAction;
 use super::highlight::{
@@ -590,9 +591,9 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
                 if resp.changed() {
                     if let Some(ln) = parse_goto_line(&pane.find_query, total_lines) {
                         pane.goto_line(ln);
-                    } else if let Some(&(ln, _, _)) = matches.first() {
+                    } else if let Some(&(ln, col, _)) = find_matches(&pane.draft, &pane.find_query).first() {
                         pane.match_idx = 0;
-                        pane.goto_line(ln);
+                        pane.goto_position(ln, col);
                     }
                 }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -601,8 +602,7 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
                         pane.find_open = false;
                         pane.focus_editor = true;
                     } else if has_matches {
-                        pane.match_idx = (pane.match_idx + 1) % matches.len();
-                        pane.goto_line(matches[pane.match_idx].0);
+                        pane.step_match(&matches, true);
                         resp.request_focus();
                     }
                 }
@@ -610,12 +610,10 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
                     ui.label(META.rich(count).color(t.text2));
                 }
                 if prev.show(ui, t).tip("Previous match (Ctrl+P)").clicked() {
-                    pane.match_idx = if pane.match_idx == 0 { matches.len() - 1 } else { pane.match_idx - 1 };
-                    pane.goto_line(matches[pane.match_idx].0);
+                    pane.step_match(&matches, false);
                 }
                 if next.show(ui, t).tip("Next match (Ctrl+N)").clicked() {
-                    pane.match_idx = (pane.match_idx + 1) % matches.len();
-                    pane.goto_line(matches[pane.match_idx].0);
+                    pane.step_match(&matches, true);
                 }
                 if close.show(ui, t).tip("Close find (Esc)").clicked() {
                     pane.find_open = false;
@@ -769,7 +767,6 @@ fn show_pane(
                         let avail_w = ui.available_width().max(240.0);
                         let font = fonts::mono(Weight::W400, font_size);
                         let row_h = ui.fonts_mut(|f| f.row_height(&font)).max(12.0);
-                        let origin_y = ui.cursor().top();
                         let aura_area = ui.available_rect_before_wrap();
 
                         let edit_id = Id::unique(("acrux-ed-body", pane.id));
@@ -822,19 +819,16 @@ fn show_pane(
 
                         // Apply programmatic line jump (from gutter click, :goto, match nav, bracket jump)
                         let mut aura_cursor = output.cursor_range.map(|r| r.primary);
-                        if let Some(target_ln) = pane.pending_cursor_line.take() {
-                            let char_idx = line_start_char_index(&pane.draft, target_ln);
+                        if let Some((line, col)) = pane.pending_cursor.take() {
+                            let char_idx = line_col_to_char_index(&pane.draft, line, col);
                             let mut state = output.state.clone();
                             let c = CCursor::new(char_idx);
                             state.cursor.set_char_range(Some(CCursorRange::one(c)));
                             egui::TextEdit::store_state(ui.ctx(), edit_id, state);
                             aura_cursor = Some(c);
-                            let target_y = origin_y + (target_ln.saturating_sub(1) as f32) * row_h;
-                            ui.scroll_to_rect(
-                                // The visible width: a line jump must not scroll sideways.
-                                Rect::from_x_y_ranges(ui.clip_rect().x_range(), target_y..=target_y + row_h),
-                                Some(Align::Center),
-                            );
+                            let target = output.galley.pos_from_cursor(c).translate(output.galley_pos.to_vec2());
+                            let x = if col == 1 { ui.clip_rect().x_range() } else { target.x_range() };
+                            ui.scroll_to_rect(Rect::from_x_y_ranges(x, target.y_range()), Some(Align::Center));
                         } else if let Some(range) = output.cursor_range {
                             let idx: CharIndex = range.primary.index;
                             let (ln, col) = char_index_to_line_col(&pane.draft, idx.0);
@@ -1443,43 +1437,4 @@ fn status_pill_button(
     }
     ui.painter().galley(rect.center() - g.size() / 2.0, g, fg);
     resp.tip(tip)
-}
-
-fn line_start_char_index(text: &str, line_1based: usize) -> usize {
-    if line_1based <= 1 {
-        return 0;
-    }
-    let mut line = 1usize;
-    for (idx, ch) in text.chars().enumerate() {
-        if ch == '\n' {
-            line += 1;
-            if line == line_1based {
-                return idx + 1;
-            }
-        }
-    }
-    text.chars().count()
-}
-
-fn line_col_to_char_index(text: &str, line_1based: usize, col_1based: usize) -> usize {
-    let start = line_start_char_index(text, line_1based);
-    let rest_len = text.chars().skip(start).take_while(|&ch| ch != '\n').count();
-    start + col_1based.saturating_sub(1).min(rest_len)
-}
-
-fn char_index_to_line_col(text: &str, char_idx: usize) -> (usize, usize) {
-    let mut line = 1usize;
-    let mut col = 1usize;
-    for (i, ch) in text.chars().enumerate() {
-        if i >= char_idx {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 1;
-        } else {
-            col += 1;
-        }
-    }
-    (line, col)
 }
