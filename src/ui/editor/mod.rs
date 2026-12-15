@@ -646,6 +646,7 @@ pub struct EditorState {
     /// The terminal editor of Settings > Editor, for [`EditorMode::Terminal`].
     pub term_editor: String,
     pub copy_on_select: bool,
+    other_tab_paths: Vec<PathBuf>,
     next_pane_id: u64,
 }
 
@@ -672,6 +673,7 @@ impl EditorState {
             keyboard: true,
             term_editor: "auto".to_owned(),
             copy_on_select: false,
+            other_tab_paths: Vec::new(),
             next_pane_id: 2,
         }
     }

@@ -23,6 +23,11 @@ pub const HEX_COMMANDS: &[&str] = &[
 
 impl EditorState {
     pub(super) fn save_command(&mut self, path: Option<&str>, demo: bool, close: bool) -> Option<Message> {
+        if let Some(destination) = path
+            && self.destination_in_use(destination)
+        {
+            return Some(Message::Error(format!("Already open in another document: {destination}")));
+        }
         match self.active_mut().save_as(path, demo) {
             Ok(SaveOutcome::Saved(_)) if close => self.close_active_pane().map(Message::Error),
             Ok(SaveOutcome::Saved(path)) => Some(Message::Info(format!("Saved {}", leaf_name(&path)))),

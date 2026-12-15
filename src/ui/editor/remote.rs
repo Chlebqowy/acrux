@@ -34,6 +34,13 @@ impl PaneRemote {
         target.goto = self.goto.take();
     }
 
+    pub(super) fn pending_destination(&self) -> Option<&str> {
+        match &self.pending {
+            Some((_, Io::Write { path, .. })) => Some(path),
+            _ => None,
+        }
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.pending.is_some()
     }

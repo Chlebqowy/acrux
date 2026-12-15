@@ -414,7 +414,8 @@ impl Component for Body {
                         }
                         menus::show_without_agent(ui, acrux);
                     }
-                    TabKind::Editor(_) => {
+                    TabKind::Editor(editor) => {
+                        let other_paths = editor.other_paths(acrux.tabs.iter().filter(|other| other.id != tab.id).filter_map(|other| other.editor()));
                         let frost = acrux.frost;
                         let demo = acrux.demo.is_some();
                         let tab_id = tab.id;
@@ -422,6 +423,7 @@ impl Component for Body {
                         let mut toast = None;
                         let mut open_req = None;
                         if let Some(ed) = acrux.tabs.get_mut(index).and_then(|t| t.editor_mut()) {
+                            ed.set_other_paths(other_paths);
                             ed.keyboard = cx.focused && acrux.overlay == Overlay::None;
                             ed.term_editor.clone_from(&acrux.prefs.editor);
                             ed.copy_on_select = acrux.prefs.copy_on_select;
