@@ -5,7 +5,7 @@
 //! synchronized ASCII column (`0x00` and non-printable bytes render as `.`), direct keyboard
 //! navigation/typing, and a compact selected-byte edit bar.
 
-use egui::{CornerRadius, Id, Key, Modifiers, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{CornerRadius, Key, Modifiers, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::ui::fonts::{self, Family, TextStyle, Weight};
 use crate::ui::fx;
@@ -576,7 +576,7 @@ impl HexEditorState {
         let mid_col = cols / 2;
 
         // The grid is a widget of its own: egui drops the focus of an id no widget claims.
-        let grid_id = Id::unique(("acrux-hex-grid", pane_id));
+        let grid_id = ui.make_persistent_id(("acrux-hex-grid", pane_id));
         let grid_rect = egui::Rect::from_min_size(ui.cursor().min, vec2(avail_w, grid_h));
         let grid_resp = ui.interact(grid_rect, grid_id, Sense::click());
         match keys {
@@ -782,7 +782,7 @@ impl HexEditorState {
                             let hex_resp = ui.add_sized(
                                 vec2(34.0, 24.0),
                                 egui::TextEdit::singleline(&mut self.hex_input)
-                                    .id(Id::unique(("acrux-hex-byte", pane_id)))
+                                    .id(ui.make_persistent_id(("acrux-hex-byte", pane_id)))
                                     .hint_text("00")
                                     .font(fonts::mono(Weight::W400, 12.0))
                                     .text_color(t.text),
@@ -801,7 +801,7 @@ impl HexEditorState {
                             let asc_resp = ui.add_sized(
                                 vec2(26.0, 24.0),
                                 egui::TextEdit::singleline(&mut self.ascii_input)
-                                    .id(Id::unique(("acrux-hex-ascii", pane_id)))
+                                    .id(ui.make_persistent_id(("acrux-hex-ascii", pane_id)))
                                     .hint_text(".")
                                     .font(fonts::mono(Weight::W400, 12.0))
                                     .text_color(t.text),

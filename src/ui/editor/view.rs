@@ -655,7 +655,7 @@ fn show_pane(
             pane.switch_text_mode(EditorMode::Visual);
         } else {
             let running = matches!(term.status, TerminalStatus::Running);
-            let id = Id::unique(("acrux-ed-term", pane.id));
+            let id = ui.make_persistent_id("acrux-ed-term");
             let keys = keyboard && is_active;
             // Messages (copied text) are not worth the info bar here.
             let _ = show_window(ui, term, t, frost, surface, id, running, copy_on_select, keys, guide_cards);
@@ -769,7 +769,7 @@ fn show_pane(
                         let row_h = ui.fonts_mut(|f| f.row_height(&font)).max(12.0);
                         let aura_area = ui.available_rect_before_wrap();
 
-                        let edit_id = Id::unique(("acrux-ed-body", pane.id));
+                        let edit_id = ui.make_persistent_id("acrux-ed-body");
                         let wrap_w = if wrap { avail_w } else { f32::INFINITY };
                         let tokens_ref = t;
                         let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _wrap_width: f32| {
