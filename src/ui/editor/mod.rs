@@ -90,6 +90,7 @@ type PendingGitBaseline = Arc<Mutex<Option<(String, Option<String>)>>>;
 #[derive(Debug, Clone)]
 pub struct EditorPane {
     pub id: u64,
+    /// Shared identity survives Save As and changes when this view opens another file.
     document: Arc<()>,
     pub open_path: Option<String>,
     pub mode: EditorMode,
@@ -565,8 +566,6 @@ impl EditorPane {
         let base = self.git_baseline.as_deref().unwrap_or(&self.saved_content);
         compute_diff_marks(base, &self.draft)
     }
-
-
 }
 
 /// A child process that doesn't flash a console window over the app on Windows.
@@ -844,9 +843,9 @@ impl EditorState {
             MicroAction::Quit => self.close_active_pane(),
             MicroAction::OpenFile => self.pick_and_open_file(),
             MicroAction::Reload => {
-        if let Some(reason) = self.active().protected() {
-            return Some(reason);
-        }
+                if let Some(reason) = self.active().protected() {
+                    return Some(reason);
+                }
                 if let Some(p) = self.active().open_path.clone() {
                     let mode = self.active().mode;
                     if !demo {

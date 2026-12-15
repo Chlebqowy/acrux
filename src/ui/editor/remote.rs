@@ -27,13 +27,15 @@ pub struct PaneRemote {
 
 impl PaneRemote {
     pub(super) fn move_request_to(&mut self, target: &mut Self) {
-        if self.pending.is_none() { return; }
+        if self.pending.is_none() {
+            return;
+        }
         target.pending = self.pending.take();
         target.goto = self.goto.take();
     }
 
-    pub(super) fn saving(&self) -> bool {
-        matches!(self.pending, Some((_, Io::Write { .. })))
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
     }
 
     pub(super) fn fresh(&self) -> Self {

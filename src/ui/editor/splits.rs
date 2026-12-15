@@ -1,7 +1,7 @@
 //! A document has one writer. Other views keep their own egui buffers and cursor
 //! state. Publish edits after input and before transferring focus or replacing a pane.
-use std::{path::Path, sync::Arc};
 use super::{EditorMode, EditorPane, EditorState, remote::PaneRemote};
+use std::{path::Path, sync::Arc};
 
 impl EditorPane {
     fn mirror(&mut self, source: &Self) {
@@ -54,7 +54,8 @@ impl EditorState {
         if let Some(mut target) = self.panes[index].remote.take() {
             for pane in &mut self.panes {
                 if Arc::ptr_eq(&doc, &pane.document)
-                    && let Some(remote) = &mut pane.remote {
+                    && let Some(remote) = &mut pane.remote
+                {
                     remote.move_request_to(&mut target);
                 }
             }
@@ -73,7 +74,9 @@ impl EditorState {
         match path {
             None => pane.mirror(self.active()),
             Some(path) => {
-                if let Some(existing) = self.panes.iter().find(|p| p.open_path.as_deref().map(Path::new) == Some(path)) {
+                if let Some(existing) =
+                    self.panes.iter().find(|p| p.open_path.as_deref().map(Path::new) == Some(path))
+                {
                     pane.mirror(existing);
                 } else {
                     pane.load_file(path, self.file_mode());
@@ -118,6 +121,25 @@ mod tests {
         assert!(!ed.is_dirty());
         ed.active_mut().undo();
         assert_eq!(ed.active().draft, "aX");
+    }
+
+    #[test]
+    fn pending_bridge_operations_follow_focus_and_a_failed_save_keeps_the_path() {
+        let mut ed = EditorState::new();
+        let link = crate::orbit::remote::link::PeerLink::demo("https://studio-linux.local:8787");
+        ed.link(link, "/home/sam".into());
+        ed.open_file(Path::new("one.rs"), None);
+        ed.split_pane(false, None);
+        ed.poll_remote();
+        assert_eq!(ed.panes[0].draft, ed.panes[1].draft);
+        assert!(!ed.active().draft.is_empty());
+        ed.active_mut().draft.push('!');
+        let _ = ed.active_mut().save_as(Some("two.rs"), false);
+        ed.prev_split();
+        assert!(ed.close_active_pane().unwrap().starts_with("Wait"));
+        assert!(ed.poll_remote().unwrap().contains("Not saved"));
+        assert_eq!(ed.open_path(), Some("one.rs"));
+        assert!(ed.active().draft.ends_with('!'));
     }
 
     #[test]

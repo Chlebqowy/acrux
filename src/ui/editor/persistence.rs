@@ -18,8 +18,11 @@ impl LineEndings {
         if !text.contains("\r\n") {
             return Self::Lf;
         }
-        let rows: Vec<_> = text.split_inclusive('\n').filter(|s| s.ends_with('\n'))
-            .map(|s| s.ends_with("\r\n")).collect();
+        let rows: Vec<_> = text
+            .split_inclusive('\n')
+            .filter(|s| s.ends_with('\n'))
+            .map(|s| s.ends_with("\r\n"))
+            .collect();
         if rows.iter().all(|&cr| cr) { Self::Crlf } else { Self::Mixed(rows) }
     }
 
@@ -49,15 +52,21 @@ impl EditorPane {
         self.save_as(None, demo)
     }
 
-    pub(super) fn save_as(&mut self, destination: Option<&str>, demo: bool) -> Result<String, String> {
+    pub(super) fn save_as(
+        &mut self,
+        destination: Option<&str>,
+        demo: bool,
+    ) -> Result<String, String> {
         if self.mode == EditorMode::Terminal {
             return Err("Save in the terminal editor".into());
         }
         if self.unreadable {
             return Err(self.file_error.clone().unwrap_or_else(|| "File could not be read".into()));
         }
-        let path = destination.or(self.open_path.as_deref())
-            .ok_or("No file path set (use > save <path> or Open)")?.to_owned();
+        let path = destination
+            .or(self.open_path.as_deref())
+            .ok_or("No file path set (use > save <path> or Open)")?
+            .to_owned();
         if !demo {
             if self.remote.is_some() {
                 // poll_remote commits the path and the exact snapshot sent.

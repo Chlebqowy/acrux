@@ -3,8 +3,8 @@ use super::{EditorMode, EditorPane};
 
 impl EditorPane {
     pub(crate) fn protected(&self) -> Option<String> {
-        if self.remote.as_ref().is_some_and(|remote| remote.saving()) {
-            return Some("Wait for the current save to finish".into());
+        if self.remote.as_ref().is_some_and(|remote| remote.busy()) {
+            return Some("Wait for the current file operation to finish".into());
         }
         self.is_dirty().then(|| {
             let path = self.open_path.as_deref().unwrap_or("untitled");
@@ -13,7 +13,7 @@ impl EditorPane {
     }
 
     pub(super) fn discard(&mut self) -> Option<String> {
-        if self.remote.as_ref().is_some_and(|remote| remote.saving()) {
+        if self.remote.as_ref().is_some_and(|remote| remote.busy()) {
             return self.protected();
         }
         if !self.is_dirty() {
@@ -41,7 +41,9 @@ mod tests {
         ed.split_pane(true, None);
         ed.active_mut().draft.push('!');
         for cmd in ["open missing", "reload", "quit"] {
-            assert!(ed.run_bar_command(BarKind::Command, cmd, &ctx, false).unwrap().contains("Unsaved"));
+            assert!(
+                ed.run_bar_command(BarKind::Command, cmd, &ctx, false).unwrap().contains("Unsaved")
+            );
             assert!(ed.active().draft.ends_with('!'));
             assert_eq!(ed.panes.len(), 2);
         }

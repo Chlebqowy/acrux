@@ -73,7 +73,9 @@ mod tests {
         let mut ed = EditorState::new();
         ed.active_mut().draft = "a\n日本x x\nz".into();
         let ctx = egui::Context::default();
-        for (command, col, index) in [("goto 2:3", 3, 4), ("goto 2:99", 99, 7), ("find x", 3, 4), ("findnext", 5, 6)] {
+        for (command, col, index) in
+            [("goto 2:3", 3, 4), ("goto 2:99", 99, 7), ("find x", 3, 4), ("findnext", 5, 6)]
+        {
             ed.run_bar_command(BarKind::Command, command, &ctx, false);
             let (line, column) = ed.active_mut().pending_cursor.take().unwrap();
             assert_eq!((line, column), (2, col));
