@@ -602,7 +602,11 @@ async fn run_ws_session(
             "acpRunning": s.acp_running,
             "workspaceRoot": s.cwd,
             "sessions": [session_json(&s)],
-            "pendingPermissions": s.pending_permissions
+            "pendingPermissions": s.pending_permissions,
+            // Prompts sent during a turn queue (and can be edited) here; shells are keyed by
+            // `shellId` in `remote/pty.rs`, so a phone may open as many as it likes.
+            "promptQueue": true,
+            "multipleShells": cfg!(not(target_os = "android"))
         });
         // Lets the phone offer Bash beside another default shell (`server.mjs` sends '' on Windows).
         #[cfg(all(not(windows), not(target_os = "android")))]
@@ -1047,7 +1051,7 @@ async fn run_tui_ws_session(
         Err(reason) => {
             let err_msg = json!({
                 "type": "tui:output",
-                "data": base64::engine::general_purpose::STANDARD.encode(format!("\r\n[Orbit] {reason}\r\n")),
+                "data": base64::engine::general_purpose::STANDARD.encode(format!("\r\n[Naron] {reason}\r\n")),
             });
             let _ = write_ws_text(&mut stream, &err_msg.to_string()).await;
             return Ok(());
@@ -1059,7 +1063,7 @@ async fn run_tui_ws_session(
         Err(reason) => {
             let err_msg = json!({
                 "type": "tui:output",
-                "data": base64::engine::general_purpose::STANDARD.encode(format!("\r\n[Orbit] Could not start PTY: {reason}\r\n")),
+                "data": base64::engine::general_purpose::STANDARD.encode(format!("\r\n[Naron] Could not start PTY: {reason}\r\n")),
             });
             let _ = write_ws_text(&mut stream, &err_msg.to_string()).await;
             return Ok(());
@@ -1418,12 +1422,12 @@ async fn verify_upgrade(reader: &mut (impl tokio::io::AsyncBufRead + Unpin), key
     let mut line = Vec::new();
     reader.read_until(b'\n', &mut line).await?;
     let status = std::str::from_utf8(&line)?.split_whitespace().take(2).collect::<Vec<_>>();
-    anyhow::ensure!(status == ["HTTP/1.1", "101"], "Orbit bridge rejected the WebSocket upgrade");
+    anyhow::ensure!(status == ["HTTP/1.1", "101"], "Naron bridge rejected the WebSocket upgrade");
     let expected = compute_ws_accept(key);
     let mut accept = false;
     loop {
         line.clear();
-        anyhow::ensure!(reader.read_until(b'\n', &mut line).await? > 0, "Incomplete Orbit bridge handshake");
+        anyhow::ensure!(reader.read_until(b'\n', &mut line).await? > 0, "Incomplete Naron bridge handshake");
         if line == b"\r\n" {
             break;
         }
@@ -1443,10 +1447,10 @@ type WsWriter = tokio::io::WriteHalf<Box<dyn BridgeStream>>;
 
 /// Dials a bridge and upgrades `path` to a WebSocket; also returns the host it dialled.
 async fn open_ws(url: &str, path: &str, token: &str, fingerprint: Option<&str>) -> Result<(WsReader, WsWriter, String)> {
-    anyhow::ensure!(token.bytes().all(|byte| byte.is_ascii_graphic()), "Invalid Orbit bridge token");
+    anyhow::ensure!(token.bytes().all(|byte| byte.is_ascii_graphic()), "Invalid Naron bridge token");
     let endpoint = Endpoint::parse(url)?;
     let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, endpoint.connect(fingerprint))
-        .await.context("Orbit bridge connection timed out")??;
+        .await.context("Naron bridge connection timed out")??;
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     let mut nonce = [0; 16];
@@ -1464,7 +1468,7 @@ async fn open_ws(url: &str, path: &str, token: &str, fingerprint: Option<&str>) 
         writer.write_all(req.as_bytes()).await?;
         writer.flush().await?;
         verify_upgrade(&mut reader, &key).await
-    }).await.context("Orbit bridge WebSocket upgrade timed out")??;
+    }).await.context("Naron bridge WebSocket upgrade timed out")??;
     Ok((reader, writer, host_port))
 }
 
