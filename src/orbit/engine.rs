@@ -2460,6 +2460,11 @@ pub(crate) async fn mirror_event_to_remote(
         AcpEvent::PermissionRequested(req) => {
             srv.broadcast_json(json!({ "type": "acp:permission_request", "permission": permission_json(req) }));
         }
+        AcpEvent::LocalStatus(status) if state.backend == BackendKind::Local => {
+            if let Some(phase) = crate::orbit::remote::phase_event(sid, status) {
+                srv.broadcast_json(phase);
+            }
+        }
         AcpEvent::PromptFinished { stop_reason } => {
             if state.used_tokens > 0 || state.tokens_per_sec.is_some() {
                 srv.broadcast_json(json!({ "type": "session:usage", "sessionId": sid, "usage": {
