@@ -68,11 +68,7 @@ impl EditorPane {
     pub(super) fn read_remote(&mut self) {
         let Some(path) = self.open_path.clone() else { return };
         // Locked until the content is there, so nothing can be saved over the file.
-        self.unreadable = true;
-        self.draft.clear();
-        self.saved_content.clear();
-        self.hex.clear();
-        self.git_baseline = None;
+        self.lock_buffer();
         let kind = if self.mode == EditorMode::Hex { "file:read_bytes" } else { "file:read" };
         if let Some(remote) = self.remote.as_mut() {
             let reply = remote.link.request(json!({ "type": kind, "path": path, "cwd": remote.base }));

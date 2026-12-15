@@ -121,6 +121,9 @@ impl EditorState {
                 self.pending_open = Some((path.into(), want_hex));
                 None
             }
+            _ if self.active().unreadable && matches!(cmd.as_str(), "replace" | "replaceall" | "insert" | "fill" | "delete" | "truncate") => {
+                Some(Message::Error("File unavailable for editing".into()))
+            }
             _ if hex => self.run_hex_command(&cmd, arg),
             "goto" => {
                 let (line, col) = arg.split_once(':').unwrap_or((arg, ""));

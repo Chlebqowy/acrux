@@ -500,12 +500,23 @@ impl EditorPane {
         }
     }
 
+    /// An unreadable or still-loading file must never inherit another file's undo stack.
+    fn lock_buffer(&mut self) {
+        self.unreadable = true;
+        self.draft.clear();
+        self.saved_content.clear();
+        self.history = history::History::default();
+        self.hex.clear();
+        self.endings = persistence::LineEndings::default();
+        self.git_baseline = None;
+        self.pending_git_baseline = None;
+    }
+
     /// Fills the buffer with a file's bytes; true when a text buffer was loaded.
     fn apply_read(&mut self, read: Result<Vec<u8>, String>) -> bool {
         let hex = self.mode == EditorMode::Hex;
         let error = match read {
             Ok(bytes) if hex && bytes.len() > MAX_HEX_BYTES => {
-                self.hex.clear();
                 format!("Too large for hex mode (max {} KB).", MAX_HEX_BYTES / 1024)
             }
             Ok(bytes) if hex => {
@@ -524,14 +535,12 @@ impl EditorPane {
                     return true;
                 }
                 _ => {
-                    self.saved_content.clear();
-                    self.draft.clear();
                     "Not a text file (UTF-8). Open in Hex mode instead.".into()
                 }
             },
             Err(error) => error,
         };
-        self.unreadable = true;
+        self.lock_buffer();
         self.file_error = Some(error);
         false
     }
@@ -810,6 +819,13 @@ impl EditorState {
 
     /// Executes a micro action on the active pane; returns an optional toast message.
     pub fn apply_action(&mut self, action: MicroAction, ctx: &egui::Context, demo: bool) -> Option<Message> {
+        if self.active().unreadable && matches!(action,
+            MicroAction::Undo | MicroAction::Redo | MicroAction::CutLine | MicroAction::DuplicateLine
+            | MicroAction::DeleteLine | MicroAction::MoveLinesUp | MicroAction::MoveLinesDown
+            | MicroAction::IndentSelection | MicroAction::OutdentSelection | MicroAction::ToggleComment
+        ) {
+            return Some(Message::Error("File unavailable for editing".into()));
+        }
         if self.active().mode == EditorMode::Preview
             && !matches!(
                 action,
