@@ -163,6 +163,7 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
                     `view.rs`, `mod.rs`). `commands.rs` is micro's command bar (Tab completes,
                     Up/Down history; micro action names also work; `term [cmd]` opens the shell bar (or runs cmd)).
+                    `navigation.rs` translates one-based search and goto positions to egui character indices.
                     `splits.rs` propagates edits between views at frame and focus boundaries.
                     `history.rs` shares immutable undo snapshots with a 32 MiB budget and
                     retains at least one undo step. `persistence.rs` preserves line endings
@@ -358,6 +359,7 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
+src/ui/stream/cache.rs  per-turn height, file and tool caches keyed by complete content
 src/ui/stream.rs    the conversation: prompts (mobile's user bubbles) and agent responses (mobile's
                     `chat.rs:message_view` — 28 px glowing circular avatar, Display author name,
                     2 px left accent line, and muted `System` variant for notes-only turns), with

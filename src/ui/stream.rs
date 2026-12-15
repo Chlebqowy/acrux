@@ -7,15 +7,16 @@
 //! errors. Conversation mode's cursor rings one part and can open its text in a read-only field
 //! (`ui::conversation`). All text is selectable.
 
+mod cache;
 mod file_row;
 
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use cache::{HeightKey, TurnDerived};
 
 use egui::text_selection::LabelSelectionState;
 use egui::{Align, Color32, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
-use super::chat_files::{self, FileTouch};
+use super::chat_files::FileTouch;
 use super::chat_fold::{self, FilesFoldMode, FoldBadge, FoldDefaults, FoldPill};
 use super::chat_subagents::{self, SubagentVisibility, ToolPartition};
 use super::conversation::{self, Kind, Part, Reading, parts, select_id};
@@ -816,78 +817,6 @@ fn files_block(
     open_file
 }
 
-/// Cached per-turn derived structures (tool partition + extracted file touches with Myers diffs).
-struct TurnDerived {
-    split: ToolPartition,
-    touched: Vec<FileTouch>,
-}
-
-fn turn_content_hash(
-    s: &AppState,
-    turn: &[(usize, Part)],
-    tool_parts: &[(usize, Part, &ToolCallRecord)],
-    waiting_for: &[&str],
-) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    s.backend.hash(&mut h);
-    turn.len().hash(&mut h);
-    for &(_, part) in turn {
-        std::mem::discriminant(&part.kind).hash(&mut h);
-        part.item.hash(&mut h);
-        if let Some(item) = s.items.get(part.item) {
-            match item {
-                StreamItem::User { text, delivered, .. } => {
-                    text.len().hash(&mut h);
-                    text.as_bytes().get(..32).hash(&mut h);
-                    delivered.hash(&mut h);
-                }
-                StreamItem::Assistant { thought, thought_expanded, markdown, streaming, .. } => {
-                    if part.kind == Kind::Thought {
-                        let (grouped, secs) = s.thought_group(part.item);
-                        grouped.len().hash(&mut h);
-                        secs.map(f32::to_bits).hash(&mut h);
-                    } else {
-                        thought.len().hash(&mut h);
-                    }
-                    thought_expanded.hash(&mut h);
-                    markdown.len().hash(&mut h);
-                    markdown.as_bytes().get(markdown.len().saturating_sub(32)..).hash(&mut h);
-                    streaming.hash(&mut h);
-                }
-                StreamItem::SystemNote { text, is_error } => {
-                    text.len().hash(&mut h);
-                    is_error.hash(&mut h);
-                }
-                StreamItem::ToolInline { .. } => {}
-            }
-        }
-    }
-    tool_parts.len().hash(&mut h);
-    for &(_, _, tc) in tool_parts {
-        tc.id.hash(&mut h);
-        waiting_for.contains(&tc.id.as_str()).hash(&mut h);
-        tc.title.hash(&mut h);
-        std::mem::discriminant(&tc.kind).hash(&mut h);
-        std::mem::discriminant(&tc.status).hash(&mut h);
-        tc.raw_input.len().hash(&mut h);
-        tc.raw_output.len().hash(&mut h);
-        tc.diff_preview.as_deref().map(str::len).hash(&mut h);
-        tc.locations.len().hash(&mut h);
-        tc.parent_id.hash(&mut h);
-        tc.agent_text.as_deref().map(str::len).hash(&mut h);
-        tc.expanded.hash(&mut h);
-    }
-    let turn_key = turn
-        .iter()
-        .find(|(_, p)| p.kind == Kind::Prompt)
-        .map(|(_, p)| p.item)
-        .unwrap_or(usize::MAX);
-    if let Some(changed) = s.turn_changed_files.get(&turn_key) {
-        changed.hash(&mut h);
-    }
-    h.finish()
-}
-
 /// The parts grouped into turns, with collapsible skills/tools and files modified sections.
 #[allow(clippy::too_many_arguments)]
 fn stream_parts(
@@ -941,13 +870,13 @@ fn stream_parts(
     for (turn_idx, turn) in turns.into_iter().enumerate() {
         let mut tool_parts: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
         let mut cursor_in_turn = false;
-        let mut folded_bits = 0u64;
+        let mut folded = std::collections::hash_map::DefaultHasher::new();
         for (bit, &(part_idx, part)) in turn.iter().enumerate() {
             if cursor == Some(part_idx) {
                 cursor_in_turn = true;
             }
             if reading.folded.contains(&part.item) {
-                folded_bits |= 1u64 << (bit.min(63));
+                bit.hash(&mut folded);
             }
             if let Kind::Tool(ti) = part.kind
                 && let Some(tc) = s.tools.get(ti)
@@ -956,17 +885,20 @@ fn stream_parts(
             }
         }
 
-        let content_hash = turn_content_hash(s, &turn, &tool_parts, &waiting_for);
+        let content_hash = cache::turn_content_hash(s, &turn, &tool_parts, &waiting_for);
         let height_id = ui.scope_id().with(("turn-height", turn_idx));
         let top = ui.cursor().top();
-        let height_key = (content_hash, avail_w_q, fold_key, t.dark, folded_bits, guide_sig);
+        let height_key = HeightKey {
+            content_hash, width: avail_w_q, defaults: fold_key, dark: t.dark,
+            folded: folded.finish(), guides: guide_sig,
+        };
         let is_live = (turn_idx == last_turn && s.turn_active) || (reading_mode && cursor_in_turn) || (cursor_in_turn && reading.select.is_some());
 
         // Viewport culling for completed off-screen turns: preserve exact scroll height without
         // rebuilding bubbles, shadows, markdown, tool cards, or file lists outside the viewport.
         if !is_live
             && let Some((cached_key, cached_h)) =
-                ui.data(|d| d.get_temp::<((u64, i32, (bool, u8, u8), bool, u64, u64), f32)>(height_id))
+                ui.data(|d| d.get_temp::<(HeightKey, f32)>(height_id))
             && cached_key == height_key
             && cached_h > 0.0
         {
@@ -1008,36 +940,9 @@ fn stream_parts(
         let author = if notes_only { Author::System } else { Author::Agent(s.backend) };
 
         let records: Vec<&ToolCallRecord> = tool_parts.iter().map(|(_, _, tc)| *tc).collect();
-        let derived_id = ui.scope_id().with(("turn-derived", turn_idx));
-        let derived = if let Some((cached_hash, cached)) =
-            ui.data(|d| d.get_temp::<(u64, Arc<TurnDerived>)>(derived_id))
-            && cached_hash == content_hash
-        {
-            cached
-        } else {
-            let mut turn_markdown = String::new();
-            for &(_, part) in &body_parts {
-                if part.kind == Kind::Reply
-                    && let Some(StreamItem::Assistant { markdown, .. }) = s.items.get(part.item)
-                {
-                    if !turn_markdown.is_empty() {
-                        turn_markdown.push('\n');
-                    }
-                    turn_markdown.push_str(markdown);
-                }
-            }
-            let split = ToolPartition::partition(&records, &waiting_for);
-            let shell_changed = s
-                .turn_changed_files
-                .get(&turn_key)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            let touched =
-                chat_files::extract_from_records_with_changed(&records, &turn_markdown, shell_changed);
-            let val = Arc::new(TurnDerived { split, touched });
-            ui.data_mut(|d| d.insert_temp(derived_id, (content_hash, val.clone())));
-            val
-        };
+        let derived = TurnDerived::cached(ui, turn_idx, content_hash, || {
+            TurnDerived::collect(s, &body_parts, &records, &waiting_for, turn_key)
+        });
         let split = &derived.split;
         let touched = &derived.touched;
         let tools = TurnTools { calls: &records, split };
