@@ -286,9 +286,11 @@ impl ScreenState {
                     if session.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
                     {
                         let command = session.provider.resume_command(&session.id);
-                        kit::pre(ui, &command, t);
-                        if kit::button(ui, Btn::Ghost, None, "Copy resume command", true, t) {
-                            ui.ctx().copy_text(command);
+                        if !command.is_empty() {
+                            kit::pre(ui, &command, t);
+                            if kit::button(ui, Btn::Ghost, None, "Copy resume command", true, t) {
+                                ui.ctx().copy_text(command);
+                            }
                         }
                     }
                     for row in &a.agents {

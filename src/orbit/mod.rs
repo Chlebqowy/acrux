@@ -18,6 +18,7 @@ pub mod credit;
 pub mod demo;
 pub mod direct_api;
 pub(crate) mod direct_chat;
+pub mod direct_usage;
 pub mod direct_settings;
 pub mod engine;
 mod history;

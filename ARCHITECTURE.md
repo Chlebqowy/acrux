@@ -120,7 +120,10 @@ src/orbit/direct_*.rs     Direct HTTPS APIs (Orbit's `direct_api` / `direct_chat
                     (`direct_chat`). `direct_chat::wants` routes new sessions of an agent whose API
                     is on, and every `direct-*` session, past its CLI; transcripts use the normal
                     session store. UI: Settings > Accounts (`ui/menus/settings/direct_api.rs`),
-                    behind the Terms of Service modal. https only, except loopback
+                    behind the Terms of Service modal. Each answered turn appends its token counts,
+                    model, provider, time and project (no key, no text) to `direct-usage.jsonl` in
+                    the state folder (mode 0600, `direct_usage`); the Usage tab lists them as the
+                    "Direct API" provider (`telemetry/data/direct.rs`). https only, except loopback
 src/orbit/credit.rs  Commit credit: Kimi and local coder processes get a `commit-msg` hook through
                     `GIT_CONFIG_*` (Git 2.54+) adding the `acrux-kimi[bot]` / `acrux-local[bot]`
                     GitHub App as co-author. Naron's bridge does the same for Kimi (`kimiEnv`)

@@ -125,7 +125,7 @@ async fn start_backend_session_inner(
     // loading any saved transcript from disk.
     let client = match state.backend {
         backend if crate::orbit::direct_chat::wants(backend, resume) => Some(AgentClient::Direct(
-            crate::orbit::direct_chat::DirectClient::start(backend, resume, initial_model.as_deref(), acp_tx),
+            crate::orbit::direct_chat::DirectClient::start(backend, resume, initial_model.as_deref(), cwd, acp_tx),
         )),
         BackendKind::Agy => {
             if let Some((c, init_info)) = bins.acp_pool.take(acp_tx.clone()).await {
@@ -323,7 +323,7 @@ pub(crate) async fn open_secondary_tile(
     let mut pane = SecondaryPane::new(backend, cwd.clone());
     let spawned = match backend {
         backend if crate::orbit::direct_chat::wants(backend, resume) => Some(AgentClient::Direct(
-            crate::orbit::direct_chat::DirectClient::start(backend, resume, None, sec_acp_tx),
+            crate::orbit::direct_chat::DirectClient::start(backend, resume, None, &cwd, sec_acp_tx),
         )),
         BackendKind::Agy => match AcpClient::spawn(&bins.agy, &cwd, sec_acp_tx) {
             Ok(c) => {

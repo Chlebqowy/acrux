@@ -45,7 +45,7 @@ fn codex_counts_cumulative_deltas_once_and_keeps_model_changes() {
 {"type":"turn_context","payload":{"model":"gpt-5.3-codex"}}
 {"timestamp":"2026-11-24T11:00:04Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":12,"output_tokens":2}}}}"#);
     let data =
-        load_sources(None, None, None, &[dir.0.join("sessions"), dir.0.join("archived_sessions")]);
+        load_sources(None, None, None, &[dir.0.join("sessions"), dir.0.join("archived_sessions")], None);
     assert_eq!(data.sessions.len(), 1);
     assert_eq!(data.sessions[0].provider, Provider::Codex);
     assert_eq!(data.sessions[0].title, "Review changes");
@@ -77,7 +77,7 @@ fn gemini_loads_legacy_and_append_only_records() {
 {"$set":{"summary":"review: usage parser"}}
 {"id":"answer","type":"gemini","timestamp":"2026-11-24T11:03:00Z","model":"gemini-2.5-flash","tokens":{"input":45,"output":10}}
 {"$patch":{"id":"answer","content":[{"text":"Updated display"}]}}"#);
-    let data = load_sources(None, None, Some(&dir.0), &[]);
+    let data = load_sources(None, None, Some(&dir.0), &[], None);
     assert_eq!(data.sessions.len(), 2);
     assert_eq!(data.calls.len(), 2);
     assert_eq!(data.calls[0].tokens(), [45, 0, 70, 30]);
@@ -99,8 +99,28 @@ fn missing_roots_are_empty_without_scan_errors() {
         Some(&missing),
         Some(&missing),
         std::slice::from_ref(&missing),
+        Some(&missing),
     );
     assert!(data.calls.is_empty());
     assert_eq!(data.bad_files, 0);
     assert_eq!(data.bad_lines, 0);
+}
+
+#[test]
+fn direct_api_turns_become_one_chat_per_session() {
+    let dir = Fixture::new();
+    dir.write(
+        "direct-usage.jsonl",
+        r#"{"time":1700000000,"provider":"claude","model":"claude-sonnet-4-5","project":"/work/acrux","session":"direct-claude-1","input_tokens":100,"output_tokens":20}
+{"time":1700000060,"provider":"claude","model":"claude-sonnet-4-5","project":"/work/acrux","session":"direct-claude-1","input_tokens":150,"output_tokens":30}
+{"time":1700000100,"provider":"kimi","model":"kimi-k3","project":"/work/other","session":"direct-kimi-2","input_tokens":5,"output_tokens":6}
+broken"#,
+    );
+    let data = load_sources(None, None, None, &[], Some(&dir.0.join("direct-usage.jsonl")));
+    assert_eq!(data.sessions.len(), 2);
+    assert_eq!(data.calls.len(), 3);
+    assert_eq!(data.calls[0].tokens(), [100, 0, 0, 20]);
+    let agent = &data.agents[data.calls[2].agent as usize];
+    assert_eq!(data.provider_of(agent), Provider::DirectApi);
+    assert_eq!(data.project_of(agent), "/work/other");
 }

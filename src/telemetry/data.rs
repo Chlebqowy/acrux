@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use chrono::DateTime;
 
 pub(crate) mod codex;
+mod direct;
 mod gemini;
 #[cfg(test)]
 mod tests_formats;
@@ -31,10 +32,11 @@ pub enum Provider {
     Agy,
     Gemini,
     Codex,
+    DirectApi,
 }
 
 impl Provider {
-    pub const LIST: [Self; 4] = [Self::Claude, Self::Agy, Self::Gemini, Self::Codex];
+    pub const LIST: [Self; 5] = [Self::Claude, Self::Agy, Self::Gemini, Self::Codex, Self::DirectApi];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -42,6 +44,7 @@ impl Provider {
             Provider::Agy => "Antigravity",
             Provider::Gemini => "Gemini CLI",
             Provider::Codex => "Codex",
+            Provider::DirectApi => "Direct API",
         }
     }
 
@@ -51,6 +54,7 @@ impl Provider {
             Provider::Agy => "Antigravity",
             Provider::Gemini => "Gemini CLI",
             Provider::Codex => "Codex",
+            Provider::DirectApi => "Direct API",
         }
     }
 
@@ -60,6 +64,8 @@ impl Provider {
             Provider::Agy => format!("agy --resume {session_id}"),
             Provider::Gemini => format!("gemini --resume {session_id}"),
             Provider::Codex => format!("codex resume {session_id}"),
+            // Resumed in Acrux's chat, not from a shell.
+            Provider::DirectApi => String::new(),
         }
     }
 }
@@ -1113,7 +1119,7 @@ pub fn load(root: &Path) -> Result<ClaudeData, String> {
 /// Load from optional Claude Code and Antigravity (`agy`) transcript folders.
 #[cfg(test)]
 fn load_all(claude_root: Option<&Path>, agy_root: Option<&Path>) -> Result<ClaudeData, String> {
-    let d = load_sources(claude_root, agy_root, None, &[]);
+    let d = load_sources(claude_root, agy_root, None, &[], None);
     if d.calls.is_empty() {
         return Err("No transcript usage found".into());
     }
@@ -1132,7 +1138,8 @@ pub fn load_default() -> ClaudeData {
     });
     let codex = env("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
     let codex_roots = [codex.join("sessions"), codex.join("archived_sessions")];
-    load_sources(Some(&claude), Some(&agy), Some(&gemini), &codex_roots)
+    let direct = crate::orbit::direct_usage::path();
+    load_sources(Some(&claude), Some(&agy), Some(&gemini), &codex_roots, direct.as_deref())
 }
 
 fn load_sources(
@@ -1140,6 +1147,7 @@ fn load_sources(
     agy_root: Option<&Path>,
     gemini_root: Option<&Path>,
     codex_roots: &[PathBuf],
+    direct_usage: Option<&Path>,
 ) -> ClaudeData {
     let mut d = ClaudeData {
         calls: Vec::new(),
@@ -1173,6 +1181,9 @@ fn load_sources(
         gemini::load(root, &mut d, &mut session_ix, &mut model_ix);
     }
     codex::load(codex_roots, &mut d, &mut session_ix, &mut model_ix);
+    if let Some(path) = direct_usage {
+        direct::load(path, &mut d, &mut session_ix, &mut model_ix);
+    }
 
     d.calls.sort_by_key(|c| c.t);
     d

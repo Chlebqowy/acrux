@@ -11,6 +11,7 @@ use crate::orbit::acp::{AcpEvent, ModeOption, ModelOption};
 use crate::orbit::backend::{BackendKind, ResumeMode};
 use crate::orbit::direct_api::{ApiEvent, ApiMessage, ApiRequest, stream_chat};
 use crate::orbit::direct_settings::{self, DirectApiSettings};
+use crate::orbit::direct_usage;
 use crate::ui::tos::ApiProvider;
 
 const PREFIX: &str = "direct-";
@@ -32,7 +33,23 @@ pub(crate) fn wants(backend: BackendKind, resume: &ResumeMode) -> bool {
 struct Chat {
     id: String,
     model: String,
+    /// The folder the chat works in: the project its usage is counted under.
+    project: String,
     messages: Vec<ApiMessage>,
+}
+
+impl Chat {
+    /// Snapshot attribution while building the request. The next selection may
+    /// change before this turn finishes streaming.
+    fn usage_turn(&self, backend: BackendKind) -> direct_usage::Turn {
+        direct_usage::Turn {
+            provider: backend.short_label().to_owned(),
+            model: self.model.clone(),
+            project: self.project.clone(),
+            session: self.id.clone(),
+            ..Default::default()
+        }
+    }
 }
 
 fn lock(chat: &Mutex<Chat>) -> MutexGuard<'_, Chat> {
@@ -96,6 +113,7 @@ impl DirectClient {
         backend: BackendKind,
         resume: &ResumeMode,
         model: Option<&str>,
+        cwd: &str,
         events: mpsc::UnboundedSender<AcpEvent>,
     ) -> Self {
         let provider = ApiProvider::from_backend(backend);
@@ -122,7 +140,7 @@ impl DirectClient {
         });
         Self {
             backend,
-            chat: Arc::new(Mutex::new(Chat { id, model, messages })),
+            chat: Arc::new(Mutex::new(Chat { id, model, project: cwd.to_owned(), messages })),
             events,
             task: Mutex::new(None),
         }
@@ -185,18 +203,20 @@ impl DirectClient {
             anyhow::bail!("{} is off. Enable it in Settings > Accounts.", provider.label());
         }
         let stored_text = crate::orbit::title::strip_injected_instruction(text).to_owned();
-        let request = {
+        let (request, turn) = {
             let mut chat = lock(&self.chat);
             let mut wire_messages = chat.messages.clone();
             wire_messages.push(ApiMessage { role: "user".to_owned(), text: text.to_owned() });
             chat.messages.push(ApiMessage { role: "user".to_owned(), text: stored_text });
-            ApiRequest {
+            let turn = chat.usage_turn(self.backend);
+            let request = ApiRequest {
                 provider,
                 api_key: entry.api_key.clone(),
                 base_url: entry.effective_base_url(provider),
-                model: chat.model.clone(),
+                model: turn.model.clone(),
                 messages: wire_messages,
-            }
+            };
+            (request, turn)
         };
         let (chat, events) = (self.chat.clone(), self.events.clone());
         let handle = tokio::spawn(async move {
@@ -219,6 +239,7 @@ impl DirectClient {
             };
             match stream_chat(&request, &mut emit).await {
                 Ok(usage) => {
+                    direct_usage::record(turn, usage);
                     {
                         let mut chat = lock(&chat);
                         if let Some(reply) = chat.messages.last_mut()
@@ -248,5 +269,27 @@ impl DirectClient {
             *task = Some(handle.abort_handle());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_flight_usage_follows_the_request_after_a_model_change() {
+        let mut chat = Chat {
+            id: "original".into(),
+            model: "first".into(),
+            project: "/work".into(),
+            ..Default::default()
+        };
+        let turn = chat.usage_turn(BackendKind::Claude);
+        chat.model = "second".into();
+        chat.id = "next".into();
+        assert_eq!(turn.model, "first");
+        assert_eq!(turn.session, "original");
+        assert_eq!(turn.project, "/work");
+        assert_eq!(chat.usage_turn(BackendKind::Claude).model, "second");
     }
 }
