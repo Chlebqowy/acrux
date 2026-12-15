@@ -332,7 +332,7 @@ pub fn show(
             toast = Some(msg);
         }
     } else if want_close {
-        ed.close_active_pane();
+        toast = ed.close_active_pane();
     } else if want_switch_kind {
         let line = if ed.hex_tab { "text" } else { "hex" };
         toast = ed.run_bar_command(BarKind::Command, line, &ctx, demo);
@@ -385,7 +385,7 @@ pub fn show(
                 });
             });
         if retry {
-            let _ = ed.apply_action(MicroAction::Reload, &ctx, demo);
+            toast = ed.apply_action(MicroAction::Reload, &ctx, demo);
         } else if switch_hex && let Some(p) = ed.active().open_path.clone() {
             ed.pending_open = Some((p.into(), true));
         }

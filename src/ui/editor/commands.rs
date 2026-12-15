@@ -12,13 +12,13 @@ use super::{EditorMode, EditorState};
 /// Commands of the text editor, for completion and help.
 pub const TEXT_COMMANDS: &[&str] = &[
     "save", "quit", "wq", "open", "vsplit", "hsplit", "goto", "find", "findnext", "findprevious", "replace",
-    "replaceall", "set", "setlocal", "toggle", "undo", "redo", "reload", "term", "run", "hex", "help",
+    "replaceall", "set", "setlocal", "toggle", "undo", "redo", "reload", "discard", "term", "run", "hex", "help",
 ];
 
 /// Commands of a hex tab.
 pub const HEX_COMMANDS: &[&str] = &[
     "save", "quit", "wq", "open", "vsplit", "hsplit", "goto", "find", "findnext", "findprevious", "insert", "fill",
-    "delete", "truncate", "undo", "redo", "reload", "term", "run", "text", "help",
+    "delete", "truncate", "undo", "redo", "reload", "discard", "term", "run", "text", "help",
 ];
 
 /// Whether an info message is an error (shown red in the info bar).
@@ -62,10 +62,8 @@ impl EditorState {
                     Err(e) => Some(e),
                 }
             }
-            "quit" | "q" | "quitall" | "qa" => {
-                self.close_active_pane();
-                None
-            }
+            "quit" | "q" | "quitall" | "qa" => self.close_active_pane(),
+            "discard" if arg.is_empty() => self.active_mut().discard(),
             "wq" => {
                 // A pane that couldn't save (or is still saving) stays.
                 let res = self.active_mut().save_file(demo);
@@ -75,6 +73,9 @@ impl EditorState {
                 res.err()
             }
             "open" | "e" => {
+                if let Some(reason) = self.active().protected() {
+                    return Some(reason);
+                }
                 if arg.is_empty() {
                     self.pick_and_open_file()
                 } else {

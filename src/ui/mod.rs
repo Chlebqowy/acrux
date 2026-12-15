@@ -1327,7 +1327,23 @@ impl Acrux {
         self.save_tabs();
     }
 
+    /// Check the entire selection before removing any tabs.
+    pub(crate) fn block_close(&mut self, selected: impl Fn(usize, &Tab) -> bool) -> bool {
+        let reason = self.tabs.iter().enumerate()
+            .filter(|(i, tab)| selected(*i, tab))
+            .filter_map(|(_, tab)| tab.editor())
+            .find_map(|ed| ed.panes.iter().find_map(editor::EditorPane::protected));
+        if let Some(reason) = reason {
+            self.set_toast(reason);
+            return true;
+        }
+        false
+    }
+
     pub fn close_tab(&mut self, index: usize) {
+        if self.block_close(|i, _| i == index) {
+            return;
+        }
         if index >= self.tabs.len() {
             return;
         }
@@ -1347,6 +1363,9 @@ impl Acrux {
     }
 
     pub fn close_others(&mut self, keep: usize) {
+        if self.block_close(|i, tab| i != keep && !tab.pinned) {
+            return;
+        }
         let keep_id = self.tabs[keep].id;
         for tab in &self.tabs {
             if tab.id != keep_id && !tab.pinned {
@@ -1360,6 +1379,9 @@ impl Acrux {
     }
 
     pub fn close_to_right(&mut self, index: usize) {
+        if self.block_close(|i, tab| i > index && !tab.pinned) {
+            return;
+        }
         // Pinned tabs survive; they are all at the front anyway.
         let mut position = 0;
         self.tabs.retain(|tab| {
@@ -1639,6 +1661,9 @@ impl Acrux {
         let dt = self.last_time.map(|t| (now - t).clamp(0.0, 0.1)).unwrap_or(0.0);
         self.last_time = Some(now);
         self.now = now;
+        if ctx.input(|i| i.viewport().close_requested()) && self.block_close(|_, _| true) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
 
         while let Ok(t) = self.toast_rx.try_recv() {
             self.set_toast(t);

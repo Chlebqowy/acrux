@@ -110,7 +110,14 @@ pub fn build_with(config: Config, shell: Shell) -> App {
         })
         .with_action_hook(fullscreen.hook())
         .with_action_hook(command_hook)
-        .with_action_hook(move |_app, action| {
+        .with_action_hook(move |app, action| {
+            if matches!(action, Action::Quit) {
+                menu_shell.with_loaded(|acrux| {
+                    if acrux.block_close(|_, _| true) {
+                        app.resume();
+                    }
+                });
+            }
             if let Action::Custom { name, .. } = action {
                 menu_shell.with_loaded(|acrux| menus::toggle(acrux, name.as_str()));
             }

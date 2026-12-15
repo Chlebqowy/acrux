@@ -163,6 +163,8 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
                     `view.rs`, `mod.rs`). `commands.rs` is micro's command bar (Tab completes,
                     Up/Down history; micro action names also work; `term [cmd]` opens the shell bar (or runs cmd)).
+                    `protection.rs` guards open, reload, pane and tab closure and app exit.
+                    Save first or use `> discard` to restore the saved buffer.
                     Messages show in a glass info line above the status bar (cleared by the next key), not as toasts. Hex is its own tab (`EditorState::hex_tab`,
                     `/hex [path]`, Ctrl+Shift+X, saved as kind "hex"; "Hex" in the `Vis | View | Hex | Term` switch
                     opens one), never a mode of a text tab. "Term" runs Settings > Editor's terminal editor inside

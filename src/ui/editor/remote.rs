@@ -26,6 +26,10 @@ pub struct PaneRemote {
 }
 
 impl PaneRemote {
+    pub(super) fn saving(&self) -> bool {
+        matches!(self.pending, Some((_, Io::Write(_))))
+    }
+
     pub(super) fn fresh(&self) -> Self {
         Self { link: self.link.clone(), base: self.base.clone(), goto: None, pending: None, shell: None }
     }

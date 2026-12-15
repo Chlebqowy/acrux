@@ -6,6 +6,7 @@ pub mod commands;
 pub mod config;
 pub mod hex;
 pub mod highlight;
+mod protection;
 mod remote;
 mod view;
 
@@ -813,6 +814,9 @@ impl EditorState {
     }
 
     pub fn open_file(&mut self, path: &Path, line: Option<usize>) {
+        if self.active().protected().is_some() {
+            return;
+        }
         let mode = self.file_mode();
         self.active_mut().load_file(path, mode);
         if let Some(remote) = self.active_mut().remote.as_mut() {
@@ -869,7 +873,10 @@ impl EditorState {
         }
     }
 
-    pub fn close_active_pane(&mut self) {
+    pub fn close_active_pane(&mut self) -> Option<String> {
+        if let Some(reason) = self.active().protected() {
+            return Some(reason);
+        }
         if self.panes.len() > 1 {
             self.panes.remove(self.active_pane);
             self.active_pane = self.active_pane.min(self.panes.len() - 1);
@@ -877,6 +884,7 @@ impl EditorState {
         } else {
             self.want_close_tab = true;
         }
+        None
     }
 
     /// Executes a micro action on the active pane; returns an optional toast message.
@@ -929,12 +937,12 @@ impl EditorState {
                 Ok(p) => Some(format!("Saved {}", leaf_name(&p))),
                 Err(e) => Some(e),
             },
-            MicroAction::Quit => {
-                self.close_active_pane();
-                None
-            }
+            MicroAction::Quit => self.close_active_pane(),
             MicroAction::OpenFile => self.pick_and_open_file(),
             MicroAction::Reload => {
+        if let Some(reason) = self.active().protected() {
+            return Some(reason);
+        }
                 if let Some(p) = self.active().open_path.clone() {
                     let mode = self.active().mode;
                     if !demo {
@@ -1124,6 +1132,9 @@ impl EditorState {
 
     #[cfg(not(target_os = "android"))]
     pub fn pick_and_open_file(&mut self) -> Option<String> {
+        if let Some(reason) = self.active().protected() {
+            return Some(reason);
+        }
         // The system's dialog only sees this computer.
         if self.active().remote.is_some() {
             return self.open_bar("open ");

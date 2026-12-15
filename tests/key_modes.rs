@@ -575,3 +575,21 @@ fn tiny_tool_panes_recover_the_guide_when_resized() {
         assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
     }
 }
+
+#[test]
+fn dirty_editor_blocks_single_and_bulk_close_before_any_tab_is_removed() {
+    let window = Window::new();
+    window.acrux(|a| {
+        a.open_editor(None, None);
+        let index = a.active;
+        a.tabs[index].editor_mut().unwrap().active_mut().draft.push('x');
+        let ids = |app: &acrux::ui::Acrux| app.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
+        let original = ids(a);
+        a.close_tab(index);
+        assert_eq!(ids(a), original);
+        a.close_others(0);
+        assert_eq!(ids(a), original);
+        a.close_to_right(0);
+        assert_eq!(ids(a), original);
+    });
+}
