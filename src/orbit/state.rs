@@ -457,6 +457,12 @@ impl SecondaryPane {
             AcpEvent::PlanUpdate(entries) => {
                 self.plan = entries;
             }
+            AcpEvent::PermissionResolved(rpc_id) => {
+                self.permission_queue.retain(|req| req.rpc_id != rpc_id);
+                if self.pending_permission.as_ref().is_some_and(|req| req.rpc_id == rpc_id) {
+                    self.pending_permission = self.permission_queue.pop_front();
+                }
+            }
             AcpEvent::PermissionRequested(req) => {
                 if self.pending_permission.is_none() {
                     self.pending_permission = Some(req);
@@ -2172,6 +2178,7 @@ impl AppState {
             }
             AcpEvent::ClaudeRateLimit(_) => {}
             AcpEvent::ShellFinished { id, markdown } => crate::orbit::shell_run::finish(self, id, markdown),
+            AcpEvent::PermissionResolved(rpc_id) => self.drop_permission(&rpc_id),
             AcpEvent::PermissionRequested(req) => {
                 if self.pending_permission.is_none() {
                     self.pending_permission = Some(req);
@@ -2586,6 +2593,19 @@ impl AppState {
                 self.thought_started_at = Some(Instant::now());
             }
         }
+    }
+
+    /// Removes the card answered elsewhere (by another device), whichever place it waits in.
+    pub fn drop_permission(&mut self, rpc_id: &serde_json::Value) {
+        self.permission_queue.retain(|req| req.rpc_id != *rpc_id);
+        if self.pending_permission.as_ref().is_some_and(|req| req.rpc_id == *rpc_id) {
+            self.advance_permission_queue();
+        }
+    }
+
+    /// A model is still loading: the status the local backend (or a linked bridge's `acp:phase`) reports.
+    pub fn launching(&self) -> bool {
+        self.local_status.as_deref().is_some_and(|status| status.starts_with("Launching"))
     }
 
     pub fn advance_permission_queue(&mut self) {

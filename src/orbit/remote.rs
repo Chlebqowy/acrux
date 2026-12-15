@@ -1698,7 +1698,7 @@ fn phone_session(session: &Value) -> Option<SessionSummary> {
 
 fn dispatch_phone_bridge_event(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
     let kind = msg.get("type").and_then(Value::as_str).unwrap_or_default();
-    if matches!(kind, "acp:update" | "acp:prompt_started" | "acp:prompt_finished" | "acp:permission_request")
+    if matches!(kind, "acp:update" | "acp:prompt_started" | "acp:prompt_finished" | "acp:permission_request" | "acp:phase")
         && let Some(id) = msg.get("sessionId").or_else(|| msg.pointer("/permission/sessionId")).and_then(Value::as_str)
         && !id.is_empty()
     {
@@ -1861,6 +1861,17 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
                 }));
             }
         }
+        // Another device answered the card.
+        "acp:permission_resolved" => {
+            if let Some(rpc_id) = msg.get("rpcId") {
+                let _ = tx.send(AcpEvent::PermissionResolved(rpc_id.clone()));
+            }
+        }
+        // A local model is loading, then thinking (mobile shows the same two states).
+        "acp:phase" => {
+            let status = if msg["phase"] == "launching" { "Launching…" } else { "Thinking…" };
+            let _ = tx.send(AcpEvent::LocalStatus(status.to_owned()));
+        }
         "acp:prompt_finished" => {
             let stop_reason = msg
                 .get("stopReason")
@@ -1992,6 +2003,15 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         assert!(RemotePhoneClient::connect(&server.lan_url, &token, Some(&server.fingerprint), tx).await.is_err());
         server.stop().await;
+    }
+
+    #[test]
+    fn a_card_answered_elsewhere_goes_and_the_phase_shows_launching() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        dispatch_phone_bridge_event(&json!({"type": "acp:permission_resolved", "rpcId": 7, "outcome": "allowed"}), &tx);
+        assert!(matches!(rx.try_recv(), Ok(AcpEvent::PermissionResolved(id)) if id == json!(7)));
+        dispatch_phone_bridge_event(&json!({"type": "acp:phase", "sessionId": "s1", "phase": "launching"}), &tx);
+        assert!(matches!(rx.try_recv(), Ok(AcpEvent::PeerUpdate { id, event }) if id == "s1" && matches!(*event, AcpEvent::LocalStatus(ref m) if m.starts_with("Launching"))));
     }
 
     #[test]

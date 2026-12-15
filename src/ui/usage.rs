@@ -113,7 +113,7 @@ impl UsageNoticeState {
             t: &t.fx,
             frost: look.frost,
             busy: s.turn_active,
-            launching: false,
+            launching: s.launching(),
             fx: Fx::at(look.clock, Fx::mode(&ctx)),
         };
 

@@ -81,6 +81,8 @@ pub enum AcpEvent {
     /// Claude Code `rate_limit_event.rate_limit_info` JSON payload.
     ClaudeRateLimit(Value),
     PermissionRequested(PermissionRequest),
+    /// Another device answered a permission card (`acp:permission_resolved`, by `rpcId`).
+    PermissionResolved(Value),
     PromptFinished {
         stop_reason: String,
     },

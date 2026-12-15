@@ -242,7 +242,7 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     let focused = field_enabled && ui.memory(|m| m.has_focus(id));
     // Mobile's `agent_line`.
     let line = alpha(t.fx.agent[1], 0.45);
-    let env = Env { t: &t.fx, frost: look.frost, busy: s.turn_active, launching: false, fx: Fx::at(look.clock, Fx::mode(ui.ctx())) };
+    let env = Env { t: &t.fx, frost: look.frost, busy: s.turn_active, launching: s.launching(), fx: Fx::at(look.clock, Fx::mode(ui.ctx())) };
     fx::composer(ui.painter(), rect, &env, focused.then_some(line));
 
     let inner = rect.shrink(S2);
