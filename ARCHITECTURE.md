@@ -163,6 +163,10 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
                     `view.rs`, `mod.rs`). `commands.rs` is micro's command bar (Tab completes,
                     Up/Down history; micro action names also work; `term [cmd]` opens the shell bar (or runs cmd)).
+                    `splits.rs` propagates edits between views at frame and focus boundaries.
+                    `history.rs` shares immutable undo snapshots with a 32 MiB budget and
+                    retains at least one undo step. `persistence.rs` preserves line endings
+                    and commits Save As destinations after a successful write.
                     `protection.rs` guards open, reload, pane and tab closure and app exit.
                     Save first or use `> discard` to restore the saved buffer.
                     Messages show in a glass info line above the status bar (cleared by the next key), not as toasts. Hex is its own tab (`EditorState::hex_tab`,

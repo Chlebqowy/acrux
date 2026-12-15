@@ -408,6 +408,24 @@ impl HexEditorState {
         }
     }
 
+    /// Update the document without moving this view's cursor or changing its input side.
+    pub(super) fn mirror(&mut self, source: &Self) {
+        if self.bytes != source.bytes {
+            self.bytes.clone_from(&source.bytes);
+            self.clamp_cursor();
+            self.anchor = None;
+            self.pending_nibble = None;
+            self.synced_cursor = None;
+            self.sync_inputs();
+        }
+        if self.saved != source.saved {
+            self.saved.clone_from(&source.saved);
+        }
+        if !self.history.same_revision(&source.history) {
+            self.history.clone_from(&source.history);
+        }
+    }
+
     pub fn mark_saved(&mut self) {
         self.saved = self.bytes.clone();
     }

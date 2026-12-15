@@ -23,7 +23,7 @@ pub const HEX_COMMANDS: &[&str] = &[
 
 /// Whether an info message is an error (shown red in the info bar).
 pub fn is_error(msg: &str) -> bool {
-    ["Could not", "Unknown", "Usage", "No match", "Save changes", "Only one", "Not ", "Invalid", "Failed", "No file"]
+    ["Unsaved", "Wait for", "Could not", "Unknown", "Usage", "No match", "Save changes", "Only one", "Not ", "Invalid", "Failed", "No file"]
         .iter()
         .any(|p| msg.starts_with(p))
 }

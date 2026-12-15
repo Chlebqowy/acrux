@@ -432,7 +432,7 @@ pub fn show(
         }
     }
     if let Some(idx) = clicked_pane {
-        ed.active_pane = idx;
+        ed.select_split(idx);
     }
 
     // 5. Optional Help panel (Ctrl+G)
@@ -509,6 +509,8 @@ pub fn show(
     // 8. Floating glass status bar footer (mobile's `fx::composer` bottom bar), drawn last so
     // panels that don't fit a short window go under it instead of pushing it out.
     show_status_bar(ui, footer, ed, t, frost, base_id);
+
+    ed.sync_splits();
 
     // Messages go to the info bar, not a toast.
     if let Some(msg) = toast.take() {

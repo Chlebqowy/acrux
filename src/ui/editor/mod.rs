@@ -10,6 +10,7 @@ mod history;
 mod persistence;
 mod protection;
 mod remote;
+mod splits;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -88,6 +89,7 @@ type PendingGitBaseline = Arc<Mutex<Option<(String, Option<String>)>>>;
 #[derive(Debug, Clone)]
 pub struct EditorPane {
     pub id: u64,
+    document: Arc<()>,
     pub open_path: Option<String>,
     pub mode: EditorMode,
     pub saved_content: String,
@@ -125,6 +127,7 @@ impl EditorPane {
     pub fn new(id: u64, settings: &MicroSettings) -> Self {
         Self {
             id,
+            document: Arc::new(()),
             open_path: None,
             mode: EditorMode::Visual,
             saved_content: String::new(),
@@ -754,8 +757,17 @@ impl EditorState {
         if self.active().protected().is_some() {
             return;
         }
+        self.sync_splits();
         let mode = self.file_mode();
-        self.active_mut().load_file(path, mode);
+        let already_open = self.panes.iter().position(|pane| pane.open_path.as_deref().map(Path::new) == Some(path));
+        if let Some(index) = already_open.filter(|&index| index != self.active_pane) {
+            self.select_split(index);
+        } else {
+            if already_open.is_none() {
+                self.active_mut().document = Arc::new(());
+            }
+            self.active_mut().load_file(path, mode);
+        }
         if let Some(remote) = self.active_mut().remote.as_mut() {
             remote.goto = line;
         } else if let Some(ln) = line {
@@ -767,54 +779,11 @@ impl EditorState {
         }
     }
 
-    pub fn split_pane(&mut self, vertical: bool, path: Option<&Path>) {
-        self.split_vertical = vertical;
-        let id = self.next_pane_id;
-        self.next_pane_id += 1;
-        let mut pane = EditorPane::new(id, &self.settings);
-        pane.remote = self.active().remote.as_ref().map(remote::PaneRemote::fresh);
-        if let Some(p) = path {
-            pane.load_file(p, self.file_mode());
-        } else if self.hex_tab {
-            let active = self.active();
-            pane.open_path = active.open_path.clone();
-            pane.mode = EditorMode::Hex;
-            pane.hex = active.hex.clone();
-            pane.unreadable = active.unreadable;
-            pane.file_error = active.file_error.clone();
-        } else if let Some(cur_path) = self.active().open_path.clone() {
-            pane.open_path = Some(cur_path);
-            pane.endings = self.active().endings.clone();
-            pane.saved_content = self.active().saved_content.clone();
-            pane.git_baseline = self.active().git_baseline.clone();
-            pane.draft = self.active().draft.clone();
-            pane.unreadable = self.active().unreadable;
-            pane.file_error = self.active().file_error.clone();
-            pane.history = self.active().history.clone();
-        }
-        let at = (self.active_pane + 1).min(self.panes.len());
-        self.panes.insert(at, pane);
-        self.active_pane = at;
-    }
-
-    pub fn next_split(&mut self) {
-        if self.panes.len() > 1 {
-            self.active_pane = (self.active_pane + 1) % self.panes.len();
-            self.active_mut().focus_editor = true;
-        }
-    }
-
-    pub fn prev_split(&mut self) {
-        if self.panes.len() > 1 {
-            self.active_pane = (self.active_pane + self.panes.len() - 1) % self.panes.len();
-            self.active_mut().focus_editor = true;
-        }
-    }
-
     pub fn close_active_pane(&mut self) -> Option<String> {
         if let Some(reason) = self.active().protected() {
             return Some(reason);
         }
+        self.sync_splits();
         if self.panes.len() > 1 {
             self.panes.remove(self.active_pane);
             self.active_pane = self.active_pane.min(self.panes.len() - 1);

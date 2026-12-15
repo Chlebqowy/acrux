@@ -26,6 +26,12 @@ pub struct PaneRemote {
 }
 
 impl PaneRemote {
+    pub(super) fn move_request_to(&mut self, target: &mut Self) {
+        if self.pending.is_none() { return; }
+        target.pending = self.pending.take();
+        target.goto = self.goto.take();
+    }
+
     pub(super) fn saving(&self) -> bool {
         matches!(self.pending, Some((_, Io::Write { .. })))
     }
@@ -155,8 +161,14 @@ impl EditorState {
     pub(super) fn poll_remote(&mut self) -> Option<String> {
         let mut toast = None;
         let mut output = None;
-        for pane in &mut self.panes {
+        for index in 0..self.panes.len() {
+            let pane = &mut self.panes[index];
+            let pending = pane.remote.as_ref().is_some_and(|r| r.pending.is_some());
             toast = pane.poll_remote().or(toast);
+            if pending && pane.remote.as_ref().is_some_and(|r| r.pending.is_none()) {
+                self.sync_document(index);
+            }
+            let pane = &mut self.panes[index];
             if let Some(remote) = pane.remote.as_mut()
                 && let Some(result) = remote.shell.as_ref().and_then(|(reply, _)| reply.take())
                 && let Some((_, line)) = remote.shell.take()

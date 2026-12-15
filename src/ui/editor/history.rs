@@ -16,6 +16,14 @@ impl<T: AsRef<[u8]> + Clone + Eq> History<T> {
         Self { entries: VecDeque::from([Arc::new(value)]), cursor: 0 }
     }
 
+    pub fn same_revision(&self, other: &Self) -> bool {
+        match (self.entries.get(self.cursor), other.entries.get(other.cursor)) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     pub fn record(&mut self, value: &T) {
         if self.entries.get(self.cursor).is_some_and(|entry| **entry == *value) {
             return;
