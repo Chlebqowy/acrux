@@ -4,12 +4,16 @@
 //!
 //! Shape: `{calls, files, badLines, badFiles}`, each call `{timestamp (seconds), provider,
 //! project, sessionId, title, model, inputTokens, cacheWrite5mTokens, cacheWrite1hTokens,
-//! cacheReadTokens, outputTokens, thinkingTokens, webSearches, fast}`. Optional extras
-//! (categories, subagents, hourly data) are added in [`extras`], so older phones still work.
+//! cacheReadTokens, outputTokens, thinkingTokens, webSearches, fast, agent?}` and
+//! `agents?: [{id, sub, type, description, category, categorySource, depth}]` (only agents with
+//! calls; a call's `agent` indexes that list). Both are optional, so older phones still work;
+//! further optional fields (hourly data) go in [`extras`].
+
+use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-use crate::telemetry::data::{ClaudeData, Provider, load_default};
+use crate::telemetry::data::{Agent, ClaudeData, Provider, load_default};
 
 /// The reply for this computer's transcripts. Blocking (reads every transcript), so call it
 /// from `spawn_blocking`.
@@ -20,13 +24,21 @@ pub fn reply() -> Value {
 fn report(data: &ClaudeData) -> Value {
     let mut calls: Vec<&_> = data.calls.iter().collect();
     calls.sort_by_key(|call| call.t);
+    // The agents that have calls, in the order their first call comes.
+    let mut agents: Vec<Value> = Vec::new();
+    let mut index: HashMap<u32, usize> = HashMap::new();
     let calls: Vec<Value> = calls
         .into_iter()
         .filter_map(|call| {
             let agent = data.agents.get(call.agent as usize)?;
             let session = data.sessions.get(agent.session as usize)?;
             let provider = provider_name(session.provider)?;
+            let slot = *index.entry(call.agent).or_insert_with(|| {
+                agents.push(agent_json(agent));
+                agents.len() - 1
+            });
             Some(json!({
+                "agent": slot,
                 "timestamp": call.t,
                 "provider": provider,
                 "project": session.project,
@@ -47,11 +59,24 @@ fn report(data: &ClaudeData) -> Value {
     let mut reply = Map::new();
     reply.insert("type".into(), json!("usage:analytics"));
     reply.insert("calls".into(), Value::Array(calls));
+    reply.insert("agents".into(), Value::Array(agents));
     reply.insert("files".into(), json!(data.files));
     reply.insert("badLines".into(), json!(data.bad_lines));
     reply.insert("badFiles".into(), json!(data.bad_files));
     extras(data, &mut reply);
     Value::Object(reply)
+}
+
+fn agent_json(agent: &Agent) -> Value {
+    json!({
+        "id": agent.id,
+        "sub": agent.sub,
+        "type": agent.agent_type,
+        "description": agent.description,
+        "category": agent.category,
+        "categorySource": agent.category_source,
+        "depth": agent.depth,
+    })
 }
 
 /// Fields beyond the committed shape (categories, subagents, hourly data) go here.
@@ -95,6 +120,12 @@ mod tests {
         let calls = out["calls"].as_array().unwrap();
         assert_eq!(calls.iter().map(|c| c["timestamp"].as_i64().unwrap()).collect::<Vec<_>>(), [10, 20]);
         assert_eq!(calls[0]["provider"], "claude");
+        // Only agents with calls (the Direct API one has none left) are listed, and `agent` indexes them.
+        let agents = out["agents"].as_array().unwrap();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(calls.iter().map(|c| c["agent"].as_u64()).collect::<Vec<_>>(), [Some(0), Some(0)]);
+        assert_eq!((agents[0]["type"].as_str(), agents[0]["categorySource"].as_str(), agents[0]["depth"].as_u64()), (Some(""), Some("agent type"), Some(0)));
+        assert_eq!((agents[0]["sub"].as_bool(), agents[0]["id"].as_str()), (Some(false), Some("a")));
         assert_eq!(calls[0]["model"], "claude-x");
         assert_eq!((calls[0]["inputTokens"].as_u64(), calls[0]["cacheWrite5mTokens"].as_u64(), calls[0]["fast"].as_bool()), (Some(5), Some(2), Some(true)));
         assert_eq!((out["files"].as_u64(), out["badLines"].as_u64(), out["badFiles"].as_u64()), (Some(4), Some(1), Some(0)));
