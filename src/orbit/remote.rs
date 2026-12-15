@@ -17,6 +17,7 @@ mod test_loopback;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
+mod analytics;
 mod auth;
 pub mod devices;
 pub mod pair;
@@ -974,6 +975,10 @@ async fn run_ws_session(
                                 let msg = msg.clone();
                                 let done = tokio::task::spawn_blocking(move || config_repo::handle(&msg)).await;
                                 reply(done.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
+                            }
+                            "usage:analytics" => {
+                                let report = tokio::task::spawn_blocking(analytics::reply).await;
+                                reply(report.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
                             }
                             "editor:config" => reply(editor_info::config()),
                             "file:baseline" => {
