@@ -346,7 +346,7 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
                 close(acrux);
                 return;
             }
-            skills::refresh(&mut acrux.menus, &state);
+            skills::refresh(acrux, &state);
             if arrows(ui, &mut index, skills::rows(&acrux.menus).len()) {
                 acrux.menus.reveal = true;
                 acrux.overlay = Overlay::Skills { index };

@@ -21,6 +21,7 @@ mod analytics;
 mod auth;
 pub mod devices;
 pub mod pair;
+pub mod peer_skills;
 pub mod peers;
 pub(crate) mod diagnostics;
 mod config_repo;

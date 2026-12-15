@@ -7,6 +7,7 @@ use egui::{Align, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use super::super::tip::Tip;
 use super::touched::{self, Changed};
 use super::{Kind, parts};
+use crate::orbit::remote::peer_skills::{Fetch, Loaded};
 use crate::orbit::skills::discover;
 use crate::orbit::state::{AppState, StreamItem, ToolCallRecord};
 use crate::ui::icons::Icon;
@@ -28,11 +29,23 @@ pub struct Panel {
     reveal: bool,
     /// The agent's skill names, read when the card opened.
     known: Vec<String>,
+    /// On a peer tab the names are asked of the linked computer, and arrive later.
+    asking: Option<Fetch>,
+    /// Why the skills can't be told (the linked computer didn't answer).
+    note: Option<String>,
 }
 
 pub fn open(acrux: &mut Acrux, s: &AppState, whole: bool) {
-    let known = discover(s.backend, &s.cwd).into_iter().map(|k| k.name).collect();
-    acrux.reading.panel = Some(Panel { whole, known, ..Panel::default() });
+    let mut panel = Panel { whole, ..Panel::default() };
+    if s.remote_peer {
+        match acrux.tab_link(s) {
+            Some(link) => panel.asking = Some(Fetch::start(&link, s.backend, &s.cwd)),
+            None => panel.note = Some("This tab isn't linked to a computer".to_owned()),
+        }
+    } else {
+        panel.known = discover(s.backend, &s.cwd).into_iter().map(|k| k.name).collect();
+    }
+    acrux.reading.panel = Some(panel);
 }
 
 /// What the card lists: (scope, skills, files). A tool call is its own scope; anything else
@@ -145,6 +158,19 @@ pub(super) fn keys(ui: &Ui, acrux: &mut Acrux, s: &AppState) {
 pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
     let Some(mut panel) = acrux.reading.panel.take() else { return };
     let t = acrux.tokens.clone();
+    if let Some(fetch) = panel.asking.as_mut() {
+        match fetch.poll().clone() {
+            Loaded::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(500)),
+            Loaded::Ready(found) => {
+                panel.known = found.into_iter().map(|k| k.name).collect();
+                panel.asking = None;
+            }
+            Loaded::Failed(why) => {
+                panel.note = Some(why);
+                panel.asking = None;
+            }
+        }
+    }
     let (scope, skills, files) = content(acrux, s, &panel);
     panel.index = panel.index.min(files.len().saturating_sub(1));
     let width = WIDTH.min(area.width() - 2.0 * S2);
@@ -166,7 +192,11 @@ pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
                 ui.spacing_mut().item_spacing = vec2(S2, 4.0);
                 header(ui, &mut panel, scope, &mut close, &t);
                 heading(ui, &format!("Skills  {}", skills.len()), &t);
-                if skills.is_empty() {
+                if panel.asking.is_some() {
+                    ui.label(TEXT.rich("Asking the linked computer for its skills…").color(t.ink(Ink::Muted)));
+                } else if let Some(note) = panel.note.as_deref().filter(|_| skills.is_empty()) {
+                    ui.add(egui::Label::new(TEXT.rich(note).color(t.ink(Ink::Muted))).wrap());
+                } else if skills.is_empty() {
                     ui.label(TEXT.rich("No skill used").color(t.ink(Ink::Muted)));
                 } else {
                     ui.add(egui::Label::new(CODE_LINE.rich(skills.join(", ")).color(t.accent_strong)).wrap());

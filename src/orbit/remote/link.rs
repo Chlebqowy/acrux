@@ -89,6 +89,11 @@ impl Reply {
         Self(Arc::new(Mutex::new(rx)))
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_receiver(rx: std_mpsc::Receiver<Result<Value, String>>) -> Self {
+        Self(Arc::new(Mutex::new(rx)))
+    }
+
     /// The reply, once; `None` while it is still coming.
     pub fn take(&self) -> Option<Result<Value, String>> {
         match self.0.lock().map(|rx| rx.try_recv()) {
