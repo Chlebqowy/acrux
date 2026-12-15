@@ -700,6 +700,11 @@ fn candidate_paths(filename: &str) -> Vec<PathBuf> {
     out
 }
 
+/// The text of the first readable `settings.json` / `bindings.json` (as the editor looks for it).
+pub fn raw_text(filename: &str) -> Option<String> {
+    candidate_paths(filename).iter().find_map(|path| std::fs::read_to_string(path).ok())
+}
+
 /// Strips `//` comments, `/* ... */` comments, and trailing commas before `}` or `]`
 /// while preserving string literals (micro's relaxed JSON format).
 pub fn strip_jsonc(input: &str) -> String {

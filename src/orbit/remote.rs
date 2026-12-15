@@ -22,6 +22,7 @@ pub mod devices;
 pub mod pair;
 pub mod peers;
 pub(crate) mod diagnostics;
+mod editor_info;
 mod files;
 pub mod hello;
 pub mod link;
@@ -967,6 +968,13 @@ async fn run_ws_session(
                                     cancelled,
                                 });
                                 reply(json!({ "type": "permission:ack", "ok": true }));
+                            }
+                            "editor:config" => reply(editor_info::config()),
+                            "file:baseline" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let msg = msg.clone();
+                                let found = tokio::task::spawn_blocking(move || editor_info::baseline(&msg, &workspace)).await;
+                                reply(found.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
                             }
                             "skills:list" => {
                                 let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
