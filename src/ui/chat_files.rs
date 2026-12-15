@@ -312,7 +312,7 @@ fn js_string(obj: &Value, keys: &[&str]) -> String {
 /// `file:///x` -> `/x`, `file://x` -> `x`, drop `#fragment`, trim.
 fn clean_path(raw: &str) -> String {
     let mut s = raw;
-    if s.len() >= 5 && s[..5].eq_ignore_ascii_case("file:") && s[5..].starts_with('/') {
+    if s.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:")) && s[5..].starts_with('/') {
         let rest = &s[5..];
         let slashes = rest.bytes().take_while(|&b| b == b'/').count();
         s = &rest[slashes..];
@@ -400,6 +400,14 @@ mod tests {
 
     fn tc<'a>(title: &'a str, input: &'a str, output: &'a str) -> ToolCall<'a> {
         ToolCall { title, input, output, kind: None, location: None, diff_preview: None }
+    }
+
+    #[test]
+    fn unicode_paths_need_no_byte_boundary_at_the_scheme_length() {
+        for path in ["src/日本.rs", "abcdé.txt", "a🪐.txt"] {
+            assert_eq!(clean_path(path), path);
+        }
+        assert_eq!(clean_path("FILE:///日本.rs#L1"), "/日本.rs");
     }
 
     #[test]
