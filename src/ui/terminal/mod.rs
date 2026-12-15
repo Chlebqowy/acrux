@@ -54,7 +54,7 @@ impl vt100::Callbacks for TerminalEvents {
             [b"133", b"C", ..] => self.running = true,
             [b"133", b"A" | b"D", ..] => self.running = false,
             // The parser splits at `;`, which file names may contain.
-            [b"7777", b"acrux-edit" | b"meissa-edit", path @ ..] => {
+            [b"7777", b"acrux-edit" | b"meissa-edit" | b"naron-edit" | b"orbit-edit", path @ ..] => {
                 if let Ok(path) = String::from_utf8(path.join(&b';'))
                     && !path.is_empty()
                     && !path.chars().any(char::is_control)
@@ -631,7 +631,11 @@ mod tests {
 
         s.parser.process(b"\x1b]7777;meissa-edit;m.rs\x07");
         assert_eq!(s.take_open_file().as_deref(), Some("m.rs"));
-        
+        for name in ["naron-edit", "orbit-edit"] {
+            s.parser.process(format!("\x1b]7777;{name};/tmp/{name}.rs\x07").as_bytes());
+            assert_eq!(s.take_open_file(), Some(format!("/tmp/{name}.rs")));
+        }
+
         s.parser.process(b"\x1b]7777;acrux-edit;\x07");
         assert_eq!(s.take_open_file(), None);
 
