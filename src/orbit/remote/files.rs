@@ -319,6 +319,17 @@ fn create(msg: &Value, base: &Path) -> Reply {
     Ok(json!({ "type": "fs:created", "path": target.to_string_lossy(), "kind": if is_dir { "dir" } else { "file" } }))
 }
 
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &Path) -> bool {
+    false
+}
+
 /// The folder picker's listing: sub-folders (hidden last, 120 at most), and files if asked.
 fn list_dirs(raw: &str, base: &Path, include_files: bool) -> Value {
     let cwd = resolve_dir(raw, base);
@@ -352,14 +363,28 @@ fn list_dirs(raw: &str, base: &Path, include_files: bool) -> Value {
         "dirs": dirs.iter().map(|n| item(n)).collect::<Vec<_>>(),
     });
     if include_files {
-        let mut files: Vec<String> = entries
+        let mut files: Vec<_> = entries
             .iter()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || (t.is_symlink() && !e.path().is_dir())))
-            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e))
             .collect();
-        files.sort_by_cached_key(|n| n.to_lowercase());
+        files.sort_by_cached_key(|(n, _)| n.to_lowercase());
         files.truncate(300);
-        reply["files"] = Value::Array(files.iter().map(|n| item(n)).collect());
+        // `link` and `exec` pick the LS_COLORS type of the phone's file list (the bridge's `fileEntry`).
+        let rows: Vec<Value> = files
+            .iter()
+            .map(|(name, entry)| {
+                let mut row = item(name);
+                if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                    row["link"] = json!(true);
+                } else if is_executable(&entry.path()) {
+                    row["exec"] = json!(true);
+                }
+                row
+            })
+            .collect();
+        reply["lsColors"] = json!(std::env::var("LS_COLORS").unwrap_or_default());
+        reply["files"] = Value::Array(rows);
     }
     reply
 }
@@ -390,6 +415,24 @@ mod tests {
         assert_eq!(bytes["contentBase64"], "aGk=");
         let listing = call(json!({ "type": "fs:list_dirs", "path": "", "includeFiles": true }), &ws).unwrap();
         assert_eq!(listing["dirs"][0]["name"], "sub");
+        assert!(listing["lsColors"].is_string());
+        let _ = fs::remove_dir_all(ws);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn listing_flags_links_and_executables() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let ws = dir("flags");
+        fs::write(ws.join("plain"), "x").unwrap();
+        fs::write(ws.join("run.sh"), "x").unwrap();
+        fs::set_permissions(ws.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(ws.join("plain"), ws.join("ln")).unwrap();
+        let listing = call(json!({ "type": "fs:list_dirs", "path": "", "includeFiles": true }), &ws).unwrap();
+        let row = |name: &str| listing["files"].as_array().unwrap().iter().find(|f| f["name"] == name).unwrap().clone();
+        assert_eq!((row("ln")["link"].as_bool(), row("ln").get("exec")), (Some(true), None));
+        assert_eq!((row("run.sh")["exec"].as_bool(), row("run.sh").get("link")), (Some(true), None));
+        assert!(row("plain").get("link").is_none() && row("plain").get("exec").is_none());
         let _ = fs::remove_dir_all(ws);
     }
 
