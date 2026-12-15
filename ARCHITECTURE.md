@@ -176,11 +176,16 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     Up/Down history; micro action names also work; `term [cmd]` opens the shell bar (or runs cmd)).
                     `view/toolbar.rs` collects and applies toolbar actions. Commands and remote completions
                     return typed messages for the info bar. A queued remote save remains pending until acknowledged.
+                    Remote `wq` remembers the requesting pane ID and closes it only after the write succeeds
+                    with no further edits. `shell.rs` runs local shell commands on worker threads and wakes
+                    the UI for completion. Dismissing a result panel leaves the command running.
                     `navigation.rs` translates one-based search and goto positions to egui character indices.
                     `splits.rs` propagates edits between views at frame and focus boundaries.
                     `history.rs` shares immutable undo snapshots with a 32 MiB budget and
                     retains at least one undo step. `persistence.rs` preserves line endings
-                    and commits Save As destinations after a successful write.
+                    and commits Save As destinations after a successful write. Other documents reserve their
+                    paths across splits and tabs, including pending writes to the same linked computer.
+                    Failed reads clear the previous buffer and undo history before disabling editing.
                     `protection.rs` guards open, reload, pane and tab closure and app exit.
                     Save first or use `> discard` to restore the saved buffer.
                     Messages show in a glass info line above the status bar (cleared by the next key), not as toasts. Hex is its own tab (`EditorState::hex_tab`,
