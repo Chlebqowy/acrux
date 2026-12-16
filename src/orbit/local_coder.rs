@@ -60,6 +60,7 @@ pub fn coder_command() -> Command {
 fn tool_kind(tool: &str) -> ToolCallKind {
     match tool {
         "read_file" => ToolCallKind::Read,
+        "search" => ToolCallKind::Search,
         "write_file" | "edit_file" => ToolCallKind::Edit,
         "run_command" => ToolCallKind::Execute,
         _ => ToolCallKind::Other,
