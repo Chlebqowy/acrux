@@ -231,12 +231,23 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
             ui.ctx().request_repaint_after(left);
         }
         ui.spacing_mut().item_spacing.y = 4.0;
+        let has_rename = v.nav.rename.is_some();
         for (i, x) in sessions.iter().enumerate() {
-            let key = x.key();
             let selected = x.matches(s.backend, selected_id);
+            let row_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), SESSION_H));
+            if !ui.is_rect_visible(row_rect) && !selected && kb != Some(i) && !has_rename && armed.is_none() {
+                ui.allocate_space(vec2(ui.available_width(), SESSION_H));
+                continue;
+            }
+            let key = x.key();
             ui.push_id(&key, |ui| {
                 if let Some(rename) = v.nav.rename.as_ref().filter(|r| r.id == key) {
                     super::session_row::rename_row(ui, rename, selected, kb == Some(i), v, acts);
+                    return;
+                }
+                let is_armed = super::session_row::armed(armed, &key);
+                if !ui.is_rect_visible(row_rect) && !selected && kb != Some(i) && !is_armed {
+                    ui.allocate_space(vec2(ui.available_width(), SESSION_H));
                     return;
                 }
                 let entry = Row {
@@ -251,9 +262,8 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                     tag: (v.world(x.backend).soft_grad(), v.world(x.backend).accent_strong),
                     age: &x.updated_at,
                 };
-                let is_armed = super::session_row::armed(armed, &key);
                 let r = super::session_row::session_row(ui, &key, entry, selected, is_armed, kb == Some(i), v, acts);
-                if !s.remote_peer {
+                if !s.remote_peer && ui.is_rect_visible(r.rect) {
                     session_tab_menu(&r, x, acts);
                 }
                 let r = if r.hovered() && !r.context_menu_opened() {

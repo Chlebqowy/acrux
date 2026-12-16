@@ -363,9 +363,9 @@ fn input_surface(ui: &Ui, t: &Tokens, theme: ThemeMode, area: Rect, focus_line: 
     if let Some(line) = focus_line {
         let bw = if t.surface.paper_trim { t.surface.border_subtle } else { 1.0 };
         let col = if t.surface.paper_trim { t.fx.border_strong } else { line };
-        fx::ring(ui.painter(), area, r, bw, |_| col);
+        ui.painter().rect_stroke(area, r, egui::Stroke::new(bw, col), egui::StrokeKind::Inside);
     } else if t.surface.paper_trim {
-        fx::ring(ui.painter(), area, r, 1.0, |_| t.fx.border);
+        ui.painter().rect_stroke(area, r, egui::Stroke::new(1.0, t.fx.border), egui::StrokeKind::Inside);
     }
     area.shrink2(vec2(FIELD_INSET, 1.0))
 }
@@ -393,7 +393,7 @@ fn send_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, label: &str, stop: b
                 (1.0, fx::mix(alpha(e2, 0.12), alpha(e2, 0.20), h)),
             ];
             fx::fill_rrect(&painter, rect, r, fx::Fill::Linear(120.0, &stops));
-            fx::ring(&painter, rect, r, t.surface.border_subtle, |_| alpha(d, 0.4));
+            painter.rect_stroke(rect, r, egui::Stroke::new(t.surface.border_subtle, alpha(d, 0.4)), egui::StrokeKind::Inside);
             paint_icon(&painter, Icon::Stop, rect.center(), 16.0, d);
         } else {
             if enabled {

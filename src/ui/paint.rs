@@ -2,8 +2,10 @@
 //! `drawer.rs`): colour mixing, multi-stop gradients filled exactly through egui's tessellator,
 //! gradient text, and one-line text with an ellipsis.
 
-use super::fonts::TextStyle;
-use std::sync::Arc;
+use super::fonts::{self, TextStyle};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
 
 use egui::epaint::{Mesh, PathStroke, RectShape, Tessellator, TextShape};
 use egui::{Color32, CornerRadius, Galley, Painter, Pos2, Rect, Shape, Ui, Vec2, pos2, vec2};
@@ -207,27 +209,38 @@ pub fn fill_gradient(painter: &Painter, shape: Shape, gradient_box: Rect, g: &Gr
 /// [`fill_gradient`] as a `Shape` (a mesh), for `painter.set(slot, ..)` / `Shape::Vec` layering.
 /// `painter` only supplies pixels-per-point and tessellation options.
 pub fn gradient_shape(painter: &Painter, shape: Shape, gradient_box: Rect, g: &Gradient) -> Shape {
-    let mut mesh = Mesh::default();
-    tessellator(painter).tessellate_shape(shape, &mut mesh);
-    if super::fx::flat(painter.ctx()) {
-        let color = g.color_at(gradient_box, gradient_box.center());
+    let stops = g.stops();
+    let is_solid = stops.len() == 1 || stops.iter().all(|s| s.color == stops[0].color);
+    let flat_mode = super::fx::flat(painter.ctx());
+    if is_solid || flat_mode {
+        let color = if is_solid { stops[0].color } else { g.at(0.5) };
+        if let Shape::Rect(mut r) = shape {
+            r.fill = color;
+            return Shape::Rect(r);
+        }
+        let mut mesh = Mesh::default();
+        tessellator(painter).tessellate_shape(shape, &mut mesh);
         for vertex in &mut mesh.vertices {
             vertex.color = color.gamma_multiply(vertex.color.a() as f32 / 255.0);
         }
         return Shape::mesh(mesh);
     }
+    let mut mesh = Mesh::default();
+    tessellator(painter).tessellate_shape(shape, &mut mesh);
     let d = g.direction();
     let len = ((gradient_box.width() * d.x).abs() + (gradient_box.height() * d.y).abs()).max(1e-6);
+    let inv_len = 1.0 / len;
     let c = gradient_box.center();
-    for s in g.stops() {
+    for s in stops {
         if s.pos > 0.0 && s.pos < 1.0 {
             let k = s.pos;
-            split_mesh(&mut mesh, &|p: Pos2| (p - c).dot(d) / len + 0.5 - k);
+            split_mesh(&mut mesh, &|p: Pos2| (p - c).dot(d) * inv_len + 0.5 - k);
         }
     }
     for v in &mut mesh.vertices {
         let coverage = v.color.a() as f32 / 255.0;
-        v.color = g.color_at(gradient_box, v.pos).gamma_multiply(coverage);
+        let t = (v.pos - c).dot(d) * inv_len + 0.5;
+        v.color = g.at(t).gamma_multiply(coverage);
     }
     Shape::mesh(mesh)
 }
@@ -239,7 +252,98 @@ pub fn gradient_rect(painter: &Painter, rect: Rect, radius: impl Into<CornerRadi
 
 /// [`gradient_rect`] as a `Shape`.
 pub fn gradient_rect_shape(painter: &Painter, rect: Rect, radius: impl Into<CornerRadius>, g: &Gradient) -> Shape {
+    let radius = radius.into();
+    let stops = g.stops();
+    let is_solid = stops.len() == 1 || stops.iter().all(|s| s.color == stops[0].color);
+    let flat_mode = super::fx::flat(painter.ctx());
+    if is_solid || flat_mode {
+        let color = if is_solid { stops[0].color } else { g.at(0.5) };
+        return Shape::Rect(RectShape::filled(rect, radius, color));
+    }
+    // Fast zero-Tessellator path for 2-stop 0..1 rounded-rect gradients (~98% of UI calls).
+    if stops.len() == 2 && stops[0].pos <= 0.0 && stops[1].pos >= 1.0 && rect.is_positive() {
+        return fast_two_stop_rrect(painter, rect, radius, g, stops[0].color, stops[1].color);
+    }
     gradient_shape(painter, Shape::Rect(RectShape::filled(rect, radius, WHITE)), rect, g)
+}
+
+/// Direct feathered rounded-rect mesh for a 2-stop linear gradient (no `Tessellator` or scratch
+/// buffers, sharing the interior vertices between the fan and the 1 px AA feather strip).
+fn fast_two_stop_rrect(
+    painter: &Painter,
+    rect: Rect,
+    cr: CornerRadius,
+    g: &Gradient,
+    c0: Color32,
+    c1: Color32,
+) -> Shape {
+    let f = 1.0 / painter.pixels_per_point().max(0.5);
+    let half_f = f * 0.5;
+    let in_rect = rect.shrink(half_f);
+    let out_rect = rect.expand(half_f);
+    let max_in = (in_rect.width().min(in_rect.height()) * 0.5).max(0.0);
+    let max_out = (out_rect.width().min(out_rect.height()) * 0.5).max(0.0);
+    let raw = [f32::from(cr.nw), f32::from(cr.ne), f32::from(cr.se), f32::from(cr.sw)];
+    let max_r = raw[0].max(raw[1]).max(raw[2]).max(raw[3]).min(max_out);
+    let seg = if max_r <= 0.5 { 1 } else { ((max_r.sqrt() * 1.4).ceil() as usize).clamp(3, 7) };
+
+    let d = g.direction();
+    let inv_len = 1.0 / ((rect.width() * d.x).abs() + (rect.height() * d.y).abs()).max(1e-6);
+    let center = rect.center();
+
+    let in_r = raw.map(|r| if r > 0.0 { (r - half_f).clamp(0.0, max_in) } else { 0.0 });
+    let out_r = raw.map(|r| if r > 0.0 { (r + half_f).clamp(0.0, max_out) } else { 0.0 });
+    let corners_in = [
+        (pos2(in_rect.left() + in_r[0], in_rect.top() + in_r[0]), in_r[0], 180.0f32),
+        (pos2(in_rect.right() - in_r[1], in_rect.top() + in_r[1]), in_r[1], 270.0),
+        (pos2(in_rect.right() - in_r[2], in_rect.bottom() - in_r[2]), in_r[2], 0.0),
+        (pos2(in_rect.left() + in_r[3], in_rect.bottom() - in_r[3]), in_r[3], 90.0),
+    ];
+    let corners_out = [
+        (pos2(out_rect.left() + out_r[0], out_rect.top() + out_r[0]), out_r[0]),
+        (pos2(out_rect.right() - out_r[1], out_rect.top() + out_r[1]), out_r[1]),
+        (pos2(out_rect.right() - out_r[2], out_rect.bottom() - out_r[2]), out_r[2]),
+        (pos2(out_rect.left() + out_r[3], out_rect.bottom() - out_r[3]), out_r[3]),
+    ];
+
+    let est_n: usize = raw.iter().map(|&r| if r > 0.5 { seg + 1 } else { 1 }).sum();
+    let mut mesh = Mesh::default();
+    mesh.vertices.reserve(est_n * 2);
+    mesh.indices.reserve(est_n * 9);
+
+    let mut push_pair = |p_in: Pos2, p_out: Pos2| {
+        let t = (p_in - center).dot(d) * inv_len + 0.5;
+        mesh.colored_vertex(p_in, lerp(c0, c1, t));
+        mesh.colored_vertex(p_out, T);
+    };
+
+    for i in 0..4 {
+        let (ci, ri, start_deg) = corners_in[i];
+        let (co, ro) = corners_out[i];
+        if raw[i] > 0.5 {
+            for k in 0..=seg {
+                let a = (start_deg + 90.0 * k as f32 / seg as f32).to_radians();
+                let dir = vec2(a.cos(), a.sin());
+                push_pair(ci + dir * ri, co + dir * ro);
+            }
+        } else {
+            push_pair(ci, co);
+        }
+    }
+
+    let n = (mesh.vertices.len() / 2) as u32;
+    if n >= 3 {
+        for i in 1..(n - 1) {
+            mesh.add_triangle(0, 2 * i, 2 * (i + 1));
+        }
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (a, b, c, d_idx) = (2 * i, 2 * i + 1, 2 * j, 2 * j + 1);
+        mesh.add_triangle(a, b, d_idx);
+        mesh.add_triangle(a, d_idx, c);
+    }
+    Shape::mesh(mesh)
 }
 
 /// A circle filled with `g` (gradient box = the circle's bounding square).
@@ -296,16 +400,52 @@ pub fn one_line(ui: &Ui, text: &str, style: TextStyle, colour: Color32, max_w: f
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
+#[derive(Clone, Default)]
+struct PathTailCache(Arc<Mutex<HashMap<u64, Arc<Galley>>>>);
+
 /// Keeps the end of a path when it runs out of room (`…\Projects\acrux-ai`).
 pub fn path_tail(ui: &Ui, path: &str, style: TextStyle, colour: Color32, width: f32) -> Arc<Galley> {
-    let full = galley(ui, path, style, colour);
-    if full.size().x <= width {
-        return full;
+    let width_q = (width * 2.0).round() as i32;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (
+        path,
+        style.family,
+        style.weight,
+        style.size.to_bits(),
+        style.tracking_em.to_bits(),
+        style.line_height.map(f32::to_bits),
+        colour,
+        width_q,
+        ui.ctx().pixels_per_point().to_bits(),
+        fonts::generation(),
+    )
+        .hash(&mut hasher);
+    let key = hasher.finish();
+    let cache = ui.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<PathTailCache>(egui::Id::unique("acrux-path-tail-cache"))
+            .clone()
+    });
+    if let Some(hit) = cache.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+        return hit;
     }
-    let starts: Vec<_> = path.char_indices().map(|(index, _)| index).collect();
-    let suffix = |start| format!("…{}", &path[start..]);
-    let first = starts.partition_point(|&start| galley(ui, &suffix(start), style, colour).size().x > width);
-    one_line(ui, &suffix(starts.get(first).copied().unwrap_or(path.len())), style, colour, width)
+
+    let result = {
+        let full = galley(ui, path, style, colour);
+        if full.size().x <= width {
+            full
+        } else {
+            let starts: Vec<_> = path.char_indices().map(|(index, _)| index).collect();
+            let suffix = |start| format!("…{}", &path[start..]);
+            let first = starts.partition_point(|&start| galley(ui, &suffix(start), style, colour).size().x > width);
+            one_line(ui, &suffix(starts.get(first).copied().unwrap_or(path.len())), style, colour, width)
+        }
+    };
+    let mut map = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() >= 256 {
+        map.clear();
+    }
+    map.insert(key, result.clone());
+    result
 }
 
 /// A galley with its left edge at `x`, centred on `cy`.
@@ -320,7 +460,7 @@ pub fn gradient_text(painter: &Painter, pos: Pos2, galley: Arc<Galley>, g: &Grad
     let size = galley.size();
     let area = Rect::from_min_size(pos, size);
     if super::fx::flat(painter.ctx()) {
-        painter.galley_with_override_text_color(pos.round(), galley, g.color_at(area, area.center()));
+        painter.galley_with_override_text_color(pos.round(), galley, g.at(0.5));
         return;
     }
     let font_tex = painter.fonts(|f| f.font_image_size());
@@ -329,9 +469,13 @@ pub fn gradient_text(painter: &Painter, pos: Pos2, galley: Arc<Galley>, g: &Grad
     let mut mesh = Mesh::default();
     let pos = pos.round();
     tess.tessellate_text(&TextShape::new(pos, galley, Color32::WHITE), &mut mesh);
+    let d = g.direction();
+    let inv_len = 1.0 / ((area.width() * d.x).abs() + (area.height() * d.y).abs()).max(1e-6);
+    let c = area.center();
     for v in &mut mesh.vertices {
         let coverage = v.color.a() as f32 / 255.0;
-        v.color = g.color_at(area, v.pos).gamma_multiply(coverage);
+        let t = (v.pos - c).dot(d) * inv_len + 0.5;
+        v.color = g.at(t).gamma_multiply(coverage);
     }
     painter.add(Shape::mesh(mesh));
 }

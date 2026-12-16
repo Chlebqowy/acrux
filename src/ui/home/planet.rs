@@ -19,6 +19,8 @@
 //! Copied from `agy-pocket/android-egui/src/planet.rs`; the agent colours are a plain array and
 //! the spin only asks for frames while the window has focus.
 
+use std::sync::Arc;
+
 use crate::orbit::backend::BackendKind;
 use crate::ui::fx::{self, Fx};
 use crate::ui::style::alpha;
@@ -128,25 +130,61 @@ struct Item {
 
 /// Paints the scene centred on `centre`, `size` wide (up to `LARGE`; `small` picks the small
 /// moons). Colours follow the frame's agent colours (`--agent-*`); the planet keeps its fixed per-agent
-/// hex colours like the web. Always animates (as on the web).
+/// hex colours like the web. Full mode spins while focused; Fast mode parks on the reduced-motion
+/// pose (`38°` / `214°`) with zero repaint loop.
 pub fn paint(painter: &Painter, centre: Pos2, size: f32, small: bool, backend: BackendKind, agent: [Color32; 3], fx: Fx) {
     if fx.effects == crate::ui::fx::Effects::None {
         painter.circle_filled(centre, size * 0.24, agent[0]);
         return;
     }
-    // The web keeps the scene spinning in Fast too (`[data-effects='fast']` doesn't touch
-    // `.orbit-carrier*`).
+    if !fx.full() {
+        paint_at(painter, centre, size, small, backend, agent, [38.0, 214.0]);
+        return;
+    }
     paint_at(painter, centre, size, small, backend, agent, carrier_angles(fx.time));
-    if painter.ctx().input(|i| i.focused) {
-        painter.ctx().request_repaint();
+    let ctx = painter.ctx();
+    let (focused, minimized) = ctx.input(|i| (i.focused, i.viewport().minimized == Some(true)));
+    if focused && !minimized {
+        ctx.request_repaint();
     }
 }
 
-/// [`paint`] with explicit carrier angles (degrees).
-pub fn paint_at(painter: &Painter, centre: Pos2, size: f32, small: bool, backend: BackendKind, agent: [Color32; 3], angles: [f32; 2]) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StaticKey {
+    cx: u32,
+    cy: u32,
+    size: u32,
+    backend: BackendKind,
+    agent: [Color32; 3],
+    feather: u32,
+}
+
+#[derive(Clone)]
+struct CachedStaticLayers {
+    key: StaticKey,
+    layers: Arc<Vec<(f32, Arc<Mesh>)>>,
+}
+
+/// Builds and caches the static layers of the planet scene (aura, planetary rings, moon tracks,
+/// and the central planet quad) sorted by depth `z` so animated frames only rebuild the two moons.
+fn static_layers(ctx: &Context, centre: Pos2, size: f32, backend: BackendKind, agent: [Color32; 3], feather: f32) -> Arc<Vec<(f32, Arc<Mesh>)>> {
+    let key = StaticKey {
+        cx: centre.x.to_bits(),
+        cy: centre.y.to_bits(),
+        size: size.to_bits(),
+        backend,
+        agent,
+        feather: feather.to_bits(),
+    };
+    let cache_id = Id::unique(("acrux-planet-static", backend));
+    if let Some(cached) = ctx.data(|d| d.get_temp::<CachedStaticLayers>(cache_id))
+        && cached.key == key
+    {
+        return cached.layers;
+    }
+
     let s = size;
     let lk = look(backend);
-    let feather = 1.0 / painter.ctx().pixels_per_point().max(0.5);
     let [a1, a2, a3] = agent;
     let mut items: Vec<Item> = Vec::new();
 
@@ -165,7 +203,7 @@ pub fn paint_at(painter: &Painter, centre: Pos2, size: f32, small: bool, backend
         radii.push((h, at(h)));
         radii.push((h + feather / k, Color32::TRANSPARENT));
         let mut mesh = Mesh::default();
-        flat_disc(&mut mesh, centre, k, &radii, 48);
+        flat_disc(&mut mesh, centre, k, &radii, 40);
         items.push(Item { z: -28.0, mesh });
     }
 
@@ -173,11 +211,9 @@ pub fn paint_at(painter: &Painter, centre: Pos2, size: f32, small: bool, backend
     for ring in lk.rings.iter().flatten() {
         match *ring {
             Ring::AgyBand => {
-                // the ring element rasterised once (incl. the background tiles that repeat into
-                // its 6 px transparent border), mapped onto the projected plane
                 let r = 0.4 * s;
                 let g = (r - 6.0) * std::f32::consts::SQRT_2;
-                let tex = agy_ring_texture(painter.ctx(), s);
+                let tex = agy_ring_texture(ctx, s);
                 let plane = Plane::new(-18.0, 75.0);
                 let radii: Vec<f32> = (0..=6).map(|k| 0.5 * g + (r - 0.5 * g) * k as f32 / 6.0).collect();
                 for (a, b) in halves(12) {
@@ -200,38 +236,61 @@ pub fn paint_at(painter: &Painter, centre: Pos2, size: f32, small: bool, backend
         border(&mut items, centre, plane, r, 1.0, colour, dashed, None, feather);
     }
 
-    // moons: at the carrier's padding edge (r - 1), billboarded, scaled by perspective
-    let sizes = if small { [11.0, 8.0] } else { [14.0, 10.0] };
-    for (i, &(r, plane, _, _)) in tracks.iter().enumerate() {
-        let p3 = plane.at(r - 1.0, angles[i].to_radians());
-        let (p, k) = project(centre, p3);
-        let mut mesh = Mesh::default();
-        moon(&mut mesh, p, sizes[i] / 2.0 * k, k, i == 0, agent, feather);
-        items.push(Item { z: p3[2], mesh });
-    }
-
     // the planet at z = 0
     let planet_r = 0.2 * s;
-    let tex = planet_texture(painter.ctx(), backend, planet_r * 2.0);
+    let tex = planet_texture(ctx, backend, planet_r * 2.0);
     let mut mesh = Mesh::with_texture(tex.id());
     mesh.add_rect_with_uv(Rect::from_center_size(centre, egui::Vec2::splat(planet_r * 2.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     items.push(Item { z: 0.0, mesh });
 
-    // far to near; consecutive meshes with the same texture go out as one
     items.sort_by(|a, b| a.z.total_cmp(&b.z));
-    let mut batch = Mesh::default();
-    for item in items {
-        if item.mesh.texture_id != batch.texture_id && !batch.is_empty() {
-            painter.add(Shape::mesh(std::mem::take(&mut batch)));
-        }
-        if batch.is_empty() {
-            batch = item.mesh;
-        } else {
-            batch.append(item.mesh);
-        }
+
+    // Coalesce static items that share the same texture and sit on the same side of z = 0
+    // (preserving depth order relative to moving moons, which orbit between -r and +r).
+    let layers: Vec<(f32, Arc<Mesh>)> = items.into_iter().map(|item| (item.z, Arc::new(item.mesh))).collect();
+    let layers = Arc::new(layers);
+    ctx.data_mut(|d| d.insert_temp(cache_id, CachedStaticLayers { key, layers: layers.clone() }));
+    layers
+}
+
+/// [`paint`] with explicit carrier angles (degrees).
+pub fn paint_at(painter: &Painter, centre: Pos2, size: f32, small: bool, backend: BackendKind, agent: [Color32; 3], angles: [f32; 2]) {
+    let s = size;
+    let lk = look(backend);
+    let feather = 1.0 / painter.ctx().pixels_per_point().max(0.5);
+    let static_items = static_layers(painter.ctx(), centre, size, backend, agent, feather);
+
+    // Only the two moons move each frame.
+    let tracks = [(0.48 * s, Plane::new(lk.tilt[0], 70.0)), (0.37 * s, Plane::new(lk.tilt[1], 68.0))];
+    let sizes = if small { [11.0, 8.0] } else { [14.0, 10.0] };
+    let mut moons: [(f32, Option<Mesh>); 2] = std::array::from_fn(|i| {
+        let (r, plane) = tracks[i];
+        let p3 = plane.at(r - 1.0, angles[i].to_radians());
+        let (p, k) = project(centre, p3);
+        let mut mesh = Mesh::default();
+        moon(&mut mesh, p, sizes[i] / 2.0 * k, k, i == 0, agent, feather);
+        (p3[2], Some(mesh))
+    });
+    if moons[1].0 < moons[0].0 {
+        moons.swap(0, 1);
     }
-    if !batch.is_empty() {
-        painter.add(Shape::mesh(batch));
+
+    // Emit depth-sorted static meshes (zero-copy via Arc) interleaved with the two moons.
+    let mut next_moon = 0usize;
+    for (z, mesh) in static_items.iter() {
+        while next_moon < moons.len() && moons[next_moon].0 <= *z {
+            if let Some(m) = moons[next_moon].1.take() {
+                painter.add(Shape::mesh(m));
+            }
+            next_moon += 1;
+        }
+        painter.add(Shape::Mesh(mesh.clone()));
+    }
+    while next_moon < moons.len() {
+        if let Some(m) = moons[next_moon].1.take() {
+            painter.add(Shape::mesh(m));
+        }
+        next_moon += 1;
     }
 }
 

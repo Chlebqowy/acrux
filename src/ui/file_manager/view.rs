@@ -384,6 +384,11 @@ pub fn show(
                 // Directories
                 for (i, d) in fm.dirs.iter().enumerate() {
                     let selected = i == fm.selected_idx;
+                    let row_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H));
+                    if !ui.is_rect_visible(row_rect) && !(selected && reveal) {
+                        ui.allocate_space(vec2(ui.available_width(), ROW_H));
+                        continue;
+                    }
                     ui.push_id(&d.path, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
@@ -418,6 +423,11 @@ pub fn show(
                 for (fi, f) in fm.files.iter().enumerate() {
                     let idx = dir_count + fi;
                     let selected = idx == fm.selected_idx;
+                    let row_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H));
+                    if !ui.is_rect_visible(row_rect) && !(selected && reveal) {
+                        ui.allocate_space(vec2(ui.available_width(), ROW_H));
+                        continue;
+                    }
                     ui.push_id(&f.path, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;

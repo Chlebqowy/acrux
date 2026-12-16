@@ -7,10 +7,10 @@
 pub use super::brackets::matching_bracket_line;
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use egui::text::LayoutJob;
-use egui::{Color32, FontId, TextFormat};
+use egui::{Color32, FontId, Galley, TextFormat, Ui};
 use syntect::easy::HighlightLines;
 use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxSet;
@@ -146,6 +146,46 @@ pub struct HighlightOpts<'a> {
     pub match_brace_line: Option<usize>,
     pub show_tabs: bool,
     pub tokens: &'a Tokens,
+}
+
+type GalleyEntry = (u64, Arc<Galley>);
+
+#[derive(Clone, Default)]
+struct GalleyCache(Arc<Mutex<Vec<GalleyEntry>>>);
+
+/// Shapes and caches the highlighted editor `Arc<Galley>` so idle/shimmering frames reuse the
+/// shaped galley directly without cloning `LayoutJob` or re-running HarfBuzz over the whole file.
+pub fn layout_editor_galley(ui: &Ui, text: &str, opts: &HighlightOpts<'_>) -> Arc<Galley> {
+    let mut h = DefaultHasher::new();
+    (text, opts.path, opts.query, opts.match_brace_line, opts.show_tabs).hash(&mut h);
+    (opts.font_size.to_bits(), opts.wrap_width.to_bits(), opts.tokens.dark).hash(&mut h);
+    (opts.tokens.text, opts.tokens.warning, opts.tokens.ramp[1], opts.tokens.muted).hash(&mut h);
+    (ui.ctx().pixels_per_point().to_bits(), fonts::generation()).hash(&mut h);
+    let key = h.finish();
+
+    let cache = ui.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<GalleyCache>(egui::Id::unique("acrux-ed-galley-cache"))
+            .clone()
+    });
+    if let Some(hit) = cache
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, g)| g.clone())
+    {
+        return hit;
+    }
+
+    let job = build_editor_layout_job(text, opts);
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let mut entries = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+    if entries.len() >= 8 {
+        entries.remove(0);
+    }
+    entries.push((key, galley.clone()));
+    galley
 }
 
 /// Builds a `LayoutJob` whose exact string equals `text` (required by `egui::TextEdit`),

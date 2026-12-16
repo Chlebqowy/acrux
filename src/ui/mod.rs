@@ -1803,7 +1803,7 @@ impl Acrux {
         }
         style::Current::install(ctx, &self.tokens, self.frost);
         if (effects == fx::Effects::Full && self.busy > 0.0) || t < 1.0 || fading {
-            ctx.request_repaint();
+            fx::request_anim_repaint(ctx, !(t < 1.0 || fading));
         }
         if let Some((_, at)) = &self.toast {
             if now - at > 4.0 {

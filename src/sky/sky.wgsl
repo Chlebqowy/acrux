@@ -27,6 +27,11 @@ struct SkyUniforms {
 @group(0) @binding(0)
 var<uniform> u: SkyUniforms;
 
+@group(1) @binding(0)
+var sky_cache_tex: texture_2d<f32>;
+@group(1) @binding(1)
+var sky_cache_sampler: sampler;
+
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -92,7 +97,11 @@ fn apply_ribbon(
         + amp * sin(uv.x * waves * TAU + ph)
         + 0.02 * sin(uv.x * 7.0 + ph * 1.7);
     let th = half_th * (0.75 + 0.25 * sin(uv.x * 4.0 + idx * 1.7 + clock * 0.1));
-    let a = alpha_end * ribbon_profile((uv.y - y) / th);
+    let off = (uv.y - y) / th;
+    if abs(off) >= 1.0 {
+        return c;
+    }
+    let a = alpha_end * ribbon_profile(off);
     if is_dark {
         return c + ramp_col * a;
     }
@@ -135,8 +144,15 @@ fn soft_sky(uv: vec2<f32>) -> vec3<f32> {
 
     for (var i = 0u; i < 6u; i = i + 1u) {
         let g = u.glow_pos[i];
-        let d = length(vec2<f32>((uv.x - g.x) * u.size.x, (uv.y - g.y) * u.size.y)) * g.z;
-        let k0 = max(1.0 - d, 0.0);
+        if g.w <= 0.0 {
+            continue;
+        }
+        let delta = vec2<f32>((uv.x - g.x) * u.size.x, (uv.y - g.y) * u.size.y) * g.z;
+        let d2 = dot(delta, delta);
+        if d2 >= 1.0 {
+            continue;
+        }
+        let k0 = 1.0 - sqrt(d2);
         let k = k0 * k0 * (3.0 - 2.0 * k0) * g.w;
         let col = u.glow_col[i].rgb;
         if is_dark {
@@ -171,16 +187,18 @@ fn fs_frost(in: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_sky(in: VsOut) -> @location(0) vec4<f32> {
-    var c = soft_sky(in.uv);
-    let gx = u32(floor(in.uv.x * u.size.x)) & 127u;
-    let gy = u32(floor(in.uv.y * u.size.y)) & 127u;
-    let ga = (floor(hash_u32(gy * 128u + gx + 99u) * 20.0) / 255.0) * u.params.y;
-    let grain_col = select(
-        vec3<f32>(40.0 / 255.0, 40.0 / 255.0, 70.0 / 255.0),
-        vec3<f32>(1.0),
-        u.mesh0.w > 0.5,
-    );
-    c = mix(c, grain_col, ga);
+    var c = textureSample(sky_cache_tex, sky_cache_sampler, in.uv).rgb;
+    if u.params.y > 0.0 {
+        let gx = u32(floor(in.uv.x * u.size.x)) & 127u;
+        let gy = u32(floor(in.uv.y * u.size.y)) & 127u;
+        let ga = (floor(hash_u32(gy * 128u + gx + 99u) * 20.0) / 255.0) * u.params.y;
+        let grain_col = select(
+            vec3<f32>(40.0 / 255.0, 40.0 / 255.0, 70.0 / 255.0),
+            vec3<f32>(1.0),
+            u.mesh0.w > 0.5,
+        );
+        c = mix(c, grain_col, ga);
+    }
     if u.size.z > 0.5 {
         c = srgb_to_linear(c);
     }

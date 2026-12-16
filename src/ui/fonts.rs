@@ -18,6 +18,14 @@
 use egui::epaint::text::{FontData, FontDefinitions, LayoutJob, TextFormat};
 use egui::{Color32, FontFamily, FontId, Ui};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static FONT_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic counter bumped whenever fonts are installed or switched (cache invalidation).
+pub fn generation() -> u64 {
+    FONT_GEN.load(Ordering::Relaxed)
+}
 
 /// CSS `font-family` token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -288,11 +296,13 @@ pub fn definitions_with_custom(custom: super::font_sets::LoadedFontSet) -> FontD
 
 /// Installs the fonts (at start, and when the choice changes).
 pub fn install(ctx: &egui::Context, system: Option<Vec<u8>>) {
+    FONT_GEN.fetch_add(1, Ordering::Relaxed);
     ctx.set_fonts(definitions(system));
 }
 
 /// Installs bundled fonts with optional PC-only custom font faces.
 pub fn install_custom(ctx: &egui::Context, custom: super::font_sets::LoadedFontSet) {
+    FONT_GEN.fetch_add(1, Ordering::Relaxed);
     ctx.set_fonts(definitions_with_custom(custom));
 }
 

@@ -312,8 +312,9 @@ pub(crate) fn show_window(
             && let Some(vr) = wrapped.rows.get(vrow)
         {
             let blink_on = !fx_now.full() || (fx_now.time % 1.2) < 0.6;
-            if fx_now.full() {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            if fx_now.full() && ui.ctx().input(|i| i.viewport().minimized != Some(true)) {
+                let until_toggle = (0.6 - (fx_now.time % 0.6)).max(0.016);
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(until_toggle));
             }
             let x = vr.slot.left + f32::from(vcol) * cell_w;
             if blink_on {
@@ -335,30 +336,66 @@ pub(crate) fn show_window(
                 fx_now.animate(ui.ctx());
             }
         }
-        for r in 0..s_rows {
-            let y = host.top() + f32::from(r) * cell_h;
-            if y + cell_h > notched.inner.bottom() {
-                break;
-            }
-            paint_cells(
-                ui,
-                &clip,
-                screen,
-                (0..s_cols).map(|c| (c, r, c)),
-                pos2(host.left(), y),
-                (cell_w, cell_h),
-                (&font, &bold),
-                t,
+        let max_vis_rows = (((notched.inner.bottom() - host.top()) / cell_h).floor().max(0.0) as u16).min(s_rows);
+        let grid_key = {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            (
+                term.content_rev,
+                screen.scrollback(),
+                max_vis_rows,
+                s_cols,
                 sel,
+                term.font_size.to_bits(),
                 shell_prompt,
-            );
+                t.dark,
+            )
+                .hash(&mut h);
+            (
+                t.work.background,
+                t.work.terminal_text,
+                t.work.terminal_ansi,
+                t.fx.agent[0],
+                ui.ctx().pixels_per_point().to_bits(),
+                fonts::generation(),
+            )
+                .hash(&mut h);
+            h.finish()
+        };
+        let grid_cache_id = window_id.with("term-grid-cache");
+        let cached_rows: Arc<Vec<Vec<CachedCellItem>>> = if let Some((k, rows)) =
+            ui.ctx().data(|d| d.get_temp::<(u64, Arc<Vec<Vec<CachedCellItem>>>)>(grid_cache_id))
+            && k == grid_key
+        {
+            rows
+        } else {
+            let mut built = Vec::with_capacity(usize::from(max_vis_rows));
+            for r in 0..max_vis_rows {
+                built.push(build_cell_row(
+                    ui,
+                    screen,
+                    (0..s_cols).map(|c| (c, r, c)),
+                    (&font, &bold),
+                    t,
+                    sel,
+                    shell_prompt,
+                ));
+            }
+            let arc = Arc::new(built);
+            ui.ctx().data_mut(|d| d.insert_temp(grid_cache_id, (grid_key, arc.clone())));
+            arc
+        };
+        for (r, row_items) in cached_rows.iter().enumerate() {
+            let y = host.top() + (r as f32) * cell_h;
+            paint_cached_row(&clip, row_items, pos2(host.left(), y), (cell_w, cell_h));
         }
 
         // Blinking 1 px bar cursor when focused and at scrollback 0 (same as Orbit mobile).
         if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
             let blink_on = !fx_now.full() || (fx_now.time % 1.2) < 0.6;
-            if fx_now.full() {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            if fx_now.full() && ui.ctx().input(|i| i.viewport().minimized != Some(true)) {
+                let until_toggle = (0.6 - (fx_now.time % 0.6)).max(0.016);
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(until_toggle));
             }
             let x = host.left() + f32::from(cur_c) * cell_w;
             let y = host.top() + f32::from(cur_r) * cell_h;
@@ -393,6 +430,7 @@ pub(crate) fn show_window(
         if tap.clicked() {
             term.scroll_pixels = 0.0;
             term.parser.screen_mut().set_scrollback(0);
+            term.content_rev = super::next_rev();
         }
     }
 
@@ -456,38 +494,66 @@ struct CellStyle {
     underline: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_cells(
-    ui: &Ui,
+enum CachedCellItem {
+    Bg { col: u16, cols: u16, color: Color32 },
+    Text { col: u16, fg: Color32, galley: Arc<egui::Galley> },
+    PromptSep { col: u16, fg: Color32, bg: Color32, accent: Color32 },
+}
+
+fn paint_cached_row(
     painter: &egui::Painter,
+    items: &[CachedCellItem],
+    origin: Pos2,
+    (cell_w, cell_h): (f32, f32),
+) {
+    for item in items {
+        match item {
+            CachedCellItem::Bg { col, cols, color } => {
+                let x = origin.x + f32::from(*col) * cell_w;
+                painter.rect_filled(Rect::from_min_size(pos2(x, origin.y), vec2(f32::from(*cols) * cell_w, cell_h)), 0.0, *color);
+            }
+            CachedCellItem::Text { col, fg, galley } => {
+                let x = origin.x + f32::from(*col) * cell_w;
+                painter.galley(pos2(x, origin.y + (cell_h - galley.size().y) / 2.0), galley.clone(), *fg);
+            }
+            CachedCellItem::PromptSep { col, fg, bg, accent } => {
+                let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(*col) * cell_w, origin.y), vec2(cell_w, cell_h));
+                if *bg != Color32::TRANSPARENT {
+                    painter.rect_filled(cell_rect, 0.0, *bg);
+                }
+                paint_prompt_separator(painter, cell_rect, *fg, *accent);
+            }
+        }
+    }
+}
+
+fn build_cell_row(
+    ui: &Ui,
     screen: &vt100::Screen,
     cells: impl IntoIterator<Item = (u16, u16, u16)>,
-    origin: Pos2,
-    cell: (f32, f32),
     fonts: (&FontId, &FontId),
     t: &Tokens,
     sel: Option<((u16, u16), (u16, u16))>,
     shell_prompt: bool,
-) {
-    let (cell_w, cell_h) = cell;
+) -> Vec<CachedCellItem> {
     let default_bg = t.work.background;
     let default_fg = t.work.terminal_text;
     let sel_bg = fade(t.work.terminal_ansi[1], 0.32);
 
+    let mut out = Vec::new();
     let mut run = String::new();
     let mut run_start = 0u16;
     let mut run_next = 0u16;
     let mut run_style: Option<CellStyle> = None;
 
-    let flush = |run: &mut String, start: u16, style: Option<CellStyle>| {
+    let flush = |out: &mut Vec<CachedCellItem>, run: &mut String, start: u16, next: u16, style: Option<CellStyle>| {
         let Some(st) = style else { return };
         if run.is_empty() {
             return;
         }
-        let x = origin.x + f32::from(start) * cell_w;
-        let n = run.chars().count() as f32;
+        let cols = next.saturating_sub(start).max(run.chars().count() as u16);
         if st.bg != Color32::TRANSPARENT {
-            painter.rect_filled(Rect::from_min_size(pos2(x, origin.y), vec2(n * cell_w, cell_h)), 0.0, st.bg);
+            out.push(CachedCellItem::Bg { col: start, cols, color: st.bg });
         }
         if run.trim().is_empty() {
             run.clear();
@@ -500,8 +566,8 @@ fn paint_cells(
             underline: if st.underline { Stroke::new(1.0, st.fg) } else { Stroke::NONE },
             ..Default::default()
         };
-        let g = ui.fonts_mut(|f| f.layout_job(LayoutJob::single_section(std::mem::take(run), fmt)));
-        painter.galley(pos2(x, origin.y + (cell_h - g.size().y) / 2.0), g, st.fg);
+        let galley = ui.fonts_mut(|f| f.layout_job(LayoutJob::single_section(std::mem::take(run), fmt)));
+        out.push(CachedCellItem::Text { col: start, fg: st.fg, galley });
     };
 
     for (vcol, row, c) in cells {
@@ -510,7 +576,6 @@ fn paint_cells(
             continue;
         }
         let mut fg_c = cell_ref.fgcolor();
-        // Bold + ANSI 0..7 -> bright 8..15 (matches Orbit mobile / xterm).
         if cell_ref.bold()
             && let vt100::Color::Idx(i) = fg_c
             && i < 8
@@ -548,20 +613,21 @@ fn paint_cells(
         };
         let contents = cell_ref.contents();
         if is_prompt_separator(shell_prompt, fg_c, contents) {
-            flush(&mut run, run_start, run_style);
+            flush(&mut out, &mut run, run_start, run_next, run_style);
             run_style = None;
-            let cell_rect = Rect::from_min_size(pos2(origin.x + f32::from(vcol) * cell_w, origin.y), vec2(cell_w, cell_h));
-            if style.bg != Color32::TRANSPARENT {
-                painter.rect_filled(cell_rect, 0.0, style.bg);
-            }
-            paint_prompt_separator(painter, cell_rect, style.fg, lerp(t.fx.agent[0], default_fg, 0.15));
+            out.push(CachedCellItem::PromptSep {
+                col: vcol,
+                fg: style.fg,
+                bg: style.bg,
+                accent: lerp(t.fx.agent[0], default_fg, 0.15),
+            });
             run_start = vcol + 1;
             run_next = run_start;
             continue;
         }
         let ascii = contents.is_empty() || contents.is_ascii();
         if run_style != Some(style) || !ascii || vcol != run_next {
-            flush(&mut run, run_start, run_style);
+            flush(&mut out, &mut run, run_start, run_next, run_style);
             run_start = vcol;
             run_style = Some(style);
         }
@@ -572,11 +638,29 @@ fn paint_cells(
         }
         run_next = vcol + if cell_ref.is_wide() { 2 } else { 1 };
         if !ascii {
-            flush(&mut run, run_start, run_style);
+            flush(&mut out, &mut run, run_start, run_next, run_style);
             run_start = run_next;
         }
     }
-    flush(&mut run, run_start, run_style);
+    flush(&mut out, &mut run, run_start, run_next, run_style);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_cells(
+    ui: &Ui,
+    painter: &egui::Painter,
+    screen: &vt100::Screen,
+    cells: impl IntoIterator<Item = (u16, u16, u16)>,
+    origin: Pos2,
+    cell: (f32, f32),
+    fonts: (&FontId, &FontId),
+    t: &Tokens,
+    sel: Option<((u16, u16), (u16, u16))>,
+    shell_prompt: bool,
+) {
+    let items = build_cell_row(ui, screen, cells, fonts, t, sel, shell_prompt);
+    paint_cached_row(painter, &items, origin, cell);
 }
 
 fn ansi_color(c: vt100::Color, fallback: Color32, t: &Tokens) -> Color32 {

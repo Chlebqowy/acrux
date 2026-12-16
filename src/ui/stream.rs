@@ -13,6 +13,7 @@ use tool_groups::{Group, ToolGroups};
 mod file_row;
 
 use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Weak};
 use cache::{HeightKey, TurnDerived};
 
 use egui::text_selection::LabelSelectionState;
@@ -294,6 +295,9 @@ pub fn show_user_bubble(ui: &mut Ui, text: &str, t: &Tokens, interactive: bool) 
     };
     let bubble_h = galley.size().y + 2.0 * pad_y;
     let (row_rect, _) = ui.allocate_exact_size(vec2(avail_w, bubble_h), Sense::hover());
+    if !ui.is_rect_visible(row_rect.expand(24.0)) {
+        return;
+    }
     let bx = match align {
         BubbleAlign::Right => row_rect.right() - bubble_w,
         BubbleAlign::Left | BubbleAlign::Full => row_rect.left(),
@@ -646,11 +650,22 @@ fn files_block(
     open_file
 }
 
+/// Per-`AppState` cached turn split and content hashes so unchanged frames (scroll, hover,
+/// typing, animations) skip re-scanning items and re-hashing off-screen tool payloads.
+#[derive(Clone)]
+struct CachedStreamIndex {
+    state: Weak<AppState>,
+    parts_len: usize,
+    turns: Arc<Vec<Vec<(usize, Part)>>>,
+    hashes: Arc<Vec<u64>>,
+}
+
 /// The parts grouped into turns, with collapsible skills/tools and files modified sections.
 #[allow(clippy::too_many_arguments)]
 fn stream_parts(
     ui: &mut Ui,
     s: &AppState,
+    state_arc: Option<&Arc<AppState>>,
     t: &Tokens,
     reading: &mut Reading,
     reading_mode: bool,
@@ -659,18 +674,63 @@ fn stream_parts(
     out: &mut StreamOutput,
 ) {
     let fx = Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx()));
-    let list = parts(s);
-    let cursor = reading.at(list.len());
-    let clicked = ui.input(|i| i.pointer.primary_clicked());
+    let waiting_for: Vec<_> = s.pending_permission.iter().chain(&s.permission_queue)
+        .map(|req| req.tool_call_id.as_str())
+        .collect();
 
-    // Split `list` into turns: every `Kind::Prompt` starts a new turn.
-    let mut turns: Vec<Vec<(usize, Part)>> = Vec::new();
-    for (idx, part) in list.into_iter().enumerate() {
-        if part.kind == Kind::Prompt || turns.is_empty() {
-            turns.push(Vec::new());
+    let index_id = ui.scope_id().with("stream-state-index");
+    let cached_index = state_arc.and_then(|arc| {
+        let hit = ui.data(|d| d.get_temp::<CachedStreamIndex>(index_id))?;
+        let arc_weak = Arc::downgrade(arc);
+        hit.state.ptr_eq(&arc_weak).then_some(hit)
+    });
+
+    let (parts_len, turns, hashes) = if let Some(hit) = cached_index {
+        (hit.parts_len, hit.turns, hit.hashes)
+    } else {
+        let list = parts(s);
+        let parts_len = list.len();
+        // Split `list` into turns: every `Kind::Prompt` starts a new turn.
+        let mut turns: Vec<Vec<(usize, Part)>> = Vec::new();
+        for (idx, part) in list.into_iter().enumerate() {
+            if part.kind == Kind::Prompt || turns.is_empty() {
+                turns.push(Vec::new());
+            }
+            turns.last_mut().expect("non-empty").push((idx, part));
         }
-        turns.last_mut().expect("non-empty").push((idx, part));
-    }
+        let mut hashes = Vec::with_capacity(turns.len());
+        let mut scratch_tools: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
+        for turn in &turns {
+            scratch_tools.clear();
+            for &(part_idx, part) in turn {
+                if let Kind::Tool(ti) = part.kind
+                    && let Some(tc) = s.tools.get(ti)
+                {
+                    scratch_tools.push((part_idx, part, tc));
+                }
+            }
+            hashes.push(cache::turn_content_hash(s, turn, &scratch_tools, &waiting_for));
+        }
+        let turns = Arc::new(turns);
+        let hashes = Arc::new(hashes);
+        if let Some(arc) = state_arc {
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    index_id,
+                    CachedStreamIndex {
+                        state: Arc::downgrade(arc),
+                        parts_len,
+                        turns: turns.clone(),
+                        hashes: hashes.clone(),
+                    },
+                )
+            });
+        }
+        (parts_len, turns, hashes)
+    };
+
+    let cursor = reading.at(parts_len);
+    let clicked = ui.input(|i| i.pointer.primary_clicked());
 
     let hint = waiting(s).then(|| s.thinking_label());
     if turns.is_empty()
@@ -684,9 +744,6 @@ fn stream_parts(
     let avail_w = ui.available_width();
     let avail_w_q = (avail_w * 2.0).round() as i32;
     let fold_key = (fold.tools_expanded, fold.subagents as u8, fold.files_mode as u8);
-    let waiting_for: Vec<_> = s.pending_permission.iter().chain(&s.permission_queue)
-        .map(|req| req.tool_call_id.as_str())
-        .collect();
     let guide_sig = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for g in guide_cards {
@@ -696,8 +753,7 @@ fn stream_parts(
         h.finish()
     };
 
-    for (turn_idx, turn) in turns.into_iter().enumerate() {
-        let mut tool_parts: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
+    for (turn_idx, turn) in turns.iter().enumerate() {
         let mut cursor_in_turn = false;
         let mut folded = std::collections::hash_map::DefaultHasher::new();
         for (bit, &(part_idx, part)) in turn.iter().enumerate() {
@@ -707,14 +763,9 @@ fn stream_parts(
             if reading.folded.contains(&part.item) {
                 bit.hash(&mut folded);
             }
-            if let Kind::Tool(ti) = part.kind
-                && let Some(tc) = s.tools.get(ti)
-            {
-                tool_parts.push((part_idx, part, tc));
-            }
         }
 
-        let content_hash = cache::turn_content_hash(s, &turn, &tool_parts, &waiting_for);
+        let content_hash = hashes[turn_idx];
         let height_id = ui.scope_id().with(("turn-height", turn_idx));
         let top = ui.cursor().top();
         let height_key = HeightKey {
@@ -738,6 +789,15 @@ fn stream_parts(
             }
         }
 
+        let mut tool_parts: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
+        for &(part_idx, part) in turn {
+            if let Kind::Tool(ti) = part.kind
+                && let Some(tc) = s.tools.get(ti)
+            {
+                tool_parts.push((part_idx, part, tc));
+            }
+        }
+
         let turn_key = turn
             .iter()
             .find(|(_, p)| p.kind == Kind::Prompt)
@@ -746,7 +806,7 @@ fn stream_parts(
         let turn_start_y = ui.cursor().top();
         let mut body_parts = Vec::new();
 
-        for (part_idx, part) in turn {
+        for &(part_idx, part) in turn {
             match part.kind {
                 Kind::Prompt => {
                     draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
@@ -840,7 +900,7 @@ pub fn id(tab: u64) -> egui::Id {
 #[allow(clippy::too_many_arguments)]
 pub fn conversation(
     ui: &mut Ui,
-    s: &AppState,
+    s: &Arc<AppState>,
     t: &Tokens,
     follow_id: egui::Id,
     reading: &mut Reading,
@@ -930,7 +990,7 @@ pub fn conversation(
                         out.cmds.extend(home::show(ui, s, t));
                     }
                 }
-                stream_parts(ui, s, t, reading, reading_mode, active_guide, fold, &mut out);
+                stream_parts(ui, s, Some(s), t, reading, reading_mode, active_guide, fold, &mut out);
                 for (index, prompt) in s.queued_prompts.iter().enumerate() {
                     let editing = queue_edit.as_ref().is_some_and(|edit| edit.id == prompt.id);
                     let row = ui
@@ -1129,7 +1189,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             let mut stream_out = StreamOutput::default();
-            stream_parts(ui, &state, &tokens, &mut reading, false, &[], FoldDefaults::default(), &mut stream_out);
+            stream_parts(ui, &state, None, &tokens, &mut reading, false, &[], FoldDefaults::default(), &mut stream_out);
         });
         let mut texts = Vec::new();
         for clipped in &out.shapes {

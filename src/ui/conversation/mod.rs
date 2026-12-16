@@ -7,7 +7,7 @@ mod keys;
 pub mod panel;
 pub mod touched;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use egui::Id;
 
@@ -41,8 +41,10 @@ pub struct Part {
 /// part on their first thinking item (`AppState::thought_group_head`); any prompt, reply text, or
 /// note starts a new thinking part so each thinking window sits between text.
 pub fn parts(s: &AppState) -> Vec<Part> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(s.items.len());
     let mut in_thought_group = false;
+    let mut next_tool = 0usize;
+    let mut tool_index: Option<HashMap<&str, usize>> = None;
     for (item, entry) in s.items.iter().enumerate() {
         let mut add = |kind| out.push(Part { item, kind });
         match entry {
@@ -61,7 +63,17 @@ pub fn parts(s: &AppState) -> Vec<Part> {
                 }
             }
             StreamItem::ToolInline { tool_call_id } => {
-                if let Some(i) = s.tools.iter().position(|t| &t.id == tool_call_id) {
+                let found = if s.tools.get(next_tool).is_some_and(|t| t.id == *tool_call_id) {
+                    let i = next_tool;
+                    next_tool += 1;
+                    Some(i)
+                } else {
+                    let map = tool_index.get_or_insert_with(|| {
+                        s.tools.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect()
+                    });
+                    map.get(tool_call_id.as_str()).copied()
+                };
+                if let Some(i) = found {
                     add(Kind::Tool(i));
                 }
             }

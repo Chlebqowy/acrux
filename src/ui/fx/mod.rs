@@ -101,6 +101,10 @@ pub fn flat(ctx: &Context) -> bool {
     Fx::mode(ctx) == Effects::None
 }
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex};
+
 use egui::emath::TSTransform;
 use egui::{Color32, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureId, TextureOptions, Vec2, pos2, vec2};
 
@@ -149,8 +153,26 @@ impl Fx {
     /// Keeps frames coming while a decorative loop is on screen (Full only).
     pub fn animate(self, ctx: &Context) {
         if self.full() {
-            ctx.request_repaint();
+            request_anim_repaint(ctx, true);
         }
+    }
+}
+
+/// Requests a repaint for an ongoing animation while avoiding wasted CPU/GPU work when the
+/// window is minimized or unfocused.
+///
+/// * Minimized: skips repaint requests completely (resumes automatically on restore).
+/// * Unfocused decorative animations: throttles to ~15 FPS so background tabs/windows don't
+///   burn full refresh-rate GPU/CPU on lower-end PCs.
+pub fn request_anim_repaint(ctx: &Context, decorative: bool) {
+    let (minimized, focused) = ctx.input(|i| (i.viewport().minimized == Some(true), i.focused));
+    if minimized {
+        return;
+    }
+    if decorative && !focused {
+        ctx.request_repaint_after(std::time::Duration::from_millis(66));
+    } else {
+        ctx.request_repaint();
     }
 }
 
@@ -561,14 +583,39 @@ impl Corners {
 struct Topo {
     seg: usize,
     div: [usize; 2],
+    /// Whether each corner (nw, ne, se, sw) has non-zero radius; square corners emit 1 vertex
+    /// instead of `seg + 1` duplicate vertices while keeping all offset outlines aligned.
+    rounded: [bool; 4],
 }
 
 impl Topo {
+    fn of_capped(rect: Rect, corners: Corners, edge_step: f32, max_div: usize, max_seg: usize) -> Self {
+        let c = corners.fit(rect);
+        let r = c.nw.max(c.ne).max(c.se).max(c.sw);
+        let seg = if r <= 0.001 { 1 } else { ((r.sqrt() * 1.4).ceil() as usize).clamp(3, max_seg) };
+        let d = |len: f32| if edge_step.is_finite() { ((len / edge_step).ceil() as usize).clamp(1, max_div) } else { 1 };
+        Self {
+            seg,
+            div: [d(rect.width()), d(rect.height())],
+            rounded: [c.nw > 0.001, c.ne > 0.001, c.se > 0.001, c.sw > 0.001],
+        }
+    }
+
     fn of(rect: Rect, corners: Corners, edge_step: f32) -> Self {
-        let r = corners.nw.max(corners.ne).max(corners.se).max(corners.sw);
-        let seg = ((r.sqrt() * 1.9).ceil() as usize).clamp(4, 10);
-        let d = |len: f32| ((len / edge_step).ceil() as usize).clamp(1, 16);
-        Self { seg, div: [d(rect.width()), d(rect.height())] }
+        Self::of_capped(rect, corners, edge_step, 16, 8)
+    }
+
+    fn of_shadow(rect: Rect, corners: Corners, blur: f32, fast: bool) -> Self {
+        let edge_step = if fast {
+            140.0
+        } else if blur > 0.5 {
+            96.0
+        } else {
+            64.0
+        };
+        let max_div = if fast { 3 } else { 6 };
+        let max_seg = if fast { 5 } else if blur > 2.0 { 6 } else { 8 };
+        Self::of_capped(rect, corners, edge_step, max_div, max_seg)
     }
 }
 
@@ -581,16 +628,25 @@ fn outline(rect: Rect, corners: Corners, topo: Topo) -> Vec<Pos2> {
         (pos2(rect.right() - c.se, rect.bottom() - c.se), c.se, 0.0),
         (pos2(rect.left() + c.sw, rect.bottom() - c.sw), c.sw, 90.0),
     ];
-    let mut pts = Vec::with_capacity(4 * (topo.seg + 1) + 2 * (topo.div[0] + topo.div[1]));
+    let arc_pts: usize = topo.rounded.iter().map(|&rd| if rd { topo.seg + 1 } else { 1 }).sum();
+    let mut pts = Vec::with_capacity(arc_pts + 2 * (topo.div[0] + topo.div[1]));
     for (i, &(centre, r, start)) in arcs.iter().enumerate() {
-        for k in 0..=topo.seg {
-            let a = (start + 90.0 * k as f32 / topo.seg as f32).to_radians();
-            pts.push(centre + vec2(a.cos(), a.sin()) * r);
+        if topo.rounded[i] {
+            for k in 0..=topo.seg {
+                let a = (start + 90.0 * k as f32 / topo.seg as f32).to_radians();
+                pts.push(centre + vec2(a.cos(), a.sin()) * r);
+            }
+        } else {
+            pts.push(centre);
         }
         let end = *pts.last().unwrap_or(&centre);
         let (nc, nr, ns) = arcs[(i + 1) % 4];
-        let na = ns.to_radians();
-        let next = nc + vec2(na.cos(), na.sin()) * nr;
+        let next = if topo.rounded[(i + 1) % 4] {
+            let na = ns.to_radians();
+            nc + vec2(na.cos(), na.sin()) * nr
+        } else {
+            nc
+        };
         let div = topo.div[i % 2];
         for j in 1..div {
             pts.push(end + (next - end) * (j as f32 / div as f32));
@@ -699,15 +755,42 @@ impl Linear<'_> {
     }
     /// Adds convex `poly` filled with this gradient to `mesh` (exact: sliced at every stop).
     pub fn fill(&self, mesh: &mut Mesh, poly: &[Pos2]) {
+        if poly.len() < 3 {
+            return;
+        }
         let (d, k) = self.line();
         let col = |p: Pos2| self.at(d.dot(p.to_vec2()) - k);
-        let mut cuts: Vec<f32> = self.stops.iter().map(|s| s.0).collect();
+        let (mut t_min, mut t_max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for &p in poly {
+            let t = d.dot(p.to_vec2()) - k;
+            t_min = t_min.min(t);
+            t_max = t_max.max(t);
+        }
+        // Fast path: if no stop falls strictly inside the polygon's projection range (always true
+        // for 2-stop 0..1 gradients), the gradient is purely affine across `poly` — no clipping.
+        let has_interior_cut = self.stops.iter().any(|s| s.0 > t_min + 1e-5 && s.0 < t_max - 1e-5);
+        if !has_interior_cut {
+            if self.at(t_min).a() == 0 && self.at(t_max).a() == 0 {
+                return;
+            }
+            fan(mesh, poly, col);
+            return;
+        }
+        let mut cuts: Vec<f32> = self
+            .stops
+            .iter()
+            .map(|s| s.0)
+            .filter(|&t| t > t_min + 1e-5 && t < t_max - 1e-5)
+            .collect();
         cuts.dedup();
-        // bands: (-inf, s0], [s0, s1], ..., [sn, inf)
+        // bands: (-inf, c0], [c0, c1], ..., [cn, inf)
         for i in 0..=cuts.len() {
             let lo = if i == 0 { None } else { Some(cuts[i - 1]) };
             let hi = cuts.get(i).copied();
-            let (ca, cb) = (lo.map_or(self.at(f32::MIN), |t| self.at(t)), hi.map_or(self.at(f32::MAX), |t| self.at(t)));
+            let (ca, cb) = (
+                lo.map_or_else(|| self.at(t_min), |t| self.at(t)),
+                hi.map_or_else(|| self.at(t_max), |t| self.at(t)),
+            );
             if ca.a() == 0 && cb.a() == 0 {
                 continue;
             }
@@ -720,6 +803,15 @@ impl Linear<'_> {
             }
             fan(mesh, &p, col);
         }
+    }
+}
+
+fn corners_to_egui(corners: Corners) -> egui::CornerRadius {
+    egui::CornerRadius {
+        nw: corners.nw.round().clamp(0.0, 255.0) as u8,
+        ne: corners.ne.round().clamp(0.0, 255.0) as u8,
+        se: corners.se.round().clamp(0.0, 255.0) as u8,
+        sw: corners.sw.round().clamp(0.0, 255.0) as u8,
     }
 }
 
@@ -739,6 +831,9 @@ pub fn fill_rrect(painter: &Painter, rect: Rect, corners: impl Into<Corners>, fi
     let corners = corners.into();
     let fill = match fill {
         Fill::Linear(angle, stops) if flat(painter.ctx()) => Fill::Solid(Linear { area: rect, angle, stops }.at(0.5)),
+        Fill::Linear(_, stops) if stops.len() == 1 || (stops.len() == 2 && stops[0].1 == stops[1].1) => {
+            Fill::Solid(stops[0].1)
+        }
         fill => fill,
     };
     match fill {
@@ -749,25 +844,26 @@ pub fn fill_rrect(painter: &Painter, rect: Rect, corners: impl Into<Corners>, fi
             if let Some(r) = corners.uniform() {
                 painter.rect_filled(rect, r, c);
             } else {
-                let cr = egui::CornerRadius {
-                    nw: corners.nw.round() as u8,
-                    ne: corners.ne.round() as u8,
-                    se: corners.se.round() as u8,
-                    sw: corners.sw.round() as u8,
-                };
-                painter.rect_filled(rect, cr, c);
+                painter.rect_filled(rect, corners_to_egui(corners), c);
             }
         }
         Fill::Linear(angle, stops) => {
             let lin = Linear { area: rect, angle, stops };
+            let (d, k) = lin.line();
             let f = feather(painter);
-            let topo = Topo::of(rect, corners, 24.0);
+            // A 2-stop 0..1 gradient is strictly affine along straight edges: no edge subdivision needed.
+            let has_interior = stops.iter().any(|s| s.0 > 0.001 && s.0 < 0.999);
+            let topo = Topo::of(rect, corners, if has_interior { 32.0 } else { f32::INFINITY });
             let inner_rect = rect.shrink(f / 2.0);
             let inner = outline(inner_rect, corners.grow(-f / 2.0), topo);
             let outer = outline(rect.expand(f / 2.0), corners.grow(f / 2.0), topo);
             let mut mesh = Mesh::default();
-            lin.fill(&mut mesh, &rrect_path(inner_rect, corners.grow(-f / 2.0)));
-            strip(&mut mesh, &inner, &outer, |p, outside| if outside { Color32::TRANSPARENT } else { lin.at(lin.t(p)) });
+            mesh.vertices.reserve(inner.len() * 3);
+            mesh.indices.reserve(inner.len() * 9);
+            lin.fill(&mut mesh, &inner);
+            strip(&mut mesh, &inner, &outer, |p, outside| {
+                if outside { Color32::TRANSPARENT } else { lin.at(d.dot(p.to_vec2()) - k) }
+            });
             painter.add(Shape::mesh(mesh));
         }
     }
@@ -795,17 +891,23 @@ fn strip(mesh: &mut Mesh, inner: &[Pos2], outer: &[Pos2], colour: impl Fn(Pos2, 
 /// A border ring of `width` inside `rect`'s edge, coloured by `colour(p)`, anti-aliased on both
 /// sides. Used for gradient borders and the composer's flowing ring.
 pub fn ring(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, colour: impl Fn(Pos2) -> Color32) {
-    let f = feather(painter);
-    if !rect.expand(f + 1.0).intersects(painter.clip_rect()) {
-        return;
-    }
-    let corners = corners.into();
-    let topo = Topo::of(rect, corners, 24.0);
+    ring_with_step(painter, rect, corners, width, 48.0, colour);
+}
+
+fn ring_mesh_with_step(
+    rect: Rect,
+    corners: Corners,
+    width: f32,
+    edge_step: f32,
+    f: f32,
+    colour: impl Fn(Pos2) -> Color32,
+) -> Option<Mesh> {
+    let topo = Topo::of(rect, corners, edge_step);
     let path = |d: f32| outline(rect.expand(d), corners.grow(d), topo);
     let (o2, o1, i1, i2) = (path(f / 2.0), path(-f / 2.0), path(-width + f / 2.0), path(-width - f / 2.0));
     let n = o2.len().min(o1.len()).min(i1.len()).min(i2.len());
     if n < 2 {
-        return;
+        return None;
     }
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(4 * n);
@@ -831,19 +933,72 @@ pub fn ring(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f
             mesh.add_triangle(a, d, c);
         }
     }
-    painter.add(Shape::mesh(mesh));
+    Some(mesh)
+}
+
+fn ring_with_step(
+    painter: &Painter,
+    rect: Rect,
+    corners: impl Into<Corners>,
+    width: f32,
+    edge_step: f32,
+    colour: impl Fn(Pos2) -> Color32,
+) {
+    let f = feather(painter);
+    if !rect.expand(f + 1.0).intersects(painter.clip_rect()) {
+        return;
+    }
+    if let Some(mesh) = ring_mesh_with_step(rect, corners.into(), width, edge_step, f, colour) {
+        painter.add(Shape::mesh(mesh));
+    }
+}
+
+fn cached_ring(
+    painter: &Painter,
+    rect: Rect,
+    corners: Corners,
+    width: f32,
+    edge_step: f32,
+    key: u64,
+    colour: impl Fn(Pos2) -> Color32,
+) {
+    let f = feather(painter);
+    if !rect.expand(f + 1.0).intersects(painter.clip_rect()) {
+        return;
+    }
+    let cache = painter.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<MeshCache>(Id::unique("acrux-fx-ring-cache"))
+            .clone()
+    });
+    if let Some(hit) = cache.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+        painter.add(Shape::Mesh(hit));
+        return;
+    }
+    if let Some(mesh) = ring_mesh_with_step(rect, corners, width, edge_step, f, colour) {
+        let arc = Arc::new(mesh);
+        let mut map = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= 16 {
+            map.clear();
+        }
+        map.insert(key, arc.clone());
+        painter.add(Shape::Mesh(arc));
+    }
 }
 
 /// `background: linear-gradient(fill) padding-box, <gradient> border-box` with a transparent
 /// border of `width`: the gradient shows as the border (`.toast`, `.permission-card`).
 pub fn gradient_border(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, angle: f32, stops: &[(f32, Color32)]) {
+    let corners = corners.into();
     if flat(painter.ctx()) {
         let color = Linear { area: rect, angle, stops }.at(0.5);
-        ring(painter, rect, corners, width, |_| color);
+        painter.rect_stroke(rect, corners_to_egui(corners), Stroke::new(width, color), egui::StrokeKind::Inside);
         return;
     }
     let lin = Linear { area: rect, angle, stops };
-    ring(painter, rect, corners, width, |p| lin.at(lin.t(p)));
+    let (d, k) = lin.line();
+    let has_interior = stops.iter().any(|s| s.0 > 0.001 && s.0 < 0.999);
+    let step = if has_interior { 36.0 } else { f32::INFINITY };
+    ring_with_step(painter, rect, corners, width, step, |p| lin.at(d.dot(p.to_vec2()) - k));
 }
 
 // ------------------------------------------------------------------------------------------
@@ -907,18 +1062,29 @@ pub fn fill_cones(painter: &Painter, clip: &[Pos2], cones: &[Cone]) {
     if clip.len() < 3 || cones.is_empty() {
         return;
     }
+    let clip_bbox = Rect::from_points(clip);
     let texture = cone_texture(painter.ctx());
     let mut mesh = Mesh::with_texture(texture.id());
     for cone in cones {
         if cone.colour.a() == 0 || cone.radii.x <= 0.0 || cone.radii.y <= 0.0 {
             continue;
         }
-        let poly = clip_to_rect(clip, cone.bounds());
+        let bounds = cone.bounds();
+        if !bounds.intersects(clip_bbox) {
+            continue;
+        }
+        let clipped_buf;
+        let poly: &[Pos2] = if bounds.contains_rect(clip_bbox) {
+            clip
+        } else {
+            clipped_buf = clip_to_rect(clip, bounds);
+            &clipped_buf
+        };
         if poly.len() < 3 {
             continue;
         }
         let base = mesh.vertices.len() as u32;
-        for &p in &poly {
+        for &p in poly {
             let q = (p - cone.centre) / cone.radii * CONE_R;
             mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: pos2(0.5 + q.x, 0.5 + q.y), color: cone.colour });
         }
@@ -990,6 +1156,9 @@ fn blurred(p: Pos2, rect: Rect, corners: Corners, sigma: f32) -> f32 {
     (ax * ay).min(phi(-sd_rrect(p, rect, corners) / sigma))
 }
 
+#[derive(Clone, Default)]
+struct MeshCache(Arc<Mutex<HashMap<u64, Arc<Mesh>>>>);
+
 /// Paints outer box-shadows of a rounded rect (CSS order: the first one is on top). Like CSS,
 /// nothing is drawn inside the box, so translucent glass never shows its shadow.
 pub fn box_shadows(painter: &Painter, rect: Rect, corners: impl Into<Corners>, shadows: &[BoxShadow]) {
@@ -999,19 +1168,71 @@ pub fn box_shadows(painter: &Painter, rect: Rect, corners: impl Into<Corners>, s
     let clip = painter.clip_rect();
     let f = feather(painter);
     let corners = corners.into();
+    let any_visible = shadows.iter().any(|s| {
+        s.colour.a() > 0 && {
+            let reach = s.offset.length() + s.spread.max(0.0) + 1.5 * s.blur + f;
+            reach > 0.0 && rect.expand(reach).intersects(clip)
+        }
+    });
+    if !any_visible {
+        return;
+    }
+    let fast = !Fx::of(painter.ctx()).full();
+    let mut h = DefaultHasher::new();
+    (
+        rect.min.x.to_bits(),
+        rect.min.y.to_bits(),
+        rect.max.x.to_bits(),
+        rect.max.y.to_bits(),
+        corners.nw.to_bits(),
+        corners.ne.to_bits(),
+        corners.se.to_bits(),
+        corners.sw.to_bits(),
+        f.to_bits(),
+        fast,
+    )
+        .hash(&mut h);
+    for s in shadows {
+        (s.offset.x.to_bits(), s.offset.y.to_bits(), s.blur.to_bits(), s.spread.to_bits(), s.colour).hash(&mut h);
+    }
+    let key = h.finish();
+    let cache = painter.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<MeshCache>(Id::unique("acrux-fx-shadow-cache"))
+            .clone()
+    });
+    if let Some(hit) = cache.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+        if !hit.is_empty() {
+            painter.add(Shape::Mesh(hit));
+        }
+        return;
+    }
+
     let mut mesh = Mesh::default();
     for s in shadows.iter().rev() {
         let reach = s.offset.length() + s.spread.max(0.0) + 1.5 * s.blur + f;
-        if reach > 0.0 && rect.expand(reach).intersects(clip) {
-            shadow_mesh(&mut mesh, rect, corners, s, f);
+        if reach > 0.0 {
+            shadow_mesh_mode(&mut mesh, rect, corners, s, f, fast);
         }
     }
-    if !mesh.is_empty() {
-        painter.add(Shape::mesh(mesh));
+    let arc = Arc::new(mesh);
+    {
+        let mut map = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= 64 {
+            map.clear();
+        }
+        map.insert(key, arc.clone());
+    }
+    if !arc.is_empty() {
+        painter.add(Shape::Mesh(arc));
     }
 }
 
+#[cfg(test)]
 fn shadow_mesh(mesh: &mut Mesh, rect: Rect, corners: Corners, s: &BoxShadow, f: f32) {
+    shadow_mesh_mode(mesh, rect, corners, s, f, false);
+}
+
+fn shadow_mesh_mode(mesh: &mut Mesh, rect: Rect, corners: Corners, s: &BoxShadow, f: f32, fast: bool) {
     if s.colour.a() == 0 {
         return;
     }
@@ -1022,17 +1243,20 @@ fn shadow_mesh(mesh: &mut Mesh, rect: Rect, corners: Corners, s: &BoxShadow, f: 
     if reach <= 0.0 {
         return;
     }
-    let topo = Topo::of(rect, corners, if s.blur > 0.5 { 40.0 } else { 48.0 });
-    let mut dists = Vec::with_capacity(10);
+    let topo = Topo::of_shadow(rect, corners, s.blur, fast);
+    let mut dists = Vec::with_capacity(8);
     dists.push(0.0f32);
     if sigma < 0.05 && s.offset == Vec2::ZERO {
         // crisp spread ring (`0 0 0 6px soft`): edge at `spread`, 1 px feather
         dists.extend([(s.spread - f / 2.0).max(0.0), s.spread + f / 2.0]);
+    } else if fast {
+        // Fast mode: 4 smooth rings stay 100% outside translucent glass with ~40% fewer vertices.
+        dists.extend([reach * 0.25, reach * 0.58, reach]);
     } else {
-        let mut d = 0.75f32.min(reach);
+        let mut d = (sigma * 0.25).clamp(0.75, 6.0).min(reach);
         while d < reach {
             dists.push(d);
-            d = (d * 1.85).max(d + 1.5);
+            d = (d * 2.35).max(d + (sigma * 0.25).max(2.0));
         }
         dists.push(reach);
     }
@@ -1079,19 +1303,25 @@ pub fn inset_highlight(painter: &Painter, rect: Rect, corners: impl Into<Corners
         return;
     }
     let corners: Corners = corners.into();
-    let topo = Topo::of(rect, corners, 48.0);
+    let topo = Topo::of(rect, corners, f32::INFINITY);
     let path = outline(rect, corners, topo);
     // top half: the first two corner arcs and the top edge
-    let n = 2 * (topo.seg + 1) + topo.div[0] - 1;
+    let n = (if topo.rounded[0] { topo.seg + 1 } else { 1 })
+        + (if topo.rounded[1] { topo.seg + 1 } else { 1 })
+        + topo.div[0]
+        - 1;
     let mut mesh = Mesh::default();
+    let count = n.min(path.len());
+    mesh.vertices.reserve(count * 2);
+    mesh.indices.reserve(count.saturating_sub(1) * 6);
     let base = mesh.vertices.len() as u32;
-    for &p in &path[..n.min(path.len())] {
+    for &p in &path[..count] {
         let inner = pos2(p.x, (p.y + y).min(rect.bottom()));
         // stay inside the box: at the rounded sides the band hugs the arc
         mesh.colored_vertex(p, colour);
         mesh.colored_vertex(inner, colour);
     }
-    for i in 0..(n as u32).saturating_sub(1) {
+    for i in 0..(count as u32).saturating_sub(1) {
         let (a, b, c, d) = (base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
         mesh.add_triangle(a, b, d);
         mesh.add_triangle(a, d, c);
@@ -1117,9 +1347,52 @@ pub fn glow_circle(painter: &Painter, centre: Pos2, radius: f32, blur: f32, colo
 }
 
 /// [`glow_circle`] into a mesh (for callers that batch and depth-sort, like the planet).
+/// Exploits radial symmetry: evaluates the Gaussian CDF once per ring instead of per vertex.
 pub(crate) fn glow_circle_mesh(mesh: &mut Mesh, centre: Pos2, radius: f32, blur: f32, colour: Color32, feather: f32) {
+    if colour.a() == 0 {
+        return;
+    }
+    let reach = 1.5 * blur + feather;
+    if reach <= 0.0 {
+        return;
+    }
+    let sigma = blur / 2.0;
     let rect = Rect::from_center_size(centre, Vec2::splat(radius * 2.0));
-    shadow_mesh(mesh, rect, radius.into(), &BoxShadow::new(0.0, 0.0, blur, 0.0, colour), feather);
+    let corners = Corners::from(radius);
+    let dists = [0.0f32, 0.22 * reach, 0.48 * reach, 0.76 * reach, reach];
+    let n = ((radius.sqrt() * 4.5).ceil() as usize).clamp(14, 24);
+    let dirs: Vec<Vec2> = (0..n)
+        .map(|i| {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            vec2(a.cos(), a.sin())
+        })
+        .collect();
+    let base = mesh.vertices.len() as u32;
+    mesh.vertices.reserve(dists.len() * n);
+    mesh.indices.reserve((dists.len() - 1) * n * 6);
+    for &d in &dists {
+        let rr = radius + d;
+        let sample = pos2(centre.x + rr, centre.y);
+        let a = if sigma < 0.05 {
+            (0.5 - sd_rrect(sample, rect, corners) / feather).clamp(0.0, 1.0)
+        } else {
+            blurred(sample, rect, corners, sigma)
+        };
+        let col = colour.gamma_multiply(a);
+        for &dir in &dirs {
+            mesh.colored_vertex(centre + dir * rr, col);
+        }
+    }
+    let nu = n as u32;
+    for r in 0..(dists.len() as u32 - 1) {
+        let r0 = base + r * nu;
+        let r1 = r0 + nu;
+        for i in 0..nu {
+            let j = (i + 1) % nu;
+            mesh.add_triangle(r0 + i, r1 + i, r1 + j);
+            mesh.add_triangle(r0 + i, r1 + j, r0 + j);
+        }
+    }
 }
 
 /// Gaussian CDF of `x` (for callers modelling blurred edges).
@@ -1186,7 +1459,7 @@ pub fn glass(painter: &Painter, rect: Rect, corners: impl Into<Corners>, g: &Gla
     fill_rrect(painter, rect, corners, g.fill);
     let bw = g.border.map_or(0.0, |b| b.0);
     if let Some((w, c)) = g.border.filter(|b| b.1.a() > 0 && b.0 > 0.0) {
-        ring(painter, rect, corners, w, |_| c);
+        painter.rect_stroke(rect, corners_to_egui(corners), Stroke::new(w, c), egui::StrokeKind::Inside);
     }
     if let Some(h) = g.highlight {
         let (pr, pc) = padding_box(rect, corners, bw);
@@ -1325,7 +1598,7 @@ pub fn ribbons(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent
     lin.fill(&mut mesh, &rrect_path(rect, corners));
     painter.add(Shape::mesh(mesh));
     if moving {
-        painter.ctx().request_repaint();
+        request_anim_repaint(painter.ctx(), true);
     }
 }
 
@@ -1346,7 +1619,7 @@ fn edge_stops(agent: [Color32; 3], phase: f32, opacity: f32) -> Vec<(f32, Color3
 /// Flow phase of `fx-slide` / `fx-slide-v` (2.4 s linear) while busy in Full.
 fn slide(busy: bool, fx: Fx, ctx: &Context) -> f32 {
     if busy && fx.full() {
-        ctx.request_repaint();
+        request_anim_repaint(ctx, true);
         cycle(fx.time, 2.4, 0.0, false)
     } else {
         0.0
@@ -1385,14 +1658,37 @@ pub fn edge_v(painter: &Painter, strip_rect: Rect, agent: [Color32; 3], opacity:
 /// focused). Colour follows x like the tile; flows while `busy` in Full.
 #[allow(clippy::too_many_arguments)]
 pub fn edge_ring(painter: &Painter, rect: Rect, corners: impl Into<Corners>, width: f32, agent: [Color32; 3], opacity: f32, busy: bool, fx: Fx) {
+    let corners = corners.into();
     if fx.effects == Effects::None {
-        ring(painter, rect, corners, width, |_| agent[0].gamma_multiply(opacity));
+        painter.rect_stroke(rect, corners_to_egui(corners), Stroke::new(width, agent[0].gamma_multiply(opacity)), egui::StrokeKind::Inside);
         return;
     }
     let ph = slide(busy, fx, painter.ctx());
     let stops = edge_stops(agent, ph, opacity);
     let lin = Linear { area: rect, angle: 90.0, stops: &stops };
-    ring(painter, rect, corners, width, |p| lin.at(lin.t(p)));
+    let (d, k) = lin.line();
+    if !(busy && fx.full()) {
+        let mut h = DefaultHasher::new();
+        (
+            0u8,
+            rect.min.x.to_bits(),
+            rect.min.y.to_bits(),
+            rect.max.x.to_bits(),
+            rect.max.y.to_bits(),
+            corners.nw.to_bits(),
+            corners.ne.to_bits(),
+            corners.se.to_bits(),
+            corners.sw.to_bits(),
+            width.to_bits(),
+            agent,
+            opacity.to_bits(),
+        )
+            .hash(&mut h);
+        feather(painter).to_bits().hash(&mut h);
+        cached_ring(painter, rect, corners, width, 48.0, h.finish(), |p| lin.at(d.dot(p.to_vec2()) - k));
+    } else {
+        ring_with_step(painter, rect, corners, width, 48.0, |p| lin.at(d.dot(p.to_vec2()) - k));
+    }
 }
 
 /// `edge-breathe 1.4s ease-in-out infinite`: (opacity, saturate, brightness) to apply to the
@@ -1509,8 +1805,7 @@ pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, wi
             colour: tip,
         },
     ];
-    // the glints only show through the ring mask
-    ring(painter, rect, corners, width, |q| {
+    let eval = |q: Pos2| {
         let mut col = Color32::TRANSPARENT;
         for cone in &cones {
             let r = ((q - cone.centre) / cone.radii).length();
@@ -1520,8 +1815,28 @@ pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, wi
             }
         }
         col
-    });
-    if busy && fx.full() {
+    };
+    if !(busy && fx.full()) {
+        let mut h = DefaultHasher::new();
+        (
+            1u8,
+            rect.min.x.to_bits(),
+            rect.min.y.to_bits(),
+            rect.max.x.to_bits(),
+            rect.max.y.to_bits(),
+            corners.nw.to_bits(),
+            corners.ne.to_bits(),
+            corners.se.to_bits(),
+            corners.sw.to_bits(),
+            width.to_bits(),
+            agent1,
+            feather(painter).to_bits(),
+        )
+            .hash(&mut h);
+        cached_ring(painter, rect, corners, width, 48.0, h.finish(), eval);
+    } else {
+        // the glints only show through the ring mask
+        ring_with_step(painter, rect, corners, width, 48.0, eval);
         fx.animate(painter.ctx());
     }
 }
@@ -1542,7 +1857,7 @@ pub fn spinner(painter: &Painter, centre: Pos2, size: f32, track: Color32, head:
         centre + vec2(a.cos(), a.sin()) * r
     }).collect();
     painter.add(Shape::line(pts, Stroke::new(2.0, head)));
-    painter.ctx().request_repaint();
+    request_anim_repaint(painter.ctx(), false);
 }
 
 /// `pulse 1.2s ease-in-out infinite` opacity (0.35 <-> 1).
@@ -1554,7 +1869,7 @@ pub fn pulse_opacity(fx: Fx) -> f32 {
 /// `.dot-pulse`: an 8 px dot in `colour` (currentColor) pulsing. Runs in Fast too (web).
 pub fn dot_pulse(painter: &Painter, centre: Pos2, colour: Color32, fx: Fx) {
     painter.circle_filled(centre, 4.0, colour.gamma_multiply(pulse_opacity(fx)));
-    painter.ctx().request_repaint();
+    request_anim_repaint(painter.ctx(), false);
 }
 
 /// `.typing-dots`: three 7 px dots, 4 px apart (agent-2, agent-3, agent-1), `bounce 1.1s
@@ -1567,7 +1882,7 @@ pub fn typing_dots(painter: &Painter, left: Pos2, agent: [Color32; 3], fx: Fx) -
         let [y, o] = keyframes(p, &[(0.0, [0.0, 0.6]), (0.4, [-4.0, 1.0]), (0.8, [0.0, 0.6]), (1.0, [0.0, 0.6])], Ease::IN_OUT);
         painter.circle_filled(left + vec2(3.5 + 11.0 * i as f32, y), 3.5, c.gamma_multiply(o));
     }
-    painter.ctx().request_repaint();
+    request_anim_repaint(painter.ctx(), false);
     25.0
 }
 
@@ -1578,7 +1893,7 @@ pub fn launch_ring(painter: &Painter, centre: Pos2, agent: [Color32; 3], fx: Fx)
     let p = Ease::OUT.y(cycle(fx.time, 1.4, 0.0, false));
     let (s, o) = (1.0 + 1.2 * p, 0.9 * (1.0 - p));
     painter.circle_stroke(centre, 8.0 * s, Stroke::new(2.0 * s, agent[1].gamma_multiply(o)));
-    painter.ctx().request_repaint();
+    request_anim_repaint(painter.ctx(), false);
 }
 
 /// `fx-pulse 1.8s ease-in-out infinite` opacity (0 <-> 1), Full only (0 in Fast: the rule only
@@ -1838,7 +2153,7 @@ pub fn topbar(painter: &Painter, rect: Rect, env: &Env<'_>) {
         let (o, s, b) = edge_breathe(fx);
         glow *= o;
         (sat, bright) = (s, b);
-        painter.ctx().request_repaint();
+        request_anim_repaint(painter.ctx(), false);
     }
     let gc = filter_colour(alpha(t.agent[1], 0.45), sat, bright).gamma_multiply(glow);
     box_shadows(painter, line, 0.0, &[BoxShadow::new(0.0, 0.0, 10.0, 0.0, gc)]);

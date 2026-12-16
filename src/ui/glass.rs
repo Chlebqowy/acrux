@@ -8,35 +8,87 @@
 //! edge flows while busy; idle, nothing repaints. The right sidebar (`Edge::Left`) paints the
 //! same layers and mirrors them.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+
 use egui::{Rect, Shape, Ui, pos2};
 
 use super::fx::{self, Corners, Fill, Fx, Glass};
 use super::style::Tokens;
 
 /// The side of a docked panel that faces the body (where its border and edge go).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Edge {
     Left,
     Right,
+}
+
+#[derive(Clone)]
+struct CachedPanel {
+    key: u64,
+    shapes: Arc<Vec<Shape>>,
 }
 
 /// Paints a docked panel's surface in `rect` (before its content). `clock` is the sky's clock
 /// (advances only while busy); `busy` lets the ribbons sway and the edge flow.
 pub fn panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool) {
     let painter = ui.painter_at(rect);
-    let start = painter.ctx().graphics(|g| g.get(painter.layer_id()).map_or(0, |l| l.next_idx().0));
-    let fx = Fx::at(clock, Fx::mode(ui.ctx()));
+    let mode = Fx::mode(ui.ctx());
+    let fx = Fx::at(clock, mode);
     let ft = &t.fx;
     let shape = t.surface;
+    let animating = busy && fx.full() && shape.glass_strength > 0.05;
+
+    let cache_id = egui::Id::unique(("acrux-glass-panel", edge));
+    let cache_key = if !animating {
+        let mut h = DefaultHasher::new();
+        (
+            rect.min.x.to_bits(),
+            rect.min.y.to_bits(),
+            rect.max.x.to_bits(),
+            rect.max.y.to_bits(),
+            edge,
+            mode as u8,
+            busy,
+            shape.card_radius.to_bits(),
+            shape.border_width.to_bits(),
+            shape.glass_strength.to_bits(),
+            shape.paper_trim,
+            ui.ctx().pixels_per_point().to_bits(),
+        )
+            .hash(&mut h);
+        (
+            ft.glass_strong_grad,
+            ft.border,
+            ft.border_strong,
+            ft.agent,
+            ft.fx.ribbon.map(f32::to_bits),
+            ft.fx.sheen.map(|s| s.map(f32::to_bits)),
+            ft.fx.black_hole,
+        )
+            .hash(&mut h);
+        let key = h.finish();
+        if let Some(hit) = ui.ctx().data(|d| d.get_temp::<CachedPanel>(cache_id))
+            && hit.key == key
+        {
+            for s in hit.shapes.iter() {
+                painter.add(s.clone());
+            }
+            return;
+        }
+        Some(key)
+    } else {
+        None
+    };
+
+    let start = painter.ctx().graphics(|g| g.get(painter.layer_id()).map_or(0, |l| l.next_idx().0));
     let stops = [(0.0, ft.glass_strong_grad[0]), (1.0, ft.glass_strong_grad[1])];
     let radius = shape.card_radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
     let corners = Corners { ne: radius, se: radius, nw: 0.0, sw: 0.0 };
     fx::glass(&painter, rect, corners, &Glass::new(Fill::Linear(150.0, &stops)), fx);
     let bw = shape.border_width;
     let border_col = if shape.paper_trim { ft.border_strong } else { ft.border };
-    fx::ring(&painter, rect.shrink(bw * 0.5), corners.grow(-bw * 0.5), bw, |point| {
-        if point.x > rect.right() - radius.max(bw) { border_col } else { egui::Color32::TRANSPARENT }
-    });
+    paint_right_border(&painter, rect, radius, bw, border_col);
     let pad = Rect::from_min_max(rect.min, pos2(rect.right() - bw, rect.bottom()));
     let inner_corners = corners.grow(-bw);
     let edge_top = pad.top() + radius;
@@ -58,6 +110,20 @@ pub fn panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool
     if edge == Edge::Left {
         mirror(&painter, start, rect.center().x);
     }
+    if let Some(key) = cache_key {
+        let mut shapes = Vec::new();
+        painter.ctx().graphics_mut(|g| {
+            let list = g.entry(painter.layer_id());
+            let end = list.next_idx().0;
+            shapes.reserve(end.saturating_sub(start));
+            for idx in start..end {
+                list.mutate_shape(egui::layers::ShapeIdx(idx), |clipped| {
+                    shapes.push(clipped.shape.clone());
+                });
+            }
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(cache_id, CachedPanel { key, shapes: Arc::new(shapes) }));
+    }
 }
 
 /// Flips every shape painted since `start` around the vertical line `x = cx`.
@@ -75,6 +141,37 @@ fn mirror(painter: &egui::Painter, start: usize, cx: f32) {
     });
 }
 
+/// Paints only the body-facing right border (NE arc, right edge, SE arc) as one open path
+/// instead of a 4-sided ring with three transparent edges (~8x fewer vertices per docked panel).
+fn paint_right_border(painter: &egui::Painter, rect: Rect, radius: f32, bw: f32, color: egui::Color32) {
+    if bw <= 0.0 || color.a() == 0 {
+        return;
+    }
+    let inset = bw * 0.5;
+    let r = (radius - inset).max(0.0);
+    let right = rect.right() - inset;
+    let top = rect.top() + inset;
+    let bottom = rect.bottom() - inset;
+    let mut pts = Vec::with_capacity(16);
+    if r > 0.5 {
+        let seg = ((r.sqrt() * 1.4).ceil() as usize).clamp(3, 8);
+        let c_ne = pos2(right - r, top + r);
+        for k in 0..=seg {
+            let a = (270.0 + 90.0 * k as f32 / seg as f32).to_radians();
+            pts.push(c_ne + egui::vec2(a.cos(), a.sin()) * r);
+        }
+        let c_se = pos2(right - r, bottom - r);
+        for k in 0..=seg {
+            let a = (90.0 * k as f32 / seg as f32).to_radians();
+            pts.push(c_se + egui::vec2(a.cos(), a.sin()) * r);
+        }
+    } else {
+        pts.push(pos2(right, top));
+        pts.push(pos2(right, bottom));
+    }
+    painter.add(Shape::line(pts, egui::Stroke::new(bw, color)));
+}
+
 fn flip_shape(shape: &mut Shape, flip: &impl Fn(egui::Pos2) -> egui::Pos2) {
     match shape {
         Shape::Mesh(mesh) => {
@@ -85,6 +182,11 @@ fn flip_shape(shape: &mut Shape, flip: &impl Fn(egui::Pos2) -> egui::Pos2) {
         Shape::Rect(r) => {
             let (a, b) = (flip(r.rect.min), flip(r.rect.max));
             r.rect = Rect::from_two_pos(a, b);
+        }
+        Shape::Path(p) => {
+            for pt in &mut p.points {
+                *pt = flip(*pt);
+            }
         }
         Shape::Vec(shapes) => shapes.iter_mut().for_each(|s| flip_shape(s, flip)),
         _ => {}

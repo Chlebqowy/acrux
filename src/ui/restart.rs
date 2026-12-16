@@ -15,11 +15,12 @@ pub struct Restart {
     /// `--restart` requests up to this time are dealt with (at first: older than this process).
     seen: SystemTime,
     next_check: f64,
+    watcher_started: bool,
 }
 
 impl Default for Restart {
     fn default() -> Self {
-        Self { pending: false, seen: SystemTime::now(), next_check: 0.0 }
+        Self { pending: false, seen: SystemTime::now(), next_check: 0.0, watcher_started: false }
     }
 }
 
@@ -52,11 +53,35 @@ pub fn request(acrux: &mut Acrux, request: Request) {
 }
 
 /// Each frame: picks up `--restart` and carries out a waiting restart.
+/// Uses a quiet background task to stat the restart file off the UI thread so idle/minimized
+/// windows never wake the GPU every 2 seconds unless a restart was actually requested.
 pub fn poll(acrux: &mut Acrux, ctx: &egui::Context) {
     if acrux.demo.is_some() {
         return;
     }
-    ctx.request_repaint_after(CHECK_EVERY);
+    if !acrux.restart.watcher_started {
+        acrux.restart.watcher_started = true;
+        let seen = acrux.restart.seen;
+        let wake_ctx = ctx.clone();
+        acrux.rt.spawn(async move {
+            let mut last_seen = seen;
+            let mut interval = tokio::time::interval(CHECK_EVERY);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await; // skip immediate tick
+            loop {
+                interval.tick().await;
+                if let Some(at) = crate::restart::requested_at()
+                    && at > last_seen
+                {
+                    last_seen = at;
+                    wake_ctx.request_repaint();
+                }
+            }
+        });
+    }
+    if acrux.restart.pending {
+        ctx.request_repaint_after(CHECK_EVERY);
+    }
     if acrux.now < acrux.restart.next_check {
         return;
     }

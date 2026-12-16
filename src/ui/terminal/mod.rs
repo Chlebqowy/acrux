@@ -108,6 +108,12 @@ pub struct RemoteEditor {
     pub editor: Option<String>,
 }
 
+/// The next [`TerminalState::content_rev`].
+pub(crate) fn next_rev() -> u64 {
+    static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct TerminalState {
     pub(crate) parser: vt100::Parser<TerminalEvents>,
     pty: Option<Pty>,
@@ -131,6 +137,9 @@ pub struct TerminalState {
     /// Visible-grid `(row, col)` selection endpoints while/after dragging.
     pub(crate) selection: Option<((u16, u16), (u16, u16))>,
     pub(crate) selecting: bool,
+    /// New whenever the visible screen buffer changes (render cache key), and never shared with
+    /// another terminal: a tab swaps between parked ones ([`Self::cycle`]).
+    pub(crate) content_rev: u64,
 }
 
 impl TerminalState {
@@ -158,6 +167,7 @@ impl TerminalState {
             focus_requested: true,
             selection: None,
             selecting: false,
+            content_rev: next_rev(),
         };
         state.spawn(wake, false);
         state
@@ -239,11 +249,13 @@ impl TerminalState {
             focus_requested: true,
             selection: None,
             selecting: false,
+            content_rev: next_rev(),
         }
     }
 
     fn spawn(&mut self, wake: Arc<dyn Fn() + Send + Sync>, fresh: bool) {
         self.pty = None;
+        self.content_rev = next_rev();
         self.parser = vt100::Parser::new_with_callbacks(self.rows, self.cols, SCROLLBACK_LINES, TerminalEvents::default());
         self.scroll_pixels = 0.0;
         self.has_output = false;
@@ -369,6 +381,7 @@ impl TerminalState {
                     self.has_output |= !bytes.is_empty();
                     self.parser.callbacks_mut().reply_colors = Some((bg, fg));
                     self.parser.process(&bytes);
+                    self.content_rev = next_rev();
                     let replies = std::mem::take(&mut self.parser.callbacks_mut().replies);
                     if !replies.is_empty() {
                         pty.write(&replies);
@@ -379,6 +392,7 @@ impl TerminalState {
                     self.parser.callbacks_mut().running = false;
                     let msg = format!("\r\n[Process exited with code {}]\r\n", code.unwrap_or(0));
                     self.parser.process(msg.as_bytes());
+                    self.content_rev = next_rev();
                 }
             }
         }
@@ -400,7 +414,10 @@ impl TerminalState {
     }
 
     pub fn send(&mut self, data: &str) {
-        self.parser.screen_mut().set_scrollback(0);
+        if self.parser.screen().scrollback() != 0 {
+            self.parser.screen_mut().set_scrollback(0);
+            self.content_rev = next_rev();
+        }
         self.scroll_pixels = 0.0;
         self.selection = None;
         if let Some(pty) = &self.pty {
@@ -428,6 +445,7 @@ impl TerminalState {
         self.cols = cols;
         self.rows = rows;
         self.parser.screen_mut().set_size(rows, cols);
+        self.content_rev = next_rev();
         self.selection = None;
         if let Some(pty) = &self.pty {
             pty.resize(cols, rows);
@@ -435,8 +453,12 @@ impl TerminalState {
     }
 
     pub(crate) fn adjust_scrollback(&mut self, delta_lines: isize) {
-        let next = self.parser.screen().scrollback().saturating_add_signed(delta_lines);
-        self.parser.screen_mut().set_scrollback(next);
+        let prev = self.parser.screen().scrollback();
+        let next = prev.saturating_add_signed(delta_lines);
+        if next != prev {
+            self.parser.screen_mut().set_scrollback(next);
+            self.content_rev = next_rev();
+        }
     }
 
     /// Extracts the currently selected text from the visible screen grid.

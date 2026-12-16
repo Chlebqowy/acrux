@@ -13,7 +13,7 @@ use super::super::tip::Tip;
 use super::config::MicroAction;
 use super::Message;
 use super::highlight::{
-    DiffMark, HighlightOpts, build_editor_layout_job, matching_bracket_line,
+    DiffMark, HighlightOpts, layout_editor_galley, matching_bracket_line,
     parse_goto_line,
 };
 use super::{BarKind, DEFAULT_FONT_SIZE, EditorMode, EditorPane, EditorState, is_previewable};
@@ -473,11 +473,47 @@ fn show_pane(
             inner_ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
         }
         let font_size = pane.font_size;
-        let diff_marks = if settings.diffgutter { pane.diff_marks() } else { Vec::new() };
+        let draft_hash = {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            pane.draft.hash(&mut h);
+            h.finish()
+        };
+        let diff_marks: std::sync::Arc<Vec<Option<DiffMark>>> = if settings.diffgutter {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let base = pane.git_baseline.as_deref().unwrap_or(&pane.saved_content);
+            let mut h = DefaultHasher::new();
+            base.hash(&mut h);
+            let key = (draft_hash, h.finish());
+            let id = Id::unique(("acrux-ed-diff-marks", pane.id));
+            if let Some((old_key, marks)) =
+                inner_ui.ctx().data(|d| d.get_temp::<((u64, u64), std::sync::Arc<Vec<Option<DiffMark>>>)>(id))
+                && old_key == key
+            {
+                marks
+            } else {
+                let marks = std::sync::Arc::new(pane.diff_marks());
+                inner_ui.ctx().data_mut(|d| d.insert_temp(id, (key, marks.clone())));
+                marks
+            }
+        } else {
+            std::sync::Arc::new(Vec::new())
+        };
         let ft = pane.filetype();
         let show_tabs = settings.show_tabs_for(&ft);
         let match_brace_line = if settings.highlight_matching_brace() {
-            matching_bracket_line(&pane.draft, pane.active_line).map(|(_, ln)| ln)
+            let key = (draft_hash, pane.active_line);
+            let id = Id::unique(("acrux-ed-match-brace", pane.id));
+            if let Some((old_key, ln)) =
+                inner_ui.ctx().data(|d| d.get_temp::<((u64, usize), Option<usize>)>(id))
+                && old_key == key
+            {
+                ln
+            } else {
+                let ln = matching_bracket_line(&pane.draft, pane.active_line).map(|(_, ln)| ln);
+                inner_ui.ctx().data_mut(|d| d.insert_temp(id, (key, ln)));
+                ln
+            }
         } else {
             None
         };
@@ -536,7 +572,8 @@ fn show_pane(
                         let wrap_w = if wrap { avail_w } else { f32::INFINITY };
                         let tokens_ref = t;
                         let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _wrap_width: f32| {
-                            let job = build_editor_layout_job(
+                            layout_editor_galley(
+                                ui,
                                 buf.as_str(),
                                 &HighlightOpts {
                                     path: &path_str,
@@ -547,8 +584,7 @@ fn show_pane(
                                     show_tabs,
                                     tokens: tokens_ref,
                                 },
-                            );
-                            ui.fonts_mut(|f| f.layout_job(job))
+                            )
                         };
 
                         let text_layer = ui.painter().layer_id();
@@ -563,10 +599,17 @@ fn show_pane(
                             .show(ui);
 
                         // The gutter is drawn first, so it learns about wrapped rows one frame late.
-                        let rows = if wrap { wrapped_rows(&output.galley) } else { Vec::new() };
-                        if rows != pane.wrap_rows {
-                            pane.wrap_rows = rows;
-                            ui.ctx().request_repaint();
+                        let wrap_id = edit_id.with("wrap-galley");
+                        // Keeps the galley, so no other one can get its address.
+                        type WrapOf = (bool, std::sync::Arc<egui::Galley>);
+                        let known = ui.data(|d| d.get_temp::<WrapOf>(wrap_id));
+                        if !known.is_some_and(|(w, g)| w == wrap && std::sync::Arc::ptr_eq(&g, &output.galley)) {
+                            ui.data_mut(|d| d.insert_temp(wrap_id, (wrap, output.galley.clone())));
+                            let rows = if wrap { wrapped_rows(&output.galley) } else { Vec::new() };
+                            if rows != pane.wrap_rows {
+                                pane.wrap_rows = rows;
+                                ui.ctx().request_repaint();
+                            }
                         }
 
                         if !keyboard {
@@ -756,27 +799,77 @@ fn paint_gutter(
     pane_id: u64,
 ) -> Option<usize> {
     let shown = lines.clamp(1, super::highlight::MAX_HIGHLIGHT_LINES);
-    let mut job = egui::text::LayoutJob::default();
-    let normal = TextFormat { font_id: fonts::mono(Weight::W400, font_size), color: t.work.gutter_text, ..Default::default() };
-    let current = TextFormat { font_id: fonts::mono(Weight::W700, font_size), color: t.work.gutter_current, ..Default::default() };
-    let multi = TextFormat { font_id: fonts::mono(Weight::W700, font_size), color: t.ramp[0], ..Default::default() };
-    for n in 1..=shown {
-        let fmt = if n == active_line {
-            current.clone()
-        } else if extra_lines.contains(&n) {
-            multi.clone()
-        } else {
-            normal.clone()
+    let gutter_key = {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        (
+            shown,
+            active_line,
+            extra_lines,
+            wrap_rows,
+            font_size.to_bits(),
+            t.work.gutter_text,
+            t.work.gutter_current,
+            t.ramp[0],
+            ui.ctx().pixels_per_point().to_bits(),
+            fonts::generation(),
+        )
+            .hash(&mut h);
+        h.finish()
+    };
+    let cache_id = Id::unique(("ve-gutter-cache", pane_id));
+    type CachedGutter = (u64, std::sync::Arc<egui::Galley>, std::sync::Arc<Vec<usize>>);
+    let (galley, starts) = if let Some((k, g, st)) = ui.ctx().data(|d| d.get_temp::<CachedGutter>(cache_id))
+        && k == gutter_key
+    {
+        (g, st)
+    } else {
+        let mut job = egui::text::LayoutJob::default();
+        let normal = TextFormat { font_id: fonts::mono(Weight::W400, font_size), color: t.work.gutter_text, ..Default::default() };
+        let current = TextFormat { font_id: fonts::mono(Weight::W700, font_size), color: t.work.gutter_current, ..Default::default() };
+        let multi = TextFormat { font_id: fonts::mono(Weight::W700, font_size), color: t.ramp[0], ..Default::default() };
+        let mut normal_run = String::new();
+        let flush_normal = |job: &mut egui::text::LayoutJob, buf: &mut String| {
+            if !buf.is_empty() {
+                job.append(buf, 0.0, normal.clone());
+                buf.clear();
+            }
         };
-        let mut s = format!("{n:>4}");
-        s.push_str(&"\n".repeat(wrap_rows.get(n - 1).copied().unwrap_or(0) + usize::from(n < shown)));
-        job.append(&s, 0.0, fmt);
-    }
-    // The visual row each line starts on, then the total.
-    let mut starts = vec![0usize];
-    for n in 0..shown {
-        starts.push(starts[n] + 1 + wrap_rows.get(n).copied().unwrap_or(0));
-    }
+        for n in 1..=shown {
+            let newlines = wrap_rows.get(n - 1).copied().unwrap_or(0) + usize::from(n < shown);
+            if n == active_line {
+                flush_normal(&mut job, &mut normal_run);
+                let mut s = format!("{n:>4}");
+                for _ in 0..newlines {
+                    s.push('\n');
+                }
+                job.append(&s, 0.0, current.clone());
+            } else if extra_lines.contains(&n) {
+                flush_normal(&mut job, &mut normal_run);
+                let mut s = format!("{n:>4}");
+                for _ in 0..newlines {
+                    s.push('\n');
+                }
+                job.append(&s, 0.0, multi.clone());
+            } else {
+                use std::fmt::Write as _;
+                let _ = write!(normal_run, "{n:>4}");
+                for _ in 0..newlines {
+                    normal_run.push('\n');
+                }
+            }
+        }
+        flush_normal(&mut job, &mut normal_run);
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let mut starts = Vec::with_capacity(shown + 1);
+        starts.push(0usize);
+        for n in 0..shown {
+            starts.push(starts[n] + 1 + wrap_rows.get(n).copied().unwrap_or(0));
+        }
+        let starts = std::sync::Arc::new(starts);
+        ui.ctx().data_mut(|d| d.insert_temp(cache_id, (gutter_key, galley.clone(), starts.clone())));
+        (galley, starts)
+    };
     let visual_rows = starts[shown] as f32;
 
     let min_w = (font_size * 2.65).max(36.0);
@@ -785,7 +878,8 @@ fn paint_gutter(
         .inner_margin(egui::Margin { left: 4, right: 8, top: 8, bottom: 8 })
         .show(ui, |ui| {
             ui.set_min_width(min_w);
-            ui.add(egui::Label::new(job).selectable(false))
+            let (r, _) = ui.allocate_exact_size(vec2(galley.size().x.max(min_w), galley.size().y), Sense::hover());
+            ui.painter().galley(r.min, galley, t.work.gutter_text);
         });
     let rect = inner.response.rect;
     // The column follows the editor surface: its full height, with its rounded corners.
@@ -804,16 +898,20 @@ fn paint_gutter(
         let content_top = rect.top() + 8.0;
         let content_h = (rect.height() - 16.0).max(1.0);
         let row_h = content_h / visual_rows;
+        let clip_y = ui.clip_rect().y_range();
         let p = ui.painter();
         for (i, mark) in diff_marks.iter().take(shown).enumerate() {
             if let Some(m) = mark {
+                let y = content_top + starts[i] as f32 * row_h;
+                let height = (starts[i + 1] - starts[i]) as f32 * row_h;
+                if y + height < clip_y.min || y > clip_y.max {
+                    continue;
+                }
                 let col = match m {
                     DiffMark::Added => t.success,
                     DiffMark::Modified => t.info,
                     DiffMark::DeletedBelow => t.danger,
                 };
-                let y = content_top + starts[i] as f32 * row_h;
-                let height = (starts[i + 1] - starts[i]) as f32 * row_h;
                 let bar = Rect::from_min_size(pos2(rect.right() - 3.5, y + 1.0), vec2(2.5, (height - 2.0).max(2.0)));
                 p.rect_filled(bar, 1.0, col);
             }

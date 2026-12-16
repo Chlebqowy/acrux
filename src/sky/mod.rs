@@ -12,6 +12,8 @@
 
 pub mod gpu;
 
+use std::sync::Arc;
+
 use egui::epaint::Mesh;
 use egui::{Color32, Painter, Pos2, Rect, Shape, TextureHandle, TextureOptions, pos2, vec2};
 use std::f32::consts::{PI, TAU};
@@ -165,6 +167,38 @@ impl Ctx {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct SkyCacheKey {
+    rect: Rect,
+    stage: Rect,
+    pal: SkyPalette,
+    clock: u32,
+    busy: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct StarCacheKey {
+    rect: Rect,
+    pal: SkyPalette,
+    clock: u32,
+    busy: u32,
+    apply_vignette: bool,
+}
+
+#[derive(Clone)]
+struct CachedCpuSky {
+    key: SkyCacheKey,
+    base: Arc<Mesh>,
+    ribbons: Option<Arc<Mesh>>,
+    vignette: Option<Arc<Mesh>>,
+}
+
+#[derive(Clone)]
+struct CachedStars {
+    key: StarCacheKey,
+    mesh: Arc<Mesh>,
+}
+
 /// Paint the sky into `rect`.
 ///
 /// * `stage`: the main content area (the stream); the main glow sits in its upper right.
@@ -174,13 +208,34 @@ impl Ctx {
 pub fn paint(painter: &Painter, rect: Rect, stage: Rect, pal: &SkyPalette, clock: f64, busy: f32) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let cx = context(pal, clock, busy);
-    let c = focus(rect, stage);
+    let key = SkyCacheKey { rect, stage, pal: *pal, clock: cx.clock.to_bits(), busy: cx.busy.to_bits() };
+    let id = egui::Id::unique("acrux-sky-cpu-cache");
+    let cached = painter
+        .ctx()
+        .data(|d| d.get_temp::<CachedCpuSky>(id))
+        .filter(|c| c.key == key)
+        .unwrap_or_else(|| {
+            let c = focus(rect, stage);
+            let built = CachedCpuSky {
+                key,
+                base: Arc::new(build_base(rect, &cx, c)),
+                ribbons: build_ribbons(rect, &cx).map(Arc::new),
+                vignette: build_vignette(rect, &cx).map(Arc::new),
+            };
+            painter.ctx().data_mut(|d| d.insert_temp(id, built.clone()));
+            built
+        });
 
-    base(&painter, rect, &cx, c);
-    ribbons(&painter, rect, &cx);
-    stars(&painter, rect, &cx, false);
+    painter.add(Shape::Mesh(cached.base));
+    if let Some(r) = cached.ribbons {
+        painter.add(Shape::Mesh(r));
+    }
+    stars(&painter, rect, pal, &cx, false);
     meteors(&painter, rect, &cx);
-    finish(&painter, rect, &cx);
+    if let Some(v) = cached.vignette {
+        painter.add(Shape::Mesh(v));
+    }
+    paint_grain(&painter, rect, &cx);
 }
 
 /// Paint only the stars and shooting stars (used on top of the GPU shader pass, which already
@@ -193,7 +248,7 @@ pub(super) fn paint_stars_and_meteors(
     busy: f32,
 ) {
     let cx = context(pal, clock, busy);
-    stars(painter, rect, &cx, true);
+    stars(painter, rect, pal, &cx, true);
     meteors(painter, rect, &cx);
 }
 
@@ -276,11 +331,13 @@ impl Base {
     }
 }
 
-fn base(painter: &Painter, rect: Rect, cx: &Ctx, focus: Pos2) {
+fn build_base(rect: Rect, cx: &Ctx, focus: Pos2) -> Mesh {
     const NX: usize = 32;
     const NY: usize = 20;
     let base = Base::new(rect, cx, focus);
     let mut m = Mesh::default();
+    m.vertices.reserve((NX + 1) * (NY + 1));
+    m.indices.reserve(NX * NY * 6);
     for j in 0..=NY {
         for i in 0..=NX {
             let (u, v) = (i as f32 / NX as f32, j as f32 / NY as f32);
@@ -296,7 +353,7 @@ fn base(painter: &Painter, rect: Rect, cx: &Ctx, focus: Pos2) {
             m.add_triangle(a + 1, b + 1, b);
         }
     }
-    painter.add(Shape::mesh(m));
+    m
 }
 
 // ---------------------------------------------------------------- mesh helpers
@@ -403,13 +460,15 @@ fn profile(off: f32) -> f32 {
     }
 }
 
-fn ribbons(painter: &Painter, rect: Rect, cx: &Ctx) {
+fn build_ribbons(rect: Rect, cx: &Ctx) -> Option<Mesh> {
     if cx.nebula <= 0.0 {
-        return;
+        return None;
     }
     const N: usize = 56;
     let (w, h) = (rect.width(), rect.height());
     let mut m = Mesh::default();
+    m.vertices.reserve(RIBBONS.len() * (N + 1) * 7);
+    m.indices.reserve(RIBBONS.len() * N * 6 * 6);
     for (i, d) in RIBBONS.iter().enumerate() {
         let alpha = ribbon_alpha(i, cx);
         let base = m.vertices.len() as u32;
@@ -431,7 +490,7 @@ fn ribbons(painter: &Painter, rect: Rect, cx: &Ctx) {
             }
         }
     }
-    painter.add(Shape::mesh(m));
+    Some(m)
 }
 
 // ---------------------------------------------------------------- frost
@@ -517,25 +576,46 @@ fn vignette(cx: &Ctx, u: f32, v: f32) -> f32 {
 
 // ---------------------------------------------------------------- stars
 
-fn stars(painter: &Painter, rect: Rect, cx: &Ctx, apply_vignette: bool) {
+fn stars(painter: &Painter, rect: Rect, pal: &SkyPalette, cx: &Ctx, apply_vignette: bool) {
+    let key = StarCacheKey {
+        rect,
+        pal: *pal,
+        clock: cx.clock.to_bits(),
+        busy: cx.busy.to_bits(),
+        apply_vignette,
+    };
+    let id = egui::Id::unique("acrux-sky-stars-cache");
+    if let Some(cached) = painter.ctx().data(|d| d.get_temp::<CachedStars>(id))
+        && cached.key == key
+    {
+        painter.add(Shape::Mesh(cached.mesh));
+        return;
+    }
     let (w, h) = (rect.width(), rect.height());
     let density = if cx.dark { 1.0 / 7500.0 } else { 1.0 / 14000.0 };
     let n = (w * h * density) as u32;
     let speeds = [1.5f32, 3.5, 7.0];
     let mut m = Mesh::default();
+    m.vertices.reserve(n as usize * 7);
+    m.indices.reserve(n as usize * 18);
+    let animate_twinkle = cx.busy > 0.0;
     for i in 0..n {
         let hx = hash(i * 5 + 1);
         let hy = hash(i * 5 + 2);
         let depth = (hash(i * 5 + 3) * 2.999) as usize;
         let hp = hash(i * 5 + 4);
         let hs = hash(i * 5 + 5);
-        let x_rel = (hx * w + cx.clock * speeds[depth]).rem_euclid(w);
+        let x_rel = if cx.clock == 0.0 { hx * w } else { (hx * w + cx.clock * speeds[depth]).rem_euclid(w) };
         let p = pos2(rect.left() + x_rel, rect.top() + hy * h);
-        let tw = cx.detail
-            * (1.0
-                - 0.55
-                    * cx.busy
-                    * (0.5 + 0.5 * (cx.clock * (1.0 + 2.2 * hs) + hp * TAU).sin()));
+        let tw = if animate_twinkle {
+            cx.detail
+                * (1.0
+                    - 0.55
+                        * cx.busy
+                        * (0.5 + 0.5 * (cx.clock * (1.0 + 2.2 * hs) + hp * TAU).sin()))
+        } else {
+            cx.detail
+        };
         if cx.dark {
             let vig = if apply_vignette && w > 0.0 {
                 1.0 - vignette(cx, x_rel / w, hy)
@@ -565,7 +645,9 @@ fn stars(painter: &Painter, rect: Rect, cx: &Ctx, apply_vignette: bool) {
             soft_disc_lut(&mut m, p, size, col(cx.ink, (0.10 + 0.14 * hp) * tw), &UNIT_6);
         }
     }
-    painter.add(Shape::mesh(m));
+    let mesh = Arc::new(m);
+    painter.ctx().data_mut(|d| d.insert_temp(id, CachedStars { key, mesh: mesh.clone() }));
+    painter.add(Shape::Mesh(mesh));
 }
 
 // ---------------------------------------------------------------- meteors, finish
@@ -620,26 +702,35 @@ fn grain_texture(ctx: &egui::Context) -> TextureHandle {
     t
 }
 
-fn finish(painter: &Painter, rect: Rect, cx: &Ctx) {
-    if cx.dark {
-        const NX: u32 = 16;
-        const NY: u32 = 10;
-        let mut m = Mesh::default();
-        for j in 0..=NY {
-            for i in 0..=NX {
-                let (u, v) = (i as f32 / NX as f32, j as f32 / NY as f32);
-                let p = pos2(rect.left() + u * rect.width(), rect.top() + v * rect.height());
-                m.colored_vertex(p, col(VIGNETTE, vignette(cx, u, v)));
-            }
+fn build_vignette(rect: Rect, cx: &Ctx) -> Option<Mesh> {
+    if !cx.dark {
+        return None;
+    }
+    const NX: u32 = 16;
+    const NY: u32 = 10;
+    let mut m = Mesh::default();
+    m.vertices.reserve(((NX + 1) * (NY + 1)) as usize);
+    m.indices.reserve((NX * NY * 6) as usize);
+    for j in 0..=NY {
+        for i in 0..=NX {
+            let (u, v) = (i as f32 / NX as f32, j as f32 / NY as f32);
+            let p = pos2(rect.left() + u * rect.width(), rect.top() + v * rect.height());
+            m.colored_vertex(p, col(VIGNETTE, vignette(cx, u, v)));
         }
-        for j in 0..NY {
-            for i in 0..NX {
-                let a = j * (NX + 1) + i;
-                m.add_triangle(a, a + 1, a + NX + 1);
-                m.add_triangle(a + 1, a + NX + 2, a + NX + 1);
-            }
+    }
+    for j in 0..NY {
+        for i in 0..NX {
+            let a = j * (NX + 1) + i;
+            m.add_triangle(a, a + 1, a + NX + 1);
+            m.add_triangle(a + 1, a + NX + 2, a + NX + 1);
         }
-        painter.add(Shape::mesh(m));
+    }
+    Some(m)
+}
+
+fn paint_grain(painter: &Painter, rect: Rect, cx: &Ctx) {
+    if cx.detail <= 0.0 {
+        return;
     }
     let tex = grain_texture(painter.ctx());
     let mut m = Mesh::with_texture(tex.id());
