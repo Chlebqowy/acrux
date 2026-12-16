@@ -167,12 +167,7 @@ pub fn detect_filetype(path: &str) -> String {
 
 /// Comment prefix for `ToggleComment` (`Alt+/`) based on filetype.
 pub fn comment_prefix(filetype: &str) -> &'static str {
-    match filetype.to_ascii_lowercase().as_str() {
-        "python" | "shell-unix-generic" | "bash" | "yaml" | "toml" | "ruby" | "makefile" | "dockerfile" => "#",
-        "sql" | "lua" | "haskell" => "--",
-        "html" | "xml" => "<!--",
-        _ => "//",
-    }
+    super::comments::comment_of(filetype).0
 }
 
 /// Options for building an editable `LayoutJob` for `egui::TextEdit::layouter`.

@@ -4,6 +4,7 @@
 
 mod brackets;
 pub mod commands;
+mod comments;
 pub mod config;
 pub mod hex;
 pub mod highlight;
@@ -26,7 +27,7 @@ use crate::ui::terminal::{Shell, TerminalState};
 use config::{MicroAction, MicroBindings, MicroSettings};
 use hex::{HexEditorState, MAX_HEX_BYTES};
 use highlight::{
-    DiffMark, comment_prefix, compute_diff_marks, detect_filetype, find_matches,
+    DiffMark, compute_diff_marks, detect_filetype, find_matches,
     hex_filetype, leaf_name, matching_bracket_line,
 };
 
@@ -432,33 +433,12 @@ impl EditorPane {
         }
     }
 
-    /// Toggles line comments on all active lines using the filetype's comment prefix.
     pub fn toggle_comment(&mut self) {
-        let prefix = comment_prefix(&self.filetype());
-        let with_space = format!("{prefix} ");
-        let targets = self.target_lines();
-        let mut lines: Vec<String> = self.draft.split('\n').map(str::to_owned).collect();
-        let all_commented = targets.iter().all(|&ln| {
-            lines
-                .get(ln.saturating_sub(1))
-                .is_some_and(|l| l.trim_start().starts_with(prefix))
-        });
-        for ln in targets {
-            if let Some(line) = lines.get_mut(ln.saturating_sub(1)) {
-                let indent_len = line.len() - line.trim_start().len();
-                if all_commented {
-                    if line[indent_len..].starts_with(&with_space) {
-                        line.replace_range(indent_len..indent_len + with_space.len(), "");
-                    } else if line[indent_len..].starts_with(prefix) {
-                        line.replace_range(indent_len..indent_len + prefix.len(), "");
-                    }
-                } else {
-                    line.insert_str(indent_len, &with_space);
-                }
-            }
+        let edited = comments::toggle(&self.draft, &self.target_lines(), &self.filetype());
+        if edited != self.draft {
+            self.draft = edited;
+            self.record_draft();
         }
-        self.draft = lines.join("\n");
-        self.record_draft();
     }
 
     /// Replaces all occurrences of `from` with `to`, returning the count.
