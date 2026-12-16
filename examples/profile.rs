@@ -4,6 +4,8 @@
 //! ```text
 //! cargo run --example profile
 //! cargo run --release --example profile
+//! cargo run --release --example profile -- --fill   # only the overdraw report
+//! cargo run --release --example profile -- --cpu    # a long loop for a sampling profiler
 //! ```
 
 #[cfg(not(target_os = "android"))]
@@ -20,6 +22,7 @@ mod desktop {
     use acrux::setup;
     use acrux::sky::{self, World};
     use acrux::ui::Shell;
+    use acrux::ui::fx::Effects;
     use acrux::ui::sidebar::AGENTS;
     use acrux::ui::style::Tokens;
     use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, pos2, vec2};
@@ -116,6 +119,120 @@ mod desktop {
             });
         }
         s
+    }
+
+    /// Pixels a triangle covers inside `clip` (Sutherland-Hodgman against the four sides).
+    fn covered(tri: [Pos2; 3], clip: Rect) -> f64 {
+        let mut poly = tri.to_vec();
+        for side in 0..4 {
+            let dist = |p: Pos2| match side {
+                0 => p.x - clip.min.x,
+                1 => clip.max.x - p.x,
+                2 => p.y - clip.min.y,
+                _ => clip.max.y - p.y,
+            };
+            let mut out = Vec::with_capacity(poly.len() + 1);
+            for i in 0..poly.len() {
+                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                let (da, db) = (dist(a), dist(b));
+                if da >= 0.0 {
+                    out.push(a);
+                }
+                if (da >= 0.0) != (db >= 0.0) {
+                    out.push(a + (b - a) * (da / (da - db)));
+                }
+            }
+            poly = out;
+            if poly.len() < 3 {
+                return 0.0;
+            }
+        }
+        let twice: f64 = (0..poly.len())
+            .map(|i| {
+                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                a.x as f64 * b.y as f64 - b.x as f64 * a.y as f64
+            })
+            .sum();
+        twice.abs() * 0.5
+    }
+
+    /// How many screens' worth of pixels one frame blends (what a weak GPU pays for), the share of
+    /// them that are fully transparent, and the shapes that cost the most.
+    fn report_fill(label: &str, ctx: &egui::Context, shapes: Vec<egui::epaint::ClippedShape>) {
+        let screen = SCREEN.area() as f64;
+        let (mut total, mut clear, mut draws) = (0.0, 0.0, 0usize);
+        let mut rows: Vec<(f64, f64, String)> = Vec::new();
+        for shape in shapes {
+            let (kind, clip) = (shape_kind(&shape.shape), shape.clip_rect);
+            let (mut area, mut empty) = (0.0, 0.0);
+            for p in ctx.tessellate(vec![shape], 1.0) {
+                let egui::epaint::Primitive::Mesh(m) = &p.primitive else { continue };
+                for t in m.indices.as_chunks::<3>().0 {
+                    let v = t.map(|index| m.vertices[index as usize]);
+                    let a = covered(v.map(|v| v.pos), p.clip_rect.intersect(SCREEN));
+                    area += a;
+                    if v.iter().all(|v| v.color == egui::Color32::TRANSPARENT) {
+                        empty += a;
+                    }
+                }
+            }
+            total += area;
+            clear += empty;
+            draws += 1;
+            rows.push((area / screen, empty / screen, format!("{kind} clip [{:.0},{:.0} {:.0}x{:.0}]", clip.min.x, clip.min.y, clip.width(), clip.height())));
+        }
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("  [{label}] fill: {:.2} screens over the sky, {:.2} of them fully transparent ({draws} shapes)", total / screen, clear / screen);
+        for (area, empty, what) in rows.iter().take(14) {
+            println!("    {area:>5.2} screens ({empty:.2} transparent) {what}");
+        }
+    }
+
+    fn shape_kind(s: &egui::Shape) -> String {
+        match s {
+            egui::Shape::Mesh(m) => format!("mesh {}v {:?}", m.vertices.len(), m.texture_id),
+            egui::Shape::Rect(r) => format!("rect {:.0}x{:.0} {:?} blur {}", r.rect.width(), r.rect.height(), r.fill, r.blur_width),
+            egui::Shape::Vec(v) => format!("vec of {}", v.len()),
+            egui::Shape::Text(_) => "text".into(),
+            egui::Shape::Path(_) => "path".into(),
+            egui::Shape::Callback(_) => "callback".into(),
+            _ => "other".into(),
+        }
+    }
+
+    /// When the settled app wants its next frame, and the lines of code that asked for this one.
+    fn next_frame(ctx: &egui::Context, out: &egui::OrderedViewportIdMap<egui::ViewportOutput>) -> String {
+        let delay = out.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+        let causes: std::collections::BTreeSet<String> =
+            ctx.repaint_causes().iter().map(|c| format!("{}:{}", c.file, c.line)).collect();
+        let when = if delay > Duration::from_secs(3600) { "never".to_owned() } else { format!("in {} ms", delay.as_millis()) };
+        format!("{} ({when})", causes.into_iter().collect::<Vec<_>>().join(", "))
+    }
+
+    /// Fill of one settled frame of a demo, per effects mode.
+    fn fill_costs() {
+        for demo in ["populated", "empty", "streaming"] {
+            for effects in [Effects::Full, Effects::Fast, Effects::None] {
+                let ctx = egui::Context::default();
+                let shell = Shell::with_demo(Some(demo.into()));
+                let mut app = setup::build_with(setup::config(), shell.clone());
+                let mut last = Vec::new();
+                let mut causes = String::new();
+                for k in 0..90 {
+                    let input = RawInput { screen_rect: Some(SCREEN), time: Some(k as f64 * 0.1), ..Default::default() };
+                    let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                    out.textures_delta.clear();
+                    last = out.shapes;
+                    causes = next_frame(&ctx, &out.viewport_output);
+                    if k == 0 {
+                        shell.with(&ctx, |acrux| acrux.prefs.effects = Some(effects));
+                    }
+                }
+                report_fill(&format!("{demo} {effects:?}"), &ctx, last);
+                println!("    next frame asked for by: {causes}");
+            }
+        }
+        println!();
     }
 
     fn run_app_frames(
@@ -244,8 +361,29 @@ mod desktop {
         out.textures_delta.clear();
     }
 
+    /// Many frames of an agent at work, for a sampling profiler.
+    fn cpu_loop() {
+        for effects in [Effects::Full, Effects::None] {
+            let ctx = egui::Context::default();
+            let shell = Shell::with_demo(Some("streaming".into()));
+            let mut app = setup::build_with(setup::config(), shell.clone());
+            let input = RawInput { screen_rect: Some(SCREEN), time: Some(0.0), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            out.textures_delta.clear();
+            shell.with(&ctx, |acrux| acrux.prefs.effects = Some(effects));
+            run_app_frames(&format!("App streaming ({effects:?})"), &mut app, &ctx, 2000, 0.016, |_, _, _| {});
+        }
+    }
+
     pub fn main() {
         println!("=== Acrux Performance Profile (1440x900) ===\n");
+        if std::env::args().any(|a| a == "--cpu") {
+            return cpu_loop();
+        }
+        fill_costs();
+        if std::env::args().any(|a| a == "--fill") {
+            return;
+        }
 
         // 0. Deep breakdown of shape/vertex counts & chat_files cost
         {
@@ -338,12 +476,22 @@ mod desktop {
 
         println!();
 
-        // 4. Full App: populated idle
+        // 4. Full App: populated idle (Full vs Fast)
         {
             let ctx = egui::Context::default();
             let shell = Shell::with_demo(Some("populated".into()));
             let mut app = setup::build_with(setup::config(), shell);
-            run_app_frames("App populated (idle)", &mut app, &ctx, 40, 0.016, |_, _, _| {});
+            run_app_frames("App populated (idle, Full)", &mut app, &ctx, 40, 0.016, |_, _, _| {});
+        }
+        {
+            let ctx = egui::Context::default();
+            let shell = Shell::with_demo(Some("populated".into()));
+            let mut app = setup::build_with(setup::config(), shell.clone());
+            let input = RawInput { screen_rect: Some(SCREEN), time: Some(0.0), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            out.textures_delta.clear();
+            shell.with(&ctx, |acrux| acrux.prefs.effects = Some(Effects::Fast));
+            run_app_frames("App populated (idle, Fast)", &mut app, &ctx, 40, 0.016, |_, _, _| {});
         }
 
         // 5. Full App: populated busy (sky + frost + ribbons + edge animating every frame)
@@ -351,12 +499,38 @@ mod desktop {
             let ctx = egui::Context::default();
             let shell = Shell::with_demo(Some("populated".into()));
             let mut app = setup::build_with(setup::config(), shell.clone());
-            run_app_frames("App populated (busy/animating)", &mut app, &ctx, 40, 0.016, |_, _, ctx| {
+            run_app_frames("App populated (busy, Full)", &mut app, &ctx, 40, 0.016, |_, _, ctx| {
                 shell.with(ctx, |acrux| {
                     acrux.busy = 1.0;
                     acrux.sky_clock += 0.016;
                 });
             });
+        }
+        {
+            let ctx = egui::Context::default();
+            let shell = Shell::with_demo(Some("populated".into()));
+            let mut app = setup::build_with(setup::config(), shell.clone());
+            let input = RawInput { screen_rect: Some(SCREEN), time: Some(0.0), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            out.textures_delta.clear();
+            shell.with(&ctx, |acrux| acrux.prefs.effects = Some(Effects::Fast));
+            run_app_frames("App populated (busy, Fast)", &mut app, &ctx, 40, 0.016, |_, _, ctx| {
+                shell.with(ctx, |acrux| {
+                    acrux.busy = 1.0;
+                });
+            });
+        }
+
+        // 5b. Home screen (planet Full vs Fast)
+        for (name, eff) in [("App Home/planet (Full)", Effects::Full), ("App Home/planet (Fast)", Effects::Fast)] {
+            let ctx = egui::Context::default();
+            let shell = Shell::with_demo(Some("empty".into()));
+            let mut app = setup::build_with(setup::config(), shell.clone());
+            let input = RawInput { screen_rect: Some(SCREEN), time: Some(0.0), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            out.textures_delta.clear();
+            shell.with(&ctx, |acrux| acrux.prefs.effects = Some(eff));
+            run_app_frames(name, &mut app, &ctx, 40, 0.016, |_, _, _| {});
         }
 
         // 6. Full App: heavy conversation (25 turns, 75 edits w/ diffs, 80 sidebar sessions)
@@ -374,19 +548,21 @@ mod desktop {
                     *h.snapshot.lock().unwrap() = heavy_arc.clone();
                 }
             });
-            run_app_frames("App HEAVY (25 turns, 80 sess)", &mut app, &ctx, 30, 0.016, |_, _, ctx| {
+            run_app_frames("App HEAVY (Full)", &mut app, &ctx, 30, 0.016, |_, _, ctx| {
                 shell.with(ctx, |acrux| {
                     acrux.busy = 1.0;
                     acrux.sky_clock += 0.016;
                 });
             });
+            shell.with(&ctx, |acrux| acrux.prefs.effects = Some(Effects::Fast));
+            run_app_frames("App HEAVY (Fast)", &mut app, &ctx, 30, 0.016, |_, _, _| {});
         }
 
-        // 7. Editor tab
+        // 7. Editor tab (500-line Rust file, Full vs Fast)
         {
             let ctx = egui::Context::default();
             let shell = Shell::with_demo(Some("populated".into()));
-            let mut app = setup::build_with(setup::config(), shell);
+            let mut app = setup::build_with(setup::config(), shell.clone());
             let input = RawInput { screen_rect: Some(SCREEN), time: Some(0.0), ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
             out.textures_delta.clear();
@@ -404,10 +580,22 @@ mod desktop {
             };
             let mut out = ctx.run_ui(input, |ui| app.frame_ui(ui));
             out.textures_delta.clear();
-            run_app_frames("App Editor tab", &mut app, &ctx, 30, 0.016, |_, _, _| {});
+            let big_rs: String = (0..500)
+                .map(|i| format!("pub fn compute_item_{i}(input: &[f32], scale: f32) -> f32 {{\n    input.iter().copied().sum::<f32>() * scale + {i}.0\n}}\n"))
+                .collect();
+            shell.with(&ctx, |acrux| {
+                if let Some(ed) = acrux.focused_mut().and_then(|t| t.editor_mut()) {
+                    ed.active_mut().open_path = Some("src/heavy_module.rs".into());
+                    ed.active_mut().saved_content = big_rs.clone();
+                    ed.active_mut().draft = big_rs;
+                }
+            });
+            run_app_frames("App Editor 500-line (Full)", &mut app, &ctx, 30, 0.016, |_, _, _| {});
+            shell.with(&ctx, |acrux| acrux.prefs.effects = Some(Effects::Fast));
+            run_app_frames("App Editor 500-line (Fast)", &mut app, &ctx, 30, 0.016, |_, _, _| {});
         }
 
-        // 8. Real wgpu GPU render (egui_kittest offscreen wgpu)
+        // 8. Real wgpu GPU render (egui_kittest offscreen wgpu) — Full busy vs Fast idle
         {
             let shell = Shell::with_demo(Some("populated".into()));
             let app = setup::build_with(setup::config(), shell.clone());
@@ -437,8 +625,28 @@ mod desktop {
                 step_times.push(t1 - t0);
                 render_times.push(t2 - t1);
             }
-            stats("eframe+wgpu harness.step (busy)", &step_times, "");
-            stats("eframe+wgpu harness.render (readback)", &render_times, "");
+            stats("eframe+wgpu step (Full busy)", &step_times, "");
+            stats("eframe+wgpu render (Full busy)", &render_times, "");
+
+            let ctx = harness.ctx.clone();
+            shell.with(&ctx, |acrux| {
+                acrux.prefs.effects = Some(Effects::Fast);
+                acrux.busy = 0.0;
+            });
+            harness.run_steps(2);
+            let mut fast_step = Vec::new();
+            let mut fast_render = Vec::new();
+            for _ in 0..10 {
+                let t0 = Instant::now();
+                harness.step();
+                let t1 = Instant::now();
+                let _ = harness.render().expect("wgpu render");
+                let t2 = Instant::now();
+                fast_step.push(t1 - t0);
+                fast_render.push(t2 - t1);
+            }
+            stats("eframe+wgpu step (Fast)", &fast_step, "");
+            stats("eframe+wgpu render (Fast)", &fast_render, "");
         }
     }
 }
