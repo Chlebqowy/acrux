@@ -8,13 +8,16 @@ description = "Hosts other applications' windows inside an Acrux tab (Win32 repa
 publish = false
 
 # Its own crate because the platform calls need `unsafe`, which the app itself forbids. The
-# unsafe stays in the Windows and macOS files; `x11.rs` uses x11rb's safe protocol API.
+# unsafe stays in the Windows and macOS files and `memory.rs`; `x11.rs` uses x11rb's safe protocol API.
 
 [lib]
 name = "apphost"
 
 [dependencies]
 raw-window-handle = "0.6"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

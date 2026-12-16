@@ -1315,6 +1315,8 @@ pub fn start_globals(
                     crate::orbit::acp::SessionSummary::merge_into(saved, &discovered);
                     metadata.apply_all(saved);
                 });
+                // The transcripts just read were parsed on a worker thread, which keeps its memory.
+                apphost::memory::give_back();
             }
         }
     });

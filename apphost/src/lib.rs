@@ -11,6 +11,7 @@
 //!
 //! Everything runs on the UI thread: call [`Hosted::update`] every frame the tab exists.
 
+pub mod memory;
 mod process;
 
 #[cfg(windows)]

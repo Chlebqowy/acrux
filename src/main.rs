@@ -72,6 +72,7 @@ fn main() -> ExitCode {
         }
     }
 
+    apphost::memory::limit_heaps();
     // From here on panics are recorded and shown in the error popup. Panics nobody caught
     // (outside components and hooks) are printed after the window closes.
     panic::install();
