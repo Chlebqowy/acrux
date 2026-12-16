@@ -13,7 +13,7 @@ use super::super::tip::Tip;
 use super::config::MicroAction;
 use super::Message;
 use super::highlight::{
-    DiffMark, HighlightOpts, build_editor_layout_job, find_matches, matching_bracket_line,
+    DiffMark, HighlightOpts, build_editor_layout_job, matching_bracket_line,
     parse_goto_line,
 };
 use super::{BarKind, DEFAULT_FONT_SIZE, EditorMode, EditorPane, EditorState, is_previewable};
@@ -141,6 +141,8 @@ pub fn show(
     if ed.active().mode == EditorMode::Visual && ed.active().find_open {
         show_find_bar(ui, ed.active_mut(), t, base_id.with("find-input"));
         ui.add_space(GAP);
+    } else {
+        ed.active_mut().search.release_results();
     }
 
     // 3. Error banner
@@ -320,15 +322,7 @@ fn split_rect(area: Rect, idx: usize, count: usize, vertical: bool, gap: f32) ->
 
 fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
     let total_lines = pane.total_lines();
-    let goto_line = parse_goto_line(&pane.find_query, total_lines);
-    let matches = if goto_line.is_none() && !pane.find_query.trim().is_empty() {
-        find_matches(&pane.draft, &pane.find_query)
-    } else {
-        Vec::new()
-    };
-    if !matches.is_empty() && pane.match_idx >= matches.len() {
-        pane.match_idx = 0;
-    }
+    pane.search.refresh(&pane.draft, &pane.find_query, total_lines);
 
     egui::Frame::new()
         .fill(t.fx.glass_strong)
@@ -338,16 +332,8 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-            let count = if let Some(ln) = goto_line {
-                format!("Ln {ln}")
-            } else if pane.find_query.trim().is_empty() {
-                String::new()
-            } else if matches.is_empty() {
-                "0/0".into()
-            } else {
-                format!("{}/{}", pane.match_idx + 1, matches.len())
-            };
-            let has_matches = !matches.is_empty();
+            let count = pane.search.count_label();
+            let has_matches = pane.search.hit().is_some();
             let prev = TuiKey::new("↑", KeyLook::Tone(t.info)).enabled(has_matches);
             let next = TuiKey::new("↓", KeyLook::Tone(t.info)).enabled(has_matches);
             let close = TuiKey::new("", KeyLook::Tone(t.muted)).icon(Icon::Close, 12.0);
@@ -370,20 +356,16 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
                     resp.request_focus();
                 }
                 if resp.changed() {
-                    if let Some(ln) = parse_goto_line(&pane.find_query, total_lines) {
-                        pane.goto_line(ln);
-                    } else if let Some(&(ln, col, _)) = find_matches(&pane.draft, &pane.find_query).first() {
-                        pane.match_idx = 0;
-                        pane.goto_position(ln, col);
-                    }
+                    pane.find_first();
+                    ui.ctx().request_repaint();
                 }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    if let Some(ln) = goto_line {
+                    if let Some(ln) = pane.search.goto {
                         pane.goto_line(ln);
                         pane.find_open = false;
                         pane.focus_editor = true;
-                    } else if has_matches {
-                        pane.step_match(&matches, true);
+                    } else if !resp.changed() && pane.search.hit().is_some() {
+                        pane.step_match(true);
                         resp.request_focus();
                     }
                 }
@@ -391,17 +373,17 @@ fn show_find_bar(ui: &mut Ui, pane: &mut EditorPane, t: &Tokens, input_id: Id) {
                     ui.label(META.rich(count).color(t.text2));
                 }
                 if prev.show(ui, t).tip("Previous match (Ctrl+P)").clicked() {
-                    pane.step_match(&matches, false);
+                    pane.step_match(false);
                 }
                 if next.show(ui, t).tip("Next match (Ctrl+N)").clicked() {
-                    pane.step_match(&matches, true);
+                    pane.step_match(true);
                 }
                 if close.show(ui, t).tip("Close find (Esc)").clicked() {
                     pane.find_open = false;
                     pane.focus_editor = true;
                 }
             });
-            if let Some((ln, col, snippet)) = matches.get(pane.match_idx) {
+            if let Some((ln, col, snippet)) = pane.search.hit() {
                 ui.add(
                     egui::Label::new(
                         PATH_VALUE.rich(format!("Ln {ln}, Col {col}: {snippet}"))

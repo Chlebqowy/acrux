@@ -111,40 +111,7 @@ pub fn hex_filetype(path: &str) -> String {
         .map_or_else(|| "Binary".into(), |e| e.to_string_lossy().into_owned())
 }
 
-/// Case-insensitive substring search returning `(1-based line, 1-based col, line_preview)` matches.
-pub fn find_matches(text: &str, query: &str) -> Vec<(usize, usize, String)> {
-    let q = query.trim();
-    if q.is_empty() {
-        return Vec::new();
-    }
-    let q_low = q.to_lowercase();
-    let mut hits = Vec::new();
-    for (idx, line) in text.split('\n').enumerate() {
-        let low = line.to_lowercase();
-        // A lowercase expansion such as İ → i + combining dot still occupies one source column.
-        let mut source = line.chars();
-        let mut folded_end = 0;
-        let mut char_col = 0;
-        for (byte_col, _) in low.match_indices(&q_low) {
-            while folded_end <= byte_col {
-                let Some(ch) = source.next() else { break };
-                folded_end += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
-                char_col += 1;
-            }
-            hits.push((idx + 1, char_col, line.trim().chars().take(60).collect()));
-            if hits.len() >= 500 {
-                return hits;
-            }
-        }
-    }
-    hits
-}
-
-/// Micro-style `:42` go-to-line parser.
-pub fn parse_goto_line(query: &str, max_lines: usize) -> Option<usize> {
-    let n: usize = query.trim().strip_prefix(':')?.trim().parse().ok()?;
-    (n >= 1).then_some(n.min(max_lines.max(1)))
-}
+pub use super::search::{find_matches, parse_goto_line};
 
 fn syntax_set() -> &'static SyntaxSet {
     static SS: OnceLock<SyntaxSet> = OnceLock::new();

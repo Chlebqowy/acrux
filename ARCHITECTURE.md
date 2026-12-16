@@ -186,6 +186,7 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     the UI for completion. Dismissing a result panel leaves the command running.
                     `comments.rs` handles line and paired comment delimiters across cursor lines.
                     `brackets.rs` scans from the last bracket on the active line without collecting every line.
+                    `search.rs` shares results across commands, keyboard shortcuts and Find until the text or query changes.
                     `navigation.rs` translates one-based search and goto positions to egui character indices.
                     `splits.rs` propagates edits between views at frame and focus boundaries.
                     `history.rs` shares immutable undo snapshots with a 32 MiB budget and

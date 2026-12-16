@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::config::MicroAction;
 use super::hex::{MAX_HEX_BYTES, parse_bytes, parse_hex_bytes, parse_offset};
-use super::highlight::{find_matches, leaf_name};
+use super::highlight::leaf_name;
 use super::{EditorMode, EditorState, Message, SaveOutcome};
 
 /// Commands of the text editor, for completion and help.
@@ -142,14 +142,7 @@ impl EditorState {
                 let p = self.active_mut();
                 p.find_query = arg.to_owned();
                 p.find_open = true;
-                p.match_idx = 0;
-                match find_matches(&p.draft, arg).first() {
-                    Some(hit) => {
-                        p.goto_position(hit.0, hit.1);
-                        None
-                    }
-                    None => Some(Message::Error(format!("No match: {arg}"))),
-                }
+                (!p.find_first()).then(|| Message::Error(format!("No match: {arg}")))
             }
             "findnext" => self.apply_action(MicroAction::FindNext, ctx, demo),
             "findprevious" | "findprev" => self.apply_action(MicroAction::FindPrevious, ctx, demo),

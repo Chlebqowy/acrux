@@ -13,6 +13,7 @@ mod navigation;
 mod persistence;
 mod protection;
 mod remote;
+mod search;
 mod shell;
 mod splits;
 mod view;
@@ -27,7 +28,7 @@ use crate::ui::terminal::{Shell, TerminalState};
 use config::{MicroAction, MicroBindings, MicroSettings};
 use hex::{HexEditorState, MAX_HEX_BYTES};
 use highlight::{
-    DiffMark, compute_diff_marks, detect_filetype, find_matches,
+    DiffMark, compute_diff_marks, detect_filetype,
     hex_filetype, leaf_name, matching_bracket_line,
 };
 
@@ -128,7 +129,7 @@ pub struct EditorPane {
     pub find_open: bool,
     pub find_query: String,
     pub focus_find: bool,
-    pub match_idx: usize,
+    search: search::Search,
     /// 1-based cursor line and column.
     pub active_line: usize,
     pub active_col: usize,
@@ -164,7 +165,7 @@ impl EditorPane {
             find_open: false,
             find_query: String::new(),
             focus_find: false,
-            match_idx: 0,
+            search: Default::default(),
             active_line: 1,
             active_col: 1,
             extra_lines: Vec::new(),
@@ -470,7 +471,7 @@ impl EditorPane {
         // A new file starts at its top, not wherever egui's cursor or the old scroll was.
         self.active_line = 1;
         self.active_col = 1;
-        self.match_idx = 0;
+        self.search = Default::default();
         self.pending_cursor = Some((1, 1));
         if self.remote.is_some() {
             self.read_remote();
@@ -926,8 +927,7 @@ impl EditorState {
             }
             MicroAction::FindNext | MicroAction::FindPrevious => {
                 let p = self.active_mut();
-                let hits = find_matches(&p.draft, &p.find_query);
-                p.step_match(&hits, action == MicroAction::FindNext);
+                p.step_match(action == MicroAction::FindNext);
                 None
             }
             MicroAction::JumpLine => {

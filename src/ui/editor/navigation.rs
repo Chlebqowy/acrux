@@ -13,14 +13,18 @@ impl EditorPane {
         self.pending_cursor = Some((self.active_line, self.active_col));
     }
 
-    pub(super) fn step_match(&mut self, hits: &[(usize, usize, String)], forward: bool) {
-        if hits.is_empty() {
-            return;
-        }
-        let step = if forward { 1 } else { hits.len() - 1 };
-        self.match_idx = (self.match_idx + step) % hits.len();
-        let (line, col, _) = hits[self.match_idx];
+    pub(super) fn find_first(&mut self) -> bool {
+        self.search.refresh(&self.draft, &self.find_query, self.total_lines());
+        let Some((line, col)) = self.search.first() else { return false };
         self.goto_position(line, col);
+        true
+    }
+
+    pub(super) fn step_match(&mut self, forward: bool) {
+        self.search.refresh(&self.draft, &self.find_query, self.total_lines());
+        if let Some((line, col)) = self.search.step(forward) {
+            self.goto_position(line, col);
+        }
     }
 }
 
