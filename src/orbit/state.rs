@@ -886,12 +886,35 @@ impl AppState {
         }
     }
 
+    /// Whether this tab's messages go to the local `coder` agent rather than an Ollama chat.
+    pub fn runs_local_coder(&self) -> bool {
+        self.backend == BackendKind::Local
+            && crate::orbit::modes::is_local_code_mode(&self.current_mode, &self.current_model)
+    }
+
+    /// The model that answers: the selected one, except that the local coder always runs its own.
+    pub fn active_model_id(&self) -> &str {
+        if self.runs_local_coder() {
+            crate::orbit::modes::LOCAL_CODER_MODEL
+        } else {
+            &self.current_model
+        }
+    }
+
+    /// Whether `id` can be chosen in the current mode: the local Code mode only runs the coder.
+    pub fn model_selectable(&self, id: &str) -> bool {
+        self.backend != BackendKind::Local
+            || crate::orbit::modes::normalize_mode(self.backend, &self.current_mode) != "code"
+            || id == crate::orbit::modes::LOCAL_CODER_MODEL
+    }
+
     pub fn current_model_name(&self) -> &str {
+        let id = self.active_model_id();
         self.models
             .iter()
-            .find(|m| m.id == self.current_model)
+            .find(|m| m.id == id)
             .map(|m| m.name.as_str())
-            .unwrap_or(&self.current_model)
+            .unwrap_or(id)
     }
 
     pub fn current_mode_name(&self) -> &str {
@@ -989,11 +1012,12 @@ impl AppState {
             PickerKind::Model => self
                 .models
                 .iter()
+                .filter(|m| self.model_selectable(&m.id))
                 .map(|m| PickerOption {
                     id: m.id.clone(),
                     label: m.name.clone(),
                     description: m.description.clone(),
-                    active: m.id == self.current_model,
+                    active: m.id == self.active_model_id(),
                     restricted: m.restricted,
                 })
                 .collect(),

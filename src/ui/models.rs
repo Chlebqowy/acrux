@@ -6,6 +6,7 @@ use crate::orbit::acp::ModelOption;
 use crate::orbit::agents::AgentAvailability;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::AppConfig;
+use crate::orbit::modes::{LOCAL_CODER_MODEL, is_local_code_mode};
 use crate::orbit::state::{AppState, ConnectionState, PickerKind, PickerOption};
 
 const EFFORT_ORDER: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -33,7 +34,10 @@ pub(super) fn agent_caption(
             BackendKind::Agy => !crate::orbit::backend::is_legacy_agy_model(m),
             _ => true,
         });
+    let coder = backend == BackendKind::Local
+        && config.preferred_mode_for(backend).is_some_and(|mode| is_local_code_mode(&mode, ""));
     let id = match (backend, id.as_deref()) {
+        _ if coder => LOCAL_CODER_MODEL,
         (BackendKind::Claude, Some(m)) => crate::orbit::backend::resolve_claude_model(m),
         (_, Some(m)) => m,
         (_, None) => options.first().map_or("Codex default", |entry| entry.0),
@@ -160,16 +164,18 @@ impl<'a> Models<'a> {
 
 pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
     let models = Models::new(state);
+    let selected = state.active_model_id();
     if models.live.is_empty() && state.backend != BackendKind::Codex {
         return fallback(state.backend)
             .iter()
+            .filter(|(id, _)| state.model_selectable(id))
             .enumerate()
             .map(|(index, &(id, label))| {
-                let current = state.current_model == id
+                let current = selected == id
                     || index == 0
                         && !fallback(state.backend)
                             .iter()
-                            .any(|&(model, _)| state.current_model == model);
+                            .any(|&(model, _)| selected == model);
                 let restricted = id == "claude-mythos-5-2"
                     || label.to_ascii_lowercase().contains("verified organizations only");
                 model_option(id, label, id, current, restricted)
@@ -178,7 +184,7 @@ pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
     }
     let mut rows = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for model in models.live {
+    for model in models.live.iter().filter(|model| state.model_selectable(&model.id)) {
         if let Some((base, label, _)) = variant(&model.id, &model.name) {
             if !seen.insert(base) {
                 continue;
@@ -204,18 +210,18 @@ pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
                 &model.id,
                 label,
                 &model.description,
-                model.id == state.current_model,
+                model.id == selected,
                 model.restricted,
             ));
         }
     }
-    if !state.current_model.is_empty() && !rows.iter().any(|row| row.active) {
-        let label = if state.backend == BackendKind::Codex && state.current_model == "default" {
+    if !selected.is_empty() && !rows.iter().any(|row| row.active) {
+        let label = if state.backend == BackendKind::Codex && selected == "default" {
             "Codex default"
         } else {
-            &state.current_model
+            selected
         };
-        rows.push(option(&state.current_model, label, "Custom", true));
+        rows.push(option(selected, label, "Custom", true));
     }
     rows
 }

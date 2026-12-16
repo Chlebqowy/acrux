@@ -837,8 +837,10 @@ pub(crate) async fn dispatch_prompt_now(
             && !c.skips_inline_note()
             && state.items.len() <= 1;
         state.runtime_context_sent = true;
+        // The local coder must reply with one JSON object, so it can't put a title first.
         let want_model_title = auto_title
             && !state.remote_peer
+            && !state.runs_local_coder()
             && !state.model_title_requested
             && !state.manual_title_set
             && state.items.len() <= 1

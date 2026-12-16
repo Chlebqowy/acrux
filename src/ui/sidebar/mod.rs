@@ -904,7 +904,12 @@ pub(super) fn select(acrux: &mut super::Acrux, kind: PickerKind, choice: PickerO
     } else {
         let model = if kind == PickerKind::Mode && state.backend == BackendKind::Local {
             let desired = if choice.id == "chat" { "gemma4:12b" } else { "coder" };
-            super::models::model_options(&state).into_iter().find(|row| row.id == desired && !row.active)
+            // Not from the shown list, which leaves out the chat model in Code mode.
+            (state.current_model != desired).then(|| PickerOption {
+                id: desired.to_owned(),
+                label: state.models.iter().find(|m| m.id == desired).map_or(desired, |m| &m.name).to_owned(),
+                ..Default::default()
+            })
         } else {
             None
         };

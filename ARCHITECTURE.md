@@ -130,7 +130,9 @@ src/orbit/credit.rs  Commit credit: Kimi and local coder processes get a `commit
 src/orbit/local_coder.rs  Local LLM code mode: one `coder agent --json-stream` per message (prompt and
                     history over stdin; `.cmd` arguments can't hold line breaks). Tool events become
                     tool cards with diffs, approvals use the usual card, dropping the run closes stdin
-                    and cancels it. Chat mode streams Ollama (`backend.rs`). Only the last local session or an active
+                    and cancels it. Chat mode streams Ollama (`backend.rs`). The coder always runs its own
+                    model, so labels use `AppState::active_model_id`, and it gets no title instruction
+                    (it must reply in JSON). Only the last local session or an active
                     local runtime at exit triggers cleanup. The coder stop timeout is three seconds.
 src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.rs.
                     RemoteBins supplies all seven version probe paths. Socket tests use private

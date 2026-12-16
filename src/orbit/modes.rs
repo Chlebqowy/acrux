@@ -243,6 +243,9 @@ pub fn map_codex_sandbox_mode(mode: &str) -> &'static str {
     }
 }
 
+/// The model the `coder` CLI runs, whichever chat model is selected.
+pub const LOCAL_CODER_MODEL: &str = "coder";
+
 /// Whether Local LLM should run the `coder` CLI instead of Ollama `/api/chat`
 /// (`server.mjs` `_sendLocalPrompt`).
 pub fn is_local_code_mode(mode: &str, model: &str) -> bool {
