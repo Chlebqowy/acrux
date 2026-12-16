@@ -132,8 +132,10 @@ src/orbit/local_coder.rs  Local LLM code mode: one `coder agent --json-stream` p
                     tool cards with diffs, approvals use the usual card, dropping the run closes stdin
                     and cancels it. Chat mode streams Ollama (`backend.rs`). Only the last local session or an active
                     local runtime at exit triggers cleanup. The coder stop timeout is three seconds.
-src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.rs. Pairing
-                    links include its fingerprint. Plain HTTP is limited to loopback clients
+src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.rs.
+                    RemoteBins supplies all seven version probe paths. Socket tests use private
+                    paths so connecting cannot launch installed agent or editor commands.
+                    Pairing links include its fingerprint. Plain HTTP is limited to loopback clients
                     for USB forwarding. Stopping sharing closes active sockets and discards
                     queued commands from that sharing session.
                     Pairing needs approval: a one-time invitation link opens `/pair`, both sides

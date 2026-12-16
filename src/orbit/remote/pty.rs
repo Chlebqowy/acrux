@@ -675,11 +675,10 @@ fn build_pty_launch(
         return Ok((program, final_args, label, Some(resolved_file)));
     }
 
-    let kimi = super::diagnostics::kimi_bin();
     let raw_bin = match req.backend.as_str() {
         "claude" => &bins.claude,
         "codex" => &bins.codex,
-        "kimi" => &kimi,
+        "kimi" => &bins.kimi,
         _ => &bins.agy,
     };
     let (program, args) = resolve_program(raw_bin, Vec::new());

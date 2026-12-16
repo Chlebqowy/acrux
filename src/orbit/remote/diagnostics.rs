@@ -21,6 +21,10 @@ pub struct RemoteBins {
     pub agy: String,
     pub claude: String,
     pub codex: String,
+    pub kimi: String,
+    pub micro: String,
+    pub ollama: String,
+    pub coder: String,
 }
 
 impl Default for RemoteBins {
@@ -29,12 +33,16 @@ impl Default for RemoteBins {
             agy: "agy".to_owned(),
             claude: "claude".to_owned(),
             codex: "codex".to_owned(),
+            kimi: kimi_bin(),
+            micro: "micro".to_owned(),
+            ollama: "ollama".to_owned(),
+            coder: if cfg!(windows) { "coder.cmd" } else { "coder" }.to_owned(),
         }
     }
 }
 
 /// Kimi Code's binary: `$KIMI_BIN` or `kimi` (`config.kimiBin` of Orbit's bridge).
-pub fn kimi_bin() -> String {
+fn kimi_bin() -> String {
     std::env::var("KIMI_BIN").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "kimi".to_owned())
 }
 
@@ -258,7 +266,7 @@ async fn probe_cli_version(bin: &str, args: &[&str], timeout: Duration) -> (bool
     };
     let path_str = path.to_string_lossy().into_owned();
     let mut cmd = build_probe_command(&path_str, args);
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x0800_0000);
 
@@ -297,16 +305,14 @@ pub async fn collect_version_info(bins: &RemoteBins, force: bool, cache: &Versio
         return cached;
     }
 
-    let coder_bin = if cfg!(target_os = "windows") { "coder.cmd" } else { "coder" };
-    let kimi_bin = kimi_bin();
     let (agy, claude, codex, kimi, micro, ollama, coder) = tokio::join!(
         probe_cli_version(&bins.agy, &["--version"], Duration::from_secs(10)),
         probe_cli_version(&bins.claude, &["--version"], Duration::from_secs(10)),
         probe_cli_version(&bins.codex, &["--version"], Duration::from_secs(10)),
-        probe_cli_version(&kimi_bin, &["--version"], Duration::from_secs(10)),
-        probe_cli_version("micro", &["--version"], Duration::from_secs(8)),
-        probe_cli_version("ollama", &["--version"], Duration::from_secs(3)),
-        probe_cli_version(coder_bin, &["--version"], Duration::from_secs(3)),
+        probe_cli_version(&bins.kimi, &["--version"], Duration::from_secs(10)),
+        probe_cli_version(&bins.micro, &["--version"], Duration::from_secs(8)),
+        probe_cli_version(&bins.ollama, &["--version"], Duration::from_secs(3)),
+        probe_cli_version(&bins.coder, &["--version"], Duration::from_secs(3)),
     );
 
     let version_of = |(ok, stdout, stderr): &(bool, String, String)| -> Option<String> {
@@ -324,7 +330,7 @@ pub async fn collect_version_info(bins: &RemoteBins, force: bool, cache: &Versio
     let codex_ver = version_of(&codex);
     let codex_installed = codex.0 || find_on_path(&bins.codex).is_some();
     let kimi_ver = version_of(&kimi);
-    let kimi_installed = kimi.0 || find_on_path(&kimi_bin).is_some();
+    let kimi_installed = kimi.0 || find_on_path(&bins.kimi).is_some();
     let micro_ver = version_of(&micro);
 
     let mut local_parts = Vec::new();

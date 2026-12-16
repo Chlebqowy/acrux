@@ -59,7 +59,7 @@ pub fn start(msg: &Value, bins: Arc<RemoteBins>, versions: VersionCache, everyon
         let bin = match target {
             "claude" => bins.claude.clone(),
             "codex" => bins.codex.clone(),
-            "kimi" => diagnostics::kimi_bin(),
+            "kimi" => bins.kimi.clone(),
             _ => bins.agy.clone(),
         };
         let available = find_on_path(&bin).is_some();

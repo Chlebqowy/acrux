@@ -2288,6 +2288,7 @@ pub(crate) async fn start_remote_server(
         agy: bins.agy.clone(),
         claude: bins.claude.clone(),
         codex: bins.codex.clone(),
+        ..Default::default()
     };
     match RemoteServer::start(bins.remote_port, bins.remote_token.clone(), snap, remote_bins, remote_tx).await {
         Ok(srv) => {

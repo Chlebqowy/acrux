@@ -1914,6 +1914,21 @@ fn detect_lan_ip() -> Option<String> {
 mod tests {
     use super::*;
 
+    // Connecting launches version probes. Keep the real PATH for shell and PTY tests
+    // while resolving all agent binaries inside the empty fixture directory.
+    fn fixture_bins(dir: &std::path::Path) -> RemoteBins {
+        let bin = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        RemoteBins {
+            agy: bin("agy"),
+            claude: bin("claude"),
+            codex: bin("codex"),
+            kimi: bin("kimi"),
+            micro: bin("micro"),
+            ollama: bin("ollama"),
+            coder: bin("coder"),
+        }
+    }
+
     #[tokio::test]
     async fn pinned_local_bridge_disconnects_when_stopped() {
         let dir = tempfile::tempdir().unwrap();
@@ -1924,7 +1939,7 @@ mod tests {
             ([127, 0, 0, 1], 0).into(),
             token.to_owned(),
             RemoteSnapshot::default(),
-            RemoteBins::default(),
+            fixture_bins(dir.path()),
             events,
             identity, dir.path().to_path_buf()).await.unwrap();
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -1968,7 +1983,7 @@ mod tests {
         let identity = crate::orbit::tls::server_identity_at(dir.path()).unwrap();
         let (events, mut remote_rx) = mpsc::unbounded_channel();
         let server = RemoteServer::start_on(
-            ([127, 0, 0, 1], 0).into(), String::new(), RemoteSnapshot::default(), RemoteBins::default(),
+            ([127, 0, 0, 1], 0).into(), String::new(), RemoteSnapshot::default(), fixture_bins(dir.path()),
             events, identity, dir.path().to_path_buf()).await.unwrap();
         let invite = |link: &str| link.split("invite=").nth(1).unwrap().split('&').next().unwrap().to_owned();
         let first = invite(&server.pairing_link());
@@ -2087,10 +2102,8 @@ mod tests {
 
     #[tokio::test]
     async fn ws_handles_session_logs_usage_and_versions() {
-        // Version refresh also discovers Kimi, micro and local tools outside RemoteBins.
-        // Keep real user logs and slow installed CLIs out of this protocol fixture.
         if crate::test_profile::isolated(|cmd, home| {
-            cmd.current_dir(home).env("PATH", home).env_remove("KIMI_BIN");
+            cmd.current_dir(home);
         }) {
             return;
         }
@@ -2111,11 +2124,7 @@ mod tests {
             ([127, 0, 0, 1], 0).into(),
             token.to_owned(),
             initial,
-            RemoteBins {
-                agy: "nonexistent-agy-bin".to_owned(),
-                claude: "nonexistent-claude-bin".to_owned(),
-                codex: "nonexistent-codex-bin".to_owned(),
-            },
+            fixture_bins(dir.path()),
             events,
             identity, dir.path().to_path_buf())
         .await
@@ -2239,7 +2248,7 @@ mod tests {
             ([127, 0, 0, 1], 0).into(),
             token.to_owned(),
             initial,
-            RemoteBins::default(),
+            fixture_bins(dir.path()),
             events,
             identity, dir.path().to_path_buf())
         .await
