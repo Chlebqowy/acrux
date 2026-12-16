@@ -1332,7 +1332,7 @@ impl Acrux {
         let reason = self.tabs.iter().enumerate()
             .filter(|(i, tab)| selected(*i, tab))
             .filter_map(|(_, tab)| tab.editor())
-            .find_map(|ed| ed.panes.iter().find_map(editor::EditorPane::protected));
+            .find_map(editor::EditorState::close_blocker);
         if let Some(reason) = reason {
             self.set_toast(reason);
             return true;
@@ -1661,6 +1661,7 @@ impl Acrux {
         let dt = self.last_time.map(|t| (now - t).clamp(0.0, 0.1)).unwrap_or(0.0);
         self.last_time = Some(now);
         self.now = now;
+        self.poll_background_editors();
         if ctx.input(|i| i.viewport().close_requested()) && self.block_close(|_, _| true) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }

@@ -1,6 +1,12 @@
 //! Orbit's save-first behavior for operations that replace or destroy a buffer.
 use super::{EditorMode, EditorPane, Message};
 
+impl super::EditorState {
+    pub(crate) fn close_blocker(&self) -> Option<String> {
+        self.panes.iter().find_map(EditorPane::protected)
+    }
+}
+
 impl EditorPane {
     pub(crate) fn protected(&self) -> Option<String> {
         if self.remote.as_ref().is_some_and(|remote| remote.busy()) {

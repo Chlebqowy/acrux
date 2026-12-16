@@ -238,7 +238,7 @@ src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`,
                     In Files mode the guide cards stack in a right-hand column and the whole tab moves
                     aside (`mode::files_area`; below the cards if too narrow) instead of notching its surface.
 src/ui/restart.rs   restart in place (`/restart`, `/restart now|cancel`): waits for running turns, approvals and
-                    OSC 133 terminal commands; unsaved editor changes always block. `now` continues the cut-off
+                    OSC 133 terminal commands; unsaved editor changes and pending file operations always block. `now` continues the cut-off
                     turns (`SavedTab::cut_off`). Agents and PTYs are children of the app, so none outlive it.
                     `src/restart.rs` relaunches after the window closes and holds the `--restart` request
                     file, which install.sh / install.ps1 write after replacing the program

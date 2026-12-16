@@ -38,12 +38,15 @@ pub fn request(acrux: &mut Acrux, request: Request) {
         }
         Request::WhenIdle => {
             acrux.restart.pending = true;
-            match unsaved(acrux).then_some("unsaved editor changes").or_else(|| running(acrux)) {
-                Some(why) => acrux.set_toast(format!("Restarting after {why} (/restart now or /restart cancel)")),
-                None => go(acrux),
+            if let Some(reason) = editor_blocker(acrux) {
+                acrux.set_toast(format!("Restart pending. {reason}"));
+            } else if let Some(why) = running(acrux) {
+                acrux.set_toast(format!("Restarting after {why} (/restart now or /restart cancel)"));
+            } else {
+                go(acrux);
             }
         }
-        Request::Now if unsaved(acrux) => acrux.set_toast("Save the editor changes before restarting"),
+        Request::Now if acrux.block_close(|_, _| true) => {}
         Request::Now => go(acrux),
     }
 }
@@ -61,13 +64,13 @@ pub fn poll(acrux: &mut Acrux, ctx: &egui::Context) {
     if let Some(at) = crate::restart::requested_at().filter(|at| *at > acrux.restart.seen) {
         acrux.restart.seen = at;
         request(acrux, Request::WhenIdle);
-    } else if acrux.restart.pending && !unsaved(acrux) && running(acrux).is_none() {
+    } else if acrux.restart.pending && editor_blocker(acrux).is_none() && running(acrux).is_none() {
         go(acrux);
     }
 }
 
-fn unsaved(acrux: &Acrux) -> bool {
-    acrux.tabs.iter().any(|t| t.editor().is_some_and(|ed| ed.is_dirty()))
+fn editor_blocker(acrux: &Acrux) -> Option<String> {
+    acrux.tabs.iter().filter_map(Tab::editor).find_map(|ed| ed.close_blocker())
 }
 
 /// What a restart would cut off. Turns on a paired computer carry on there, so they don't count.

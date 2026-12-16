@@ -214,10 +214,45 @@ impl EditorState {
     }
 }
 
+impl crate::ui::Acrux {
+    /// Visible tabs consume replies in their editor view. Hidden tabs also need
+    /// to release their close guard when a read or save finishes.
+    pub(crate) fn poll_background_editors(&mut self) {
+        for index in (0..self.tabs.len()).rev() {
+            if index == self.active || self.split == Some(self.tabs[index].id) {
+                continue;
+            }
+            let Some(editor) = self.tabs[index].editor_mut() else { continue };
+            let feedback = editor.poll_remote();
+            if editor.want_close_tab {
+                let focus = self.pane;
+                self.close_tab(index);
+                self.pane = focus;
+            }
+            if let Some(message) = feedback {
+                self.set_toast(message.text());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ui::editor::BarKind;
+
+    #[test]
+    fn clean_remote_save_as_blocks_close_and_restart_until_confirmed() {
+        let mut ed = EditorState::new();
+        ed.link(PeerLink::demo("https://studio-linux.local:8787"), "/work".into());
+        ed.open_file(std::path::Path::new("one.rs"), None);
+        ed.poll_remote();
+        ed.save_command(Some("copy.rs"), false, false);
+        assert!(!ed.is_dirty());
+        assert!(ed.close_blocker().is_some());
+        acknowledge(&mut ed);
+        assert!(ed.close_blocker().is_none());
+    }
 
     fn pending_quit() -> EditorState {
         let mut ed = EditorState::new();
@@ -228,6 +263,20 @@ mod tests {
         ed.run_bar_command(BarKind::Command, "wq", &egui::Context::default(), false);
         assert!(!ed.want_close_tab);
         ed
+    }
+
+    #[test]
+    fn background_save_and_quit_releases_the_restart_guard() {
+        let mut app = crate::ui::Acrux::new(&egui::Context::default(), Some("empty".into()));
+        let mut ed = pending_quit();
+        let remote = ed.active_mut().remote.as_mut().unwrap();
+        remote.pending.as_mut().unwrap().0 = Reply::ready(json!({"path": "one.rs"}));
+        let active_id = app.tabs[app.active].id;
+        let before = app.tabs.len();
+        app.push_tab(crate::ui::TabKind::Editor(Box::new(ed)));
+        app.poll_background_editors();
+        assert_eq!(app.tabs.len(), before);
+        assert_eq!(app.tabs[app.active].id, active_id);
     }
 
     fn acknowledge(ed: &mut EditorState) {
