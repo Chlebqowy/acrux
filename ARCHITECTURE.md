@@ -474,7 +474,7 @@ Acrux is built on the first frame (needs the egui context). Each frame `SkyPass:
 sidebar reads the focused tab's `AppState` snapshot and turns clicks/keys into `Act`s, applied
 after drawing as `orbit::core::Cmd`s to the tab's tokio task (same commands Deck used).
 ``ACRUX_DEMO=<scenario>` (+ `ACRUX_DEMO_TABS=claude,agy`, `ACRUX_DEMO_ACTIVE=n`) runs canned tabs
-with no agents: use it for screenshots; tests use `setup::build_with(.., Shell::with_demo(..))`.
+with no agents. Demo tabs ignore installed CLI status so screenshots are reproducible. The tests use `setup::build_with(.., Shell::with_demo(..))`.
 `ACRUX_THEME=<name>` picks a theme without saving it; `ACRUX_DEMO_LINKED=0` drops the demo's
 phone link (normal, unshifted colours).
 

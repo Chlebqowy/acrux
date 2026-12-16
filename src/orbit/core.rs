@@ -246,7 +246,6 @@ pub(crate) fn spawn_tab_with_settings(
     if let ResumeMode::ResumeId(id) = &spec.resume {
         state.opening_session_id = Some(id.clone());
     }
-    state.agent_registry = globals.bins.agents.borrow().clone();
     if let Some(name) = &spec.demo
         && let Some(scenario) = crate::orbit::demo::DemoScenario::parse(name) {
             crate::orbit::demo::apply_demo(&mut state, scenario);
@@ -260,6 +259,7 @@ pub(crate) fn spawn_tab_with_settings(
             }
         }
     if spec.demo.is_none() {
+        state.agent_registry = globals.bins.agents.borrow().clone();
         state.update_saved_sessions(&globals.bins.sessions.borrow());
     } else {
         state.order_sessions();
