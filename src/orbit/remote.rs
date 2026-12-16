@@ -2087,6 +2087,13 @@ mod tests {
 
     #[tokio::test]
     async fn ws_handles_session_logs_usage_and_versions() {
+        // Version refresh also discovers Kimi, micro and local tools outside RemoteBins.
+        // Keep real user logs and slow installed CLIs out of this protocol fixture.
+        if crate::test_profile::isolated(|cmd, home| {
+            cmd.current_dir(home).env("PATH", home).env_remove("KIMI_BIN");
+        }) {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let target_dir = dir.path().join("workspace");
         std::fs::create_dir_all(&target_dir).unwrap();
@@ -2186,6 +2193,10 @@ mod tests {
         assert_eq!(r8["type"], "bridge:versions");
         assert_eq!(r8["versionInfo"]["hostKind"], "pc");
         assert_eq!(r8["versionInfo"]["bridgeCompat"], crate::PEER_COMPAT);
+        for agent in ["agy", "claude", "codex", "kimi", "local"] {
+            assert_eq!(r8["versionInfo"]["agents"][agent]["installed"], false, "{agent}");
+        }
+        assert_eq!(r8["versionInfo"]["editors"]["micro"], Value::Null);
 
         server.stop().await;
         host.abort();
