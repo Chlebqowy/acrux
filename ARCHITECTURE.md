@@ -446,7 +446,8 @@ src/*.rs, layout/, render/, error/   framework (see docs/design/framework.md)
 docs/design/        renderers.md (CSS-pseudocode spec of the inspector + tool cards),
                     typography.md (all text: faces, roles, where, colours)
 examples/screenshot.rs  headless PNG + .txt report for visual checks (dev-deps only)
-examples/profile.rs     headless CPU/wgpu frame & startup profiler (dev-deps only)
+examples/profile.rs     headless CPU/wgpu frame & startup profiler (dev-deps only); `--fill` reports overdraw and
+                    what keeps frames coming, `--cpu` loops for a sampling profiler
 examples/icon.rs    renders the app icon: sky::paint + the Acrux mark, rounded, to assets/icon/
 assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.exe, via build.rs)
 build.rs            Windows only: embeds the .ico and "Acrux AI" product name (winresource)
@@ -457,6 +458,24 @@ config/example.ron  annotated config example
 ```
 
 Codex sessions and Settings query the local CLI with `codex debug models`. The picker follows visible catalog entries in CLI order. An unset model delegates selection to Codex.
+
+## Low-end computers
+
+egui redraws the whole window for every frame, so the cost is frames x pixels, not widgets (one
+frame's UI code takes 1-2 ms). What keeps it low:
+
+* `ui/pace.rs` finds out what draws the window (`Gpu`: dedicated, integrated, software) and spaces
+  the frames of animations. Every animation asks `pace::next_frame` for its next frame, never
+  `ctx.request_repaint()`; agent output wakes the window through `pace::news`.
+* Without a GPU the effects mode defaults to None (a chosen mode wins) and the text caret
+  doesn't blink, so an idle window draws nothing.
+* None uses the window's clear colour as its background (`window::clear_to`), not a rectangle.
+* `apphost::memory` keeps glibc from holding freed memory in per-thread heaps.
+
+To measure the worst case on any Linux machine, run a release build with `ACRUX_DEMO=streaming`,
+`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` (software Vulkan) and
+`taskset -c 0`, in Xvfb, and watch its CPU time. `harness.render()` times in `profile.rs`
+include reading the picture back: don't take them for frame times.
 
 ## Data flow
 

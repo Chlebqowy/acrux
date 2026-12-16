@@ -188,8 +188,15 @@ impl Prefs {
         }
     }
 
+    /// The chosen effects mode. Until one is chosen: Full, or None where the processor would have
+    /// to draw them.
     pub fn effects(&self) -> super::fx::Effects {
-        self.effects.unwrap_or(if self.fast_effects { super::fx::Effects::Fast } else { super::fx::Effects::Full })
+        use super::fx::Effects;
+        self.effects.unwrap_or(match () {
+            () if self.fast_effects => Effects::Fast,
+            () if super::pace::software() => Effects::None,
+            () => Effects::Full,
+        })
     }
 
     /// Active font mode (migrates legacy `system_font = true` when `font_mode` isn't set).
@@ -242,8 +249,15 @@ impl Prefs {
     }
 
     /// Defaults that [`Prefs::save`] never writes: demo runs and tests leave the user's file alone.
+    /// `ACRUX_DEMO_EFFECTS=full|fast|none` picks the effects mode (screenshots, measurements).
     pub fn demo() -> Self {
-        Self { ephemeral: true, ..Self::default() }
+        let effects = std::env::var("ACRUX_DEMO_EFFECTS").ok().and_then(|v| match v.as_str() {
+            "full" => Some(super::fx::Effects::Full),
+            "fast" => Some(super::fx::Effects::Fast),
+            "none" => Some(super::fx::Effects::None),
+            _ => None,
+        });
+        Self { ephemeral: true, effects, ..Self::default() }
     }
 
     pub fn save(&mut self) {

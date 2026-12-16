@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::App;
 use crate::error::{AppError, ErrorKind, Result};
+use crate::ui::pace::Gpu;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -88,6 +89,14 @@ impl WindowConfig {
         } else {
             eframe::wgpu::PresentMode::AutoNoVsync
         };
+        // Small blocks of graphics memory: without a graphics card it is the computer's own.
+        if let eframe::egui_wgpu::WgpuSetup::CreateNew(new) = &mut options.wgpu_options.wgpu_setup {
+            let base = new.device_descriptor.clone();
+            new.device_descriptor = std::sync::Arc::new(move |adapter| eframe::wgpu::DeviceDescriptor {
+                memory_hints: eframe::wgpu::MemoryHints::MemoryUsage,
+                ..base(adapter)
+            });
+        }
         options
     }
 }
@@ -110,10 +119,38 @@ pub fn parent(ctx: &egui::Context) -> apphost::Parent {
     ctx.data(|d| d.get_temp(parent_id())).unwrap_or_default()
 }
 
+fn clear_id() -> egui::Id {
+    egui::Id::unique("acrux-window-clear")
+}
+
+/// Makes `colour` the window's bare background, which costs nothing to draw, unlike a rectangle
+/// over it. `false` headless (tests, screenshots): paint it there.
+pub fn clear_to(ctx: &egui::Context, colour: egui::Color32) -> bool {
+    ctx.data_mut(|d| match d.get_temp_mut_or(clear_id(), None::<egui::Color32>) {
+        Some(current) => {
+            *current = colour;
+            true
+        }
+        None => false,
+    })
+}
+
+/// The colour last given to [`clear_to`] (`None` headless).
+pub fn clear_colour(ctx: &egui::Context) -> Option<egui::Color32> {
+    ctx.data(|d| d.get_temp::<Option<egui::Color32>>(clear_id())).flatten()
+}
+
 /// Open the window and run `app` until it quits.
 pub fn run(app: App) -> Result<()> {
     let options = app.window.native_options();
     let title = app.window.title.clone();
-    eframe::run_native(&title, options, Box::new(move |cc| Ok(Box::new(app.start(cc)))))
+    let start = move |cc: &eframe::CreationContext<'_>| {
+        if let Some(render) = cc.wgpu_render_state.as_ref() {
+            Gpu::of(&render.adapter.get_info()).remember();
+            cc.egui_ctx.data_mut(|d| d.insert_temp(clear_id(), Some(egui::Color32::BLACK)));
+        }
+        Ok(Box::new(app.start(cc)) as Box<dyn eframe::App>)
+    };
+    eframe::run_native(&title, options, Box::new(start))
         .map_err(|error| AppError::from(error).kind(ErrorKind::Platform))
 }

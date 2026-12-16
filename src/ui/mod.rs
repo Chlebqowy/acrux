@@ -29,6 +29,7 @@ pub mod menus;
 pub mod mode;
 mod models;
 pub mod notices;
+pub mod pace;
 pub mod paint;
 pub mod prefs;
 pub mod restart;
@@ -362,7 +363,7 @@ impl Acrux {
             prefs.app_icon.apply(ctx);
         }
         let repaint_ctx = ctx.clone();
-        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || repaint_ctx.request_repaint());
+        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || pace::news(&repaint_ctx));
         let (toast_tx, toast_rx) = mpsc::unbounded_channel();
         let globals = if demo.is_some() {
             core::demo_globals(&config, repaint)
@@ -818,7 +819,7 @@ impl Acrux {
         let saved = self.prefs.peers.iter().find(|peer| !peer.builtin && peer.url.trim() == link.url());
         let name = saved.map(|peer| peer.name.clone()).filter(|name| !name.is_empty());
         let ctx = self.ctx.clone();
-        Some(link.for_tab(name.unwrap_or_else(|| link.name.clone()), Arc::new(move || ctx.request_repaint())))
+        Some(link.for_tab(name.unwrap_or_else(|| link.name.clone()), Arc::new(move || pace::news(&ctx))))
     }
 
     /// The agent tab whose sessions the sidebar lists: the focused one, or on a terminal,
@@ -1797,13 +1798,19 @@ impl Acrux {
         let key = (self.theme.mode, target.world);
         let fading = self.fade.step(now, key, (&mut self.tokens, &mut self.agent_tokens), (target, agents));
         if self.visuals_for.as_ref() != Some(&self.tokens) {
-            let v = self.tokens.visuals();
+            let mut v = self.tokens.visuals();
+            // Each blink redraws the window: too dear when the processor draws it.
+            v.text_cursor.blink &= !pace::software();
             ctx.all_styles_mut(|s| s.visuals = v.clone());
             self.visuals_for = Some(self.tokens.clone());
         }
         style::Current::install(ctx, &self.tokens, self.frost);
         if (effects == fx::Effects::Full && self.busy > 0.0) || t < 1.0 || fading {
-            fx::request_anim_repaint(ctx, !(t < 1.0 || fading));
+            if t < 1.0 || fading {
+                ctx.request_repaint();
+            } else {
+                pace::next_frame(ctx);
+            }
         }
         if let Some((_, at)) = &self.toast {
             if now - at > 4.0 {

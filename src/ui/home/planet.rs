@@ -145,7 +145,7 @@ pub fn paint(painter: &Painter, centre: Pos2, size: f32, small: bool, backend: B
     let ctx = painter.ctx();
     let (focused, minimized) = ctx.input(|i| (i.focused, i.viewport().minimized == Some(true)));
     if focused && !minimized {
-        ctx.request_repaint();
+        crate::ui::pace::next_frame(ctx);
     }
 }
 

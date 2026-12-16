@@ -136,6 +136,9 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
                     Effects::None => "Flat colors with no gradients or decorative motion.",
                 };
                 hint(ui, text, t);
+                if acrux.prefs.effects.is_none() && crate::ui::pace::software() {
+                    hint(ui, "No graphics card or driver was found, so Acrux starts with None.", t);
+                }
             });
         },
     );

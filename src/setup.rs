@@ -187,7 +187,9 @@ impl RenderPass for SkyPass {
             (acrux.tokens.sky, acrux.tokens.bg, acrux.sky_clock, busy, effects)
         });
         if effects == fx::Effects::None {
-            ui.painter().rect_filled(rect, 0.0, background);
+            if !crate::window::clear_to(&ctx, background) {
+                ui.painter().rect_filled(rect, 0.0, background);
+            }
             self.shell.with(&ctx, |acrux| acrux.frost = None);
             return;
         }

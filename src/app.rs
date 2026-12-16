@@ -92,6 +92,8 @@ pub struct App {
     /// egui visuals to install (e.g. from the user's palette); `None` keeps egui's own.
     visuals: Option<Box<egui::Visuals>>,
     visuals_applied: bool,
+    /// The window's bare background, when a frame sets one ([`crate::window::clear_to`]).
+    clear: Option<egui::Color32>,
     quit: bool,
 }
 
@@ -144,6 +146,7 @@ impl App {
             applied_mode: None,
             visuals: None,
             visuals_applied: false,
+            clear: None,
             quit: false,
         }
     }
@@ -254,6 +257,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         crate::window::remember_parent(ui.ctx(), frame);
         self.frame_ui(ui);
+        self.clear = crate::window::clear_colour(ui.ctx());
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        self.clear.unwrap_or(egui::Color32::BLACK).to_normalized_gamma_f32()
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

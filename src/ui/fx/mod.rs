@@ -84,6 +84,7 @@ pub use notched::{
     work_surface_notched,
 };
 
+use super::pace;
 use super::style::alpha;
 use crate::orbit::config::ThemeMode;
 
@@ -151,28 +152,11 @@ impl Fx {
         if self.full() { self.time } else { 0.0 }
     }
     /// Keeps frames coming while a decorative loop is on screen (Full only).
+    #[track_caller]
     pub fn animate(self, ctx: &Context) {
         if self.full() {
-            request_anim_repaint(ctx, true);
+            pace::next_frame(ctx);
         }
-    }
-}
-
-/// Requests a repaint for an ongoing animation while avoiding wasted CPU/GPU work when the
-/// window is minimized or unfocused.
-///
-/// * Minimized: skips repaint requests completely (resumes automatically on restore).
-/// * Unfocused decorative animations: throttles to ~15 FPS so background tabs/windows don't
-///   burn full refresh-rate GPU/CPU on lower-end PCs.
-pub fn request_anim_repaint(ctx: &Context, decorative: bool) {
-    let (minimized, focused) = ctx.input(|i| (i.viewport().minimized == Some(true), i.focused));
-    if minimized {
-        return;
-    }
-    if decorative && !focused {
-        ctx.request_repaint_after(std::time::Duration::from_millis(66));
-    } else {
-        ctx.request_repaint();
     }
 }
 
@@ -1598,7 +1582,7 @@ pub fn ribbons(painter: &Painter, rect: Rect, corners: impl Into<Corners>, agent
     lin.fill(&mut mesh, &rrect_path(rect, corners));
     painter.add(Shape::mesh(mesh));
     if moving {
-        request_anim_repaint(painter.ctx(), true);
+        pace::next_frame(painter.ctx());
     }
 }
 
@@ -1619,7 +1603,7 @@ fn edge_stops(agent: [Color32; 3], phase: f32, opacity: f32) -> Vec<(f32, Color3
 /// Flow phase of `fx-slide` / `fx-slide-v` (2.4 s linear) while busy in Full.
 fn slide(busy: bool, fx: Fx, ctx: &Context) -> f32 {
     if busy && fx.full() {
-        request_anim_repaint(ctx, true);
+        pace::next_frame(ctx);
         cycle(fx.time, 2.4, 0.0, false)
     } else {
         0.0
@@ -1847,6 +1831,7 @@ pub fn ring_glint(painter: &Painter, rect: Rect, corners: impl Into<Corners>, wi
 
 /// `.spinner`: 24 px circle, 2 px `--border-strong` track, top quarter `--agent-2`, `spin 0.8s
 /// linear infinite`. Keeps spinning in Fast (web).
+#[track_caller]
 pub fn spinner(painter: &Painter, centre: Pos2, size: f32, track: Color32, head: Color32, fx: Fx) {
     let r = size / 2.0 - 1.0;
     painter.circle_stroke(centre, r, Stroke::new(2.0, track));
@@ -1857,7 +1842,7 @@ pub fn spinner(painter: &Painter, centre: Pos2, size: f32, track: Color32, head:
         centre + vec2(a.cos(), a.sin()) * r
     }).collect();
     painter.add(Shape::line(pts, Stroke::new(2.0, head)));
-    request_anim_repaint(painter.ctx(), false);
+    pace::next_frame(painter.ctx());
 }
 
 /// `pulse 1.2s ease-in-out infinite` opacity (0.35 <-> 1).
@@ -1867,14 +1852,16 @@ pub fn pulse_opacity(fx: Fx) -> f32 {
 }
 
 /// `.dot-pulse`: an 8 px dot in `colour` (currentColor) pulsing. Runs in Fast too (web).
+#[track_caller]
 pub fn dot_pulse(painter: &Painter, centre: Pos2, colour: Color32, fx: Fx) {
     painter.circle_filled(centre, 4.0, colour.gamma_multiply(pulse_opacity(fx)));
-    request_anim_repaint(painter.ctx(), false);
+    pace::next_frame(painter.ctx());
 }
 
 /// `.typing-dots`: three 7 px dots, 4 px apart (agent-2, agent-3, agent-1), `bounce 1.1s
 /// ease-in-out infinite` with 0 / .15 / .3 s delays. `left` = left edge, vertical centre.
 /// Returns the width (25 px).
+#[track_caller]
 pub fn typing_dots(painter: &Painter, left: Pos2, agent: [Color32; 3], fx: Fx) -> f32 {
     let colours = [agent[1], agent[2], agent[0]];
     for (i, c) in colours.iter().enumerate() {
@@ -1882,18 +1869,19 @@ pub fn typing_dots(painter: &Painter, left: Pos2, agent: [Color32; 3], fx: Fx) -
         let [y, o] = keyframes(p, &[(0.0, [0.0, 0.6]), (0.4, [-4.0, 1.0]), (0.8, [0.0, 0.6]), (1.0, [0.0, 0.6])], Ease::IN_OUT);
         painter.circle_filled(left + vec2(3.5 + 11.0 * i as f32, y), 3.5, c.gamma_multiply(o));
     }
-    request_anim_repaint(painter.ctx(), false);
+    pace::next_frame(painter.ctx());
     25.0
 }
 
 /// `.launch-ring`: a 14 px ring (2 px agent-1) and its `::after` (18 px, 2 px agent-2) growing to
 /// 2.2x while fading out (`launch-pulse 1.4s ease-out infinite`).
+#[track_caller]
 pub fn launch_ring(painter: &Painter, centre: Pos2, agent: [Color32; 3], fx: Fx) {
     painter.circle_stroke(centre, 6.0, Stroke::new(2.0, agent[0]));
     let p = Ease::OUT.y(cycle(fx.time, 1.4, 0.0, false));
     let (s, o) = (1.0 + 1.2 * p, 0.9 * (1.0 - p));
     painter.circle_stroke(centre, 8.0 * s, Stroke::new(2.0 * s, agent[1].gamma_multiply(o)));
-    request_anim_repaint(painter.ctx(), false);
+    pace::next_frame(painter.ctx());
 }
 
 /// `fx-pulse 1.8s ease-in-out infinite` opacity (0 <-> 1), Full only (0 in Fast: the rule only
@@ -1908,6 +1896,7 @@ pub fn fx_pulse(fx: Fx) -> f32 {
 
 /// `.step-in_progress .step-badge::after`: `0 0 0 6px --agent-soft, 0 0 12px --agent-2` at
 /// [`fx_pulse`] opacity around the badge.
+#[track_caller]
 pub fn step_glow(painter: &Painter, badge: Rect, corners: impl Into<Corners>, soft: Color32, agent2: Color32, fx: Fx) {
     let o = fx_pulse(fx);
     if o <= 0.0 {
@@ -1919,6 +1908,7 @@ pub fn step_glow(painter: &Painter, badge: Rect, corners: impl Into<Corners>, so
 
 /// `.permission-icon` `glow-warn 2s ease-in-out infinite`: `0 0 14px warning 45%` fading in and
 /// out (the shadow's blur animates too). Parked on frame 0 (no glow) in Fast.
+#[track_caller]
 pub fn glow_warn(painter: &Painter, rect: Rect, corners: impl Into<Corners>, warning: Color32, fx: Fx) {
     let p = cycle(fx.deco(), 2.0, 0.0, false);
     let k = keyframes(p, &[(0.0, [0.0]), (0.5, [1.0]), (1.0, [0.0])], Ease::IN_OUT)[0];
@@ -2153,7 +2143,7 @@ pub fn topbar(painter: &Painter, rect: Rect, env: &Env<'_>) {
         let (o, s, b) = edge_breathe(fx);
         glow *= o;
         (sat, bright) = (s, b);
-        request_anim_repaint(painter.ctx(), false);
+        pace::next_frame(painter.ctx());
     }
     let gc = filter_colour(alpha(t.agent[1], 0.45), sat, bright).gamma_multiply(glow);
     box_shadows(painter, line, 0.0, &[BoxShadow::new(0.0, 0.0, 10.0, 0.0, gc)]);

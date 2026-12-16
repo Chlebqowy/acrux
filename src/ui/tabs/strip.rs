@@ -257,7 +257,7 @@ fn pill(
             p.circle_stroke(dot, 7.5, Stroke::new(1.2, crate::ui::paint::fade(t.ramp[0], 0.55 * pulse)));
             paint_icon(p, Icon::Terminal, dot, 13.0, t.ramp[0]);
             if Fx::of(ui.ctx()).full() {
-                ui.ctx().request_repaint();
+                crate::ui::pace::next_frame(ui.ctx());
             }
         } else {
             paint_icon(p, Icon::Terminal, dot, 13.0, chip.colour);
