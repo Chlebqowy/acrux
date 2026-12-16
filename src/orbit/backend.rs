@@ -2172,7 +2172,7 @@ impl LocalRuntimeManager {
                 count, count - 1, Ordering::SeqCst, Ordering::SeqCst,
             ) {
                 Ok(1) => {
-                    self.shutdown_all_local().await;
+                    self.stop_local_services().await;
                     return true;
                 }
                 Ok(_) => return false,
@@ -2183,14 +2183,20 @@ impl LocalRuntimeManager {
     }
 
     pub async fn shutdown_all_local(&self) {
-        // 1. Stop `coder` (llama.cpp server) if installed
-        let _ = coder_command()
-            .arg("stop")
+        if self.active_sessions.swap(0, Ordering::SeqCst) > 0 {
+            self.stop_local_services().await;
+        }
+    }
+
+    async fn stop_local_services(&self) {
+        // A hung external helper must not block app exit indefinitely.
+        let mut stop = coder_command();
+        stop.arg("stop")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
-            .await;
+            .kill_on_drop(true);
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), stop.status()).await;
 
         // 2. Ask Ollama to unload models from VRAM immediately (keep_alive: 0)
         if is_tcp_reachable_async(&self.ollama_addr).await {
@@ -2251,6 +2257,31 @@ fn ollama_host_accepts_names_without_downgrading_https() {
     assert_eq!(ollama_host("[::1]:11434").unwrap(), "[::1]:11434");
     assert!(ollama_host("https://example.org:443").is_err());
     assert!(ollama_host("").is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_shutdown_stops_only_once_per_active_group() {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::test_profile::isolated(|cmd, home| {
+        let coder = home.join("coder");
+        std::fs::write(&coder, "#!/bin/sh\necho \"$1\" >> stops\n").unwrap();
+        std::fs::set_permissions(coder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        cmd.current_dir(home).env("PATH", home);
+    }) {
+        return;
+    }
+    let runtime = LocalRuntimeManager::new(String::new());
+    runtime.shutdown_all_local().await;
+    assert!(!std::path::Path::new("stops").exists());
+    runtime.acquire().await;
+    assert!(runtime.release().await);
+    runtime.shutdown_all_local().await;
+    assert_eq!(std::fs::read_to_string("stops").unwrap(), "stop\n");
+    runtime.acquire().await;
+    runtime.shutdown_all_local().await;
+    assert!(!runtime.release().await);
+    assert_eq!(std::fs::read_to_string("stops").unwrap(), "stop\nstop\n");
 }
 
 #[tokio::test]
