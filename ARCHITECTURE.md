@@ -184,6 +184,7 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     Remote `wq` remembers the requesting pane ID and closes it only after the write succeeds
                     with no further edits. `shell.rs` runs local shell commands on worker threads and wakes
                     the UI for completion. Dismissing a result panel leaves the command running.
+                    `brackets.rs` scans from the last bracket on the active line without collecting every line.
                     `navigation.rs` translates one-based search and goto positions to egui character indices.
                     `splits.rs` propagates edits between views at frame and focus boundaries.
                     `history.rs` shares immutable undo snapshots with a 32 MiB budget and

@@ -2,6 +2,7 @@
 //! and extended with desktop local file I/O, micro keyboard shortcuts, `~/.config/micro/settings.json`
 //! and `bindings.json` support, splits, multi-cursors, diff gutter, and command/shell bars.
 
+mod brackets;
 pub mod commands;
 pub mod config;
 pub mod hex;

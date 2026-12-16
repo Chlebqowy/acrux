@@ -4,6 +4,7 @@
 //! Acrux's live `TextEdit` layouter, `matchbracestyle: "highlight"`, `showchars: "tab"`, and
 //! `diffgutter: true`.
 
+pub use super::brackets::matching_bracket_line;
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::OnceLock;
@@ -143,51 +144,6 @@ pub fn find_matches(text: &str, query: &str) -> Vec<(usize, usize, String)> {
 pub fn parse_goto_line(query: &str, max_lines: usize) -> Option<usize> {
     let n: usize = query.trim().strip_prefix(':')?.trim().parse().ok()?;
     (n >= 1).then_some(n.min(max_lines.max(1)))
-}
-
-/// Finds the matching closing/opening bracket line for the last bracket on `line_1based`.
-pub fn matching_bracket_line(text: &str, line_1based: usize) -> Option<(char, usize)> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let idx = line_1based.checked_sub(1)?;
-    let line = *lines.get(idx)?;
-    let (open, close, forward) = line.chars().rev().find_map(|c| match c {
-        '{' => Some(('{', '}', true)),
-        '(' => Some(('(', ')', true)),
-        '[' => Some(('[', ']', true)),
-        '}' => Some(('}', '{', false)),
-        ')' => Some((')', '(', false)),
-        ']' => Some((']', '[', false)),
-        _ => None,
-    })?;
-    let mut depth = 0i32;
-    if forward {
-        for (i, l) in lines.iter().enumerate().skip(idx) {
-            for c in l.chars() {
-                if c == open {
-                    depth += 1;
-                } else if c == close {
-                    depth -= 1;
-                    if depth == 0 {
-                        return (i != idx).then_some((close, i + 1));
-                    }
-                }
-            }
-        }
-    } else {
-        for i in (0..=idx).rev() {
-            for c in lines[i].chars().rev() {
-                if c == open {
-                    depth += 1;
-                } else if c == close {
-                    depth -= 1;
-                    if depth == 0 {
-                        return (i != idx).then_some((close, i + 1));
-                    }
-                }
-            }
-        }
-    }
-    None
 }
 
 fn syntax_set() -> &'static SyntaxSet {
