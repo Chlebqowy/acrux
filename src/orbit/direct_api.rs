@@ -379,6 +379,15 @@ fn build_http_request(req: &ApiRequest) -> Result<BuiltHttp, String> {
     }
 }
 
+// Bound each operation independently so active long-running turns can finish.
+async fn provider_io<T, E: std::fmt::Display>(
+    operation: impl Future<Output = Result<T, E>>,
+) -> Result<T, String> {
+    tokio::time::timeout(std::time::Duration::from_secs(120), operation).await
+        .map_err(|_| "Provider stream timed out".to_string())?
+        .map_err(|e| e.to_string())
+}
+
 /// Streams one reply, handing each piece to `emit`. Returns the token counts.
 pub async fn stream_chat(req: &ApiRequest, emit: &mut (dyn FnMut(ApiEvent) + Send)) -> Result<Usage, String> {
     let run = async {
@@ -387,14 +396,12 @@ pub async fn stream_chat(req: &ApiRequest, emit: &mut (dyn FnMut(ApiEvent) + Sen
         clean(&req.base_url)?;
         let built = build_http_request(req)?;
         let parsed = parse_url(&built.url)?;
-        match connect(&parsed).await? {
+        match provider_io(connect(&parsed)).await? {
             Conn::Tls(stream) => execute_http(stream, &parsed, &built, req.provider, emit).await,
             Conn::Plain(stream) => execute_http(stream, &parsed, &built, req.provider, emit).await,
         }
     };
-    tokio::time::timeout(std::time::Duration::from_secs(600), run).await
-        .map_err(|_| "Provider stream timed out".to_string())?
-        .map_err(|e| scrub(e, &req.api_key))
+    run.await.map_err(|e| scrub(e, &req.api_key))
 }
 
 async fn execute_http<S>(
@@ -419,17 +426,11 @@ where
     }
     head.push_str("\r\n");
 
-    stream
-        .write_all(head.as_bytes())
-        .await
+    provider_io(stream.write_all(head.as_bytes())).await
         .map_err(|e| format!("Failed sending request headers: {e}"))?;
-    stream
-        .write_all(built.body.as_bytes())
-        .await
+    provider_io(stream.write_all(built.body.as_bytes())).await
         .map_err(|e| format!("Failed sending request body: {e}"))?;
-    stream
-        .flush()
-        .await
+    provider_io(stream.flush()).await
         .map_err(|e| format!("Failed flushing request: {e}"))?;
 
     let mut reader = BufReader::new(stream);
@@ -457,7 +458,9 @@ where
     if chunked && length.is_some() { return Err("Ambiguous response length".into()); }
 
     if !(200..300).contains(&status_code) {
-        let body = read_error_body(&mut reader, chunked).await;
+        let body = tokio::time::timeout(
+            std::time::Duration::from_secs(15), read_error_body(&mut reader, chunked, length),
+        ).await.unwrap_or_default();
         return Err(extract_api_error(status_code, &body));
     }
 
@@ -478,12 +481,10 @@ where
                 return Err("The provider sent an oversized chunk.".into());
             }
             let mut chunk = vec![0u8; size];
-            reader
-                .read_exact(&mut chunk)
-                .await
+            provider_io(reader.read_exact(&mut chunk)).await
                 .map_err(|e| format!("Stream chunk read error: {e}"))?;
             let mut crlf = [0u8; 2];
-            reader.read_exact(&mut crlf).await.map_err(|_| "Missing chunk terminator")?;
+            provider_io(reader.read_exact(&mut crlf)).await.map_err(|e| format!("Missing chunk terminator: {e}"))?;
             if crlf != *b"\r\n" { return Err("Malformed chunk terminator".into()); }
             sse_buf.extend_from_slice(&chunk);
             drain_sse_lines(provider, &mut sse_buf, &mut usage, &mut finished, emit)?;
@@ -493,7 +494,7 @@ where
         let mut remaining = length.unwrap_or(usize::MAX);
         while remaining != 0 {
             let limit = remaining.min(buf.len());
-            let n = reader.read(&mut buf[..limit]).await.map_err(|e| e.to_string())?;
+            let n = provider_io(reader.read(&mut buf[..limit])).await?;
             if n == 0 {
                 if length.is_some() { return Err("Truncated HTTP response".into()); }
                 break;
@@ -514,7 +515,7 @@ where
 
 async fn http_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Result<String, String> {
     let mut line = String::new();
-    reader.take(8192).read_line(&mut line).await.map_err(|e| e.to_string())?;
+    provider_io(reader.take(8192).read_line(&mut line)).await?;
     if !line.ends_with("\r\n") { return Err("Incomplete or oversized HTTP line".into()); }
     line.truncate(line.len() - 2);
     Ok(line)
@@ -530,7 +531,7 @@ async fn headers<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Result<Vec<
     }
 }
 
-async fn read_error_body<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, chunked: bool) -> String {
+async fn read_error_body<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, chunked: bool, length: Option<usize>) -> String {
     let mut out = Vec::new();
     if chunked {
         while out.len() < 16_384 {
@@ -540,23 +541,18 @@ async fn read_error_body<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, chunke
             if size == 0 {
                 break;
             }
-            let mut chunk = vec![0u8; size.min(16_384)];
+            let mut chunk = vec![0u8; size.min(16_384 - out.len())];
             if reader.read_exact(&mut chunk).await.is_err() {
                 break;
             }
             out.extend_from_slice(&chunk);
+            if out.len() == 16_384 { break; }
             let mut crlf = [0u8; 2];
             let _ = reader.read_exact(&mut crlf).await;
         }
     } else {
-        let mut buf = [0u8; 4096];
-        while out.len() < 16_384 {
-            let n = reader.read(&mut buf).await.unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            out.extend_from_slice(&buf[..n]);
-        }
+        let limit = length.unwrap_or(16_384).min(16_384);
+        let _ = reader.take(limit as u64).read_to_end(&mut out).await;
     }
     String::from_utf8_lossy(&out).into_owned()
 }
@@ -756,6 +752,18 @@ mod tests {
             model: String::new(),
             messages: vec![ApiMessage { role: "user".to_owned(), text: "Hello".to_owned() }],
         }
+    }
+
+    #[tokio::test]
+    async fn error_message_does_not_wait_for_socket_close() {
+        let (client, mut server) = tokio::io::duplex(128);
+        server.write_all(b"deniednext").await.unwrap();
+        let mut reader = BufReader::new(client);
+        let body = tokio::time::timeout(
+            std::time::Duration::from_secs(2), read_error_body(&mut reader, false, Some(6)),
+        ).await.unwrap();
+        assert_eq!(body, "denied");
+        assert_eq!(reader.read_u8().await.unwrap(), b'n');
     }
 
     #[tokio::test]
