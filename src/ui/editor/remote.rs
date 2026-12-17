@@ -92,6 +92,7 @@ impl EditorPane {
         }
         let mut message = message;
         message["cwd"] = json!(remote.base);
+        message["expectedRevision"] = json!(self.revision.as_deref().filter(|_| self.open_path.as_deref() == Some(path)));
         let reply = remote.link.request(message);
         remote.pending = Some((reply, Io::Write { path: path.to_owned(), data, close_pane: close.then_some(self.id) }));
         Ok(format!("Saving to {}…", remote.link.name))
@@ -109,6 +110,7 @@ impl EditorPane {
                 if let Some(path) = result.as_ref().ok().and_then(|reply| reply["path"].as_str()) {
                     self.open_path = Some(path.to_owned());
                 }
+                self.revision = result.as_ref().ok().and_then(|r| r["revision"].as_str()).map(str::to_owned);
                 self.apply_read(result.and_then(|reply| content(&reply)));
                 if let Some(at) = goto {
                     if self.mode == EditorMode::Hex {
@@ -120,6 +122,7 @@ impl EditorPane {
                 None
             }
             (Io::Write { path, data, close_pane }, Ok(reply)) => {
+                self.revision = reply["revision"].as_str().map(str::to_owned);
                 self.open_path = Some(reply["path"].as_str().map(str::to_owned).unwrap_or(path));
                 self.file_error = None;
                 if self.mode == EditorMode::Hex {

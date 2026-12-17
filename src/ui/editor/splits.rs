@@ -20,6 +20,7 @@ impl EditorPane {
         if self.saved_content != source.saved_content {
             self.saved_content.clone_from(&source.saved_content);
         }
+        self.revision.clone_from(&source.revision);
         self.endings.clone_from(&source.endings);
         if !self.history.same_revision(&source.history) {
             self.history.clone_from(&source.history);

@@ -128,11 +128,14 @@ impl EditorPane {
                 text = self.endings.encode(&self.draft);
                 text.as_bytes()
             };
-            if let Err(error) = std::fs::write(&path, bytes) {
+            use crate::file_io::{save, Expected};
+            let expected = self.revision.as_deref().filter(|_| self.open_path.as_ref() == Some(&path))
+                .map_or(Expected::New, Expected::Revision);
+            self.revision = Some(save(Path::new(&path), bytes, expected).map_err(|error| {
                 let message = format!("Could not save file: {error}");
                 self.file_error = Some(message.clone());
-                return Err(message);
-            }
+                message
+            })?);
         }
         if self.mode == EditorMode::Hex {
             self.hex.mark_saved();
@@ -152,6 +155,20 @@ impl EditorPane {
 #[cfg(test)]
 mod tests {
     use crate::ui::editor::{BarKind, EditorState, Message};
+
+    #[test]
+    fn external_edit_keeps_draft_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("edit");
+        std::fs::write(&path, "original").unwrap();
+        let mut ed = EditorState::new();
+        ed.open_file(&path, None);
+        ed.active_mut().draft.push('!');
+        std::fs::write(&path, "external").unwrap();
+        assert!(ed.active_mut().save_file(false).is_err());
+        assert!(ed.active().is_dirty());
+        assert_eq!(std::fs::read(&path).unwrap(), b"external");
+    }
 
     #[test]
     fn save_as_preserves_other_documents_in_splits_and_tabs() {

@@ -115,6 +115,7 @@ pub struct EditorPane {
     pub open_path: Option<String>,
     pub mode: EditorMode,
     pub saved_content: String,
+    revision: Option<String>,
     endings: persistence::LineEndings,
     pub git_baseline: Option<String>,
     /// Populated by a background thread running `git show HEAD:<file>` so opening a file never
@@ -153,6 +154,7 @@ impl EditorPane {
             open_path: None,
             mode: EditorMode::Visual,
             saved_content: String::new(),
+            revision: None,
             endings: Default::default(),
             git_baseline: None,
             pending_git_baseline: None,
@@ -457,7 +459,11 @@ impl EditorPane {
 
     /// Loads `path` from local disk in `mode`.
     pub fn load_file(&mut self, path: &Path, mode: EditorMode) {
-        let path_str = path.to_string_lossy().to_string();
+        let Some(path_str) = path.to_str().map(str::to_owned) else {
+            self.file_error = Some("Cannot edit a path that is not valid UTF-8".into());
+            return;
+        };
+        self.revision = None;
         self.mode = if mode == EditorMode::Preview && !is_previewable(&path_str) {
             EditorMode::Visual
         } else {
@@ -477,7 +483,10 @@ impl EditorPane {
             self.read_remote();
             return;
         }
-        let read = std::fs::read(path).map_err(|e| format!("Could not read file: {e}"));
+        let read = crate::file_io::read(path, MAX_HEX_BYTES as u64).map(|(data, revision)| {
+            self.revision = Some(revision);
+            data
+        }).map_err(|e| format!("Could not read file: {e}"));
         if self.apply_read(read) {
             self.spawn_git_baseline(path);
         }

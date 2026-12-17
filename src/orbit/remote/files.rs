@@ -219,18 +219,18 @@ fn read(msg: &Value, cwd: &Path, bytes_mode: bool) -> Reply {
         let kind = if bytes_mode { "hex" } else { "visual" };
         return Err(format!("File too large for {kind} editor ({} KB, max 2 MB)", meta.len() / 1024));
     }
-    let data = fs::read(&full).map_err(|e| e.to_string())?;
-    let path = full.to_string_lossy();
+    let (data, revision) = crate::file_io::read(&full, MAX_READ).map_err(|e| e.to_string())?;
+    let path = full.to_str().ok_or("Unsupported path encoding")?;
     if bytes_mode {
         let content = base64::engine::general_purpose::STANDARD.encode(&data);
-        return Ok(json!({ "type": "file:content", "path": path, "contentBase64": content, "size": meta.len(), "mtimeMs": mtime_ms(&meta) }));
+        return Ok(json!({ "type": "file:content", "revision": revision, "path": path, "contentBase64": content, "size": meta.len(), "mtimeMs": mtime_ms(&meta) }));
     }
     // Binary data would crash a text field, and saving a lossy decode would corrupt the file.
     let content = match String::from_utf8(data) {
         Ok(content) if !content.contains('\0') => content,
         _ => return Err("Not a UTF-8 text file, so the editor cannot open it.".to_owned()),
     };
-    Ok(json!({ "type": "file:content", "path": path, "content": content, "size": meta.len(), "mtimeMs": mtime_ms(&meta) }))
+    Ok(json!({ "type": "file:content", "revision": revision, "path": path, "content": content, "size": meta.len(), "mtimeMs": mtime_ms(&meta) }))
 }
 
 fn write(msg: &Value, cwd: &Path, bytes_mode: bool) -> Reply {
@@ -241,7 +241,7 @@ fn write(msg: &Value, cwd: &Path, bytes_mode: bool) -> Reply {
         let b64 = msg.get("contentBase64").and_then(Value::as_str).ok_or("Missing file content.")?;
         base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| "File content isn't valid base64.".to_owned())?
     } else {
-        text(msg, "content").as_bytes().to_vec()
+        msg["content"].as_str().ok_or("Missing file content.")?.as_bytes().to_vec()
     };
     if data.len() > MAX_WRITE {
         return Err("File content exceeds 4 MB safety limit.".to_owned());
@@ -249,9 +249,16 @@ fn write(msg: &Value, cwd: &Path, bytes_mode: bool) -> Reply {
     if let Some(dir) = full.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    fs::write(&full, &data).map_err(|e| e.to_string())?;
+    use crate::file_io::{save, Expected};
+    let expected = match msg.get("expectedRevision") {
+        None => Expected::Any,
+        Some(Value::Null) => Expected::New,
+        Some(Value::String(v)) => Expected::Revision(v),
+        _ => return Err("Invalid file revision".into()),
+    };
+    let revision = save(&full, &data, expected).map_err(|e| e.to_string())?;
     let meta = fs::metadata(&full).map_err(|e| e.to_string())?;
-    Ok(json!({ "type": "file:saved", "path": full.to_string_lossy(), "bytes": meta.len(), "mtimeMs": mtime_ms(&meta) }))
+    Ok(json!({ "type": "file:saved", "revision": revision, "path": full.to_string_lossy(), "bytes": meta.len(), "mtimeMs": mtime_ms(&meta) }))
 }
 
 /// Moves a file into `~/.orbit-trash` (the bridge's own trash, shared with Orbit).
@@ -353,7 +360,7 @@ fn list_dirs(raw: &str, base: &Path, include_files: bool) -> Value {
     let mut dirs: Vec<String> = entries
         .iter()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir())))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n != "node_modules" && n != ".git")
         .collect();
     dirs.sort_by_cached_key(|n| (n.starts_with('.'), n.to_lowercase()));
@@ -366,7 +373,7 @@ fn list_dirs(raw: &str, base: &Path, include_files: bool) -> Value {
         let mut files: Vec<_> = entries
             .iter()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || (t.is_symlink() && !e.path().is_dir())))
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), e))
+            .filter_map(|e| Some((e.file_name().into_string().ok()?, e)))
             .collect();
         files.sort_by_cached_key(|(n, _)| n.to_lowercase());
         files.truncate(300);
@@ -434,6 +441,27 @@ mod tests {
         assert_eq!((row("run.sh")["exec"].as_bool(), row("run.sh").get("link")), (Some(true), None));
         assert!(row("plain").get("link").is_none() && row("plain").get("exec").is_none());
         let _ = fs::remove_dir_all(ws);
+    }
+
+    #[test]
+    fn invalid_or_outdated_writes_do_not_erase_files() {
+        let ws = tempfile::tempdir().unwrap();
+        let dir = ws.path();
+        let path = dir.join("x");
+        fs::write(&path, b"old").unwrap();
+        let old = call(json!({"type":"file:read", "path":"x"}), dir).unwrap();
+        let mut msg = json!({"type":"file:write", "path":"x", "expectedRevision":old["revision"]});
+        assert!(call(msg.clone(), dir).is_err());
+        for v in [Value::Null, json!(3)] {
+            msg["content"] = v;
+            assert!(call(msg.clone(), dir).is_err());
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        msg["content"] = json!("");
+        call(msg.clone(), dir).unwrap();
+        msg["content"] = json!("lost");
+        assert!(call(msg, dir).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"");
     }
 
     #[test]

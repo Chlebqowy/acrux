@@ -56,33 +56,28 @@ impl EditorState {
 
 fn run_shell_command(cmd: &str, cwd: Option<&Path>) -> String {
     #[cfg(windows)]
-    let mut proc = {
+    let proc = {
         let mut c = hidden_command("powershell");
         c.args(["-NoProfile", "-Command", cmd]);
         c
     };
     #[cfg(not(windows))]
-    let mut proc = {
+    let proc = {
         let mut c = std::process::Command::new("sh");
         c.args(["-c", cmd]);
         c
     };
-    if let Some(dir) = cwd {
-        proc.current_dir(dir);
-    }
-    match proc.output() {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let combined = format!("{stdout}{stderr}");
-            let trimmed = combined.trim();
-            if trimmed.is_empty() {
-                format!("(exited with {})", out.status)
-            } else {
-                trimmed.chars().take(1200).collect()
-            }
-        }
-        Err(e) => format!("Failed to run command: {e}"),
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => return error.to_string(),
+    };
+    let (output, exit) = runtime.block_on(crate::orbit::shell_run::capture(
+        proc.into(), cwd.unwrap_or(Path::new(".")), std::time::Duration::from_secs(60),
+    ));
+    if output.trim().is_empty() {
+        format!("(exited with {exit})")
+    } else {
+        output.trim().chars().take(1200).collect()
     }
 }
 

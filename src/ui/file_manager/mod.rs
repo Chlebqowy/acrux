@@ -298,6 +298,10 @@ impl FileManagerState {
             .map(strip_windows_verbatim)
             .unwrap_or_else(|_| target.to_path_buf());
 
+        if canonical.to_str().is_none() {
+            self.dir_error = "Unsupported directory path encoding".into();
+            return;
+        }
         let read = match std::fs::read_dir(&canonical) {
             Ok(rd) => rd,
             Err(e) => {
@@ -310,8 +314,11 @@ impl FileManagerState {
         let mut files = Vec::new();
         for entry in read.flatten() {
             let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path_str = path.to_string_lossy().into_owned();
+            let Ok(name) = entry.file_name().into_string() else {
+                self.dir_error = "Some filenames are not valid UTF-8 and are hidden".into();
+                continue;
+            };
+            let Ok(path_str) = path.clone().into_os_string().into_string() else { continue };
             let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or_else(|_| path.is_dir());
             let ls_style = ls_colors::style_for_local(&path);
             if is_dir {
@@ -429,22 +436,27 @@ impl FileManagerState {
         let parent = src.parent().unwrap_or(&self.cwd);
         let trash_dir = parent.join(".orbit-trash");
         std::fs::create_dir_all(&trash_dir).map_err(|e| format!("Could not create .orbit-trash: {e}"))?;
-        let mut dest = trash_dir.join(&name);
-        if dest.exists() {
-            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or(&name);
-            let ext = src.extension().and_then(|s| s.to_str());
-            for n in 1..10_000 {
-                let candidate = match ext {
-                    Some(e) => trash_dir.join(format!("{stem}-{n}.{e}")),
-                    None => trash_dir.join(format!("{stem}-{n}")),
-                };
-                if !candidate.exists() {
-                    dest = candidate;
+        if !std::fs::symlink_metadata(&trash_dir).is_ok_and(|m| m.is_dir()) {
+            return Err("Expected .orbit-trash to be a directory".into());
+        }
+        // A hard link reserves the name without replacing a previous recovery copy.
+        let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or(&name);
+        let ext = src.extension().and_then(|s| s.to_str());
+        for n in 0..10_000 {
+            let dest = match (n, ext) {
+                (0, _) => trash_dir.join(&name),
+                (_, Some(e)) => trash_dir.join(format!("{stem}-{n}.{e}")),
+                _ => trash_dir.join(format!("{stem}-{n}")),
+            };
+            match std::fs::hard_link(src, dest) {
+                Ok(()) => {
+                    std::fs::remove_file(src).map_err(|e| format!("Could not remove {name}: {e}"))?;
                     break;
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 9999 => continue,
+                Err(e) => return Err(format!("Could not move {name} to .orbit-trash: {e}")),
             }
         }
-        std::fs::rename(src, &dest).map_err(|e| format!("Could not move {name} to .orbit-trash: {e}"))?;
         let cwd = self.cwd.clone();
         let keep_idx = self.selected_idx;
         self.browse(&cwd);
@@ -609,6 +621,19 @@ mod tests {
         assert!(msg.contains(".orbit-trash"));
         assert!(!file_path.exists());
         assert!(root.join(".orbit-trash").join("hello.rs").is_file());
+        std::fs::write(&file_path, "second").unwrap();
+        fm.trash_item(file_path.to_str().unwrap()).unwrap();
+        assert_eq!(std::fs::read(root.join(".orbit-trash/hello.rs")).unwrap(), b"");
+        assert_eq!(std::fs::read(root.join(".orbit-trash/hello-1.rs")).unwrap(), b"second");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            std::fs::write(root.join(std::ffi::OsStr::from_bytes(b"bad\xff")), "one").unwrap();
+            std::fs::write(root.join("bad�"), "two").unwrap();
+            fm.browse(&root);
+            assert_eq!(fm.files.iter().filter(|e| e.name == "bad�").count(), 1);
+            assert!(!fm.dir_error.is_empty());
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

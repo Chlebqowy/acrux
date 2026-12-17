@@ -20,6 +20,7 @@ pub mod terminal_log;
 pub mod error;
 pub mod event;
 pub mod event_log;
+mod file_io;
 pub mod keymap;
 pub mod layout;
 pub mod name;

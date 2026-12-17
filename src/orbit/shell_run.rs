@@ -128,14 +128,18 @@ fn shell(command: &str) -> Command {
 /// Runs `command` in `cwd` and returns the reply: its output and exit code, as in Orbit mobile.
 async fn run(command: &str, cwd: &str, timeout: Duration) -> String {
     let started = Instant::now();
-    let mut cmd = shell(command);
-    if std::path::Path::new(cwd).is_dir() {
+    let (output, exit) = capture(shell(command), std::path::Path::new(cwd), timeout).await;
+    reply(&output, exit, started.elapsed().as_millis())
+}
+
+pub(crate) async fn capture(mut cmd: Command, cwd: &std::path::Path, timeout: Duration) -> (String, i32) {
+    if cwd.is_dir() {
         cmd.current_dir(cwd);
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(error) => return format!("Couldn't start the shell: {error}"),
+        Err(error) => return (format!("Couldn't start the shell: {error}"), 1),
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
@@ -152,13 +156,13 @@ async fn run(command: &str, cwd: &str, timeout: Duration) -> String {
             1
         }
         Err(_) => {
-            let _ = child.start_kill();
+            let _ = child.kill().await;
             parts.push(format!("[Timed out after {}s]", timeout.as_secs()));
             124
         }
     };
     parts.retain(|part| !part.is_empty());
-    reply(&parts.join("\n"), exit, started.elapsed().as_millis())
+    (parts.join("\n"), exit)
 }
 
 /// [`run`] on the linked computer (`cmd:exec`).
