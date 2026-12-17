@@ -432,16 +432,21 @@ fn a_prompt_gets_a_reply_from_claude() {
         } else {
             "Which word did you just reply with? Reply with only that word.".to_owned()
         };
-        tab.send(Cmd::Submit(prompt));
+        let before = tab.state().items.len();
+        tab.send(Cmd::Submit(prompt.clone()));
         wait("turn start", &|s| s.turn_count as usize > turn);
         wait("reply", &|s| !s.turn_active);
         let state = tab.state();
-        let reply = state.items.iter().rev().find_map(|i| match i {
+        let new = &state.items[before..];
+        let start = new.iter().position(|item| matches!(item, StreamItem::User { text, .. } if text == &prompt))
+            .expect("submitted prompt in transcript");
+        let reply = new[start + 1..].iter().rev().find_map(|i| match i {
             StreamItem::Assistant { markdown, .. } => Some(markdown.to_lowercase()),
             _ => None,
         });
         println!("turn {turn}: {reply:?} (error: {:?})", state.error_banner);
-        assert!(reply.is_some_and(|r| r.contains("pineapple")), "{:?}", state.error_banner);
+        assert!(state.error_banner.is_none(), "{:?}", state.error_banner);
+        assert_eq!(reply.as_deref().map(str::trim), Some("pineapple"));
         // The transcript's counts replace the estimates shortly after the turn.
         wait("usage", &|s| s.usage_exact && s.turn_count as usize == turn + 1);
         let state = tab.state();

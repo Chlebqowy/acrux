@@ -817,10 +817,11 @@ fn scan_agy_transcripts(cutoff_5h: f64, cutoff_7d: f64) -> TranscriptTokens {
 /// Latest Codex rate-limit snapshot from `~/.codex/sessions/**/*.jsonl`
 /// (ported 1:1 from `scanCodexRateLimits` in `bridge/server.mjs`).
 fn scan_codex_rate_limits() -> Vec<(WindowKind, f64, Option<f64>)> {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = std::env::var_os("CODEX_HOME").map(PathBuf::from)
+        .filter(|p| p.is_absolute()).or_else(|| dirs::home_dir().map(|p| p.join(".codex"))) else {
         return Vec::new();
     };
-    let root = home.join(".codex").join("sessions");
+    let root = home.join("sessions");
     if !root.is_dir() {
         return Vec::new();
     }
@@ -1268,6 +1269,14 @@ mod tests {
     fn live_scan_smoke() {
         if std::env::var_os("ACRUX_LIVE_USAGE").is_none()
             && crate::test_profile::isolated(|cmd, home| {
+                let dir = home.join(".codex/sessions");
+                fs::create_dir_all(&dir).unwrap();
+                let reset = (now_ms() / 1000.0) as u64 + 3600;
+                let sample = json!({"timestamp":chrono::Utc::now().to_rfc3339(),"payload":{"rate_limits":{
+                    "primary":{"used_percent":38,"window_minutes":300,"resets_at":reset},
+                    "secondary":{"used_percent":21,"window_minutes":10080,"resets_at":reset}
+                }}});
+                fs::write(dir.join("rollout-sample.jsonl"), sample.to_string()).unwrap();
                 cmd.env("PATH", home);
             })
         {
@@ -1276,6 +1285,11 @@ mod tests {
         let mut tracker = UsageTracker::new("agy".into(), true);
         let snap = tracker.scan(true, 0, 0);
         assert!(snap.updated_at > 0.0);
+        if std::env::var_os("ACRUX_LIVE_USAGE").is_none() {
+            assert_eq!(snap.codex.pct_5h, Some(0.38));
+            assert_eq!(snap.codex.pct_7d, Some(0.21));
+            assert!(snap.codex.is_5h_exact());
+        }
         for agent in [&snap.agy, &snap.claude, &snap.codex] {
             for pct in [agent.pct_5h, agent.pct_7d].into_iter().flatten() {
                 assert!(pct.is_finite() && pct >= 0.0);
