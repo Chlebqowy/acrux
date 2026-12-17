@@ -5,6 +5,22 @@ use super::backend::BackendKind;
 use super::session_store::{self, StoredEvent};
 use super::state::{AppState, QueuedPrompt, StreamItem};
 
+pub(super) enum PersistStatus {
+    Unsaved(String),
+    Recovered,
+    TitleFailed(String),
+}
+
+impl PersistStatus {
+    pub(super) fn apply(self, state: &mut AppState) {
+        match self {
+            Self::Unsaved(error) => state.persistence_error = Some(error),
+            Self::Recovered => state.persistence_error = None,
+            Self::TitleFailed(error) => state.error_banner = Some(error),
+        }
+    }
+}
+
 enum PersistJob {
     Write {
         data: std::sync::Arc<Write>,
@@ -79,9 +95,9 @@ pub(super) struct PersistWorker {
 }
 
 impl PersistWorker {
-    pub(super) fn spawn() -> (Self, mpsc::UnboundedReceiver<String>) {
+    pub(super) fn spawn() -> (Self, mpsc::UnboundedReceiver<PersistStatus>) {
         let (tx, mut rx) = mpsc::unbounded_channel::<PersistJob>();
-        let (err_tx, err_rx) = mpsc::unbounded_channel::<String>();
+        let (status_tx, status_rx) = mpsc::unbounded_channel();
         let handle = tokio::spawn(async move {
             let mut pending = Backlog::new();
             let mut retry = tokio::time::interval(std::time::Duration::from_secs(2));
@@ -95,7 +111,7 @@ impl PersistWorker {
                     },
                     _ = retry.tick(), if !pending.is_empty() => {
                         if drain_pending(&mut pending).await.is_ok() {
-                            let _ = err_tx.send(String::new());
+                            let _ = status_tx.send(PersistStatus::Recovered);
                         }
                         continue;
                     }
@@ -124,9 +140,10 @@ impl PersistWorker {
                             if outcome.is_err() { pending.pop_back(); }
                             let _ = reply.send(outcome);
                         } else if let Err(error) = outcome {
-                            let _ = err_tx.send(error);
-                        } else if retrying {
-                            let _ = err_tx.send(String::new());
+                            let _ = status_tx.send(PersistStatus::Unsaved(error));
+                        }
+                        if retrying && pending.is_empty() {
+                            let _ = status_tx.send(PersistStatus::Recovered);
                         }
                     }
                     PersistJob::NameFromPrompt { backend, id, title } => {
@@ -137,10 +154,10 @@ impl PersistWorker {
                         match res {
                             Ok(Ok(())) => {}
                             Ok(Err(error)) => {
-                                let _ = err_tx.send(error);
+                                let _ = status_tx.send(PersistStatus::TitleFailed(error));
                             }
                             Err(error) => {
-                                let _ = err_tx.send(format!("Couldn't save the session title: {error}"));
+                                let _ = status_tx.send(PersistStatus::TitleFailed(format!("Couldn't save the session title: {error}")));
                             }
                         }
                     }
@@ -152,23 +169,23 @@ impl PersistWorker {
                         match res {
                             Ok(Ok(())) => {}
                             Ok(Err(error)) => {
-                                let _ = err_tx.send(error);
+                                let _ = status_tx.send(PersistStatus::TitleFailed(error));
                             }
                             Err(error) => {
-                                let _ = err_tx.send(format!("Couldn't save the session title: {error}"));
+                                let _ = status_tx.send(PersistStatus::TitleFailed(format!("Couldn't save the session title: {error}")));
                             }
                         }
                     }
                     PersistJob::Barrier(done) => {
                         let retrying = !pending.is_empty();
                         let result = drain_pending(&mut pending).await;
-                        if retrying && result.is_ok() { let _ = err_tx.send(String::new()); }
+                        if retrying && result.is_ok() { let _ = status_tx.send(PersistStatus::Recovered); }
                         let _ = done.send(result);
                     }
                 }
             }
         });
-        (Self { tx, handle }, err_rx)
+        (Self { tx, handle }, status_rx)
     }
 
     /// Moves any pending journal events onto the background writer without blocking.
@@ -189,7 +206,7 @@ impl PersistWorker {
             {
                 journal.pending = events;
             }
-            state.error_banner = Some("History writer stopped. Changes remain unsaved.".into());
+            state.persistence_error = Some("History writer stopped. Changes remain unsaved.".into());
         }
     }
 
@@ -198,7 +215,7 @@ impl PersistWorker {
         let Some(job) = queue_job(state) else { return };
         if self.tx.send(PersistJob::Write { data: Write::Queue(job).into(), reply: None }).is_err() {
             persist_queue(state);
-            state.error_banner = Some("Queue writer stopped. Changes remain unsaved.".into());
+            state.persistence_error = Some("Queue writer stopped. Changes remain unsaved.".into());
         }
     }
 
@@ -679,7 +696,7 @@ mod tests {
     #[tokio::test]
     async fn persist_worker_barrier_and_finish_complete_without_blocking() {
         if crate::test_profile::isolated(|_, _| {}) { return; }
-        let (worker, mut err_rx) = PersistWorker::spawn();
+        let (worker, mut status_rx) = PersistWorker::spawn();
         let mut state = AppState::new(".".to_string(), AppConfig::default());
         state.session_journal = Some(Journal::default());
         let id = "test-worker";
@@ -694,12 +711,21 @@ mod tests {
         worker.enqueue_flush(&mut state);
         worker.enqueue_queue(&mut state);
         assert!(worker.barrier().await.is_err());
-        assert!(err_rx.try_recv().is_ok());
+        let mut displayed = AppState::new(".".to_string(), AppConfig::default());
+        status_rx.try_recv().unwrap().apply(&mut displayed);
+        displayed.reset_conversation();
+        assert!(displayed.persistence_error.is_some());
+        displayed.error_banner = Some("Agent disconnected".into());
         std::fs::remove_dir(blocked).unwrap();
         record(&mut state, &AcpEvent::AgentMessageChunk("reply".into()));
         worker.enqueue_flush(&mut state);
         worker.barrier().await.unwrap();
         worker.finish().await.unwrap();
+        while let Ok(status) = status_rx.try_recv() {
+            status.apply(&mut displayed);
+        }
+        assert!(displayed.persistence_error.is_none());
+        assert_eq!(displayed.error_banner.as_deref(), Some("Agent disconnected"));
         let events = session_store::events(state.backend, id).unwrap();
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].update["content"]["text"], "hello");

@@ -445,7 +445,7 @@ impl Core {
         }
         self.publish();
 
-        let (persist_worker, mut persist_err_rx) = super::session_journal::PersistWorker::spawn();
+        let (persist_worker, mut persist_status_rx) = super::session_journal::PersistWorker::spawn();
         let mut ticker = tokio::time::interval(Duration::from_millis(120));
         let mut save_tick = tokio::time::interval(Duration::from_millis(600));
         save_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -470,12 +470,8 @@ impl Core {
             }
             tokio::select! {
                 _ = save_tick.tick(), if !self.demo => persist_worker.enqueue_flush(&mut self.state),
-                Some(msg) = persist_err_rx.recv() => {
-                    if !msg.is_empty() {
-                        self.state.error_banner = Some(msg);
-                    } else if self.state.error_banner.as_deref().is_some_and(|s| s.starts_with("Couldn't save")) {
-                        self.state.error_banner = None;
-                    }
+                Some(status) = persist_status_rx.recv() => {
+                    status.apply(&mut self.state);
                     self.changed();
                 }
                 _ = ticker.tick() => {
@@ -650,7 +646,7 @@ impl Core {
             persist_worker.enqueue_flush(&mut self.state);
             persist_worker.enqueue_queue(&mut self.state);
             if let Err(error) = persist_worker.barrier().await {
-                self.state.error_banner = Some(error);
+                self.state.persistence_error = Some(error);
                 self.changed();
                 return;
             }
@@ -965,7 +961,7 @@ impl Core {
             {
                 state.error_banner = Some("Rollover stopped. Check the handoff and any queued messages.".into());
             } else if let Err(error) = persist_worker.barrier().await {
-                state.error_banner = Some(error);
+                state.persistence_error = Some(error);
             } else {
                 *pending_agy_resume = ResumeMode::Fresh;
                 switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;

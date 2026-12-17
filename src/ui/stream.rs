@@ -135,7 +135,7 @@ fn problems(ui: &mut Ui, s: &AppState, t: &Tokens, guide_cards: &[Rect]) {
     if s.paused {
         avoid_guide(ui, guide_cards, |ui| line(ui, "Paused and saved. Alt+Z resumes.", t.warning));
     }
-    if let Some(err) = &s.error_banner {
+    for err in s.persistence_error.iter().chain(&s.error_banner) {
         avoid_guide(ui, guide_cards, |ui| line(ui, err.clone(), t.danger));
     }
 }

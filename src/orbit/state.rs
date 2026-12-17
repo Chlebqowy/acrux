@@ -339,6 +339,8 @@ pub struct AppState {
     pub pending_permission: Option<PermissionRequest>,
     pub permission_queue: VecDeque<PermissionRequest>,
     pub error_banner: Option<String>,
+    /// Owned by the tab's writer. Changing conversations cannot resolve an unsaved batch.
+    pub(crate) persistence_error: Option<String>,
     pub token_limit_error: Option<String>,
     pub toast: Option<(String, Instant)>,
 
@@ -539,6 +541,7 @@ impl AppState {
             pending_permission: None,
             permission_queue: VecDeque::new(),
             error_banner: None,
+            persistence_error: None,
             token_limit_error: None,
             toast: None,
             turn_active: false,
