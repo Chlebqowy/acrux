@@ -18,19 +18,12 @@ const SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?
 
 /// A docked window, and its frame before it was docked.
 pub struct Embedded {
-    id: WindowId,
     pid: i32,
     window: CFRetained<AXUIElement>,
     shown: bool,
     frame: Option<[f32; 4]>,
     before: Option<(CGPoint, CGSize)>,
     capture: Option<capture::Capture>,
-}
-
-impl Embedded {
-    pub fn id(&self) -> WindowId {
-        self.id
-    }
 }
 
 // AXWindows changes order when focus changes. Retain the last listing on the UI
@@ -176,7 +169,7 @@ pub fn embed(_parent: Parent, id: WindowId) -> Result<Embedded, String> {
         .filter(|(_, _, w)| string(w, "AXRole").is_some()).ok_or("That window is gone.")?;
     let before = value::<CGPoint>(&window, "AXPosition", AXValueType::CGPoint)
         .zip(value::<CGSize>(&window, "AXSize", AXValueType::CGSize));
-    Ok(Embedded { id, pid, window, shown: false, frame: None, before, capture: None })
+    Ok(Embedded { pid, window, shown: false, frame: None, before, capture: None })
 }
 
 fn frame(window: &AXUIElement, origin: CGPoint, size: CGSize) {

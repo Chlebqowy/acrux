@@ -83,6 +83,7 @@ pub(super) fn apply(state: &mut AppState, events: Vec<AcpEvent>) {
     state.turn_active = false;
 }
 
+#[cfg(test)]
 pub(super) fn load_from_reader<R: BufRead>(backend: BackendKind, reader: R) -> Vec<AcpEvent> {
     load_from_reader_with_subagents(backend, reader, None)
 }

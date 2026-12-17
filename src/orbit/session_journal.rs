@@ -274,14 +274,6 @@ pub(super) async fn flush_queue_async(state: &mut AppState) -> bool {
     false
 }
 
-/// Blocking variant for shutdown.
-pub(super) fn persist_queue_now(state: &mut AppState) {
-    let Some(job) = queue_job(state) else { return };
-    if let Err(error) = session_store::save_queued(&job) {
-        state.set_toast(format!("Couldn't save queued messages: {error}"));
-    }
-}
-
 pub(super) fn restore_queue(state: &mut AppState, id: &str) -> bool {
     if state.remote_peer || is_placeholder_id(id) {
         return false;

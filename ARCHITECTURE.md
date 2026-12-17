@@ -89,8 +89,8 @@ The inspector is hidden below 1100 pt, so portrait shows it only when pinched ou
 Acrux settings use `$XDG_CONFIG_HOME/acrux-ai` on Linux and Termux, and
 `%APPDATA%/acrux-ai` on Windows. Session metadata, resume snapshots and crash logs use
 `$XDG_STATE_HOME/acrux-ai` or `%LOCALAPPDATA%/acrux-ai`. The Android preview uses private
-app files. The Orbit bridge and Acrux share cloud checkouts under `$XDG_DATA_HOME/orbit`
-or `%LOCALAPPDATA%/orbit`. Startup moves legacy files and retains conflicting copies in
+app files. The Orbit bridge and Acrux share cloud checkouts under `$XDG_DATA_HOME/naron`
+or `%LOCALAPPDATA%/naron`. Startup moves legacy files and retains conflicting copies in
 `legacy-backup-*` directories. On Linux nothing is moved while an `XDG_*`
 folder involved points away from its default, so test and temporary profiles never take real files.
 
@@ -113,7 +113,14 @@ src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (Kimi uses 
                     across switches/new sessions),
                     bridge, usage, cloud sync; core.rs runs one tab on tokio and publishes AppState snapshots.
                     The tab accepts events only from its current primary worker, including across provider
-                    switches and worker restarts.
+                    switches and worker restarts. state/events.rs applies worker events.
+                    engine/prompts.rs owns queue delivery, engine/host.rs handles hosted commands,
+                    and engine/approvals.rs checks the displayed card ID before forwarding the
+                    worker's private RPC ID.
+src/file_io.rs      bounded editor reads and synchronized sibling-file replacement. Saves compare
+                    a content revision before commit. Acrux peers pass revision and expectedRevision
+                    on existing file messages. Older clients omit the optional precondition.
+                    Settings writes validate existing TOML and use private temporary files.
 src/orbit/direct_*.rs     Direct HTTPS APIs (Orbit's `direct_api` / `direct_chat`): wire protocols and
                     SSE (`direct_api`), keys in `direct_api_keys.toml` of the config folder, which no
                     sync reads (`direct_settings`, not in AppConfig), and `AgentClient::Direct`
@@ -130,7 +137,7 @@ src/orbit/credit.rs  Commit credit: Kimi and local coder processes get a `commit
 src/orbit/local_coder.rs  Local LLM code mode: one `coder agent --json-stream` per message (prompt and
                     history over stdin; `.cmd` arguments can't hold line breaks). Tool events become
                     tool cards with diffs, approvals use the usual card, dropping the run closes stdin
-                    and cancels it. Chat mode streams Ollama (`backend.rs`). The coder always runs its own
+                    and cancels it. Chat mode streams Ollama (`backend/local.rs`). The coder always runs its own
                     model, so labels use `AppState::active_model_id`, and it gets no title instruction
                     (it must reply in JSON). Only the last local session or an active
                     local runtime at exit triggers cleanup. The coder stop timeout is three seconds.
@@ -233,7 +240,7 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
                     cmd, Git Bash, WSL via the `+` menu or `/terminal cmd|bash|wsl|ps1`; elsewhere
                     `$SHELL` or native Bash via `/terminal bash`). The PTY answers primary device
                     attributes queries during interactive Fish startup; the toolbar's first key and Alt+Shift+J cycle the agent's TUI and the shells,
-                    parked sessions keep running; a PTY is closed off the UI thread (`pty.rs`, `view.rs`, `mod.rs`)
+                    parked sessions keep running; a PTY uses bounded input and output queues and closes off the UI thread (`pty.rs`, `view.rs`, `mod.rs`)
 src/ui/file_manager/view/request.rs  resolves keyboard and pointer requests after rendering the directory
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
@@ -326,11 +333,12 @@ src/ui/notices/     the in-app side of `orbit/notify.rs`: stacked cards in the c
                     the bottom (newest) card takes the global keys (`Group::Notices`, also in a terminal):
                     Alt+Shift+G open, D dismiss, Y / N allow / deny
 src/orbit/session_store.rs  local transcripts and per-session queued prompts in the state directory using Orbit's versioned `sessions.json` envelope (`events: [{ts, update}]`, optional `queued: [text]`). A file lock serializes writers, a synced
-                    temporary file replaces the live file, and read-only lookups cache the parsed
+                    temporary file replaces the live file, and readers and writers reuse the parsed
                     store by `(mtime, len)`. Legacy title overrides and removals
                     move to `session-meta.json` with a `sessions.metadata-v0.json` backup.
 src/orbit/session_journal.rs  batches live transcript updates per tab, persists queued prompts on every queue change (with a `SavedTab.queued` fallback before a real session ID arrives), restores them as queued bubbles on reopen and auto-drains FIFO once the session is ready, and replays stored history
-                    through the same app state handlers. Restore waits for native transcript backfill
+                    through the same app state handlers. Failed batches stay in FIFO order for retry.
+                    Session switches wait for confirmed writes. Restore waits for native transcript backfill
                     to finish before live events can append. `acp/transcript.rs` encodes and decodes
                     the Orbit update objects. The shared catalog scans native history and saved
                     rows on launch and once per minute. Every local tab, active or in the background,
@@ -428,7 +436,7 @@ src/ui/home/        a fresh agent's home screen (mobile `empty_chat`): mod (name
 src/ui/composer.rs  the composer: mobile's terminal input (frosted composer glass, field
                     surface) with the chat composer's send/queue/stop, growing to 8 lines;
                     frost = `sky::frost`, the sky's soft layers as a texture. Deck's keys (Enter, Shift+Enter,
-                    ↑/↓ history, Alt+Enter resend, Esc/Alt+X stop). No slash menu yet. Never
+                    ↑/↓ history, Alt+Enter resend, Esc/Alt+X stop). The slash menu filters the available commands. Never
                     re-request focus on a focused field: egui then lets arrows move focus
 src/sky/            the animated background (Acrux's own, no planets; never Orbit's backdrop):
                     WGSL GPU fragment shader (`sky.wgsl`, `gpu.rs`) for the mesh gradient, glows,
@@ -467,8 +475,8 @@ egui redraws the whole window for every frame, so the cost is frames x pixels, n
 frame's UI code takes 1-2 ms). What keeps it low:
 
 * `ui/pace.rs` finds out what draws the window (`Gpu`: dedicated, integrated, software) and spaces
-  the frames of animations. Every animation asks `pace::next_frame` for its next frame, never
-  `ctx.request_repaint()`; agent output wakes the window through `pace::news`.
+  the frames of animations. Most animations use `pace::next_frame`. Layout changes, transient cards and
+  some effects request a repaint directly. Agent output wakes the window through `pace::news`.
 * Without a GPU the effects mode defaults to None (a chosen mode wins) and the text caret
   doesn't blink, so an idle window draws nothing.
 * None uses the window's clear colour as its background (`window::clear_to`), not a rectangle.
