@@ -1266,6 +1266,15 @@ mod tests {
     }
 
     #[test]
+    fn empty_profile_has_no_codex_rate_windows() {
+        if crate::test_profile::isolated(|cmd, home| { cmd.env("PATH", home); }) { return; }
+        assert!(scan_codex_rate_limits().is_empty());
+        let snapshot = UsageTracker::new("agy".into(), true).scan(true, 0, 0);
+        assert!(snapshot.codex.pct_5h.is_none());
+        assert!(snapshot.codex.pct_7d.is_none());
+    }
+
+    #[test]
     fn live_scan_smoke() {
         if std::env::var_os("ACRUX_LIVE_USAGE").is_none()
             && crate::test_profile::isolated(|cmd, home| {
