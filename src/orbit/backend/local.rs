@@ -6,7 +6,8 @@ use super::*;
 /// automatically as soon as zero Local sessions remain open.
 pub struct LocalRuntimeManager {
     ollama_addr: String,
-    active_sessions: AtomicU64,
+    // Keep the last release serialized with a new acquisition through service shutdown.
+    active_sessions: Mutex<u64>,
     ollama_child: Mutex<Option<Child>>,
     last_model: Mutex<String>,
 }
@@ -15,14 +16,14 @@ impl LocalRuntimeManager {
     pub fn new(ollama_addr: String) -> Self {
         Self {
             ollama_addr,
-            active_sessions: AtomicU64::new(0),
+            active_sessions: Mutex::new(0),
             ollama_child: Mutex::new(None),
             last_model: Mutex::new("gemma4:12b".to_string()),
         }
     }
 
     pub async fn acquire(&self) -> bool {
-        self.active_sessions.fetch_add(1, Ordering::SeqCst);
+        *self.active_sessions.lock().await += 1;
         self.ensure_ollama_running().await
     }
 
@@ -33,7 +34,7 @@ impl LocalRuntimeManager {
         self: &Arc<Self>,
         acp_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> bool {
-        self.active_sessions.fetch_add(1, Ordering::SeqCst);
+        *self.active_sessions.lock().await += 1;
         if is_tcp_reachable_async(&self.ollama_addr).await {
             return true;
         }
@@ -57,6 +58,9 @@ impl LocalRuntimeManager {
         if ollama_host(&self.ollama_addr).is_err() {
             return false;
         }
+        // An acquire_fast task may outlive the session that requested it.
+        let sessions = self.active_sessions.lock().await;
+        if *sessions == 0 { return false; }
         let mut guard = self.ollama_child.lock().await;
         if let Some(child) = guard.as_mut()
             && matches!(child.try_wait(), Ok(Some(_)))
@@ -75,6 +79,7 @@ impl LocalRuntimeManager {
             }
         }
         drop(guard);
+        drop(sessions);
 
         for _ in 0..80 {
             if is_tcp_reachable_async(&self.ollama_addr).await {
@@ -88,24 +93,18 @@ impl LocalRuntimeManager {
     /// Decrement open local session count; when it reaches 0, stop `coder` (`llama-server`)
     /// and unload Ollama models + stop any `ollama serve` instance we launched.
     pub async fn release(&self) -> bool {
-        let mut count = self.active_sessions.load(Ordering::SeqCst);
-        while count > 0 {
-            match self.active_sessions.compare_exchange_weak(
-                count, count - 1, Ordering::SeqCst, Ordering::SeqCst,
-            ) {
-                Ok(1) => {
-                    self.stop_local_services().await;
-                    return true;
-                }
-                Ok(_) => return false,
-                Err(current) => count = current,
-            }
-        }
-        false
+        let mut count = self.active_sessions.lock().await;
+        if *count == 0 { return false; }
+        *count -= 1;
+        if *count != 0 { return false; }
+        self.stop_local_services().await;
+        true
     }
 
     pub async fn shutdown_all_local(&self) {
-        if self.active_sessions.swap(0, Ordering::SeqCst) > 0 {
+        let mut count = self.active_sessions.lock().await;
+        if *count > 0 {
+            *count = 0;
             self.stop_local_services().await;
         }
     }
@@ -124,7 +123,8 @@ impl LocalRuntimeManager {
         if is_tcp_reachable_async(&self.ollama_addr).await {
             let active_model = self.last_model.lock().await.clone();
             for m in [active_model.as_str(), "gemma4:12b", "coder"] {
-                let _ = unload_ollama_model(&self.ollama_addr, m).await;
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(1),
+                    unload_ollama_model(&self.ollama_addr, m)).await;
             }
         }
 
@@ -197,10 +197,21 @@ async fn local_shutdown_stops_only_once_per_active_group() {
     runtime.shutdown_all_local().await;
     assert!(!std::path::Path::new("stops").exists());
     runtime.acquire().await;
-    assert!(runtime.release().await);
-    runtime.shutdown_all_local().await;
+    // Hold the final cleanup step open. Poll both futures in order, without sleeps.
+    let child = runtime.ollama_child.lock().await;
+    let mut closing = std::pin::pin!(runtime.release());
+    let mut opening = std::pin::pin!(runtime.acquire());
+    tokio::select! {
+        biased;
+        _ = &mut closing => panic!("cleanup bypassed the child lock"),
+        _ = &mut opening => panic!("acquisition raced with cleanup"),
+        _ = std::future::ready(()) => {}
+    }
+    drop(child);
+    assert!(closing.await);
+    opening.await;
     assert_eq!(std::fs::read_to_string("stops").unwrap(), "stop\n");
-    runtime.acquire().await;
+    runtime.shutdown_all_local().await;
     runtime.shutdown_all_local().await;
     assert!(!runtime.release().await);
     assert_eq!(std::fs::read_to_string("stops").unwrap(), "stop\nstop\n");
@@ -210,10 +221,11 @@ async fn local_shutdown_stops_only_once_per_active_group() {
 async fn local_release_keeps_other_sessions_and_ignores_zero() {
     let runtime = LocalRuntimeManager::new(String::new());
     assert!(!runtime.release().await);
-    assert_eq!(runtime.active_sessions.load(Ordering::SeqCst), 0);
-    runtime.active_sessions.store(2, Ordering::SeqCst);
+    assert_eq!(*runtime.active_sessions.lock().await, 0);
+    runtime.acquire().await;
+    runtime.acquire().await;
     assert!(!runtime.release().await);
-    assert_eq!(runtime.active_sessions.load(Ordering::SeqCst), 1);
+    assert_eq!(*runtime.active_sessions.lock().await, 1);
 }
 
 #[tokio::test]
