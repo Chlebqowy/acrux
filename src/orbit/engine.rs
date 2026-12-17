@@ -74,6 +74,8 @@ fn worker_events(
     state: &mut AppState,
     tab_events: mpsc::UnboundedSender<AcpEvent>,
 ) -> mpsc::UnboundedSender<AcpEvent> {
+    state.pending_permission = None;
+    state.permission_queue.clear();
     state.worker_generation = state.worker_generation.wrapping_add(1);
     let generation = state.worker_generation;
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -931,60 +933,8 @@ pub(crate) async fn resend_unseen_messages(
     }
 }
 
-pub(crate) fn answer_permission(
-    state: &mut AppState,
-    client: &Option<AgentClient>,
-    preferred_kinds: &[&str],
-) {
-    // "Allow" can't answer a question: only the card's picks can.
-    if state.pending_permission.as_ref().is_some_and(|r| !question::questions(r).is_empty())
-        && preferred_kinds.first().is_some_and(|k| k.starts_with("allow"))
-    {
-        state.set_toast("Pick an answer in the question card");
-        return;
-    }
-    let Some(req) = &state.pending_permission else {
-        return;
-    };
-    // Never substitute the first option: a missing denial could become an approval.
-    let Some(option) = req.find_option(preferred_kinds) else {
-        state.set_toast("Choose an available response in the permission card");
-        return;
-    };
-    if let Some(c) = client.as_ref() {
-        let _ = c.respond_permission(req.rpc_id.clone(), Some(&option.option_id), &req.raw_input);
-    }
-    state.set_toast(format!("{}: {}", req.title, option.name));
-    state.advance_permission_queue();
-}
-
-/// Answers the pending question with the picks made in its card.
-pub(crate) fn answer_question(state: &mut AppState, client: &Option<AgentClient>, answers: &[(String, Vec<String>)]) {
-    if state.pending_permission.as_ref().is_none_or(|r| question::questions(r).is_empty()) {
-        return;
-    }
-    let Some(req) = state.pending_permission.take() else {
-        return;
-    };
-    if let Some(c) = client.as_ref() {
-        let input = question::answered_input(&req.raw_input, answers);
-        let _ = c.respond_permission(req.rpc_id, Some("allow_once"), &input);
-    }
-    state.set_toast("Answers sent");
-    state.advance_permission_queue();
-}
-
-/// Answers the pending request with one of its own options (Antigravity's `ask_question`).
-pub(crate) fn choose_option(state: &mut AppState, client: &Option<AgentClient>, option_id: &str) {
-    let Some(req) = state.pending_permission.take() else {
-        return;
-    };
-    if let Some(c) = client.as_ref() {
-        let _ = c.respond_permission(req.rpc_id, Some(option_id), &req.raw_input);
-    }
-    state.set_toast("Answer sent");
-    state.advance_permission_queue();
-}
+mod approvals;
+pub(crate) use approvals::{Reply, respond};
 
 pub(crate) async fn run_palette_action(
     id: &str,
@@ -1425,15 +1375,13 @@ pub(crate) fn try_auto_approve_permission(
     }
     match client.as_ref() {
         Some(AgentClient::Claude(c)) => {
-            let _ = c.respond_permission(req.rpc_id.clone(), Some("allow_once"), &req.raw_input);
-            true
+            c.respond_permission(req.rpc_id.clone(), Some("allow_once"), &req.raw_input).is_ok()
         }
         Some(AgentClient::Agy(c)) => {
             let Some(opt) = modes::pick_auto_allow_option(&req.options) else {
                 return false;
             };
-            let _ = c.respond_permission(req.rpc_id.clone(), Some(&opt.option_id));
-            true
+            c.respond_permission(req.rpc_id.clone(), Some(&opt.option_id)).is_ok()
         }
         _ => false,
     }
@@ -2494,7 +2442,7 @@ pub(crate) async fn mirror_event_to_remote(
 /// A pending request as the phone link sends it.
 fn permission_json(p: &PermissionRequest) -> Value {
     let mut value = json!({
-        "rpcId": p.rpc_id,
+        "rpcId": p.card_id,
         "sessionId": p.session_id,
         "toolCall": { "toolCallId": p.tool_call_id, "title": p.title, "kind": p.kind.label() },
         "options": p.options.iter().map(|o| json!({
@@ -2707,26 +2655,24 @@ pub(crate) async fn handle_remote_command(
             option_id,
             cancelled,
             answers,
+            result,
         } => {
-            if let Some(mut req) = state.pending_permission.take() {
-                let mut chosen = if cancelled { None } else { option_id.as_deref() };
-                // Orbit answers a question with "answer" and the picked labels.
-                if let Some(answers) = answers.filter(|_| !cancelled) {
-                    req.raw_input = question::answered_input(&req.raw_input, &answers);
-                    chosen = Some("allow_once");
-                }
-                if let Some(c) = client.as_ref() {
-                    let _ = c.respond_permission(req.rpc_id.clone(), chosen, &req.raw_input);
-                }
-                if let Some(srv) = remote_srv.as_ref() {
-                    srv.broadcast_json(json!({
-                        "type": "acp:permission_resolved",
-                        "rpcId": rpc_id,
-                        "outcome": if cancelled { json!({"outcome":"cancelled"}) } else { json!({"outcome":"selected","optionId": chosen}) }
-                    }));
-                }
-                state.set_toast("Permission answered from phone");
-                state.advance_permission_queue();
+            let response = match (cancelled, answers.as_ref(), option_id.as_deref()) {
+                (true, _, _) => Some(Reply::Cancel),
+                (false, Some(picks), _) => Some(Reply::Answers(picks)),
+                (false, None, Some(id)) => Some(Reply::Option(id)),
+                _ => None,
+            };
+            let sent = rpc_id.as_u64().zip(response).and_then(|(id, reply)| {
+                respond(state, client, id, reply, false)
+            });
+            let _ = result.send(sent.is_some());
+            if let (Some(chosen), Some(srv)) = (sent, remote_srv.as_ref()) {
+                srv.broadcast_json(json!({
+                    "type": "acp:permission_resolved",
+                    "rpcId": rpc_id,
+                    "outcome": if cancelled { json!({"outcome":"cancelled"}) } else { json!({"outcome":"selected","optionId": chosen}) }
+                }));
             }
         }
     }
@@ -2956,6 +2902,7 @@ mod turn_tests {
 
     fn allow_only() -> PermissionRequest {
         PermissionRequest {
+            card_id: PermissionRequest::next_card_id(),
             rpc_id: json!(1),
             session_id: "session".into(),
             tool_call_id: "tool".into(),
@@ -2973,9 +2920,17 @@ mod turn_tests {
     fn unavailable_denial_does_not_select_an_approval() {
         let mut state = AppState::new(".".into(), AppConfig::default());
         state.pending_permission = Some(allow_only());
-        answer_permission(&mut state, &None, &["reject_once"]);
+        let id = state.pending_permission.as_ref().unwrap().card_id;
+        assert!(respond(&mut state, &None, id, Reply::Kinds(&["reject_once"]), true).is_none());
+        assert!(respond(&mut state, &None, id, Reply::Option("unknown"), true).is_none());
+        assert!(respond(&mut state, &None, id, Reply::Option("yes"), false).is_none());
         assert!(state.pending_permission.is_some());
-        answer_permission(&mut state, &None, &["allow_once"]);
+        state.permission_queue.push_back(allow_only());
+        assert!(respond(&mut state, &None, id, Reply::Kinds(&["allow_once"]), true).is_some());
+        // Both workers used rpcId 1. A repeated click must leave the new card alone.
+        assert!(respond(&mut state, &None, id, Reply::Option("yes"), true).is_none());
+        assert!(state.pending_permission.is_some());
+        state.handle_acp_event(AcpEvent::Disconnected("lost".into()));
         assert!(state.pending_permission.is_none());
     }
 

@@ -56,7 +56,7 @@ pub struct Event {
     /// The session's folder name.
     pub place: String,
     pub summary: String,
-    /// The request an approval or question answers (its tool call id).
+    /// The request an approval or question answers (its unique card id).
     pub request: Option<String>,
 }
 
@@ -121,7 +121,7 @@ pub fn request(state: &AppState, req: &PermissionRequest) -> Event {
         agent: state.backend,
         place: place(&state.cwd),
         summary,
-        request: Some(req.tool_call_id.clone()),
+        request: Some(req.card_id.to_string()),
     }
 }
 
@@ -136,7 +136,7 @@ pub struct Watch {
 impl Watch {
     /// The events since the last look (none on the first look).
     pub fn changes(&mut self, state: &AppState) -> Vec<Event> {
-        let permission = state.pending_permission.as_ref().map(|r| r.tool_call_id.clone());
+        let permission = state.pending_permission.as_ref().map(|r| r.card_id.to_string());
         let mut out = Vec::new();
         if self.started {
             if self.turn_active && !state.turn_active && !cancelled(state) {

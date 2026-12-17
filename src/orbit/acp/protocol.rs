@@ -364,6 +364,8 @@ pub struct PermissionOption {
 
 #[derive(Debug, Clone)]
 pub struct PermissionRequest {
+    /// Unique across workers, including agents that restart their RPC counter on every turn.
+    pub card_id: u64,
     pub rpc_id: Value,
     pub session_id: String,
     pub tool_call_id: String,
@@ -375,6 +377,12 @@ pub struct PermissionRequest {
 }
 
 impl PermissionRequest {
+    pub fn next_card_id() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
     pub fn find_option(&self, preferred_kinds: &[&str]) -> Option<&PermissionOption> {
         for wanted in preferred_kinds {
             if let Some(opt) = self

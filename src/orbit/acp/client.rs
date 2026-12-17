@@ -1067,6 +1067,7 @@ fn parse_permission_request(rpc_id: Value, params: Option<&Value>) -> Option<Per
     }
 
     Some(PermissionRequest {
+        card_id: PermissionRequest::next_card_id(),
         rpc_id,
         session_id,
         tool_call_id,

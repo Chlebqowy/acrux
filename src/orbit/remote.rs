@@ -111,6 +111,7 @@ pub enum RemoteCommand {
         result: oneshot::Sender<crate::orbit::usage::LimitsSnapshot>,
     },
     PermissionRespond {
+        result: oneshot::Sender<bool>,
         rpc_id: Value,
         option_id: Option<String>,
         cancelled: bool,
@@ -971,13 +972,16 @@ async fn run_ws_session(
                                         .filter_map(|(q, a)| Some((q.clone(), vec![a.as_str()?.to_string()])))
                                         .collect()
                                 });
+                                let (result, rx) = oneshot::channel();
                                 cmd_tx.send(RemoteCommand::PermissionRespond {
+                                    result,
                                     answers,
                                     rpc_id,
                                     option_id,
                                     cancelled,
                                 });
-                                reply(json!({ "type": "permission:ack", "ok": true }));
+                                let ok = rx.await.unwrap_or(false);
+                                reply(json!({ "type": "permission:ack", "ok": ok }));
                             }
                             kind if config_repo::is_config_host(kind) => {
                                 let msg = msg.clone();
@@ -1847,6 +1851,7 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
                     title
                 };
                 let _ = tx.send(AcpEvent::PermissionRequested(PermissionRequest {
+                    card_id: PermissionRequest::next_card_id(),
                     rpc_id,
                     session_id: p
                         .get("sessionId")

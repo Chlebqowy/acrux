@@ -385,6 +385,7 @@ mod tests {
 
     fn perm(title: &str, raw_input: &str, options: Vec<PermissionOption>) -> PermissionRequest {
         PermissionRequest {
+            card_id: PermissionRequest::next_card_id(),
             rpc_id: json!(1),
             session_id: "s1".to_string(),
             tool_call_id: title.to_string(),

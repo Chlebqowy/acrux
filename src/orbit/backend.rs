@@ -224,7 +224,7 @@ impl AgentClient {
             Self::Claude(c) => c.respond_permission(rpc_id, option_id, raw_input),
             Self::Codex(_) | Self::Direct(_) => Ok(()),
             Self::Local(c) => {
-                c.approvals.respond(&rpc_id, option_id);
+                anyhow::ensure!(c.approvals.respond(&rpc_id, option_id), "Approval expired");
                 Ok(())
             }
             Self::RemotePhone(c) => c.respond_permission(rpc_id, option_id, raw_input),
@@ -1247,6 +1247,7 @@ fn dispatch_claude_message(
                         .to_string();
                     let raw_input = serde_json::to_string(&input_val).unwrap_or_default();
                     let _ = tx.send(AcpEvent::PermissionRequested(PermissionRequest {
+                        card_id: PermissionRequest::next_card_id(),
                         rpc_id: req_id,
                         session_id: "claude-live".to_string(),
                         tool_call_id: tool_name.clone(),

@@ -102,8 +102,8 @@ pub(super) fn permission(acrux: &mut Acrux, kinds: [&'static str; 2]) {
         // On a question, "Allow" sends the picks.
         let allows = kinds[0].starts_with("allow");
         match acrux.menus.picks.answers(req) {
-            Some(answers) if allows && !answers.is_empty() => acrux.send(Cmd::Answer(answers)),
-            _ => acrux.send(Cmd::Permission(kinds.to_vec())),
+            Some(answers) if allows && !answers.is_empty() => acrux.send(Cmd::Answer(req.card_id, answers)),
+            _ => acrux.send(Cmd::Permission(req.card_id, kinds.to_vec())),
         }
     }
 }

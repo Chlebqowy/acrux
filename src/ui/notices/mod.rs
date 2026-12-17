@@ -116,7 +116,6 @@ pub fn apply(acrux: &mut Acrux, id: Option<u64>, what: Do) {
     .cloned() else {
         return;
     };
-    let answer = |kinds: [&'static str; 2]| Cmd::Permission(kinds.to_vec());
     match what {
         Do::Dismiss => {}
         Do::Open => {
@@ -130,9 +129,12 @@ pub fn apply(acrux: &mut Acrux, id: Option<u64>, what: Do) {
             }
             let Some(tab) = acrux.session_tabs().find(|t| t.id == notice.tab) else { return };
             // Only the request the card shows (another may have taken its place).
-            let current = tab.state().and_then(|s| s.pending_permission.as_ref().map(|r| r.tool_call_id.clone()));
-            if current.is_some() && current == notice.event.request {
-                tab.send(answer(if what == Do::Allow { crate::ui::commands::ALLOW_KINDS } else { crate::ui::commands::DENY_KINDS }));
+            if let Some(state) = tab.state()
+                && let Some(req) = &state.pending_permission
+                && notice.event.request == Some(req.card_id.to_string())
+            {
+                let kinds = if what == Do::Allow { crate::ui::commands::ALLOW_KINDS } else { crate::ui::commands::DENY_KINDS };
+                tab.send(Cmd::Permission(req.card_id, kinds.to_vec()));
             }
         }
     }

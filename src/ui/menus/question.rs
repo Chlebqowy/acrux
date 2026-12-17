@@ -22,14 +22,14 @@ const DESCRIPTION: TextStyle = TextStyle::new(Family::Sans, Weight::W400, 12.0);
 /// The options picked so far, for one request.
 #[derive(Debug, Default)]
 pub struct Picks {
-    request: String,
+    request: u64,
     picked: HashMap<usize, Vec<usize>>,
 }
 
 impl Picks {
     /// Forgets the picks of another request.
     fn sync(&mut self, req: &PermissionRequest) {
-        let request = format!("{}{}", req.rpc_id, req.raw_input);
+        let request = req.card_id;
         if self.request != request {
             self.request = request;
             self.picked.clear();
@@ -95,7 +95,7 @@ pub fn show(ui: &mut Ui, picks: &mut Picks, req: &PermissionRequest, list: &[Que
                 ui.spacing_mut().item_spacing.y = 4.0;
                 for (oi, choice) in q.options.iter().enumerate() {
                     let selected = picks.picked.get(&qi).is_some_and(|p| p.contains(&oi));
-                    let id = Id::unique(("acrux-question-option", qi, oi));
+                    let id = Id::unique(("acrux-question-option", req.card_id, qi, oi));
                     if option(ui, id, &choice.label, choice.description.as_deref(), selected, t) && open {
                         picks.toggle(qi, oi, q.multi_select);
                     }

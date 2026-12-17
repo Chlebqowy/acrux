@@ -71,7 +71,7 @@ pub fn show(
 ) -> Vec<Cmd> {
     let open = s.pending_permission.is_some();
     if let Some(req) = &s.pending_permission {
-        if menus.last_permission.as_ref().is_none_or(|last| last.rpc_id != req.rpc_id) {
+        if menus.last_permission.as_ref().is_none_or(|last| last.card_id != req.card_id) {
             menus.card_h = 0.0;
         }
         menus.last_permission = Some(req.clone());
@@ -134,7 +134,7 @@ pub fn show(
                         };
                         if plan.scroll_whole_card || (is_question && plan.body_budget < 50.0) {
                             egui::ScrollArea::vertical()
-                                .id_salt(("perm-card-scroll", active.rpc_id.to_string()))
+                                .id_salt(("perm-card-scroll", active.card_id.to_string()))
                                 .min_scrolled_height(0.0)
                                 .max_height(plan.inner_max_h)
                                 .auto_shrink([false, true])
@@ -171,7 +171,7 @@ pub fn show(
                             });
                             if is_question {
                                 egui::ScrollArea::vertical()
-                                    .id_salt(("perm-questions", active.rpc_id.to_string()))
+                                    .id_salt(("perm-questions", active.card_id.to_string()))
                                     .min_scrolled_height(0.0)
                                     .max_height(plan.body_budget.min(320.0))
                                     .auto_shrink([false, true])
@@ -221,8 +221,8 @@ pub fn show(
 fn option_cmd(req: &PermissionRequest, option_id: &str, kind: &str) -> Cmd {
     const KINDS: [&str; 4] = ["allow_once", "allow_always", "reject_once", "reject_always"];
     match KINDS.iter().find(|k| **k == kind) {
-        Some(&k) if !is_choice(req) => Cmd::Permission(vec![k]),
-        _ => Cmd::Choose(option_id.to_owned()),
+        Some(&k) if !is_choice(req) => Cmd::Permission(req.card_id, vec![k]),
+        _ => Cmd::Choose(req.card_id, option_id.to_owned()),
     }
 }
 
@@ -242,7 +242,7 @@ fn build_buttons(menus: &mut MenuState, active: &PermissionRequest, is_question:
                 label: "Skip".into(),
                 enabled: open,
                 hover: Some("Alt+N"),
-                payload: Payload::Cmd(Cmd::Permission(vec!["reject_once"])),
+                payload: Payload::Cmd(Cmd::Permission(active.card_id, vec!["reject_once"])),
             },
         ];
     }
@@ -275,14 +275,14 @@ fn build_buttons(menus: &mut MenuState, active: &PermissionRequest, is_question:
                 label: "Approve".into(),
                 enabled: open,
                 hover: Some("Alt+Y"),
-                payload: Payload::Cmd(Cmd::Permission(vec!["allow_once"])),
+                payload: Payload::Cmd(Cmd::Permission(active.card_id, vec!["allow_once"])),
             },
             ActionButton {
                 kind: Btn::Danger,
                 label: "Disapprove".into(),
                 enabled: open,
                 hover: Some("Alt+N"),
-                payload: Payload::Cmd(Cmd::Permission(vec!["reject_once"])),
+                payload: Payload::Cmd(Cmd::Permission(active.card_id, vec!["reject_once"])),
             },
         ]
     }
@@ -377,7 +377,7 @@ fn paint_buttons_into(
                 Payload::Cmd(cmd) => cmds.push(cmd.clone()),
                 Payload::Answers => {
                     if let Some(answers) = menus.picks.answers(active) {
-                        cmds.push(Cmd::Answer(answers));
+                        cmds.push(Cmd::Answer(active.card_id, answers));
                     }
                 }
             }
@@ -472,7 +472,7 @@ fn paint_tool_content_inline(ui: &mut Ui, active: &PermissionRequest, compact: b
 fn paint_tool_body(ui: &mut Ui, active: &PermissionRequest, plan: &CardLayout, t: &Tokens) {
     let title = tool_title(active);
     let formatted_input = tool_formatted_input(active);
-    let id = active.rpc_id.to_string();
+    let id = active.card_id.to_string();
 
     // When vertical space is ample and there is formatted input, give title and input their own
     // scroll areas so the title stays readable while scrolling a long command/payload.

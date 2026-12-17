@@ -183,6 +183,7 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
         DemoScenario::Question => {
             populate_conversation(state, true);
             state.pending_permission = Some(PermissionRequest {
+                card_id: PermissionRequest::next_card_id(),
                 rpc_id: json!(43),
                 session_id: "sess_01jb9k4m8x".to_string(),
                 tool_call_id: "AskUserQuestion".to_string(),
@@ -205,6 +206,7 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
         DemoScenario::Permission => {
             populate_conversation(state, true);
             state.pending_permission = Some(PermissionRequest {
+                card_id: PermissionRequest::next_card_id(),
                 rpc_id: json!(42),
                 session_id: "sess_01jb9k4m8x".to_string(),
                 tool_call_id: "tc_3".to_string(),

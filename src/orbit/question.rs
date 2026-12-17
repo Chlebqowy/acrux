@@ -76,6 +76,7 @@ mod tests {
 
     fn request(title: &str) -> PermissionRequest {
         PermissionRequest {
+            card_id: PermissionRequest::next_card_id(),
             rpc_id: json!("r"),
             session_id: String::new(),
             tool_call_id: title.to_owned(),

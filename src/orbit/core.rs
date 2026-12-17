@@ -92,11 +92,11 @@ pub enum Cmd {
     /// Esc / Alt+X: stop the running turn.
     Halt,
     /// Answer the pending permission prompt with the first option of these kinds.
-    Permission(Vec<&'static str>),
+    Permission(u64, Vec<&'static str>),
     /// Answer the pending question card.
-    Answer(crate::orbit::question::Answers),
+    Answer(u64, crate::orbit::question::Answers),
     /// Answer the pending request with this option of its own.
-    Choose(String),
+    Choose(u64, String),
     /// A command-palette entry id (see `AppState::palette_items`).
     Palette(String),
     OpenPicker(PickerKind),
@@ -1205,9 +1205,15 @@ impl Core {
                     broadcast_queue(state, remote_srv).await;
                 }
             }
-            Cmd::Permission(kinds) => answer_permission(state, client, &kinds),
-            Cmd::Answer(answers) => answer_question(state, client, &answers),
-            Cmd::Choose(option_id) => choose_option(state, client, &option_id),
+            Cmd::Permission(id, kinds) => {
+                respond(state, client, id, Reply::Kinds(&kinds), self.demo);
+            }
+            Cmd::Answer(id, answers) => {
+                respond(state, client, id, Reply::Answers(&answers), self.demo);
+            }
+            Cmd::Choose(id, option) => {
+                respond(state, client, id, Reply::Option(&option), self.demo);
+            }
             Cmd::Palette(id) => {
                 run_palette_action(
                     &id, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx,

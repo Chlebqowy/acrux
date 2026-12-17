@@ -27,18 +27,21 @@ pub struct Approvals {
 }
 
 impl Approvals {
-    pub fn respond(&self, rpc_id: &Value, option_id: Option<&str>) {
-        let Ok(mut waiting) = self.waiting.lock() else { return };
+    pub fn respond(&self, rpc_id: &Value, option_id: Option<&str>) -> bool {
+        let Ok(mut waiting) = self.waiting.lock() else { return false };
         if waiting.as_ref().is_none_or(|(id, ..)| Some(id.as_str()) != rpc_id.as_str()) {
-            return;
+            return false;
         }
-        let Some((_, tool, reply)) = waiting.take() else { return };
+        let Some((_, tool, reply)) = waiting.take() else { return false };
+        if reply.send(matches!(option_id, Some("allow_once" | "allow_always"))).is_err() {
+            return false;
+        }
         if option_id == Some("allow_always")
             && let Ok(mut always) = self.always.lock()
         {
             always.insert(tool);
         }
-        let _ = reply.send(matches!(option_id, Some("allow_once" | "allow_always")));
+        true
     }
 
     pub fn forget(&self) {
@@ -172,6 +175,7 @@ pub async fn run_coder_agent(
                     let summary = text("summary");
                     let _ = tx.send(AcpEvent::LocalStatus(String::new()));
                     let _ = tx.send(AcpEvent::PermissionRequested(PermissionRequest {
+                        card_id: PermissionRequest::next_card_id(),
                         rpc_id: Value::String(id.clone()),
                         session_id: "local-live".to_string(),
                         tool_call_id: id,

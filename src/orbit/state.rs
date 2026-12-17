@@ -2292,6 +2292,8 @@ impl AppState {
                 }
             }
             AcpEvent::Disconnected(reason) => {
+                self.pending_permission = None;
+                self.permission_queue.clear();
                 self.background_tasks.clear();
                 self.opening_session_id = None;
                 self.local_status = None;
