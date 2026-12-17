@@ -22,9 +22,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static FONT_GEN: AtomicU64 = AtomicU64::new(1);
 
-/// Monotonic counter bumped whenever fonts are installed or switched (cache invalidation).
+/// Monotonic counter bumped whenever laid out text kept from earlier frames is no longer good: its
+/// fonts were installed or switched, or egui started a new glyph atlas.
 pub fn generation() -> u64 {
     FONT_GEN.load(Ordering::Relaxed)
+}
+
+/// Call first in a frame. egui applies new fonts and text options at the start of the next one, and
+/// empties a glyph atlas that gets full; galleys from before then point at the wrong glyphs.
+pub fn watch(ctx: &egui::Context) {
+    let id = egui::Id::unique("acrux-font-atlas");
+    let (options, filled) = ctx.fonts(|f| (*f.options(), f.font_atlas_fill_ratio()));
+    let old = ctx.data(|d| d.get_temp::<(u64, egui::epaint::text::TextOptions, f32)>(id));
+    if old.is_some_and(|(seen, with, before)| seen != generation() || with != options || filled < before) {
+        FONT_GEN.fetch_add(1, Ordering::Relaxed);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (generation(), options, filled)));
 }
 
 /// CSS `font-family` token.

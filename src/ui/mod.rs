@@ -1656,6 +1656,7 @@ impl Acrux {
     /// Per-frame bookkeeping, run first in every frame (from the sky pass): time, busy ease,
     /// sky clock, linked-mode hue, tokens, visuals, background toasts, closed tabs, unread.
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        fonts::watch(ctx);
         if !self.fonts_installed {
             self.install_fonts(ctx);
             install_copy_on_select(ctx);

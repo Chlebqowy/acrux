@@ -262,13 +262,13 @@ fn cached(ui: &Ui, source: &str, highlight: bool, t: &Tokens) -> (u64, Arc<Vec<B
 }
 
 /// A selectable, wrapped text job; clicking one of its `links` opens it.
-/// Caches the shaped `Arc<Galley>` per `(doc_hash, block_idx, wrap_width)` so static messages
+/// Caches the shaped `Arc<Galley>` per `(doc_hash, block_idx, wrap_width, font generation)` so static messages
 /// don't clone `LayoutJob` and re-shape text every frame.
 fn text(ui: &mut Ui, job: &LayoutJob, links: &[Link], t: &Tokens, doc_hash: u64) {
     let wrap_w = ui.available_width().max(1.0);
     let cache_id = ui.scope_id().with("md-galley");
-    let cache_key = (doc_hash, (wrap_w * 2.0).round() as i32);
-    let galley = if let Some((key, cached_galley)) = ui.data(|d| d.get_temp::<((u64, i32), Arc<egui::Galley>)>(cache_id))
+    let cache_key = (doc_hash, (wrap_w * 2.0).round() as i32, super::fonts::generation());
+    let galley = if let Some((key, cached_galley)) = ui.data(|d| d.get_temp::<((u64, i32, u64), Arc<egui::Galley>)>(cache_id))
         && key == cache_key
     {
         cached_galley

@@ -405,7 +405,8 @@ src/ui/glass.rs     docked panels' surface: mobile's drawer layers via `ui::fx` 
                     mirrored for the right sidebar by flipping the painted shapes
 src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space Grotesk
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
-                    with their OFL licences
+                    with their OFL licences. Text kept between frames needs `fonts::generation()` in its
+                    key: egui starts a new glyph atlas for new fonts and options, or when it is full
 src/ui/stream/tool_groups.rs  shared fold headers, navigation and nested cards for one assistant turn
 src/ui/stream/cache.rs  per-turn height, file and tool caches keyed by complete content.
                     Published snapshots share assistant text and log entries. Timer updates reuse
