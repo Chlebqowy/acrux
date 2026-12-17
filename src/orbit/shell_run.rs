@@ -78,10 +78,10 @@ fn push(line: &str, state: &mut AppState) -> u64 {
     });
     let reply = state.items.len();
     state.items.push(StreamItem::Assistant {
-        thought: String::new(),
+        thought: String::new().into(),
         thought_expanded: false,
         thought_seconds: None,
-        markdown: RUNNING.to_owned(),
+        markdown: RUNNING.to_owned().into(),
         streaming: false,
         elapsed_secs: None,
     });
@@ -101,9 +101,9 @@ pub fn finish(state: &mut AppState, id: u64, output: String) {
         return;
     }
     if let Some(StreamItem::Assistant { markdown, .. }) = state.items.get_mut(run.reply)
-        && markdown == RUNNING
+        && markdown.as_str() == RUNNING
     {
-        *markdown = output;
+        *markdown = output.into();
     }
 }
 

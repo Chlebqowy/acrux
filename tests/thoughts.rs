@@ -16,10 +16,10 @@ fn prompt(text: &str) -> StreamItem {
 
 fn reply(thought: &str, seconds: Option<f32>, markdown: &str) -> StreamItem {
     StreamItem::Assistant {
-        thought: thought.to_owned(),
+        thought: thought.to_owned().into(),
         thought_expanded: false,
         thought_seconds: seconds,
-        markdown: markdown.to_owned(),
+        markdown: markdown.to_owned().into(),
         streaming: false,
         elapsed_secs: None,
     }

@@ -407,7 +407,10 @@ src/ui/fonts.rs     Orbit mobile's fonts (copied): Inter (body, controls), Space
                     (headings, section labels), JetBrains Mono (paths, code); `assets/fonts`
                     with their OFL licences
 src/ui/stream/tool_groups.rs  shared fold headers, navigation and nested cards for one assistant turn
-src/ui/stream/cache.rs  per-turn height, file and tool caches keyed by complete content
+src/ui/stream/cache.rs  per-turn height, file and tool caches keyed by complete content.
+                    Published snapshots share assistant text and log entries. Timer updates reuse
+                    the index. Text deltas rebuild the last turn. Commands and structural changes
+                    invalidate the index, including edits that preserve text length.
 src/ui/stream.rs    the conversation: prompts (mobile's user bubbles) and agent responses (mobile's
                     `chat.rs:message_view` — 28 px glowing circular avatar, Display author name,
                     2 px left accent line, and muted `System` variant for notes-only turns), with

@@ -147,8 +147,8 @@ mod tests {
         let reply = |name| StreamItem::Assistant {
             markdown: format!(
                 "[file](file:///{name}.rs) followed by more than thirty-two bytes of text"
-            ),
-            thought: String::new(),
+            ).into(),
+            thought: String::new().into(),
             thought_expanded: false,
             thought_seconds: None,
             streaming: false,

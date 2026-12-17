@@ -106,17 +106,17 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
         timestamp: "21:42:01.104".to_string(),
         direction: RawDirection::Tx,
         payload: r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"#.to_string(),
-    });
+    }.into());
     state.acp_log.push_back(RawLogEntry {
         timestamp: "21:42:01.219".to_string(),
         direction: RawDirection::Rx,
         payload: r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.16"}}}"#.to_string(),
-    });
+    }.into());
     state.acp_log.push_back(RawLogEntry {
         timestamp: "21:42:01.224".to_string(),
         direction: RawDirection::Tx,
         payload: r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"C:\\Users\\Chlebqowy\\Projects\\agytui"}}"#.to_string(),
-    });
+    }.into());
 
     state.items.clear();
     state.tools.clear();
@@ -437,10 +437,10 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
     };
 
     state.items.push(StreamItem::Assistant {
-        thought: "Checking src/ui/mod.rs for any overlapping Block::bordered() calls. Using Borders::RIGHT on left sidebar and Borders::LEFT on right inspector keeps a single crisp 1-cell divider while letting surface contrast define each region.".to_string(),
+        thought: "Checking src/ui/mod.rs for any overlapping Block::bordered() calls. Using Borders::RIGHT on left sidebar and Borders::LEFT on right inspector keeps a single crisp 1-cell divider while letting surface contrast define each region.".to_string().into(),
         thought_expanded: false,
         thought_seconds: Some(1.6),
-        markdown: assistant_md.to_string(),
+        markdown: assistant_md.to_string().into(),
         streaming,
         elapsed_secs: if streaming { None } else { Some(8.4) },
     });

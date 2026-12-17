@@ -329,7 +329,7 @@ pub fn save_current_conversation(
                             }
                             prev.push_str(thought);
                         }
-                        None => msg.thinking = Some(thought.clone()),
+                        None => msg.thinking = Some(thought.to_string()),
                     }
                 }
             }
@@ -784,7 +784,7 @@ mod tests {
         assert_eq!(restored.tools[0].locations, vec!["src/main.rs"]);
         assert_eq!(restored.tools[1].agent_text.as_deref(), Some("Found entry point"));
         assert!(restored.items.iter().any(|i| matches!(i, StreamItem::ToolInline { tool_call_id } if tool_call_id == "t1")));
-        assert!(restored.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, thought, streaming: false, .. } if markdown == "Done." && thought == "Inspecting")));
+        assert!(restored.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, thought, streaming: false, .. } if markdown.as_str() == "Done." && thought.as_str() == "Inspecting")));
 
         let _ = fs::remove_dir_all(dir);
     }

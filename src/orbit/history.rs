@@ -817,7 +817,7 @@ mod tests {
         assert_eq!(state.plan.len(), 1);
         assert_eq!(state.plan[0].content, "Check entry");
         assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { thought, streaming: false, .. } if thought.contains("invoke the skill"))));
-        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, streaming: false, .. } if markdown == "Everything looks good.")));
+        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, streaming: false, .. } if markdown.as_str() == "Everything looks good.")));
     }
 
     #[test]
@@ -850,8 +850,8 @@ mod tests {
         assert_eq!(state.tools[1].locations, vec!["src/lib.rs"]);
         assert!(state.tools[1].diff_preview.is_some());
         assert!(state.items.iter().any(|i| matches!(i, StreamItem::User { text, .. } if text == "Check git status")));
-        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { thought, .. } if thought == "Running git status first.")));
-        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, streaming: false, .. } if markdown == "Updated src/lib.rs.")));
+        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { thought, .. } if thought.as_str() == "Running git status first.")));
+        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, streaming: false, .. } if markdown.as_str() == "Updated src/lib.rs.")));
     }
 
     #[test]
@@ -913,7 +913,7 @@ mod tests {
         assert_eq!(state.tools[0].raw_output, "Command exited with code 0.");
         assert_eq!(state.tools[0].status, ToolCallStatus::Completed);
         assert!(state.items.iter().any(|i| matches!(i, StreamItem::User { text, .. } if text == "Check the build")));
-        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { thought, .. } if thought == "Running cargo check.")));
-        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, streaming: false, .. } if markdown == "Build succeeded.")));
+        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { thought, .. } if thought.as_str() == "Running cargo check.")));
+        assert!(state.items.iter().any(|i| matches!(i, StreamItem::Assistant { markdown, streaming: false, .. } if markdown.as_str() == "Build succeeded.")));
     }
 }

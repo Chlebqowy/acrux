@@ -84,7 +84,7 @@ pub(super) fn workspace(acrux: &mut Acrux) {
 pub(super) fn copy_reply(acrux: &mut Acrux) {
     let reply = acrux.active_state().as_ref().and_then(|s| {
         s.items.iter().rev().find_map(|item| match item {
-            StreamItem::Assistant { markdown, .. } if !markdown.is_empty() => Some(markdown.clone()),
+            StreamItem::Assistant { markdown, .. } if !markdown.is_empty() => Some(markdown.to_string()),
             _ => None,
         })
     });

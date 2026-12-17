@@ -1616,10 +1616,10 @@ pub(crate) async fn run_and_show_agy_cli(agy_bin: &str, args: &[String], state: 
     match run_agy_subcommand(agy_bin, &state.cwd, args).await {
         Ok(out) => {
             state.items.push(StreamItem::Assistant {
-                thought: String::new(),
+                thought: String::new().into(),
                 thought_expanded: false,
                 thought_seconds: None,
-                markdown: format!("```text\n{out}\n```"),
+                markdown: format!("```text\n{out}\n```").into(),
                 streaming: false,
                 elapsed_secs: None,
             });
@@ -1777,10 +1777,10 @@ pub fn show_cloud_conversation(state: &mut AppState, conv: &cloud::CloudConversa
                 let thought = m.thinking.clone().unwrap_or_default();
                 if !m.text.is_empty() || !thought.is_empty() || m.tool_calls.is_empty() {
                     state.items.push(StreamItem::Assistant {
-                        thought,
+                        thought: thought.into(),
                         thought_expanded: false,
                         thought_seconds: None,
-                        markdown: m.text.clone(),
+                        markdown: m.text.clone().into(),
                         streaming: false,
                         elapsed_secs: None,
                     });

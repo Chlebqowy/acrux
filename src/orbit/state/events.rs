@@ -8,7 +8,7 @@ impl AppState {
                 if self.acp_log.len() >= 400 {
                     self.acp_log.pop_front();
                 }
-                self.acp_log.push_back(entry);
+                self.acp_log.push_back(entry.into());
             }
             AcpEvent::Connected {
                 agent_name,
@@ -75,7 +75,7 @@ impl AppState {
                 self.measure_stream(&chunk);
                 self.ensure_streaming_assistant();
                 if let Some(StreamItem::Assistant { markdown, .. }) = self.items.last_mut() {
-                    markdown.push_str(&chunk);
+                    std::sync::Arc::make_mut(markdown).push_str(&chunk);
                     let delta = (chunk.len() as u64 / 4).max(1);
                     self.output_tokens = self.output_tokens.saturating_add(delta);
                     self.used_tokens = self.used_tokens.saturating_add(delta);
@@ -99,7 +99,7 @@ impl AppState {
                     ..
                 }) = self.items.last_mut()
                 {
-                    thought.push_str(&chunk);
+                    std::sync::Arc::make_mut(thought).push_str(&chunk);
                     if self.turn_active && self.turn_started_at.is_some() {
                         let start = *self.thought_started_at.get_or_insert_with(Instant::now);
                         *thought_seconds = Some(start.elapsed().as_secs_f32());

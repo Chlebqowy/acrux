@@ -107,13 +107,13 @@ mod desktop {
                 s.items.push(StreamItem::ToolInline { tool_call_id: id });
             }
             s.items.push(StreamItem::Assistant {
-                thought: format!("Analyzing turn {t}: checking hot paths across sky, frost, stream, markdown, and sidebar rendering."),
+                thought: format!("Analyzing turn {t}: checking hot paths across sky, frost, stream, markdown, and sidebar rendering.").into(),
                 thought_expanded: false,
                 thought_seconds: Some(1.4),
                 markdown: format!(
                     "### Turn {t} findings\n\nUpdated `src/ui/module_{}.rs` and verified the layout.\n\n```rust\npub fn fast_step_{t}(x: f32) -> f32 {{\n    let y = x * 2.0 + 1.0;\n    y.clamp(0.0, 1.0)\n}}\n```\n\n- Cached derived turn data\n- Skipped off-screen work\n",
                     t % 8
-                ),
+                ).into(),
                 streaming: false,
                 elapsed_secs: Some(3.2),
             });

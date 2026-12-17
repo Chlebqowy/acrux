@@ -41,11 +41,16 @@ pub struct Part {
 /// part on their first thinking item (`AppState::thought_group_head`); any prompt, reply text, or
 /// note starts a new thinking part so each thinking window sits between text.
 pub fn parts(s: &AppState) -> Vec<Part> {
-    let mut out = Vec::with_capacity(s.items.len());
+    parts_from(s, 0)
+}
+
+/// Starts at a prompt boundary so thought groups never span the skipped prefix.
+pub(super) fn parts_from(s: &AppState, start: usize) -> Vec<Part> {
+    let mut out = Vec::with_capacity(s.items.len().saturating_sub(start));
     let mut in_thought_group = false;
     let mut next_tool = 0usize;
     let mut tool_index: Option<HashMap<&str, usize>> = None;
-    for (item, entry) in s.items.iter().enumerate() {
+    for (item, entry) in s.items.iter().enumerate().skip(start) {
         let mut add = |kind| out.push(Part { item, kind });
         match entry {
             StreamItem::User { .. } => {

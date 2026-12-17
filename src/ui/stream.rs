@@ -22,7 +22,7 @@ use egui::{Align, Color32, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use super::chat_files::FileTouch;
 use super::chat_fold::{self, FilesFoldMode, FoldBadge, FoldDefaults, FoldPill};
 use super::chat_subagents::{self, SubagentVisibility, ToolPartition};
-use super::conversation::{self, Kind, Part, Reading, parts, select_id};
+use super::conversation::{self, Kind, Part, Reading, select_id};
 use super::fonts::{Family, TextStyle, Weight};
 use super::fx::{self, BoxShadow, Corners, Fill, Fx};
 use super::home;
@@ -650,14 +650,69 @@ fn files_block(
     open_file
 }
 
-/// Per-`AppState` cached turn split and content hashes so unchanged frames (scroll, hover,
-/// typing, animations) skip re-scanning items and re-hashing off-screen tool payloads.
+type IndexedTurn = Arc<[(usize, Part)]>;
+
+/// Text deltas touch only the last turn. Reuse earlier parts and hashes, including
+/// large tool payloads. Commands and non-text mutations invalidate the whole prefix.
 #[derive(Clone)]
 struct CachedStreamIndex {
     state: Weak<AppState>,
+    revision: crate::orbit::state::StreamRevision,
     parts_len: usize,
-    turns: Arc<Vec<Vec<(usize, Part)>>>,
+    turns: Arc<Vec<IndexedTurn>>,
     hashes: Arc<Vec<u64>>,
+}
+
+impl CachedStreamIndex {
+    fn build(s: &AppState, arc: Option<&Arc<AppState>>, prior: Option<Self>, waiting: &[&str]) -> Self {
+        let revision = s.stream_revision;
+        let mut turns = Vec::new();
+        let mut hashes = Vec::new();
+        let (mut offset, mut start) = (0, 0);
+        if let Some(old) = prior {
+            let same_prefix = revision.prefix != 0 && revision.prefix == old.revision.prefix;
+            if (same_prefix && revision == old.revision)
+                || arc.is_some_and(|arc| old.state.ptr_eq(&Arc::downgrade(arc)))
+            {
+                return old;
+            }
+            if same_prefix && let Some(last) = old.turns.last() && let Some((idx, part)) = last.first()
+                && part.kind == Kind::Prompt
+            {
+                let keep = old.turns.len() - 1;
+                turns.extend_from_slice(&old.turns[..keep]);
+                hashes.extend_from_slice(&old.hashes[..keep]);
+                offset = *idx;
+                start = part.item;
+            }
+        }
+        let list = super::conversation::parts_from(s, start);
+        let parts_len = offset + list.len();
+        let mut tools = Vec::new();
+        let mut remaining = list.as_slice();
+        while !remaining.is_empty() {
+            let len = remaining.iter().skip(1).position(|p| p.kind == Kind::Prompt)
+                .map_or(remaining.len(), |i| i + 1);
+            let turn: Arc<[_]> = (offset..).zip(remaining[..len].iter().copied()).collect();
+            tools.clear();
+            for &(idx, part) in turn.iter() {
+                if let Kind::Tool(ti) = part.kind && let Some(tc) = s.tools.get(ti) {
+                    tools.push((idx, part, tc));
+                }
+            }
+            hashes.push(cache::turn_content_hash(s, &turn, &tools, waiting));
+            turns.push(turn);
+            remaining = &remaining[len..];
+            offset += len;
+        }
+        Self {
+            state: arc.map(Arc::downgrade).unwrap_or_default(),
+            revision,
+            parts_len,
+            turns: Arc::new(turns),
+            hashes: Arc::new(hashes),
+        }
+    }
 }
 
 /// The parts grouped into turns, with collapsible skills/tools and files modified sections.
@@ -679,56 +734,12 @@ fn stream_parts(
         .collect();
 
     let index_id = ui.scope_id().with("stream-state-index");
-    let cached_index = state_arc.and_then(|arc| {
-        let hit = ui.data(|d| d.get_temp::<CachedStreamIndex>(index_id))?;
-        let arc_weak = Arc::downgrade(arc);
-        hit.state.ptr_eq(&arc_weak).then_some(hit)
-    });
-
-    let (parts_len, turns, hashes) = if let Some(hit) = cached_index {
-        (hit.parts_len, hit.turns, hit.hashes)
-    } else {
-        let list = parts(s);
-        let parts_len = list.len();
-        // Split `list` into turns: every `Kind::Prompt` starts a new turn.
-        let mut turns: Vec<Vec<(usize, Part)>> = Vec::new();
-        for (idx, part) in list.into_iter().enumerate() {
-            if part.kind == Kind::Prompt || turns.is_empty() {
-                turns.push(Vec::new());
-            }
-            turns.last_mut().expect("non-empty").push((idx, part));
-        }
-        let mut hashes = Vec::with_capacity(turns.len());
-        let mut scratch_tools: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
-        for turn in &turns {
-            scratch_tools.clear();
-            for &(part_idx, part) in turn {
-                if let Kind::Tool(ti) = part.kind
-                    && let Some(tc) = s.tools.get(ti)
-                {
-                    scratch_tools.push((part_idx, part, tc));
-                }
-            }
-            hashes.push(cache::turn_content_hash(s, turn, &scratch_tools, &waiting_for));
-        }
-        let turns = Arc::new(turns);
-        let hashes = Arc::new(hashes);
-        if let Some(arc) = state_arc {
-            ui.data_mut(|d| {
-                d.insert_temp(
-                    index_id,
-                    CachedStreamIndex {
-                        state: Arc::downgrade(arc),
-                        parts_len,
-                        turns: turns.clone(),
-                        hashes: hashes.clone(),
-                    },
-                )
-            });
-        }
-        (parts_len, turns, hashes)
-    };
-
+    let cached = state_arc.and_then(|_| ui.data(|d| d.get_temp::<CachedStreamIndex>(index_id)));
+    let index = CachedStreamIndex::build(s, state_arc, cached, &waiting_for);
+    if state_arc.is_some() {
+        ui.data_mut(|d| d.insert_temp(index_id, index.clone()));
+    }
+    let CachedStreamIndex { parts_len, turns, hashes, .. } = index;
     let cursor = reading.at(parts_len);
     let clicked = ui.input(|i| i.pointer.primary_clicked());
 
@@ -790,7 +801,7 @@ fn stream_parts(
         }
 
         let mut tool_parts: Vec<(usize, Part, &ToolCallRecord)> = Vec::new();
-        for &(part_idx, part) in turn {
+        for &(part_idx, part) in turn.iter() {
             if let Kind::Tool(ti) = part.kind
                 && let Some(tc) = s.tools.get(ti)
             {
@@ -806,7 +817,7 @@ fn stream_parts(
         let turn_start_y = ui.cursor().top();
         let mut body_parts = Vec::new();
 
-        for &(part_idx, part) in turn {
+        for &(part_idx, part) in turn.iter() {
             match part.kind {
                 Kind::Prompt => {
                     draw_part(ui, s, t, fx, part_idx, part, cursor, clicked, reading, reading_mode, guide_cards, None, &mut out.cmds);
@@ -1079,15 +1090,44 @@ mod tests {
     use crate::orbit::{config::AppConfig, theme::Theme};
 
     #[test]
+    fn timer_reuses_index_and_text_delta_rebuilds_only_last_turn() {
+        use crate::orbit::acp::AcpEvent;
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        for i in 0..250 {
+            state.push_user_message(i.to_string());
+            state.handle_acp_event(AcpEvent::AgentMessageChunk("x".repeat(4096)));
+        }
+        state.stream_revision.invalidate();
+        let snapshot = state.clone();
+        let StreamItem::Assistant { markdown: a, .. } = &snapshot.items[1] else { panic!() };
+        let StreamItem::Assistant { markdown: b, .. } = &state.items[1] else { panic!() };
+        assert!(Arc::ptr_eq(a, b));
+        let base = CachedStreamIndex::build(&snapshot, None, None, &[]);
+        state.tick += 1;
+        let timer = CachedStreamIndex::build(&state, None, Some(base.clone()), &[]);
+        assert!(Arc::ptr_eq(&timer.hashes, &base.hashes));
+        let event = AcpEvent::AgentMessageChunk("more".into());
+        state.stream_revision.event(&event);
+        state.handle_acp_event(event);
+        let delta = CachedStreamIndex::build(&state, None, Some(timer), &[]);
+        assert_eq!(delta.turns.len(), 250);
+        assert!(base.turns.iter().zip(delta.turns.iter()).take(249).all(|(a, b)| Arc::ptr_eq(a, b)));
+        assert_ne!(base.hashes.last(), delta.hashes.last());
+        let full = CachedStreamIndex::build(&state, None, None, &[]);
+        assert_eq!(delta.hashes, full.hashes);
+        assert_eq!(delta.turns, full.turns);
+    }
+
+    #[test]
     fn thought_click_survives_changes_to_widget_order() {
         let ctx = egui::Context::default();
         let tokens = Tokens::build(&Theme::deep_space(), None, 0.0, 1.0);
         let mut state = AppState::new(".".into(), AppConfig::default());
         state.items.push(StreamItem::Assistant {
-            thought: "Check the transcript.".into(),
+            thought: "Check the transcript.".to_owned().into(),
             thought_expanded: false,
             thought_seconds: Some(1.0),
-            markdown: String::new(),
+            markdown: String::new().into(),
             streaming: true,
             elapsed_secs: None,
         });
@@ -1163,19 +1203,19 @@ mod tests {
         state.items = vec![
             StreamItem::User { text: "check it".into(), timestamp: String::new(), delivered: true },
             StreamItem::Assistant {
-                thought: "initial thought".into(),
+                thought: "initial thought".to_owned().into(),
                 thought_expanded: false,
                 thought_seconds: Some(1.5),
-                markdown: "First reply paragraph".into(),
+                markdown: "First reply paragraph".to_owned().into(),
                 streaming: false,
                 elapsed_secs: None,
             },
             StreamItem::ToolInline { tool_call_id: "tool-1".into() },
             StreamItem::Assistant {
-                thought: "follow-up thought".into(),
+                thought: "follow-up thought".to_owned().into(),
                 thought_expanded: false,
                 thought_seconds: Some(0.8),
-                markdown: "Second reply paragraph".into(),
+                markdown: "Second reply paragraph".to_owned().into(),
                 streaming: false,
                 elapsed_secs: None,
             },

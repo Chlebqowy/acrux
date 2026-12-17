@@ -266,6 +266,7 @@ pub(crate) fn spawn_tab_with_settings(
         state.order_sessions();
     }
     crate::ui::commands::advertise(&mut state.slash_commands);
+    state.stream_revision.invalidate();
     let snapshot = Arc::new(Mutex::new(Arc::new(state.clone())));
     let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let (tx, rx) = mpsc::unbounded_channel();
@@ -365,7 +366,10 @@ impl Core {
     }
 
     fn publish(&mut self) {
+        // The journal belongs to the writer. It can contain a large unflushed batch.
+        let journal = self.state.session_journal.take();
         let snapshot = Arc::new(self.state.clone());
+        self.state.session_journal = journal;
         if let Ok(mut s) = self.snapshot.lock() {
             *s = snapshot;
         }
@@ -559,6 +563,7 @@ impl Core {
                                 let _ = result.send(snap);
                             });
                         } else {
+                            self.state.stream_revision.invalidate();
                             handle_remote_command(command, &mut self.state, &mut client, &remote_srv, &bins, &acp_tx).await;
                             self.notify();
                             self.changed();
@@ -660,6 +665,7 @@ impl Core {
             self.restoring_peer_session = self.state.session_id.clone().map(|id| (self.state.backend, id));
         }
         self.preview_switch(&cmd);
+        self.state.stream_revision.invalidate();
         self.on_cmd(
             cmd,
             persist_worker,
@@ -692,6 +698,7 @@ impl Core {
         let Some(ev) = state.active_worker_event(ev) else {
             return;
         };
+        state.stream_revision.event(&ev);
         if std::mem::take(&mut state.title_filter_armed) {
             self.title_filter = Some(super::title::TitleFilter::new());
         }
@@ -1081,6 +1088,7 @@ impl Core {
             return;
         }
         let old = self.state.clone();
+        self.state.stream_revision.invalidate();
         self.state.set_backend(target);
         self.state.agent_name = target.label().to_string();
         self.state.connection = ConnectionState::Connecting;

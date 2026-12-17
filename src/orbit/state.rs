@@ -66,10 +66,10 @@ pub enum StreamItem {
         delivered: bool,
     },
     Assistant {
-        thought: String,
+        thought: std::sync::Arc<String>,
         thought_expanded: bool,
         thought_seconds: Option<f32>,
-        markdown: String,
+        markdown: std::sync::Arc<String>,
         streaming: bool,
         elapsed_secs: Option<f32>,
     },
@@ -264,6 +264,32 @@ pub enum SidebarSection {
     Commands,
 }
 
+/// A Core owns one revision sequence. Standalone states use snapshot identity instead.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct StreamRevision {
+    pub prefix: u64,
+    pub tail: u64,
+}
+
+impl StreamRevision {
+    pub(crate) fn invalidate(&mut self) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.prefix = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.tail = 0;
+    }
+
+    pub(crate) fn event(&mut self, event: &AcpEvent) {
+        match event {
+            AcpEvent::RawLog(_) | AcpEvent::SessionUsage { .. } => {}
+            AcpEvent::AgentMessageChunk(_) | AcpEvent::AgentThoughtChunk(_) => {
+                self.tail = self.tail.wrapping_add(1);
+            }
+            _ => self.invalidate(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: AppConfig,
@@ -304,6 +330,7 @@ pub struct AppState {
     pub slash_commands: Vec<SlashCommandInfo>,
 
     // Conversation & live state
+    pub(crate) stream_revision: StreamRevision,
     pub items: Vec<StreamItem>,
     pub queued_prompts: Vec<QueuedPrompt>,
     pub tools: Vec<ToolCallRecord>,
@@ -386,7 +413,7 @@ pub struct AppState {
     pub sidebar_section: SidebarSection,
     pub sidebar_index: usize,
     pub inspector_tool_index: usize,
-    pub acp_log: VecDeque<RawLogEntry>,
+    pub acp_log: VecDeque<std::sync::Arc<RawLogEntry>>,
     pub acp_log_scroll: u16,
 
     // Composer input + undo/redo stacks + sent prompt history
@@ -503,6 +530,7 @@ impl AppState {
             effort_levels,
             effort_idx,
             slash_commands,
+            stream_revision: StreamRevision::default(),
             items: Vec::new(),
             queued_prompts: Vec::new(),
             tools: Vec::new(),
@@ -1085,7 +1113,7 @@ impl AppState {
         for item in self.items.iter().rev() {
             if let StreamItem::Assistant { markdown, .. } = item
                 && !markdown.trim().is_empty() {
-                    return Some(markdown.clone());
+                    return Some(markdown.to_string());
                 }
         }
         None
@@ -1887,10 +1915,10 @@ impl AppState {
         );
         if needs_new {
             self.items.push(StreamItem::Assistant {
-                thought: String::new(),
+                thought: String::new().into(),
                 thought_expanded: false,
                 thought_seconds: None,
-                markdown: String::new(),
+                markdown: String::new().into(),
                 streaming: true,
                 elapsed_secs: None,
             });
