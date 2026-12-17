@@ -33,9 +33,23 @@ impl Embedded {
     }
 }
 
-/// `pid << 32 | index` in the app's window list.
-fn split(id: WindowId) -> (i32, usize) {
-    ((id >> 32) as i32, (id & 0xffff_ffff) as usize)
+// AXWindows changes order when focus changes. Retain the last listing on the UI
+// thread, matching by CFEqual, and never recycle an ID for a different window.
+type Listed = (WindowId, i32, CFRetained<AXUIElement>);
+thread_local! {
+    static LISTED: std::cell::RefCell<Vec<Listed>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn window_id(pid: i32, window: &AXUIElement) -> WindowId {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let target: &CFType = window;
+    LISTED.with_borrow(|entries| {
+        entries.iter().find_map(|(id, owner, prior)| {
+            let previous: &CFType = prior;
+            (*owner == pid && previous == target).then_some(*id)
+        }).unwrap_or_else(|| NEXT.fetch_add(1, Ordering::Relaxed))
+    })
 }
 
 fn attribute(element: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
@@ -115,6 +129,7 @@ pub fn list() -> Vec<WindowInfo> {
     }
     let me = std::process::id() as i32;
     let mut out = Vec::new();
+    let mut listed = Vec::new();
     for app in NSWorkspace::sharedWorkspace().runningApplications().to_vec() {
         let pid = app.processIdentifier();
         if pid == me || app.activationPolicy() != NSApplicationActivationPolicy::Regular {
@@ -126,15 +141,17 @@ pub fn list() -> Vec<WindowInfo> {
             .map(|name| crate::process::stem(&name.to_string()))
             .or_else(|| app.localizedName().map(|name| name.to_string().to_lowercase()))
             .unwrap_or_default();
-        for (index, window) in windows_of(pid).iter().enumerate() {
+        for window in &windows_of(pid) {
             let title = string(window, "AXTitle").unwrap_or_default();
             let standard = string(window, "AXSubrole").is_none_or(|role| role == "AXStandardWindow");
             if standard && !title.trim().is_empty() {
-                let id = (u64::from(pid as u32) << 32) | index as u64;
+                let id = window_id(pid, window);
+                listed.push((id, pid, window.clone()));
                 out.push(WindowInfo { id, title, pid: pid as u32, program: program.clone() });
             }
         }
     }
+    LISTED.set(listed);
     out
 }
 
@@ -155,8 +172,8 @@ pub fn embed(_parent: Parent, id: WindowId) -> Result<Embedded, String> {
         let _ = std::process::Command::new("open").arg(SETTINGS).spawn();
         return Err("Allow Acrux in System Settings > Privacy & Security > Accessibility, then try again.".to_owned());
     }
-    let (pid, index) = split(id);
-    let window = windows_of(pid).into_iter().nth(index).ok_or("That window is gone.")?;
+    let (_, pid, window) = LISTED.with_borrow(|entries| entries.iter().find(|e| e.0 == id).cloned())
+        .filter(|(_, _, w)| string(w, "AXRole").is_some()).ok_or("That window is gone.")?;
     let before = value::<CGPoint>(&window, "AXPosition", AXValueType::CGPoint)
         .zip(value::<CGSize>(&window, "AXSize", AXValueType::CGSize));
     Ok(Embedded { id, pid, window, shown: false, frame: None, before, capture: None })
@@ -269,11 +286,10 @@ pub fn release(e: Embedded) {
     }
 }
 
-pub fn close(id: WindowId) {
-    let (pid, index) = split(id);
-    if let Some(window) = windows_of(pid).into_iter().nth(index)
-        && let Some(button) = attribute(&window, "AXCloseButton").and_then(|b| b.downcast::<AXUIElement>().ok())
-    {
+pub fn close(e: Embedded) {
+    let window = e.window.clone();
+    release(e);
+    if let Some(button) = attribute(&window, "AXCloseButton").and_then(|b| b.downcast::<AXUIElement>().ok()) {
         perform(&button, "AXPress");
     }
 }

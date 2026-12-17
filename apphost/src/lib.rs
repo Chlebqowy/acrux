@@ -426,10 +426,16 @@ impl Hosted {
 
     /// Asks the app to close its window (it may ask to save first).
     pub fn close(&mut self) {
+        // Restoring focus can reorder AXWindows. Keep the actual macOS window alive
+        // through release and close, including when a save dialog cancels the close.
+        #[cfg(target_os = "macos")]
+        if let Some(window) = self.window.take() {
+            sys::close(window);
+        }
+        #[cfg(not(target_os = "macos"))]
         let id = self.window.as_ref().map(sys::Embedded::id);
-        // Given back first: if the app asks to save and the user cancels, it stays a normal
-        // window instead of a child of a tab that no longer exists.
         self.release();
+        #[cfg(not(target_os = "macos"))]
         if let Some(id) = id {
             sys::close(id);
         }
