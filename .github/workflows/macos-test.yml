@@ -1,0 +1,115 @@
+name: macOS offline checks
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+        mode: [tests, release]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 210
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      GIT_AUTHOR_NAME: Acrux tests
+      GIT_AUTHOR_EMAIL: tests@example.invalid
+      GIT_COMMITTER_NAME: Acrux tests
+      GIT_COMMITTER_EMAIL: tests@example.invalid
+      RUST_BACKTRACE: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Record environment and prepare disposable profile
+        run: |
+          mkdir -p evidence "$RUNNER_TEMP/profile" "$RUNNER_TEMP/work"
+          { git rev-parse HEAD; sw_vers; uname -m; sysctl hw.memsize hw.ncpu; system_profiler SPDisplaysDataType; } | tee evidence/machine.txt
+          rustup toolchain install stable --profile minimal --component clippy
+          rustc +stable -Vv | tee -a evidence/machine.txt
+          {
+            echo "RUSTUP_HOME=$HOME/.rustup"
+            echo "CARGO_HOME=$HOME/.cargo"
+            echo "HOME=$RUNNER_TEMP/profile"
+            echo "XDG_CONFIG_HOME=$RUNNER_TEMP/profile/config"
+            echo "XDG_STATE_HOME=$RUNNER_TEMP/profile/state"
+            echo "XDG_DATA_HOME=$RUNNER_TEMP/profile/data"
+          } >> "$GITHUB_ENV"
+          if ! command -v fish; then brew install fish; fi
+          cargo +stable fetch --locked --target "$(rustc +stable -vV | awk '/^host:/ {print $2}')"
+      - name: Workspace including ignored tests
+        if: matrix.mode == 'tests'
+        timeout-minutes: 55
+        run: cargo +stable test --offline --workspace --locked --no-fail-fast -- --include-ignored 2>&1 | tee evidence/tests.log
+      - name: Example tests including ignored tests
+        if: always() && !cancelled() && matrix.mode == 'tests'
+        timeout-minutes: 35
+        run: cargo +stable test --offline --workspace --locked --examples -- --include-ignored 2>&1 | tee evidence/examples.log
+      - name: Lint
+        if: always() && !cancelled() && matrix.mode == 'tests'
+        timeout-minutes: 30
+        run: cargo +stable clippy --offline --workspace --locked --all-targets -- -D warnings 2>&1 | tee evidence/lint.log
+      - name: Build release probes
+        if: matrix.mode == 'release'
+        id: build
+        timeout-minutes: 55
+        run: cargo +stable build --offline --release --locked --example profile --example endurance --example screenshot
+      - name: CPU baseline
+        if: steps.build.outcome == 'success'
+        timeout-minutes: 5
+        run: target/release/examples/profile --cpu 2>&1 | tee evidence/profile.log
+      - name: Minimum and scaled screenshots
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        timeout-minutes: 5
+        env:
+          ACRUX_DEMO: populated
+        run: |
+          result=0
+          for size in 720x480 1440x900; do
+            scale=1
+            if [[ "$size" == 1440x900 ]]; then scale=1.5; fi
+            target/release/examples/screenshot --size "$size" --scale "$scale" --no-palette --out "evidence/$size.png" || result=1
+          done
+          exit "$result"
+      - name: Continuous headless workload and idle recovery
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        timeout-minutes: 130
+        env:
+          ACRUX_DEMO_TABS: claude,editor,terminal,files
+          SECONDS_TO_RUN: ${{ matrix.runner == 'macos-15' && '7200' || '180' }}
+        run: |
+          out="$PWD/evidence"
+          exe="$PWD/target/release/examples/endurance"
+          cd "$RUNNER_TEMP/work"
+          "$exe" "$SECONDS_TO_RUN" > "$out/frames.csv" 2> "$out/errors.log" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          echo 'epoch,rss_kib,cpu_pct,threads,fds,children' > "$out/process.csv"
+          while kill -0 "$pid" 2>/dev/null; do
+            stats=$(ps -p "$pid" -o rss=,%cpu= | awk '{print $1 "," $2}') || break
+            threads=$(ps -M -p "$pid" | awk 'END {print NR-1}') || break
+            fds=$(lsof -nP -a -p "$pid" -Ff | awk '/^f[0-9]/ {n++} END {print n+0}') || break
+            children=$(ps -axo ppid= | awk -v pid="$pid" '$1==pid {n++} END {print n+0}')
+            echo "$(date +%s),$stats,$threads,$fds,$children" | tee -a "$out/process.csv"
+            tail -1 "$out/frames.csv"
+            sleep 30
+          done
+          trap - EXIT
+          cat "$out/errors.log"
+          wait "$pid"
+          awk -F, -v s="$SECONDS_TO_RUN" 'END {exit !($1 >= (s+65)*1000 && $2=="recovery")}' "$out/frames.csv"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-${{ matrix.runner }}-${{ matrix.mode }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 3
