@@ -369,6 +369,7 @@ fn paint_buttons_into(
         let w = button_w(ui, &btn.label).min(ui.max_rect().width());
         let (rect, _) = ui.allocate_exact_size(vec2(w, BUTTON_HEIGHT), Sense::hover());
         let mut resp = button(ui, rect, btn.kind, t.surface.tile_radius(), None, &btn.label, btn.enabled, t);
+        if resp.gained_focus() { resp.scroll_to_me(None); }
         if let Some(tip) = btn.hover {
             resp = if btn.enabled { resp.tip(tip) } else { resp.disabled_tip(tip) };
         }
@@ -393,7 +394,8 @@ fn paint_header(ui: &mut Ui, is_question: bool, compact: bool, t: &Tokens, env: 
     fx::glow_warn(ui.painter(), icon_rect, t.surface.ctrl_radius, t.warning, env.fx);
     ui.painter().rect_filled(icon_rect, t.surface.ctrl_radius, alpha(t.warning, 0.14));
     paint_icon(ui.painter(), if is_question { Icon::Spark } else { Icon::Shield }, icon_rect.center(), icon_size, t.warning);
-    let (trect, _) = ui.allocate_exact_size(head_g.size(), Sense::hover());
+    let (trect, header) = ui.allocate_exact_size(head_g.size(), Sense::hover());
+    header.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, head_g.text()));
     ui.painter().galley(trect.min, head_g, t.warning);
 }
 
@@ -431,7 +433,8 @@ fn tool_formatted_input(active: &PermissionRequest) -> Option<String> {
 pub(super) fn paint_title_text(ui: &mut Ui, title: &str, t: &Tokens) {
     let w = ui.available_width().max(1.0);
     let g = TITLE_MD.galley_wrapped(ui, title, t.text, w);
-    let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+    let (r, response) = ui.allocate_exact_size(g.size(), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
     ui.painter().galley(r.min, g, t.text);
 }
 
@@ -446,7 +449,8 @@ fn paint_input_box(ui: &mut Ui, formatted: &str, pad_v: i8, scroll: Option<(&str
             ui.set_width(inner_w);
             let draw_pre = |ui: &mut Ui| {
                 let g = CODE.galley_wrapped(ui, formatted, t.text2, inner_w);
-                let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                let (r, response) = ui.allocate_exact_size(g.size(), Sense::hover());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, formatted));
                 ui.painter().galley(r.min, g, t.text2);
             };
             if let Some((id, max_h)) = scroll {

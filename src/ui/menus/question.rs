@@ -70,6 +70,7 @@ pub fn show(ui: &mut Ui, picks: &mut Picks, req: &PermissionRequest, list: &[Que
     for (qi, q) in list.iter().enumerate() {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
+            let question_top = ui.cursor().top();
             // legend.permission-title + optional .question-header badge
             let row_w = ui.available_width().max(1.0);
             if let Some(header) = q.header.as_deref().filter(|s| !s.is_empty()) {
@@ -96,7 +97,7 @@ pub fn show(ui: &mut Ui, picks: &mut Picks, req: &PermissionRequest, list: &[Que
                 for (oi, choice) in q.options.iter().enumerate() {
                     let selected = picks.picked.get(&qi).is_some_and(|p| p.contains(&oi));
                     let id = Id::unique(("acrux-question-option", req.card_id, qi, oi));
-                    if option(ui, id, &choice.label, choice.description.as_deref(), selected, t) && open {
+                    if option(ui, id, choice, selected, (oi == 0).then_some(question_top), t) && open {
                         picks.toggle(qi, oi, q.multi_select);
                     }
                 }
@@ -107,14 +108,17 @@ pub fn show(ui: &mut Ui, picks: &mut Picks, req: &PermissionRequest, list: &[Que
 
 /// `.question-header`: a small pill in the agent's soft tint.
 fn paint_badge(ui: &mut Ui, size: egui::Vec2, hg: std::sync::Arc<egui::Galley>, t: &Tokens) {
-    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (r, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, hg.text()));
     ui.painter().rect_filled(r, r.height() / 2.0, alpha(t.fx.agent[1], 0.16));
     ui.painter().galley(r.center() - hg.size() / 2.0, hg, t.accent_strong);
 }
 
 /// `.question-option`: label over description, padding 12 8, min height 28; the picked ones are
 /// tinted, with a bar.
-fn option(ui: &mut Ui, id: Id, label: &str, description: Option<&str>, selected: bool, t: &Tokens) -> bool {
+fn option(ui: &mut Ui, id: Id, choice: &crate::orbit::question::Choice, selected: bool, question_top: Option<f32>, t: &Tokens) -> bool {
+    let label = choice.label.as_str();
+    let description = choice.description.as_deref();
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
         let w = ui.available_width().max(1.0);
@@ -132,7 +136,20 @@ fn option(ui: &mut Ui, id: Id, label: &str, description: Option<&str>, selected:
     });
     let rect = inner.response.rect;
     let resp = ui.interact(rect, id, Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+    resp.widget_info(|| {
+        let name = match description.filter(|text| !text.is_empty()) {
+            Some(text) => format!("{label} — {text}"),
+            None => label.to_owned(),
+        };
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, name)
+    });
+    if resp.gained_focus() {
+        let mut target = resp.rect;
+        if let Some(top) = question_top {
+            target.min.y = top.max(target.bottom() - ui.clip_rect().height());
+        }
+        ui.scroll_to_rect(target, Some(egui::Align::Center));
+    }
     let lit = resp.hovered() || resp.has_focus();
     let bg = if selected {
         alpha(t.fx.agent[1], 0.16)
