@@ -1,5 +1,11 @@
 name: macOS offline checks
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      intel_only:
+        description: Retry Intel without starting another two-hour ARM run
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -8,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        runner: ${{ fromJSON(inputs.intel_only && '["macos-15-intel"]' || '["macos-15","macos-15-intel"]') }}
         mode: [tests, release]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 210
@@ -44,7 +50,13 @@ jobs:
             echo "XDG_STATE_HOME=$RUNNER_TEMP/profile/state"
             echo "XDG_DATA_HOME=$RUNNER_TEMP/profile/data"
           } >> "$GITHUB_ENV"
-          if ! command -v fish; then brew install fish; fi
+          if [[ "${{ matrix.mode }}" == tests ]] && ! command -v fish; then
+            pkg="$RUNNER_TEMP/fish.pkg"
+            curl --fail --location --retry 2 --max-time 120 -o "$pkg" https://github.com/fish-shell/fish-shell/releases/download/4.9.3/fish-4.9.3.pkg
+            echo "fb489929e25e66b8c026a1da8935f68f828134e115a1706f360ed73149b843a9  $pkg" | shasum -a 256 -c -
+            sudo installer -pkg "$pkg" -target /
+            fish --version
+          fi
           cargo +stable fetch --locked --target "$(rustc +stable -vV | awk '/^host:/ {print $2}')"
       - name: Workspace including ignored tests
         if: matrix.mode == 'tests'
