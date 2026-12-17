@@ -392,7 +392,9 @@ pub async fn stream_chat(req: &ApiRequest, emit: &mut (dyn FnMut(ApiEvent) + Sen
             Conn::Plain(stream) => execute_http(stream, &parsed, &built, req.provider, emit).await,
         }
     };
-    run.await.map_err(|e| scrub(e, &req.api_key))
+    tokio::time::timeout(std::time::Duration::from_secs(600), run).await
+        .map_err(|_| "Provider stream timed out".to_string())?
+        .map_err(|e| scrub(e, &req.api_key))
 }
 
 async fn execute_http<S>(
@@ -431,11 +433,7 @@ where
         .map_err(|e| format!("Failed flushing request: {e}"))?;
 
     let mut reader = BufReader::new(stream);
-    let mut status_line = String::new();
-    reader
-        .read_line(&mut status_line)
-        .await
-        .map_err(|e| format!("Failed reading response status: {e}"))?;
+    let status_line = http_line(&mut reader).await?;
     let status_code = status_line
         .split_whitespace()
         .nth(1)
@@ -443,22 +441,20 @@ where
         .ok_or_else(|| format!("Malformed HTTP status: {}", status_line.trim()))?;
 
     let mut chunked = false;
-    loop {
-        let mut line = String::new();
-        let n = reader
-            .read_line(&mut line)
-            .await
-            .map_err(|e| format!("Failed reading response headers: {e}"))?;
-        if n == 0 || line == "\r\n" || line == "\n" {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim().eq_ignore_ascii_case("transfer-encoding")
-            && v.to_ascii_lowercase().contains("chunked")
-        {
+    let mut length = None;
+    for line in headers(&mut reader).await? {
+        let (name, value) = line.split_once(':').ok_or("Malformed HTTP header")?;
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            if !value.trim().eq_ignore_ascii_case("chunked") || chunked {
+                return Err("Unsupported transfer encoding".into());
+            }
             chunked = true;
+        } else if name.eq_ignore_ascii_case("content-length") {
+            if length.is_some() { return Err("Duplicate Content-Length".into()); }
+            length = Some(value.trim().parse::<usize>().map_err(|_| "Invalid Content-Length")?);
         }
     }
+    if chunked && length.is_some() { return Err("Ambiguous response length".into()); }
 
     if !(200..300).contains(&status_code) {
         let body = read_error_body(&mut reader, chunked).await;
@@ -467,23 +463,15 @@ where
 
     let mut usage = Usage::default();
     let mut sse_buf = Vec::new();
+    let mut finished = false;
     if chunked {
         loop {
-            let mut size_line = String::new();
-            let n = reader
-                .read_line(&mut size_line)
-                .await
-                .map_err(|e| format!("Stream read error: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            let hex = size_line.trim().split(';').next().unwrap_or("").trim();
-            if hex.is_empty() {
-                continue;
-            }
+            let size_line = http_line(&mut reader).await?;
+            let hex = size_line.split(';').next().unwrap_or("").trim();
             let size = usize::from_str_radix(hex, 16)
                 .map_err(|_| format!("Malformed chunk size: {hex}"))?;
             if size == 0 {
+                headers(&mut reader).await?;
                 break;
             }
             if size > MAX_CHUNK {
@@ -495,40 +483,58 @@ where
                 .await
                 .map_err(|e| format!("Stream chunk read error: {e}"))?;
             let mut crlf = [0u8; 2];
-            let _ = reader.read_exact(&mut crlf).await;
+            reader.read_exact(&mut crlf).await.map_err(|_| "Missing chunk terminator")?;
+            if crlf != *b"\r\n" { return Err("Malformed chunk terminator".into()); }
             sse_buf.extend_from_slice(&chunk);
-            drain_sse_lines(provider, &mut sse_buf, &mut usage, emit)?;
+            drain_sse_lines(provider, &mut sse_buf, &mut usage, &mut finished, emit)?;
         }
     } else {
         let mut buf = [0u8; 4096];
-        loop {
-            let n = reader
-                .read(&mut buf)
-                .await
-                .map_err(|e| format!("Stream read error: {e}"))?;
+        let mut remaining = length.unwrap_or(usize::MAX);
+        while remaining != 0 {
+            let limit = remaining.min(buf.len());
+            let n = reader.read(&mut buf[..limit]).await.map_err(|e| e.to_string())?;
             if n == 0 {
+                if length.is_some() { return Err("Truncated HTTP response".into()); }
                 break;
             }
+            remaining -= n;
             sse_buf.extend_from_slice(&buf[..n]);
-            drain_sse_lines(provider, &mut sse_buf, &mut usage, emit)?;
+            drain_sse_lines(provider, &mut sse_buf, &mut usage, &mut finished, emit)?;
         }
     }
     if !sse_buf.is_empty() {
         sse_buf.push(b'\n');
-        drain_sse_lines(provider, &mut sse_buf, &mut usage, emit)?;
+        drain_sse_lines(provider, &mut sse_buf, &mut usage, &mut finished, emit)?;
     }
 
+    if !finished { return Err("Provider stream ended before completion".into()); }
     Ok(usage)
+}
+
+async fn http_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Result<String, String> {
+    let mut line = String::new();
+    reader.take(8192).read_line(&mut line).await.map_err(|e| e.to_string())?;
+    if !line.ends_with("\r\n") { return Err("Incomplete or oversized HTTP line".into()); }
+    line.truncate(line.len() - 2);
+    Ok(line)
+}
+
+async fn headers<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Result<Vec<String>, String> {
+    let mut lines = Vec::new();
+    loop {
+        let line = http_line(reader).await?;
+        if line.is_empty() { return Ok(lines); }
+        if !line.contains(':') || lines.len() >= 128 { return Err("Invalid HTTP headers".into()); }
+        lines.push(line);
+    }
 }
 
 async fn read_error_body<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, chunked: bool) -> String {
     let mut out = Vec::new();
     if chunked {
         while out.len() < 16_384 {
-            let mut size_line = String::new();
-            if reader.read_line(&mut size_line).await.unwrap_or(0) == 0 {
-                break;
-            }
+            let Ok(size_line) = http_line(reader).await else { break };
             let hex = size_line.trim().split(';').next().unwrap_or("").trim();
             let Ok(size) = usize::from_str_radix(hex, 16) else { break };
             if size == 0 {
@@ -578,25 +584,33 @@ fn drain_sse_lines(
     provider: ApiProvider,
     buf: &mut Vec<u8>,
     usage: &mut Usage,
+    finished: &mut bool,
     emit: &mut (dyn FnMut(ApiEvent) + Send),
 ) -> Result<(), String> {
-    while let Some(nl) = buf.iter().position(|&byte| byte == b'\n') {
-        let line: Vec<u8> = buf.drain(..=nl).collect();
-        let line = String::from_utf8_lossy(&line);
-        let Some(data) = line.trim_end().strip_prefix("data:") else {
-            continue;
-        };
+    let mut consumed = 0;
+    for line in buf.split_inclusive(|&byte| byte == b'\n') {
+        if line.len() > MAX_CHUNK { return Err("Oversized provider event".into()); }
+        if !line.ends_with(b"\n") { break; }
+        consumed += line.len();
+        let line = std::str::from_utf8(line).map_err(|_| "Invalid provider event encoding")?;
+        let Some(data) = line.trim_end().strip_prefix("data:") else { continue };
         let data = data.trim();
-        if data.is_empty() || data == "[DONE]" {
+        if data.is_empty() { continue; }
+        if data == "[DONE]" && matches!(provider, ApiProvider::OpenAi | ApiProvider::Custom | ApiProvider::Kimi) {
+            *finished = true;
             continue;
         }
-        let Ok(v) = serde_json::from_str::<Value>(data) else {
-            continue;
+        let v = serde_json::from_str::<Value>(data).map_err(|_| "Malformed provider event")?;
+        *finished |= match provider {
+            ApiProvider::Anthropic => v["type"] == "message_stop",
+            ApiProvider::Gemini => v["candidates"][0]["finishReason"].is_string(),
+            _ => v["choices"][0]["finish_reason"].is_string(),
         };
         for ev in parse_sse_json(provider, &v, usage)? {
             emit(ev);
         }
     }
+    buf.drain(..consumed);
     Ok(())
 }
 
@@ -742,6 +756,27 @@ mod tests {
             model: String::new(),
             messages: vec![ApiMessage { role: "user".to_owned(), text: "Hello".to_owned() }],
         }
+    }
+
+    #[tokio::test]
+    async fn chunk_framing_and_completion_are_both_required() {
+        async fn check(data: &str, suffix: &str) -> bool {
+            let (client, mut server) = tokio::io::duplex(8192);
+            let http = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{data}{suffix}", data.len());
+            server.write_all(http.as_bytes()).await.unwrap();
+            server.shutdown().await.unwrap();
+            let built = build_http_request(&kimi_request()).unwrap();
+            let url = parse_url(&built.url).unwrap();
+            execute_http(client, &url, &built, ApiProvider::Kimi, &mut |_| {}).await.is_ok()
+        }
+        let done = "data: [DONE]\n\n";
+        let end = "\r\n0\r\n\r\n";
+        assert!(check(done, end).await);
+        assert!(!check(done, "\r\n").await);
+        assert!(!check(done, "xx0\r\n\r\n").await);
+        assert!(!check(done, "\r\n0\r\n").await);
+        assert!(!check("data: {}\n\n", end).await);
+        assert!(!check("data: oops\n\ndata: [DONE]\n\n", end).await);
     }
 
     #[test]
