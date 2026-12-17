@@ -427,11 +427,9 @@ impl TerminalState {
         }
         self.scroll_pixels = 0.0;
         self.selection = None;
-        if let Some(pty) = &self.pty {
-            if !pty.write(data) {
-                self.parser.process(b"\r\n[Terminal input busy or disconnected. Input not sent.]\r\n");
-                self.content_rev = next_rev();
-            }
+        if let Some(pty) = &self.pty && !pty.write(data) {
+            self.parser.process(b"\r\n[Terminal input busy or disconnected. Input not sent.]\r\n");
+            self.content_rev = next_rev();
         }
     }
 

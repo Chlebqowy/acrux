@@ -103,7 +103,7 @@ impl Pty {
         match self {
             Self::Local(pty) => pty.write(data),
             Self::Remote(pty) => {
-                data.len() <= 1024 * 1024 && pty.input.try_send(json!({ "type": "input", "data": data })).is_ok()
+                pty.input.capacity() > 1 && data.len() <= 1024 * 1024 && pty.input.try_send(json!({ "type": "input", "data": data })).is_ok()
             }
         }
     }
@@ -112,7 +112,10 @@ impl Pty {
         match self {
             Self::Local(pty) => pty.resize(cols, rows),
             Self::Remote(pty) => {
-                let _ = pty.input.try_send(json!({ "type": "resize", "cols": cols, "rows": rows }));
+                // Keep one slot for the kill message sent by Drop.
+                if pty.input.capacity() > 1 {
+                    let _ = pty.input.try_send(json!({ "type": "resize", "cols": cols, "rows": rows }));
+                }
             }
         }
     }
@@ -121,6 +124,6 @@ impl Pty {
 impl Drop for RemotePty {
     fn drop(&mut self) {
         // Closing the tab ends its shell there; the host would otherwise keep it for a while.
-        let _ = self.input.send(json!({ "type": "kill" }));
+        let _ = self.input.try_send(json!({ "type": "kill" }));
     }
 }
