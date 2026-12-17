@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::orbit::acp::AcpEvent;
 use crate::orbit::backend::{AgentClient, BackendKind, ResumeMode};
-use crate::orbit::checkpoint::{find_latest_handoff, load_paused_state};
+use crate::orbit::checkpoint::load_paused_state;
 use crate::orbit::cloud;
 use crate::orbit::config::AppConfig;
 use crate::orbit::agents::AgentRegistry;
@@ -844,6 +844,9 @@ impl Core {
         super::session_journal::record(state, &ev);
         mirror_event_to_remote(&ev, state, remote_srv).await;
         let got_peer_sessions = matches!(ev, AcpEvent::PeerSessions(_));
+        if matches!(ev, AcpEvent::RpcError { .. } | AcpEvent::Disconnected(_)) {
+            state.rollover = RolloverPhase::Idle;
+        }
         state.handle_acp_event(ev);
         if state.remote_peer
             && state.connection == ConnectionState::Connected
@@ -898,10 +901,7 @@ impl Core {
                 state.rollover = RolloverPhase::Idle;
                 apply_model_selection(&model, &model, state, client).await;
                 apply_mode_selection(&mode, &mode, state, client, bins, acp_tx).await;
-                let pickup_cmd = match handoff_path {
-                    Some(p) => format!("/pickup {p}"),
-                    None => "/pickup".to_string(),
-                };
+                let pickup_cmd = format!("/pickup {handoff_path}");
                 state.set_toast("Rollover 3/3: picking up handoff…");
                 send_prompt_to_active_backend(pickup_cmd, state, client, remote_srv).await;
             // A linked computer keeps its own mode; the direct API has only `chat`.
@@ -948,25 +948,28 @@ impl Core {
             persist_worker.enqueue_flush(state);
         }
 
-        // Phase 2 of /rollover: handoff written -> stop old session and create a fresh one.
-        if prompt_done
-            && let RolloverPhase::WritingHandoff { backend, cwd, model, mode } = state.rollover.clone() {
-                let latest_handoff = find_latest_handoff().map(|p| p.to_string_lossy().to_string());
-                state.rollover = RolloverPhase::WaitingNewSession { handoff_path: latest_handoff, model, mode };
-                state.set_toast("Rollover 2/3: creating fresh session…");
-                state.items.clear();
-                state.tools.clear();
-                state.plan.clear();
-                state.subagents.clear();
-                state.reset_usage();
-                if backend == BackendKind::Agy {
-                    if let Some(c) = client.as_ref() {
-                        let _ = c.session_new(&cwd).await;
-                    }
+        if let Some(reason) = prompt_stop_reason.as_deref()
+            && let RolloverPhase::WritingHandoff { handoff_path, model, mode, worker, turn } = state.rollover.clone()
+        {
+            state.rollover = RolloverPhase::Idle;
+            if worker != state.worker_generation || turn != state.turn_count
+                || !state.queued_prompts.is_empty() || state.pending_permission.is_some()
+                || !super::checkpoint::complete_handoff(&handoff_path, reason)
+            {
+                state.error_banner = Some("Rollover stopped. Check the handoff and any queued messages.".into());
+            } else if let Err(error) = persist_worker.barrier().await {
+                state.error_banner = Some(error);
+            } else {
+                *pending_agy_resume = ResumeMode::Fresh;
+                switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+                if client.is_some() {
+                    state.rollover = RolloverPhase::WaitingNewSession { handoff_path, model, mode };
+                    state.set_toast("Rollover 2/3: creating fresh session…");
                 } else {
-                    switch_backend(backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+                    state.error_banner = Some(format!("Cannot open the new session. Handoff saved at {handoff_path}"));
                 }
             }
+        }
 
         if let Some(srv) = remote_srv.as_ref() {
             srv.update_snapshot(build_remote_snapshot(state)).await;

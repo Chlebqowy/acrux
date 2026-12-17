@@ -233,13 +233,14 @@ pub struct PickerOption {
 pub enum RolloverPhase {
     Idle,
     WritingHandoff {
-        backend: BackendKind,
-        cwd: String,
+        turn: u32,
+        worker: u64,
+        handoff_path: String,
         model: String,
         mode: String,
     },
     WaitingNewSession {
-        handoff_path: Option<String>,
+        handoff_path: String,
         model: String,
         mode: String,
     },

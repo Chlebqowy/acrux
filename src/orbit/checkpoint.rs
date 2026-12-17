@@ -40,24 +40,36 @@ pub fn handoffs_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".gemini").join("handoffs"))
 }
 
-/// Find the most recently modified `.md` handoff file in `~/.gemini/handoffs/`.
-pub fn find_latest_handoff() -> Option<PathBuf> {
+/// A rollover must never pick up a file from another conversation.
+pub(super) fn handoff_target() -> Option<String> {
     let dir = handoffs_dir()?;
-    let entries = fs::read_dir(dir).ok()?;
-    let mut best: Option<(PathBuf, std::time::SystemTime)> = None;
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.extension().and_then(|x| x.to_str()) == Some("md") && p.is_file() {
-            let mtime = e
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            if best.as_ref().map(|(_, t)| mtime > *t).unwrap_or(true) {
-                best = Some((p, mtime));
-            }
-        }
-    }
-    best.map(|(p, _)| p)
+    fs::create_dir_all(&dir).ok()?;
+    let random = getrandom::u64().ok()?;
+    let path = dir.join(format!("acrux-{random:016x}.md"));
+    if path.try_exists().ok()? || path.is_symlink() { return None; }
+    path.to_str().map(str::to_owned)
+}
+
+pub(super) fn complete_handoff(path: &str, reason: &str) -> bool {
+    matches!(reason, "end_turn" | "success" | "stop")
+        && fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0)
+        && crate::file_io::read(Path::new(path), 2 * 1024 * 1024)
+            .is_ok_and(|(data, _)| std::str::from_utf8(&data).is_ok_and(|s| !s.trim().is_empty()))
+}
+
+#[cfg(test)]
+#[test]
+fn rollover_requires_its_own_completed_handoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("requested.md");
+    let file = path.to_str().unwrap();
+    fs::write(dir.path().join("other.md"), "other").unwrap();
+    assert!(!complete_handoff(file, "success"));
+    fs::write(file, "  ").unwrap();
+    assert!(!complete_handoff(file, "success"));
+    fs::write(file, "context").unwrap();
+    for reason in ["error", "cancelled", "max_tokens"] { assert!(!complete_handoff(file, reason)); }
+    assert!(complete_handoff(file, "end_turn"));
 }
 
 fn write_snapshot(path: &Path, bytes: &[u8]) -> Result<()> {

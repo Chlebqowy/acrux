@@ -347,15 +347,28 @@ pub(crate) async fn start_rollover_macro(
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) {
+    if state.remote_peer || state.connection != ConnectionState::Connected || client.is_none()
+        || state.session_id.is_none() || state.turn_active || !state.queued_prompts.is_empty()
+        || state.pending_permission.is_some() || !matches!(state.rollover, RolloverPhase::Idle)
+    {
+        state.set_toast("Rollover needs an idle, connected local session with an empty queue");
+        return;
+    }
+    let Some(handoff_path) = super::checkpoint::handoff_target() else {
+        state.error_banner = Some("Cannot create the handoff destination".into());
+        return;
+    };
+    let prompt = format!("/handoff Write the complete handoff to this exact Markdown file: {handoff_path}");
+    dispatch_prompt_now(prompt, state, client, remote_srv).await;
+    if !state.turn_active { return; }
     state.rollover = RolloverPhase::WritingHandoff {
-        backend: state.backend,
-        cwd: state.cwd.clone(),
+        turn: state.turn_count,
+        worker: state.worker_generation,
+        handoff_path,
         model: state.current_model.clone(),
         mode: state.current_mode.clone(),
     };
     state.set_toast("Rollover 1/3: Writing handoff…");
-    let prompt = "/handoff Write a complete handoff file to ~/.gemini/handoffs/ so a fresh session can immediately pick up this work.".to_string();
-    send_prompt_to_active_backend(prompt, state, client, remote_srv).await;
 }
 
 pub(crate) async fn pause_all_work(
@@ -2694,6 +2707,15 @@ mod turn_tests {
                 option_id: "yes".into(), name: "Allow".into(), kind: "allow_once".into(),
             }],
         }
+    }
+
+    #[tokio::test]
+    async fn busy_rollover_does_not_arm_or_enqueue() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.turn_active = true;
+        start_rollover_macro(&mut state, &None, &None).await;
+        assert!(matches!(state.rollover, RolloverPhase::Idle));
+        assert!(state.queued_prompts.is_empty());
     }
 
     #[tokio::test]
