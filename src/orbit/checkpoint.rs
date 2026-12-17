@@ -76,35 +76,7 @@ pub fn save_paused_state(state: &AppState) -> Result<PausedWorkspaceState> {
     let saved_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
     let prefix = now.format("%Y-%m-%d-%H%M%S-").to_string();
 
-    let mut panes = vec![snapshot_primary(state)];
-    if let Some(sec) = &state.split_pane {
-        panes.push(PausedPaneSnapshot {
-            label: "Pane 2".to_string(),
-            backend: sec.backend,
-            cwd: sec.cwd.clone(),
-            session_id: sec.session_id.clone(),
-            model: sec.current_model.clone(),
-            mode: sec.current_mode.clone(),
-            effort: state.current_effort().to_string(),
-            draft_input: sec.input_lines.join("\n"),
-            steps: sec
-                .plan
-                .iter()
-                .map(|p| (p.content.clone(), plan_status_str(p.status).to_string()))
-                .collect(),
-            tools: sec
-                .tools
-                .iter()
-                .map(|t| (t.title.clone(), t.status.label().to_string(), t.raw_input.clone()))
-                .collect(),
-            subagents: sec
-                .subagents
-                .iter()
-                .map(|s| (s.name.clone(), s.role.clone(), s.status.label().to_string()))
-                .collect(),
-            recent_messages: extract_recent_messages(&sec.items),
-        });
-    }
+    let panes = vec![snapshot_primary(state)];
 
     let path = paused_state_path().ok_or_else(|| anyhow::anyhow!("Missing state directory"))?;
     let dir = handoffs_dir().ok_or_else(|| anyhow::anyhow!("Missing handoff directory"))?;
@@ -278,13 +250,7 @@ pub fn save_last_layout(state: &AppState) {
             model: state.current_model.clone(),
             mode: state.current_mode.clone(),
         },
-        secondary: state.split_pane.as_ref().map(|sec| SavedPaneLayout {
-            backend: sec.backend,
-            cwd: sec.cwd.clone(),
-            session_id: sec.session_id.clone(),
-            model: sec.current_model.clone(),
-            mode: sec.current_mode.clone(),
-        }),
+        secondary: None,
     };
     if let Ok(txt) = serde_json::to_string_pretty(&layout) {
         let _ = write_snapshot(&path, txt.as_bytes());

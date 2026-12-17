@@ -17,7 +17,7 @@ use crate::orbit::remote::{peer_ops, RemoteCommand, RemoteEvent, RemotePhoneClie
 use crate::orbit::agents::AgentRegistry;
 use crate::orbit::state::{
     AppState, ConnectionState, FocusPane, PickerKind, PickerOption, QueuedPrompt, RolloverPhase,
-    SecondaryPane, SidebarSection, StreamItem,
+    SidebarSection, StreamItem,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use crate::orbit::{cloud, modes, sync};
@@ -306,114 +306,6 @@ pub(crate) async fn switch_backend(
     state.set_toast(format!("Switched engine to {}", target.label()));
 }
 
-pub(crate) async fn open_secondary_tile(
-    backend: BackendKind,
-    cwd: String,
-    resume: &ResumeMode,
-    bins: &BinPaths,
-    state: &mut AppState,
-    sec_client: &mut Option<AgentClient>,
-    sec_acp_tx: mpsc::UnboundedSender<AcpEvent>,
-) {
-    let was_local = matches!(sec_client.as_ref(), Some(AgentClient::Local(_)));
-    if let Some(old) = sec_client.take() {
-        old.shutdown().await;
-    }
-    if was_local {
-        let _ = bins.local_rt.release().await;
-    }
-    let mut pane = SecondaryPane::new(backend, cwd.clone());
-    let spawned = match backend {
-        backend if crate::orbit::direct_chat::wants(backend, resume) => Some(AgentClient::Direct(
-            crate::orbit::direct_chat::DirectClient::start(backend, resume, None, &cwd, sec_acp_tx),
-        )),
-        BackendKind::Agy => match AcpClient::spawn(&bins.agy, &cwd, sec_acp_tx) {
-            Ok(c) => {
-                if let Err(e) = c.initialize().await {
-                    pane.connection = ConnectionState::Error;
-                    pane.error_banner = Some(format!("ACP init failed: {e}"));
-                    None
-                } else {
-                    Some(AgentClient::Agy(c))
-                }
-            }
-            Err(e) => {
-                pane.connection = ConnectionState::Error;
-                pane.error_banner = Some(e.to_string());
-                None
-            }
-        },
-        BackendKind::Claude => {
-            let initial_model = state.config.default_model_for(BackendKind::Claude);
-            match ClaudeClient::spawn(&bins.claude, &cwd, initial_model.as_deref(), None, resume, sec_acp_tx) {
-                Ok(c) => Some(AgentClient::Claude(c)),
-                Err(e) => {
-                    pane.connection = ConnectionState::Error;
-                    pane.error_banner = Some(e.to_string());
-                    None
-                }
-            }
-        }
-        BackendKind::Kimi => match AcpClient::spawn_kimi(&bins.kimi, &cwd, sec_acp_tx) {
-            Ok(c) => match c.initialize().await {
-                Ok(()) => Some(AgentClient::Agy(c)),
-                Err(e) => {
-                    pane.connection = ConnectionState::Error;
-                    pane.error_banner = Some(format!("Kimi ACP init failed: {e}"));
-                    None
-                }
-            },
-            Err(e) => {
-                pane.connection = ConnectionState::Error;
-                pane.error_banner = Some(e.to_string());
-                None
-            }
-        }
-        BackendKind::Codex => {
-            let initial_model = state.config.default_model_for(BackendKind::Codex);
-            Some(AgentClient::Codex(CodexClient::start(
-                bins.codex.clone(),
-                cwd,
-                initial_model.as_deref(),
-                None,
-                resume,
-                sec_acp_tx,
-            )))
-        }
-        BackendKind::Local => {
-            let _ = bins.local_rt.acquire().await;
-            Some(AgentClient::Local(LocalClient::start(
-                state.config.ollama_url.clone(),
-                cwd,
-                None,
-                resume,
-                sec_acp_tx,
-            )))
-        }
-    };
-    *sec_client = spawned;
-    state.split_pane = Some(pane);
-    state.active_tile = 1;
-    save_last_layout(state);
-}
-
-pub(crate) async fn close_secondary_tile(
-    state: &mut AppState,
-    sec_client: &mut Option<AgentClient>,
-    bins: &BinPaths,
-) {
-    let was_local = matches!(sec_client.as_ref(), Some(AgentClient::Local(_)));
-    if let Some(old) = sec_client.take() {
-        old.shutdown().await;
-    }
-    if was_local && bins.local_rt.release().await {
-        state.set_toast("Local LLM stopped · GPU VRAM freed");
-    }
-    state.split_pane = None;
-    state.active_tile = 0;
-    save_last_layout(state);
-}
-
 fn cancel_permissions(
     pending: &mut Option<PermissionRequest>,
     queued: &mut std::collections::VecDeque<PermissionRequest>,
@@ -429,28 +321,7 @@ fn cancel_permissions(
 pub(crate) async fn halt_active_agent(
     state: &mut AppState,
     client: &Option<AgentClient>,
-    sec_client: &Option<AgentClient>,
 ) {
-    if state.active_tile == 1
-        && let Some(sec) = &mut state.split_pane {
-            if let (Some(c), Some(sid)) = (sec_client.as_ref(), sec.session_id.as_deref()) {
-                let _ = c.session_cancel(sid);
-            }
-            cancel_permissions(&mut sec.pending_permission, &mut sec.permission_queue, sec_client);
-            sec.turn_active = false;
-            for item in &mut sec.items {
-                if let StreamItem::Assistant { streaming, .. } = item {
-                    *streaming = false;
-                }
-            }
-            mark_all_active_halted(&mut sec.tools, &mut sec.subagents);
-            sec.items.push(StreamItem::SystemNote {
-                text: "Agent halted by user (Alt+X / /halt).".to_string(),
-                is_error: false,
-            });
-            state.set_toast("Halted Pane 2 agent");
-            return;
-        }
 
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
         let _ = c.session_cancel(sid);
@@ -501,7 +372,6 @@ pub(crate) async fn start_rollover_macro(
 pub(crate) async fn pause_all_work(
     state: &mut AppState,
     client: &Option<AgentClient>,
-    sec_client: &Option<AgentClient>,
 ) {
     // 1. Halt primary pane
     state.rollover = RolloverPhase::Idle;
@@ -513,17 +383,6 @@ pub(crate) async fn pause_all_work(
     state.turn_active = false;
     mark_all_active_halted(&mut state.tools, &mut state.subagents);
 
-    // 2. Halt secondary tiled pane if open
-    if let Some(sec) = &mut state.split_pane {
-        if let (Some(c), Some(sid)) = (sec_client.as_ref(), sec.session_id.as_deref()) {
-            let _ = c.session_cancel(sid);
-        }
-        cancel_permissions(&mut sec.pending_permission, &mut sec.permission_queue, sec_client);
-        sec.turn_active = false;
-        mark_all_active_halted(&mut sec.tools, &mut sec.subagents);
-    }
-
-    // 3. Save full checkpoint JSON + human-readable handoff markdown
     match save_paused_state(state) {
         Ok(snap) => {
             state.paused = true;
@@ -552,11 +411,9 @@ pub(crate) async fn pause_all_work(
 pub(crate) async fn resume_paused_work(
     state: &mut AppState,
     client: &mut Option<AgentClient>,
-    sec_client: &mut Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-    sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
     let Some(snap) = load_paused_state() else {
         state.paused = false;
@@ -585,25 +442,6 @@ pub(crate) async fn resume_paused_work(
             switch_backend(p1.backend, &r, state, client, bins, acp_tx).await;
         }
     }
-
-    if let Some(p2) = snap.panes.get(1)
-        && state.split_pane.is_none() {
-            let r = p2
-                .session_id
-                .clone()
-                .map(ResumeMode::ResumeId)
-                .unwrap_or(ResumeMode::ContinueLatest);
-            open_secondary_tile(
-                p2.backend,
-                p2.cwd.clone(),
-                &r,
-                bins,
-                state,
-                sec_client,
-                sec_acp_tx.clone(),
-            )
-            .await;
-        }
 
     clear_paused_state_file();
     state.paused_handoff_path = None;
@@ -940,12 +778,10 @@ pub(crate) async fn run_palette_action(
     id: &str,
     state: &mut AppState,
     client: &mut Option<AgentClient>,
-    sec_client: &mut Option<AgentClient>,
     remote_srv: &mut Option<RemoteServer>,
     pending_agy_resume: &mut ResumeMode,
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-    sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
     remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
 ) {
     state.show_palette = false;
@@ -968,7 +804,7 @@ pub(crate) async fn run_palette_action(
                         );
                         state.show_setup = true;
                     }
-                    "halt_agent" => halt_active_agent(state, client, sec_client).await,
+                    "halt_agent" => halt_active_agent(state, client).await,
                     "resend_unseen" => resend_unseen_messages(state, client, remote_srv).await,
                     "sync_all" => {
                         let cfg = state.config.clone();
@@ -987,38 +823,13 @@ pub(crate) async fn run_palette_action(
                             resume_paused_work(
                                 state,
                                 client,
-                                sec_client,
                                 remote_srv,
                                 bins,
                                 acp_tx,
-                                sec_acp_tx,
                             )
                             .await;
                         } else {
-                            pause_all_work(state, client, sec_client).await;
-                        }
-                    }
-                    "toggle_split" => {
-                        if state.split_pane.is_some() {
-                            close_secondary_tile(state, sec_client, bins).await;
-                        } else {
-                            let next_bk = state.backend.toggle();
-                            let cwd = state.cwd.clone();
-                            open_secondary_tile(
-                                next_bk,
-                                cwd,
-                                &ResumeMode::Fresh,
-                                bins,
-                                state,
-                                sec_client,
-                                sec_acp_tx.clone(),
-                            )
-                            .await;
-                        }
-                    }
-                    "switch_tile" => {
-                        if state.split_pane.is_some() {
-                            state.active_tile = if state.active_tile == 0 { 1 } else { 0 };
+                            pause_all_work(state, client).await;
                         }
                     }
                     "switch_backend" => state.open_picker(PickerKind::Backend),
@@ -1031,7 +842,7 @@ pub(crate) async fn run_palette_action(
                         toggle_remote_server(bins, state, remote_srv, remote_tx.clone()).await;
                     }
                     "new_session" => {
-                        execute_slash_command("/new", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                        execute_slash_command("/new", state, client, remote_srv, pending_agy_resume, bins, acp_tx, remote_tx).await;
                     }
                     "toggle_theme" => state.toggle_theme(),
                     "toggle_sidebar" => state.toggle_sidebar(),
@@ -1041,23 +852,23 @@ pub(crate) async fn run_palette_action(
                     "cycle_mode" => state.open_picker(PickerKind::Mode),
                     "cycle_effort" => state.open_picker(PickerKind::Effort),
                     "agy_models" => {
-                        execute_slash_command("/models", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                        execute_slash_command("/models", state, client, remote_srv, pending_agy_resume, bins, acp_tx, remote_tx).await;
                     }
                     "agy_agents" => {
-                        execute_slash_command("/agents", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                        execute_slash_command("/agents", state, client, remote_srv, pending_agy_resume, bins, acp_tx, remote_tx).await;
                     }
                     "agy_mcp" => {
-                        execute_slash_command("/mcp", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                        execute_slash_command("/mcp", state, client, remote_srv, pending_agy_resume, bins, acp_tx, remote_tx).await;
                     }
                     "agy_plugins" => {
-                        execute_slash_command("/plugins", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                        execute_slash_command("/plugins", state, client, remote_srv, pending_agy_resume, bins, acp_tx, remote_tx).await;
                     }
                     "toggle_thought" => state.toggle_last_thought(),
                     "reconnect" => {
-                        execute_slash_command("/reconnect", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                        execute_slash_command("/reconnect", state, client, remote_srv, pending_agy_resume, bins, acp_tx, remote_tx).await;
                     }
                     "clear_stream" => {
-                        execute_slash_command("/clear", state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx).await;
+                        execute_slash_command("/clear", state, client, remote_srv, pending_agy_resume, bins, acp_tx, remote_tx).await;
                     }
                     "quit" => state.should_quit = true,
                     _ => {}
@@ -1555,12 +1366,10 @@ pub(crate) async fn execute_slash_command(
     cmd: &str,
     state: &mut AppState,
     client: &mut Option<AgentClient>,
-    sec_client: &mut Option<AgentClient>,
     remote_srv: &mut Option<RemoteServer>,
     pending_agy_resume: &mut ResumeMode,
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-    sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
     remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
 ) {
     if let Some(command) = super::shell_run::parse(cmd) {
@@ -1573,7 +1382,7 @@ pub(crate) async fn execute_slash_command(
 
     match head {
         "/halt" | "/stop" => {
-            halt_active_agent(state, client, sec_client).await;
+            halt_active_agent(state, client).await;
         }
         "/resend" => {
             resend_unseen_messages(state, client, remote_srv).await;
@@ -1582,41 +1391,20 @@ pub(crate) async fn execute_slash_command(
             start_rollover_macro(state, client, remote_srv).await;
         }
         "/pause" => {
-            pause_all_work(state, client, sec_client).await;
+            pause_all_work(state, client).await;
         }
         "/unpause" => {
             resume_paused_work(
                 state,
                 client,
-                sec_client,
                 remote_srv,
                 bins,
                 acp_tx,
-                sec_acp_tx,
             )
             .await;
         }
-        "/split" => {
-            let target = rest_args
-                .first()
-                .and_then(|s| BackendKind::parse(s))
-                .unwrap_or_else(|| state.backend.toggle());
-            let cwd = state.cwd.clone();
-            open_secondary_tile(
-                target,
-                cwd,
-                &ResumeMode::Fresh,
-                bins,
-                state,
-                sec_client,
-                sec_acp_tx.clone(),
-            )
-            .await;
-            state.set_toast(format!("Opened 2nd tiled pane ({})", target.label()));
-        }
-        "/unsplit" => {
-            close_secondary_tile(state, sec_client, bins).await;
-            state.set_toast("Closed 2nd tiled pane");
+        "/split" | "/unsplit" => {
+            state.set_toast("Use the tab controls to arrange visible conversations");
         }
         "/new" => {
             if let Some(AgentClient::RemotePhone(peer)) = client.as_ref() {
@@ -2159,12 +1947,10 @@ pub(crate) async fn run_and_show_agy_cli(agy_bin: &str, args: &[String], state: 
 pub(crate) async fn activate_sidebar_selection(
     state: &mut AppState,
     client: &mut Option<AgentClient>,
-    sec_client: &mut Option<AgentClient>,
     remote_srv: &mut Option<RemoteServer>,
     pending_agy_resume: &mut ResumeMode,
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-    sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
     remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
 ) {
     match state.sidebar_section {
@@ -2212,12 +1998,10 @@ pub(crate) async fn activate_sidebar_selection(
                     &full,
                     state,
                     client,
-                    sec_client,
                     remote_srv,
                     pending_agy_resume,
                     bins,
                     acp_tx,
-                    sec_acp_tx,
                     remote_tx,
                 )
                 .await;
@@ -2939,7 +2723,7 @@ mod turn_tests {
         let mut state = AppState::new(".".into(), AppConfig::default());
         state.pending_permission = Some(allow_only());
         state.permission_queue.push_back(allow_only());
-        halt_active_agent(&mut state, &None, &None).await;
+        halt_active_agent(&mut state, &None).await;
         assert!(state.pending_permission.is_none());
         assert!(state.permission_queue.is_empty());
     }

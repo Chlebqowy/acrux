@@ -388,11 +388,8 @@ impl Core {
     ) {
         let bins = self.globals.bins.clone();
         let (acp_tx, mut acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
-        let (sec_acp_tx, _sec_acp_rx) = mpsc::unbounded_channel::<AcpEvent>();
         let (remote_tx, mut remote_rx) = mpsc::unbounded_channel::<RemoteEvent>();
         let mut client: Option<AgentClient> = None;
-        // Orbit Deck's second tile is replaced by Acrux's tabs; it is never opened here.
-        let mut sec_client: Option<AgentClient> = None;
         let mut remote_srv: Option<RemoteServer> = None;
         let mut pending_agy_resume = initial_resume.clone();
         let mut limits = self.globals.limits.clone();
@@ -458,12 +455,10 @@ impl Core {
                     cmd,
                     &persist_worker,
                     &mut client,
-                    &mut sec_client,
                     &mut remote_srv,
                     &mut pending_agy_resume,
                     &bins,
                     &acp_tx,
-                    &sec_acp_tx,
                     &remote_tx,
                 )
                 .await;
@@ -580,12 +575,10 @@ impl Core {
                         cmd,
                         &persist_worker,
                         &mut client,
-                        &mut sec_client,
                         &mut remote_srv,
                         &mut pending_agy_resume,
                         &bins,
                         &acp_tx,
-                        &sec_acp_tx,
                         &remote_tx,
                     )
                     .await;
@@ -625,12 +618,10 @@ impl Core {
         cmd: Cmd,
         persist_worker: &super::session_journal::PersistWorker,
         client: &mut Option<AgentClient>,
-        sec_client: &mut Option<AgentClient>,
         remote_srv: &mut Option<RemoteServer>,
         pending_agy_resume: &mut ResumeMode,
         bins: &BinPaths,
         acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-        sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
         remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
     ) {
         let needs_barrier = matches!(
@@ -662,12 +653,10 @@ impl Core {
             cmd,
             persist_worker,
             client,
-            sec_client,
             remote_srv,
             pending_agy_resume,
             bins,
             acp_tx,
-            sec_acp_tx,
             remote_tx,
         )
         .await;
@@ -1085,12 +1074,10 @@ impl Core {
         cmd: Cmd,
         persist_worker: &super::session_journal::PersistWorker,
         client: &mut Option<AgentClient>,
-        sec_client: &mut Option<AgentClient>,
         remote_srv: &mut Option<RemoteServer>,
         pending_agy_resume: &mut ResumeMode,
         bins: &BinPaths,
         acp_tx: &mpsc::UnboundedSender<AcpEvent>,
-        sec_acp_tx: &mpsc::UnboundedSender<AcpEvent>,
         remote_tx: &mpsc::UnboundedSender<RemoteEvent>,
     ) {
         let persist = !self.demo;
@@ -1192,8 +1179,8 @@ impl Core {
                 state.record_prompt_history(&trimmed);
                 if trimmed.starts_with(['/', '!']) {
                     execute_slash_command(
-                        &trimmed, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx,
-                        sec_acp_tx, remote_tx,
+                        &trimmed, state, client, remote_srv, pending_agy_resume, bins, acp_tx,
+                        remote_tx,
                     )
                     .await;
                 } else {
@@ -1216,7 +1203,7 @@ impl Core {
                 self.title_filter = None;
                 state.title_filter_armed = false;
                 let had_queue = !state.queued_prompts.is_empty();
-                halt_active_agent(state, client, sec_client).await;
+                halt_active_agent(state, client).await;
                 if had_queue && state.queued_prompts.is_empty() {
                     broadcast_queue(state, remote_srv).await;
                 }
@@ -1232,7 +1219,7 @@ impl Core {
             }
             Cmd::Palette(id) => {
                 run_palette_action(
-                    &id, state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx,
+                    &id, state, client, remote_srv, pending_agy_resume, bins, acp_tx,
                     remote_tx,
                 )
                 .await
@@ -1245,7 +1232,7 @@ impl Core {
                 state.sidebar_section = section;
                 state.sidebar_index = index;
                 activate_sidebar_selection(
-                    state, client, sec_client, remote_srv, pending_agy_resume, bins, acp_tx, sec_acp_tx, remote_tx,
+                    state, client, remote_srv, pending_agy_resume, bins, acp_tx, remote_tx,
                 )
                 .await;
             }

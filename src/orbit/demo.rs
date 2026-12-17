@@ -452,25 +452,6 @@ fn populate_conversation(state: &mut AppState, streaming: bool) {
     }
 }
 
-pub fn populate_demo_secondary(state: &mut AppState, backend: crate::orbit::backend::BackendKind) {
-    let mut sec = crate::orbit::state::SecondaryPane::new(backend, state.cwd.clone());
-    sec.connection = ConnectionState::Connected;
-    sec.items.push(StreamItem::User {
-        text: "Review the WebSocket RFC 6455 handshake in src/remote.rs for edge cases.".to_string(),
-        timestamp: "21:43".to_string(),
-        delivered: true,
-    });
-    sec.items.push(StreamItem::Assistant {
-        thought: String::new(),
-        thought_expanded: false,
-        thought_seconds: None,
-        markdown: "Checked `src/remote.rs`: SHA-1 + Base64 `Sec-WebSocket-Accept` matches the RFC 6455 vector, and frame masking handles 7-bit, 16-bit, and 64-bit payload lengths cleanly.".to_string(),
-        streaming: false,
-        elapsed_secs: Some(3.2),
-    });
-    state.split_pane = Some(sec);
-}
-
 /// A `bridge:hello` from an Orbit bridge, decoded like a real one.
 fn link_peer(state: &mut AppState) {
     state.remote_peer = true;

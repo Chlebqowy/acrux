@@ -245,260 +245,6 @@ pub enum RolloverPhase {
     },
 }
 
-/// Independent state for the second tiled agent pane (`Ctrl+\` or `/split`).
-#[derive(Debug, Clone)]
-pub struct SecondaryPane {
-    pub backend: BackendKind,
-    pub connection: ConnectionState,
-    pub agent_name: String,
-    pub session_id: Option<String>,
-    pub cwd: String,
-    pub current_model: String,
-    pub current_mode: String,
-    pub items: Vec<StreamItem>,
-    pub tools: Vec<ToolCallRecord>,
-    pub plan: Vec<PlanEntry>,
-    pub subagents: Vec<SubagentTask>,
-    pub pending_permission: Option<PermissionRequest>,
-    pub permission_queue: VecDeque<PermissionRequest>,
-    pub error_banner: Option<String>,
-    pub turn_active: bool,
-    pub turn_started_at: Option<Instant>,
-    pub stream_scroll: u16,
-    pub stream_auto_follow: bool,
-    pub input_lines: Vec<String>,
-    pub cursor_row: usize,
-    pub cursor_col: usize,
-    pub used_tokens: u64,
-    pub max_tokens: u64,
-}
-
-impl SecondaryPane {
-    pub fn new(backend: BackendKind, cwd: String) -> Self {
-        let (default_model, default_mode) = match backend {
-            BackendKind::Agy => (crate::orbit::backend::AGY_DEFAULT_MODEL, "code"),
-            BackendKind::Claude => (crate::orbit::backend::CLAUDE_DEFAULT_MODEL, "default"),
-            BackendKind::Codex => (crate::orbit::backend::CODEX_DEFAULT_MODEL, "workspace-write"),
-            BackendKind::Kimi => ("kimi-k3.1-pro", "manual"),
-            BackendKind::Local => ("gemma4:12b", "chat"),
-        };
-        Self {
-            backend,
-            connection: ConnectionState::Connecting,
-            agent_name: backend.label().to_string(),
-            session_id: None,
-            cwd,
-            current_model: default_model.to_string(),
-            current_mode: default_mode.to_string(),
-            items: Vec::new(),
-            tools: Vec::new(),
-            plan: Vec::new(),
-            subagents: Vec::new(),
-            pending_permission: None,
-            permission_queue: VecDeque::new(),
-            error_banner: None,
-            turn_active: false,
-            turn_started_at: None,
-            stream_scroll: 0,
-            stream_auto_follow: true,
-            input_lines: vec![String::new()],
-            cursor_row: 0,
-            cursor_col: 0,
-            used_tokens: 0,
-            max_tokens: 200_000,
-        }
-    }
-
-    pub fn push_user_message(&mut self, text: String) {
-        let ts = chrono::Local::now().format("%H:%M").to_string();
-        self.items.push(StreamItem::User {
-            text,
-            timestamp: ts,
-            delivered: true,
-        });
-        self.turn_active = true;
-        self.turn_started_at = Some(Instant::now());
-        self.stream_auto_follow = true;
-        self.error_banner = None;
-    }
-
-    pub fn handle_event(&mut self, ev: AcpEvent) {
-        match ev {
-            AcpEvent::Connected { agent_name, .. } => {
-                self.connection = ConnectionState::Connected;
-                self.agent_name = agent_name;
-                self.error_banner = None;
-            }
-            AcpEvent::SessionReady {
-                session_id,
-                current_mode,
-                current_model,
-                ..
-            } => {
-                self.session_id = Some(session_id);
-                self.connection = ConnectionState::Connected;
-                if let Some(m) = current_mode {
-                    self.current_mode = m;
-                }
-                if let Some(m) = current_model {
-                    self.current_model = m;
-                }
-            }
-            AcpEvent::AgentMessageChunk(chunk) => {
-                let needs_new = !matches!(
-                    self.items.last(),
-                    Some(StreamItem::Assistant {
-                        streaming: true,
-                        ..
-                    })
-                );
-                if needs_new {
-                    self.items.push(StreamItem::Assistant {
-                        thought: String::new(),
-                        thought_expanded: false,
-                        thought_seconds: None,
-                        markdown: String::new(),
-                        streaming: true,
-                        elapsed_secs: None,
-                    });
-                }
-                if let Some(StreamItem::Assistant { markdown, .. }) = self.items.last_mut() {
-                    markdown.push_str(&chunk);
-                    self.used_tokens = self
-                        .used_tokens
-                        .saturating_add((chunk.len() as u64 / 4).max(1));
-                }
-            }
-            AcpEvent::AgentThoughtChunk(chunk) => {
-                if let Some(StreamItem::Assistant { streaming, markdown, .. }) = self.items.last_mut()
-                    && *streaming
-                    && !markdown.trim_matches('\n').is_empty()
-                {
-                    *streaming = false;
-                }
-                let needs_new = !matches!(
-                    self.items.last(),
-                    Some(StreamItem::Assistant {
-                        streaming: true,
-                        ..
-                    })
-                );
-                if needs_new {
-                    self.items.push(StreamItem::Assistant {
-                        thought: String::new(),
-                        thought_expanded: false,
-                        thought_seconds: None,
-                        markdown: String::new(),
-                        streaming: true,
-                        elapsed_secs: None,
-                    });
-                }
-                if let Some(StreamItem::Assistant { thought, .. }) = self.items.last_mut() {
-                    thought.push_str(&chunk);
-                }
-            }
-            AcpEvent::UserMessageChunk(chunk) => {
-                if let Some(StreamItem::Assistant { streaming, .. }) = self.items.last_mut() {
-                    *streaming = false;
-                }
-                self.items.push(StreamItem::User {
-                    text: chunk,
-                    timestamp: String::new(),
-                    delivered: true,
-                });
-            }
-            AcpEvent::ToolCall(p) => {
-                if let Some(entries) = crate::orbit::acp::protocol::parse_plan_from_tool(
-                    p.title.as_deref(),
-                    p.raw_input.as_deref(),
-                ) {
-                    self.plan = entries;
-                }
-                let id = p.tool_call_id.clone();
-                self.tools.push(ToolCallRecord {
-                    id: id.clone(),
-                    title: p.title.unwrap_or_else(|| "Tool".to_string()),
-                    kind: p.kind.unwrap_or(ToolCallKind::Other),
-                    status: p.status.unwrap_or(ToolCallStatus::InProgress),
-                    raw_input: p.raw_input.unwrap_or_default(),
-                    raw_output: p.raw_output.unwrap_or_default(),
-                    diff_preview: p.diff_preview,
-                    locations: p.locations,
-                    parent_id: p.parent_id,
-                    agent_text: None,
-                    started_at: Instant::now(),
-                    duration_ms: None,
-                    expanded: false,
-                });
-                self.items.push(StreamItem::ToolInline { tool_call_id: id });
-            }
-            AcpEvent::ToolCallUpdate(p) => {
-                if let Some(tc) = self.tools.iter_mut().find(|t| t.id == p.tool_call_id) {
-                    if let Some(title) = p.title {
-                        tc.title = title;
-                    }
-                    if let Some(s) = p.status {
-                        tc.status = s;
-                    }
-                    if let Some(inp) = p.raw_input {
-                        tc.raw_input = inp;
-                    }
-                    if let Some(o) = p.raw_output {
-                        tc.raw_output = o;
-                    }
-                    if let Some(entries) = crate::orbit::acp::protocol::parse_plan_from_tool(
-                        Some(&tc.title),
-                        Some(&tc.raw_input),
-                    ) {
-                        self.plan = entries;
-                    }
-                }
-            }
-            AcpEvent::PlanUpdate(entries) => {
-                self.plan = entries;
-            }
-            AcpEvent::PermissionResolved(rpc_id) => {
-                self.permission_queue.retain(|req| req.rpc_id != rpc_id);
-                if self.pending_permission.as_ref().is_some_and(|req| req.rpc_id == rpc_id) {
-                    self.pending_permission = self.permission_queue.pop_front();
-                }
-            }
-            AcpEvent::PermissionRequested(req) => {
-                if self.pending_permission.is_none() {
-                    self.pending_permission = Some(req);
-                } else {
-                    self.permission_queue.push_back(req);
-                }
-            }
-            AcpEvent::PromptFinished { .. } => {
-                self.turn_active = false;
-                let elapsed = self.turn_started_at.map(|t| t.elapsed().as_secs_f32());
-                if let Some(StreamItem::Assistant {
-                    streaming,
-                    elapsed_secs,
-                    ..
-                }) = self.items.last_mut()
-                {
-                    *streaming = false;
-                    *elapsed_secs = elapsed;
-                }
-            }
-            AcpEvent::RpcError { context, message } => {
-                if !is_auxiliary_rpc_error(&context) {
-                    self.turn_active = false;
-                }
-                self.error_banner = Some(format!("{context}: {message}"));
-            }
-            AcpEvent::Disconnected(reason) => {
-                self.turn_active = false;
-                self.connection = ConnectionState::Error;
-                self.error_banner = Some(reason);
-            }
-            _ => {}
-        }
-    }
-}
-
 /// A prompt queued while a turn is running (matches `agy-pocket/bridge/server.mjs` `_enqueue`
 /// and `android-egui/src/chat.rs` `model.queued`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -619,9 +365,6 @@ pub struct AppState {
     pub remote_pair_code: Option<String>,
     pub remote_clients: usize,
 
-    // Tiled 2-agent split, rollover macro, and full pause state
-    pub split_pane: Option<SecondaryPane>,
-    pub active_tile: usize, // 0 = primary, 1 = secondary
     pub rollover: RolloverPhase,
     pub paused: bool,
     pub paused_handoff_path: Option<String>,
@@ -798,8 +541,6 @@ impl AppState {
             remote_link: None,
             remote_pair_code: None,
             remote_clients: 0,
-            split_pane: None,
-            active_tile: 0,
             rollover: RolloverPhase::Idle,
             paused: false,
             paused_handoff_path: None,
@@ -1738,22 +1479,6 @@ impl AppState {
                 },
                 shortcut: "Alt+Z".to_string(),
                 category: "Control",
-            },
-            CommandPaletteItem {
-                id: "toggle_split",
-                label: if self.split_pane.is_some() {
-                    "Close second tiled agent pane".to_string()
-                } else {
-                    "Open 2nd tiled agent pane (side-by-side)".to_string()
-                },
-                shortcut: "Ctrl+\\".to_string(),
-                category: "Layout",
-            },
-            CommandPaletteItem {
-                id: "switch_tile",
-                label: "Switch focus between tiled panes".to_string(),
-                shortcut: "Ctrl+W".to_string(),
-                category: "Layout",
             },
             CommandPaletteItem {
                 id: "toggle_remote",
@@ -2829,14 +2554,6 @@ pub fn default_slash_commands() -> Vec<SlashCommandInfo> {
         SlashCommandInfo {
             name: "unpause".to_string(),
             description: "Restore & resume saved pause checkpoint".to_string(),
-        },
-        SlashCommandInfo {
-            name: "split".to_string(),
-            description: "Open 2nd tiled agent (/split agy|claude|local)".to_string(),
-        },
-        SlashCommandInfo {
-            name: "unsplit".to_string(),
-            description: "Close 2nd tiled agent pane".to_string(),
         },
         SlashCommandInfo {
             name: "remote".to_string(),
