@@ -494,7 +494,7 @@ impl PtySession {
         let waiter = std::thread::Builder::new()
             .name(format!("acrux-remote-pty-wait-{}", req.key))
             .spawn(move || {
-                let code = child.wait().map(|s| s.exit_code() as i32).unwrap_or(0);
+                let code = child.wait().ok().map(|s| s.exit_code() as i32);
                 // Take first, drop unlocked: closing the console can wait for the reader.
                 let closed = io_ref.lock().ok().and_then(|mut io| io.take());
                 drop(closed);
@@ -533,7 +533,7 @@ impl PtySession {
                     }
                 }
                 exited_ref.store(true, Ordering::Relaxed);
-                let code = waiter.join().unwrap_or(0);
+                let code = waiter.join().ok().flatten();
                 let _ = tx_ref.send(json!({ "type": "tui:exit", "code": code }).to_string());
             })
             .map_err(|e| format!("Failed to start PTY reader thread: {e}"))?;
@@ -818,16 +818,17 @@ mod tests {
         if cfg!(windows) {
             sess.write_input("\x1b[1;1R");
         }
-        sess.write_input("echo pty-hello\r\n");
+        sess.write_input(if cfg!(windows) { "echo ('pty-' + 'hello')\r\n" } else { "printf 'pty-%s\\n' hello\r" });
+        let mut output = Vec::new();
         let saw_output = tokio::time::timeout(Duration::from_secs(60), async {
             while let Ok(msg) = rx.recv().await {
                 if let Ok(v) = serde_json::from_str::<Value>(&msg)
                     && v["type"] == "tui:output"
                     && let Some(b64) = v["data"].as_str()
                     && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64)
-                    && String::from_utf8_lossy(&bytes).contains("pty-hello")
                 {
-                    return true;
+                    output.extend(bytes);
+                    if String::from_utf8_lossy(&output).contains("pty-hello") { return true; }
                 }
             }
             false
@@ -844,5 +845,11 @@ mod tests {
         assert!(sess2.replay_event().is_some());
 
         registry.kill_all().await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Ok(msg) = rx.recv().await {
+                if msg.contains("tui:exit") { return; }
+            }
+            panic!("PTY closed without an exit event");
+        }).await.expect("child did not exit");
     }
 }

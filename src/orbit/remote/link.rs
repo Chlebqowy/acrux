@@ -177,7 +177,7 @@ impl PeerLink {
         Reply(Arc::new(Mutex::new(rx)))
     }
 
-    fn repaint(&self) {
+    pub(crate) fn repaint(&self) {
         if let Some(wake) = &self.wake {
             wake();
         }
@@ -242,7 +242,7 @@ impl PeerLink {
     /// `tui:lost` when the link ends. Dropping the sender closes the socket.
     pub fn terminal(
         &self, id: &str, cwd: &str, cols: u16, rows: u16,
-    ) -> (mpsc::UnboundedSender<Value>, std_mpsc::Receiver<Value>) {
+    ) -> (mpsc::Sender<Value>, mpsc::Receiver<Value>) {
         let query = shell_tui_query(id, cwd, cols, rows);
         self.open_tui(query)
     }
@@ -257,24 +257,24 @@ impl PeerLink {
         cols: u16,
         rows: u16,
         fresh: bool,
-    ) -> (mpsc::UnboundedSender<Value>, std_mpsc::Receiver<Value>) {
+    ) -> (mpsc::Sender<Value>, mpsc::Receiver<Value>) {
         let query = editor_tui_query(cwd, file, editor, cols, rows, fresh);
         self.open_tui(query)
     }
 
-    fn open_tui(&self, query: String) -> (mpsc::UnboundedSender<Value>, std_mpsc::Receiver<Value>) {
-        let (tx, mut input) = mpsc::unbounded_channel::<Value>();
-        let (events, rx) = std_mpsc::channel();
+    fn open_tui(&self, query: String) -> (mpsc::Sender<Value>, mpsc::Receiver<Value>) {
+        let (tx, mut input) = mpsc::channel::<Value>(64);
+        let (events, rx) = mpsc::channel(64);
         let Some(rt) = &self.shared.rt else { return (tx, rx) };
         let link = self.clone();
         rt.spawn(async move {
-            let lost = |why: String| {
-                let _ = events.send(json!({ "type": "tui:lost", "message": why }));
+            let lost = async |why: String| {
+                let _ = events.send(json!({ "type": "tui:lost", "message": why })).await;
                 link.repaint();
             };
             let (mut reader, mut writer, _) = match link.dial(&format!("/ws/tui?{query}")).await {
                 Ok(ws) => ws,
-                Err(error) => return lost(error),
+                Err(error) => return lost(error).await,
             };
             let out = events.clone();
             let repaint = link.clone();
@@ -283,7 +283,7 @@ impl PeerLink {
                     match frame {
                         WsFrame::Text(text) => {
                             if let Ok(event) = serde_json::from_str::<Value>(&text) {
-                                let _ = out.send(event);
+                                if out.send(event).await.is_err() { break; }
                                 repaint.repaint();
                             }
                         }
@@ -302,7 +302,7 @@ impl PeerLink {
                 }
             }
             reading.abort();
-            lost(LOST.to_owned());
+            lost(LOST.to_owned()).await;
         });
         (tx, rx)
     }

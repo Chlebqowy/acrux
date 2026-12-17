@@ -246,10 +246,13 @@ mod desktop {
     pub struct LocalPty {
         /// `None` only while dropping: the closing thread owns them then.
         master: Mutex<Option<Box<dyn MasterPty + Send>>>,
-        writer: Mutex<Option<Box<dyn Write + Send>>>,
+        writer: mpsc::SyncSender<String>,
+        wake: Arc<dyn Fn() + Send + Sync>,
         child: Option<Mutex<Box<dyn Child + Send + Sync>>>,
         rx: mpsc::Receiver<PtyMsg>,
         shell: String,
+        #[cfg(test)]
+        pub(super) reaped: Option<mpsc::Sender<bool>>,
     }
 
     impl LocalPty {
@@ -290,14 +293,31 @@ mod desktop {
             cmd.env("TERM", "xterm-256color");
             cmd.env("COLORTERM", "truecolor");
 
-            let child = pair.slave.spawn_command(cmd).map_err(|e| format!("Failed to start {shell}: {e}"))?;
+            let mut reader = pair.master.try_clone_reader().map_err(|e| format!("Failed to read PTY: {e}"))?;
+            let mut writer = pair.master.take_writer().map_err(|e| format!("Failed to write PTY: {e}"))?;
+            let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("Failed to start {shell}: {e}"))?;
             // Drop the slave handle in the parent so EOF propagates when the child exits.
             drop(pair.slave);
 
-            let mut reader = pair.master.try_clone_reader().map_err(|e| format!("Failed to read PTY: {e}"))?;
-            let writer = pair.master.take_writer().map_err(|e| format!("Failed to write PTY: {e}"))?;
-
-            let (tx, rx) = mpsc::channel();
+            let (tx, rx) = mpsc::sync_channel(64);
+            let (input, writes) = mpsc::sync_channel::<String>(64);
+            let mut failed = |e| {
+                let _ = child.kill();
+                let _ = child.wait();
+                format!("Failed to start PTY thread: {e}")
+            };
+            std::thread::Builder::new().name("acrux-pty-input".into()).spawn(move || {
+                for data in writes {
+                    if writer.write_all(data.as_bytes()).and_then(|_| writer.flush()).is_err() {
+                        return;
+                    }
+                }
+                if cfg!(windows) {
+                    let _ = writer.write_all(b"\x1b[1;1R");
+                    let _ = writer.flush();
+                }
+            }).map_err(&mut failed)?;
+            let wake_ui = wake.clone();
             std::thread::Builder::new()
                 .name(format!("acrux-pty-{shell}"))
                 .spawn(move || {
@@ -318,14 +338,17 @@ mod desktop {
                     let _ = tx.send(PtyMsg::Exited(None));
                     wake();
                 })
-                .map_err(|e| format!("Failed to start PTY reader: {e}"))?;
+                .map_err(failed)?;
 
             Ok(Self {
                 master: Mutex::new(Some(pair.master)),
-                writer: Mutex::new(Some(writer)),
+                writer: input,
+                wake: wake_ui,
                 child: Some(Mutex::new(child)),
                 rx,
                 shell,
+                #[cfg(test)]
+                reaped: None,
             })
         }
 
@@ -335,7 +358,7 @@ mod desktop {
 
         pub fn poll(&self) -> Vec<PtyMsg> {
             let mut out = Vec::new();
-            while let Ok(msg) = self.rx.try_recv() {
+            for msg in self.rx.try_iter().take(32) {
                 match msg {
                     PtyMsg::Exited(_) => {
                         let code = self
@@ -349,19 +372,12 @@ mod desktop {
                     other => out.push(other),
                 }
             }
+            if out.len() == 32 { (self.wake)(); }
             out
         }
 
-        pub fn write(&self, data: &str) {
-            if data.is_empty() {
-                return;
-            }
-            if let Ok(mut w) = self.writer.lock()
-                && let Some(w) = w.as_mut()
-            {
-                let _ = w.write_all(data.as_bytes());
-                let _ = w.flush();
-            }
+        pub fn write(&self, data: &str) -> bool {
+            data.is_empty() || (data.len() <= 1024 * 1024 && self.writer.try_send(data.to_owned()).is_ok())
         }
 
         pub fn resize(&self, cols: u16, rows: u16) {
@@ -377,22 +393,17 @@ mod desktop {
         fn drop(&mut self) {
             // Signaling an interactive shell can wait for its shutdown grace period.
             let child = self.child.take();
+            #[cfg(test)]
+            let reaped = self.reaped.take();
             // `ClosePseudoConsole` can block on Windows, so never close on the UI thread.
             let master = self.master.get_mut().ok().and_then(Option::take);
-            let writer = self.writer.get_mut().ok().and_then(Option::take);
             let _ = std::thread::Builder::new().name("acrux-pty-close".to_owned()).spawn(move || {
                 if let Some(child) = child {
                     let mut child = child.into_inner().unwrap_or_else(|err| err.into_inner());
-                    if child.kill().is_ok() {
-                        let _ = child.wait();
-                    }
-                }
-                if let Some(mut writer) = writer {
-                    // ConPTY may still be waiting for the answer to its cursor query.
-                    if cfg!(windows) {
-                        let _ = writer.write_all(b"\x1b[1;1R");
-                        let _ = writer.flush();
-                    }
+                    let _ = child.kill();
+                    let _status = child.wait();
+                    #[cfg(test)]
+                    if let Some(done) = reaped { let _ = done.send(_status.is_ok()); }
                 }
                 drop(master);
             });
@@ -428,7 +439,7 @@ mod desktop {
             Vec::new()
         }
 
-        pub fn write(&self, _data: &str) {}
+        pub fn write(&self, _data: &str) -> bool { false }
 
         pub fn resize(&self, _cols: u16, _rows: u16) {}
     }
@@ -442,12 +453,25 @@ mod tests {
 
     #[test]
     fn dropping_a_live_pty_returns_at_once() {
-        let pty = LocalPty::spawn(80, 24, None, Shell::Default, None, std::sync::Arc::new(|| {})).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        let started = std::time::Instant::now();
+        use std::time::{Duration, Instant};
+        let mut pty = LocalPty::spawn(80, 24, None, Shell::Default, None, std::sync::Arc::new(|| {})).unwrap();
+        let (done, reaped) = std::sync::mpsc::channel();
+        pty.reaped = Some(done);
+        if cfg!(windows) { assert!(pty.write("\x1b[1;1R")); }
+        assert!(pty.write(if cfg!(windows) { "echo ('pty-' + 'ready')\r\n" } else { "printf 'pty-%s\\n' ready\r" }));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut bytes = Vec::new();
+        while !String::from_utf8_lossy(&bytes).contains("pty-ready") {
+            assert!(Instant::now() < deadline, "shell never became ready");
+            for msg in pty.poll() {
+                let PtyMsg::Output(data) = msg else { panic!("shell exited early") };
+                bytes.extend(data);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let started = Instant::now();
         drop(pty);
-        let took = started.elapsed();
-        println!("drop took {took:?}");
-        assert!(took < std::time::Duration::from_millis(200), "{took:?}");
+        assert!(started.elapsed() < Duration::from_millis(200));
+        assert!(reaped.recv_timeout(Duration::from_secs(15)).unwrap());
     }
 }

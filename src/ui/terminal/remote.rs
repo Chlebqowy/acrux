@@ -1,10 +1,10 @@
 //! What a terminal tab talks to: its own PTY, or one on the linked computer (`/ws/tui`).
 
-use std::sync::mpsc::Receiver;
+use tokio::sync::mpsc::{Sender, Receiver};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::UnboundedSender;
+
 
 use super::pty::{LocalPty, PtyMsg};
 use crate::orbit::remote::link::PeerLink;
@@ -15,7 +15,8 @@ pub(super) enum Pty {
 }
 
 pub(super) struct RemotePty {
-    input: UnboundedSender<Value>,
+    input: Sender<Value>,
+    link: PeerLink,
     events: Receiver<Value>,
     exited: bool,
     label: String,
@@ -28,7 +29,7 @@ impl Pty {
         let _ = getrandom::fill(&mut random);
         let id = format!("acrux-{:x}", u64::from_le_bytes(random));
         let (input, events) = link.terminal(&id, cwd, cols, rows);
-        Self::Remote(RemotePty { input, events, exited: false, label: "shell".to_owned() })
+        Self::Remote(RemotePty { input, events, link: link.clone(), exited: false, label: "shell".to_owned() })
     }
 
     pub(super) fn remote_editor(
@@ -46,7 +47,7 @@ impl Pty {
             .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
             .unwrap_or("editor")
             .to_owned();
-        Self::Remote(RemotePty { input, events, exited: false, label: fallback })
+        Self::Remote(RemotePty { input, events, link: link.clone(), exited: false, label: fallback })
     }
 
     pub(super) fn shell_name(&self) -> &str {
@@ -62,7 +63,8 @@ impl Pty {
             Self::Remote(pty) => pty,
         };
         let mut out = Vec::new();
-        for event in pty.events.try_iter() {
+        for _ in 0..32 {
+            let Ok(event) = pty.events.try_recv() else { break };
             match event["type"].as_str() {
                 Some("tui:meta") => {
                     if let Some(name) = event["editor"]
@@ -93,14 +95,15 @@ impl Pty {
                 _ => {}
             }
         }
+        if !pty.events.is_empty() { pty.link.repaint(); }
         out
     }
 
-    pub(super) fn write(&self, data: &str) {
+    pub(super) fn write(&self, data: &str) -> bool {
         match self {
             Self::Local(pty) => pty.write(data),
             Self::Remote(pty) => {
-                let _ = pty.input.send(json!({ "type": "input", "data": data }));
+                data.len() <= 1024 * 1024 && pty.input.try_send(json!({ "type": "input", "data": data })).is_ok()
             }
         }
     }
@@ -109,7 +112,7 @@ impl Pty {
         match self {
             Self::Local(pty) => pty.resize(cols, rows),
             Self::Remote(pty) => {
-                let _ = pty.input.send(json!({ "type": "resize", "cols": cols, "rows": rows }));
+                let _ = pty.input.try_send(json!({ "type": "resize", "cols": cols, "rows": rows }));
             }
         }
     }

@@ -108,7 +108,7 @@ fn running(acrux: &Acrux) -> Option<&'static str> {
     };
     if acrux.session_tabs().any(busy) {
         Some("the running turns")
-    } else if acrux.tabs.iter().any(|t| t.terminal().is_some_and(|term| term.command_running())) {
+    } else if acrux.tabs.iter().any(|t| t.terminal().is_some_and(|term| term.any_command_running())) {
         Some("the terminal command")
     } else {
         None

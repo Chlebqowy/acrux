@@ -390,7 +390,10 @@ impl TerminalState {
                 PtyMsg::Exited(code) => {
                     self.status = TerminalStatus::Exited(code);
                     self.parser.callbacks_mut().running = false;
-                    let msg = format!("\r\n[Process exited with code {}]\r\n", code.unwrap_or(0));
+                    let msg = match code {
+                        Some(code) => format!("\r\n[Process exited with code {code}]\r\n"),
+                        None => "\r\n[Terminal closed, exit status unknown]\r\n".to_owned(),
+                    };
                     self.parser.process(msg.as_bytes());
                     self.content_rev = next_rev();
                 }
@@ -401,6 +404,10 @@ impl TerminalState {
     /// Whether an OSC 133 foreground command (`133;C` without `133;A`/`133;D`) is currently running.
     pub fn command_running(&self) -> bool {
         matches!(self.status, TerminalStatus::Running) && self.parser.callbacks().running
+    }
+
+    pub(crate) fn any_command_running(&self) -> bool {
+        self.command_running() || self.parked.iter().any(Self::any_command_running)
     }
 
     /// Consumes the latest `acrux-edit` (`OSC 7777;acrux-edit;<path>`) request from an interactive
@@ -421,7 +428,10 @@ impl TerminalState {
         self.scroll_pixels = 0.0;
         self.selection = None;
         if let Some(pty) = &self.pty {
-            pty.write(data);
+            if !pty.write(data) {
+                self.parser.process(b"\r\n[Terminal input busy or disconnected. Input not sent.]\r\n");
+                self.content_rev = next_rev();
+            }
         }
     }
 
@@ -631,6 +641,12 @@ mod tests {
     fn osc_133_tracks_split_foreground_command_markers() {
         let mut s = TerminalState::demo();
         assert!(!s.command_running());
+        let mut parked = TerminalState::demo();
+        parked.parser.process(b"\x1b]133;C\x07");
+        s.parked.push(parked);
+        assert!(s.any_command_running());
+        s.parked.clear();
+        assert!(!s.any_command_running());
         for (chunk, running) in [
             (b"\x1b]133;".as_slice(), false),
             (b"C\x07", true),

@@ -119,6 +119,16 @@ pub(super) fn menu(
     None
 }
 
+fn paste(text: &str, bracketed: bool) -> String {
+    // Embedded escapes must not terminate the paste early.
+    let text = text.replace(['\x1b', '\u{9b}'], "").replace("\r\n", "\n");
+    if bracketed {
+        format!("\x1b[200~{text}\x1b[201~")
+    } else {
+        text.replace('\n', "\r")
+    }
+}
+
 pub(super) fn keyboard(ui: &Ui, term: &mut TerminalState, running: bool) {
     let has_sel = term.selected_text().is_some();
     let mut to_send = Vec::new();
@@ -133,8 +143,7 @@ pub(super) fn keyboard(ui: &Ui, term: &mut TerminalState, running: bool) {
         for ev in &i.events {
             match ev {
                 egui::Event::Paste(text) if !text.is_empty() => {
-                    let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
-                    to_send.push(normalized);
+                    to_send.push(paste(text, term.parser.screen().bracketed_paste()));
                 }
                 egui::Event::Text(text) if !text.is_empty() => {
                     to_send.push(text.clone());
@@ -297,6 +306,13 @@ fn ctrl_key_byte(key: Key) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_respects_application_mode() {
+        assert_eq!(super::paste("a\r\nb\n", true), "\x1b[200~a\nb\n\x1b[201~");
+        assert_eq!(super::paste("a\r\nb", false), "a\rb");
+        assert_eq!(super::paste("\x1b[201~\n", true).matches("\x1b[201~").count(), 1);
+    }
 
     #[test]
     fn editing_keys_send_xterm_sequences() {
