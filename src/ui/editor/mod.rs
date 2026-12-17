@@ -35,6 +35,8 @@ use highlight::{
 pub use view::show;
 pub use persistence::SaveOutcome;
 
+pub(super) const INVALID_PATH: &str = "Cannot edit a path that is not valid UTF-8";
+
 /// Styling follows the outcome of an operation regardless of the displayed wording.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
@@ -460,7 +462,7 @@ impl EditorPane {
     /// Loads `path` from local disk in `mode`.
     pub fn load_file(&mut self, path: &Path, mode: EditorMode) {
         let Some(path_str) = path.to_str().map(str::to_owned) else {
-            self.file_error = Some("Cannot edit a path that is not valid UTF-8".into());
+            self.file_error = Some(INVALID_PATH.into());
             return;
         };
         self.revision = None;
@@ -771,6 +773,10 @@ impl EditorState {
     }
 
     pub fn open_file(&mut self, path: &Path, line: Option<usize>) {
+        if path.to_str().is_none() {
+            self.active_mut().file_error = Some(INVALID_PATH.into());
+            return;
+        }
         if self.active().protected().is_some() {
             return;
         }
@@ -1064,12 +1070,15 @@ impl EditorState {
         if files.is_empty() {
             return None;
         }
+        if files.iter().any(|file| file.to_str().is_none()) {
+            return Some(Message::Error(INVALID_PATH.into()));
+        }
         self.open_file(&files[0], None);
         let vertical = !self.settings.multiopen.eq_ignore_ascii_case("hsplit");
         for extra in files.iter().skip(1) {
             self.split_pane(vertical, Some(extra));
         }
-        self.open_feedback("Opened", &files[0].to_string_lossy())
+        self.open_feedback("Opened", files[0].to_str()?)
     }
 
     #[cfg(target_os = "android")]

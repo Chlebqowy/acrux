@@ -593,3 +593,23 @@ fn dirty_editor_blocks_single_and_bulk_close_before_any_tab_is_removed() {
         assert_eq!(ids(a), original);
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn invalid_filename_cannot_select_a_different_tab_or_change_recent_files() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let invalid = dir.path().join(std::ffi::OsStr::from_bytes(b"file-\xff "));
+    let valid = dir.path().join("file-� ");
+    std::fs::write(&valid, "other file").unwrap();
+    std::fs::write(&invalid, "intended file").unwrap();
+    Window::new().acrux(|a| {
+        a.open_editor(Some(valid.clone()), None);
+        assert_eq!(a.prefs.recent_files[0], valid.to_str().unwrap());
+        a.open_editor(None, None);
+        let before = (a.active, a.tabs.len(), a.prefs.recent_files.clone());
+        a.open_editor(Some(invalid), None);
+        assert_eq!((a.active, a.tabs.len(), a.prefs.recent_files.clone()), before);
+        assert!(a.toast.as_ref().unwrap().0.contains("UTF-8"));
+    });
+}

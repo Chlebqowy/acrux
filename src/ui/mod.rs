@@ -659,21 +659,29 @@ impl Acrux {
             self.set_toast(format!("acrux-edit: {} doesn't exist", resolved.display()));
             return;
         }
-        self.open_editor_in(None, Some(resolved), line.map(|n| n as usize), false);
-        self.set_editor_mode(Some(editor::EditorMode::Visual));
+        if self.open_editor_in(None, Some(resolved), line.map(|n| n as usize), false) {
+            self.set_editor_mode(Some(editor::EditorMode::Visual));
+        }
     }
 
     pub fn open_editor(&mut self, path: Option<std::path::PathBuf>, line: Option<usize>) {
         let mode = path.is_some().then_some(editor::EditorMode::Visual);
-        self.open_editor_as(path, line, false);
-        self.set_editor_mode(mode);
+        if let Some(place) = self.place()
+            && self.open_editor_in(place, path, line, false)
+        {
+            self.set_editor_mode(mode);
+        }
     }
 
     /// Opens `path` in an editor tab, rendered when it is Markdown (its source otherwise).
     pub fn open_preview(&mut self, path: std::path::PathBuf) {
-        let rendered = editor::is_previewable(&path.to_string_lossy());
-        self.open_editor_as(Some(path), None, false);
-        self.set_editor_mode(rendered.then_some(editor::EditorMode::Preview));
+        let rendered = path.to_str().is_some_and(editor::is_previewable);
+        if let Some(place) = self.place()
+            && self.open_editor_in(place, Some(path), None, false)
+            && rendered
+        {
+            self.set_editor_mode(Some(editor::EditorMode::Preview));
+        }
     }
 
     /// Shows the focused editor tab's file in `mode`, also when the tab was already open.
@@ -695,13 +703,16 @@ impl Acrux {
         self.open_editor_in(place, path, line, hex);
     }
 
-    fn open_editor_in(&mut self, place: Option<Place>, path: Option<std::path::PathBuf>, line: Option<usize>, hex: bool) {
+    fn open_editor_in(&mut self, place: Option<Place>, path: Option<std::path::PathBuf>, line: Option<usize>, hex: bool) -> bool {
         if let Some(target) = &path {
-            let target_str = target.to_string_lossy();
+            let Some(target_str) = target.to_str() else {
+                self.set_toast(editor::INVALID_PATH);
+                return false;
+            };
             let url = place.as_ref().map(|(link, _)| link.url());
             if let Some(i) = self.tabs.iter().position(|t| {
                 t.editor().is_some_and(|ed| {
-                    ed.hex_tab == hex && ed.linked().map(|link| link.url()) == url && ed.open_path() == Some(target_str.as_ref())
+                    ed.hex_tab == hex && ed.linked().map(|link| link.url()) == url && ed.open_path() == Some(target_str)
                 })
             }) {
                 self.active = i;
@@ -714,7 +725,7 @@ impl Acrux {
                         ed.active_mut().goto_line(ln);
                     }
                 }
-                return;
+                return true;
             }
         }
         let mut ed = if hex {
@@ -731,8 +742,8 @@ impl Acrux {
         if let Some(p) = &path {
             ed.open_file(p, line);
             // Recent files are opened from this computer's disk.
-            if local {
-                self.record_recent_file(&p.to_string_lossy());
+            if local && let Some(path) = p.to_str() {
+                self.record_recent_file(path);
             }
         }
         let id = self.take_id();
@@ -752,6 +763,7 @@ impl Acrux {
         self.active = at;
         self.focus_composer = false;
         self.save_tabs();
+        true
     }
 
     fn open_editor_demo(&mut self) {
@@ -1079,7 +1091,6 @@ impl Acrux {
 
     /// Records a recently opened file (newest first, up to 10 entries) for the file manager toolbar.
     pub fn record_recent_file(&mut self, path: &str) {
-        let path = path.trim();
         if path.is_empty() {
             return;
         }
