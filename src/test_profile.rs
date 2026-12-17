@@ -13,6 +13,9 @@ pub fn isolated(configure: impl FnOnce(&mut Command, &std::path::Path)) -> bool 
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args(["--exact", name, "--test-threads=1", "--nocapture"])
         .env("ACRUX_TEST_CHILD", name)
+        .env("ACRUX_TEST_HOME", home)
+        .env("APPDATA", home.join("config"))
+        .env("LOCALAPPDATA", home.join("state"))
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("TMPDIR", home)

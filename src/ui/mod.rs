@@ -310,6 +310,7 @@ pub struct Acrux {
     /// For background jobs to report back with a toast.
     pub toast_tx: mpsc::UnboundedSender<String>,
     pub toast: Option<(String, f64)>,
+    last_engine_toast: Option<std::time::Instant>,
     /// Notification cards for agents in other tabs (`notices`).
     pub notices: notices::Notices,
     /// Usage warning / limit banner above the composer (Orbit mobile `.usage-notice`).
@@ -409,6 +410,7 @@ impl Acrux {
             toast_rx,
             toast_tx,
             toast: None,
+            last_engine_toast: None,
             notices: notices::Notices::default(),
             usage_notice: usage::UsageNoticeState::default(),
             now: 0.0,
@@ -1731,6 +1733,14 @@ impl Acrux {
         }
 
         let state = self.active_state();
+        if let Some(s) = &state
+            && let Some((_, at)) = &s.toast
+            && self.last_engine_toast.is_none_or(|last| last < *at)
+            && let Some(message) = s.active_toast()
+        {
+            self.last_engine_toast = Some(*at);
+            self.set_toast(message);
+        }
         if let (Some(tab), Some(state)) = (self.focused(), &state)
             && let Some(message) = self.usage_notice.popup(tab.id, state.usage_view().notice)
         {

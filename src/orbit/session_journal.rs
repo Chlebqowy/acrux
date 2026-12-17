@@ -6,13 +6,8 @@ use super::session_store::{self, StoredEvent};
 use super::state::{AppState, QueuedPrompt, StreamItem};
 
 enum PersistJob {
-    Append {
-        snap: session_store::SessionMetaSnapshot,
-        id: String,
-        events: Vec<StoredEvent>,
-    },
-    SaveQueue {
-        job: session_store::QueueSave,
+    Write {
+        data: std::sync::Arc<Write>,
         reply: Option<oneshot::Sender<Result<(), String>>>,
     },
     NameFromPrompt {
@@ -25,7 +20,33 @@ enum PersistJob {
         id: String,
         title: String,
     },
-    Barrier(oneshot::Sender<()>),
+    Barrier(oneshot::Sender<Result<(), String>>),
+}
+
+enum Write {
+    Append(session_store::SessionMetaSnapshot, String, Vec<StoredEvent>),
+    Queue(session_store::QueueSave),
+}
+
+impl Write {
+    fn persist(&self) -> Result<(), String> {
+        match self {
+            Self::Append(snap, id, events) => session_store::append_snapshot(snap, id, events, false)
+                .map_err(|e| format!("Couldn't save session history: {e}")),
+            Self::Queue(job) => session_store::save_queued(job)
+                .map_err(|e| format!("Couldn't save queued messages: {e}")),
+        }
+    }
+}
+
+type Backlog = std::collections::VecDeque<std::sync::Arc<Write>>;
+
+async fn drain_pending(pending: &mut Backlog) -> Result<(), String> {
+    while let Some(data) = pending.front().cloned() {
+        tokio::task::spawn_blocking(move || data.persist()).await.map_err(|e| e.to_string())??;
+        pending.pop_front();
+    }
+    Ok(())
 }
 
 /// Ordered background persistence worker for a tab's [`Core`].
@@ -34,7 +55,7 @@ enum PersistJob {
 /// user commands (`Cmd::Submit`, queueing, etc.) are never delayed by disk I/O or lock contention.
 pub(super) struct PersistWorker {
     tx: mpsc::UnboundedSender<PersistJob>,
-    handle: tokio::task::JoinHandle<()>,
+    handle: tokio::task::JoinHandle<Result<(), String>>,
 }
 
 impl PersistWorker {
@@ -42,37 +63,35 @@ impl PersistWorker {
         let (tx, mut rx) = mpsc::unbounded_channel::<PersistJob>();
         let (err_tx, err_rx) = mpsc::unbounded_channel::<String>();
         let handle = tokio::spawn(async move {
-            while let Some(job) = rx.recv().await {
-                match job {
-                    PersistJob::Append { snap, id, events } => {
-                        let res = tokio::task::spawn_blocking(move || {
-                            session_store::append_snapshot(&snap, &id, &events, false)
-                        })
-                        .await;
-                        match res {
-                            Ok(Ok(())) => {}
-                            Ok(Err(error)) => {
-                                let _ = err_tx.send(format!("Couldn't save session history: {error}"));
-                            }
-                            Err(error) => {
-                                let _ = err_tx.send(format!("Couldn't save session history: {error}"));
-                            }
+            let mut pending = Backlog::new();
+            let mut retry = tokio::time::interval(std::time::Duration::from_secs(2));
+            retry.tick().await;
+            loop {
+                let job = tokio::select! {
+                    next = rx.recv() => match next {
+                        Some(job) => job,
+                        None => return drain_pending(&mut pending).await,
+                    },
+                    _ = retry.tick(), if !pending.is_empty() => {
+                        if drain_pending(&mut pending).await.is_ok() {
+                            let _ = err_tx.send(String::new());
                         }
+                        continue;
                     }
-                    PersistJob::SaveQueue { job, reply } => {
-                        let res = tokio::task::spawn_blocking(move || {
-                            session_store::save_queued(&job)
-                        })
-                        .await;
-                        let outcome = match res {
-                            Ok(Ok(())) => Ok(()),
-                            Ok(Err(error)) => Err(error.to_string()),
-                            Err(error) => Err(error.to_string()),
-                        };
+                };
+                match job {
+                    PersistJob::Write { data, reply } => {
+                        let retrying = !pending.is_empty();
+                        pending.push_back(data);
+                        let outcome = drain_pending(&mut pending).await;
                         if let Some(reply) = reply {
+                            // Synchronous edits are rolled back by their caller on failure.
+                            if outcome.is_err() { pending.pop_back(); }
                             let _ = reply.send(outcome);
                         } else if let Err(error) = outcome {
-                            let _ = err_tx.send(format!("Couldn't save queued messages: {error}"));
+                            let _ = err_tx.send(error);
+                        } else if retrying {
+                            let _ = err_tx.send(String::new());
                         }
                     }
                     PersistJob::NameFromPrompt { backend, id, title } => {
@@ -106,7 +125,7 @@ impl PersistWorker {
                         }
                     }
                     PersistJob::Barrier(done) => {
-                        let _ = done.send(());
+                        let _ = done.send(drain_pending(&mut pending).await);
                     }
                 }
             }
@@ -125,13 +144,13 @@ impl PersistWorker {
             _ => return,
         };
         let snap = session_store::SessionMetaSnapshot::from_state(state, &id);
-        let _ = self.tx.send(PersistJob::Append { snap, id, events: pending });
+        let _ = self.tx.send(PersistJob::Write { data: Write::Append(snap, id, pending).into(), reply: None });
     }
 
     /// Moves a dirty queue snapshot onto the background writer without blocking.
     pub(super) fn enqueue_queue(&self, state: &mut AppState) {
         let Some(job) = queue_job(state) else { return };
-        let _ = self.tx.send(PersistJob::SaveQueue { job, reply: None });
+        let _ = self.tx.send(PersistJob::Write { data: Write::Queue(job).into(), reply: None });
     }
 
     /// Saves a dirty queue snapshot in FIFO order and waits for the result (used for rollback on
@@ -139,7 +158,7 @@ impl PersistWorker {
     pub(super) async fn save_queue_and_wait(&self, state: &mut AppState) -> bool {
         let Some(job) = queue_job(state) else { return true };
         let (reply_tx, reply_rx) = oneshot::channel();
-        if self.tx.send(PersistJob::SaveQueue { job, reply: Some(reply_tx) }).is_err() {
+        if self.tx.send(PersistJob::Write { data: Write::Queue(job).into(), reply: Some(reply_tx) }).is_err() {
             state.set_toast("Couldn't save queued messages: persistence worker stopped".to_string());
             return false;
         }
@@ -168,17 +187,15 @@ impl PersistWorker {
 
     /// Waits until all previously enqueued writes have completed (used before reading/switching
     /// sessions on disk).
-    pub(super) async fn barrier(&self) {
+    pub(super) async fn barrier(&self) -> Result<(), String> {
         let (done_tx, done_rx) = oneshot::channel();
-        if self.tx.send(PersistJob::Barrier(done_tx)).is_ok() {
-            let _ = done_rx.await;
-        }
+        self.tx.send(PersistJob::Barrier(done_tx)).map_err(|_| "Persistence stopped")?;
+        done_rx.await.map_err(|_| "Persistence stopped")?
     }
 
-    /// Closes the channel and waits for all queued disk writes to finish (called on shutdown).
-    pub(super) async fn finish(self) {
+    pub(super) async fn finish(self) -> Result<(), String> {
         drop(self.tx);
-        let _ = self.handle.await;
+        self.handle.await.map_err(|e| e.to_string())?
     }
 }
 
@@ -605,18 +622,32 @@ mod tests {
 
     #[tokio::test]
     async fn persist_worker_barrier_and_finish_complete_without_blocking() {
+        if crate::test_profile::isolated(|_, _| {}) { return; }
         let (worker, mut err_rx) = PersistWorker::spawn();
         let mut state = AppState::new(".".to_string(), AppConfig::default());
         state.session_journal = Some(Journal::default());
-        // Placeholder session ID avoids touching the user's real state dir.
-        state.session_id = Some("live".to_string());
-        record(&mut state, &AcpEvent::UserMessageChunk("hello".to_string()));
+        let id = "test-worker";
+        state.session_id = Some(id.into());
+        let dir = crate::state_dir().unwrap();
+        assert!(dir.starts_with(std::env::var_os("ACRUX_TEST_HOME").unwrap()));
+        let blocked = dir.join("sessions.json.tmp");
+        std::fs::create_dir_all(&blocked).unwrap();
+        record(&mut state, &AcpEvent::UserMessageChunk("hello".into()));
+        state.queued_prompts.push(QueuedPrompt { id: "q".into(), text: "waiting".into(), steered: false });
         persist_queue(&mut state);
         worker.enqueue_flush(&mut state);
         worker.enqueue_queue(&mut state);
-        worker.barrier().await;
-        assert!(worker.save_queue_and_wait(&mut state).await);
-        worker.finish().await;
-        assert!(err_rx.try_recv().is_err());
+        assert!(worker.barrier().await.is_err());
+        assert!(err_rx.try_recv().is_ok());
+        std::fs::remove_dir(blocked).unwrap();
+        record(&mut state, &AcpEvent::AgentMessageChunk("reply".into()));
+        worker.enqueue_flush(&mut state);
+        worker.barrier().await.unwrap();
+        worker.finish().await.unwrap();
+        let events = session_store::events(state.backend, id).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].update["content"]["text"], "hello");
+        assert_eq!(events[1].update["content"]["text"], "reply");
+        assert_eq!(session_store::queued(state.backend, id).unwrap(), ["waiting"]);
     }
 }

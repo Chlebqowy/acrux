@@ -364,8 +364,9 @@ impl Core {
     }
 
     fn publish(&mut self) {
+        let snapshot = Arc::new(self.state.clone());
         if let Ok(mut s) = self.snapshot.lock() {
-            *s = Arc::new(self.state.clone());
+            *s = snapshot;
         }
         self.last_publish = Instant::now();
         self.dirty = false;
@@ -470,7 +471,11 @@ impl Core {
             tokio::select! {
                 _ = save_tick.tick(), if !self.demo => persist_worker.enqueue_flush(&mut self.state),
                 Some(msg) = persist_err_rx.recv() => {
-                    self.state.set_toast(msg);
+                    if !msg.is_empty() {
+                        self.state.error_banner = Some(msg);
+                    } else if self.state.error_banner.as_deref().is_some_and(|s| s.starts_with("Couldn't save")) {
+                        self.state.error_banner = None;
+                    }
                     self.changed();
                 }
                 _ = ticker.tick() => {
@@ -491,7 +496,11 @@ impl Core {
                         self.dirty = true;
                     }
                     // Toasts expire and turn timers advance, so refresh while something is live.
-                    if self.state.turn_active || self.state.toast.is_some() || self.state.local_status.is_some() {
+                    if self.state.toast.is_some() && self.state.active_toast().is_none() {
+                        self.state.toast = None;
+                        self.dirty = true;
+                    }
+                    if self.state.turn_active || self.state.local_status.is_some() {
                         self.dirty = true;
                     }
                     if !self.demo {
@@ -587,7 +596,10 @@ impl Core {
         persist_worker.enqueue_flush(&mut self.state);
         super::session_journal::persist_queue(&mut self.state);
         persist_worker.enqueue_queue(&mut self.state);
-        persist_worker.finish().await;
+        if let Err(error) = persist_worker.finish().await {
+            eprintln!("{error}");
+            let _ = crate::event_log::append("Unsaved session on shutdown", &error);
+        }
         if let Some(srv) = remote_srv {
             srv.stop().await;
         }
@@ -635,7 +647,11 @@ impl Core {
         if needs_barrier {
             persist_worker.enqueue_flush(&mut self.state);
             persist_worker.enqueue_queue(&mut self.state);
-            persist_worker.barrier().await;
+            if let Err(error) = persist_worker.barrier().await {
+                self.state.error_banner = Some(error);
+                self.changed();
+                return;
+            }
         }
         if needs_barrier || matches!(&cmd, Cmd::Submit(_) | Cmd::Halt | Cmd::ResendUnseen | Cmd::CloudOpen(_)) {
             self.state.restored_work = RestoredWork::Normal;

@@ -6,7 +6,14 @@ use std::sync::OnceLock;
 
 use crate::APP_ID;
 
+// Integration tests link a non-cfg(test) library. Windows known folders ignore HOME.
+fn test_home() -> Option<PathBuf> {
+    std::env::var_os("ACRUX_TEST_CHILD")?;
+    std::env::var_os("ACRUX_TEST_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
 fn home() -> Option<PathBuf> {
+    if let Some(root) = test_home() { return Some(root); }
     #[cfg(target_os = "android")]
     if let Some(path) =
         std::env::var_os("HOME").map(PathBuf::from).filter(|path| path.is_absolute())
@@ -25,6 +32,10 @@ fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
 }
 
 fn private_dir(name: &str) -> Option<PathBuf> {
+    if let Some(root) = test_home() {
+        let folder = if name == "data" { "naron" } else { APP_ID };
+        return Some(root.join(name).join(folder));
+    }
     #[cfg(target_os = "android")]
     {
         std::env::var_os("ACRUX_PRIVATE_FILES").map(|path| PathBuf::from(path).join(name))
@@ -136,6 +147,7 @@ fn safe_to_move(source: &Path, dest: &Path) -> bool {
 }
 
 fn migrate_acrux(config: &Path, state: Option<&Path>) {
+    if test_home().is_some() { return; }
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
         if redirected("XDG_CONFIG_HOME", ".config") || redirected("XDG_STATE_HOME", ".local/state") {

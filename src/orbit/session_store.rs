@@ -91,6 +91,15 @@ fn load_locked(dir: &Path) -> io::Result<(File, SessionFile, SessionMeta)> {
         read(&meta_path)?.map(serde_json::from_value).transpose().map_err(io::Error::other)?;
     let needs_metadata = existing_meta.is_none();
     let mut meta = existing_meta.unwrap_or_default();
+    // The file lock excludes writers. Reuse an unshared cache entry without cloning
+    // the whole history, and leave the cache empty if a subsequent write fails.
+    if !needs_metadata && let Ok(mut cache) = STORE_CACHE.lock()
+        && let Some((cached, time, size, _)) = cache.as_ref()
+        && cached == &path && (*time, *size) == file_stamp(&path)
+        && let Some((_, _, _, store)) = cache.take()
+    {
+        return Ok((lock, Arc::unwrap_or_clone(store), meta));
+    }
     let mut store = SessionFile::default();
     match read(&path)? {
         Some(value) if value.is_array() => {
@@ -116,7 +125,7 @@ fn load_locked(dir: &Path) -> io::Result<(File, SessionFile, SessionMeta)> {
                 atomic_write(&backup, &value)?;
             }
             atomic_write(&meta_path, &meta)?;
-            save(&path, &mut store)?;
+            atomic_write(&path, &store)?;
         }
         Some(_) => return Err(io::Error::other("unrecognized session file")),
         None => {}
@@ -163,7 +172,7 @@ fn save(path: &Path, store: &mut SessionFile) -> io::Result<()> {
         .sessions
         .sort_by_key(|row| std::cmp::Reverse(row["updatedAt"].as_i64().unwrap_or_default()));
     atomic_write(path, store)?;
-    cache_store(path, &Arc::new(store.clone()));
+    cache_store(path, &Arc::new(std::mem::take(store)));
     Ok(())
 }
 
@@ -556,12 +565,10 @@ fn append_snapshot_at(
         if matches!(kind, Some("agent_message_chunk" | "agent_thought_chunk"))
             && let Some(previous) = saved.last_mut()
             && previous["update"]["sessionUpdate"].as_str() == kind
-            && let (Some(left), Some(right)) = (
-                previous["update"]["content"]["text"].as_str(),
-                event.update["content"]["text"].as_str(),
-            )
+            && let Some(right) = event.update["content"]["text"].as_str()
+            && let Some(Value::String(left)) = previous.pointer_mut("/update/content/text")
         {
-            previous["update"]["content"]["text"] = json!(format!("{left}{right}"));
+            left.push_str(right);
         } else {
             saved.push(json!(event));
         }
