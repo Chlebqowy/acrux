@@ -1324,7 +1324,7 @@ pub(super) fn classify_claude_tool(name: &str) -> ToolCallKind {
 /// `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl`.
 /// Conversations matching `current_cwd` are sorted first, then newest globally.
 pub fn discover_agy_sessions(current_cwd: &str, limit: usize) -> Vec<SessionSummary> {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::storage::home() else {
         return Vec::new();
     };
     let root = home.join(".gemini").join("antigravity-cli").join("brain");
@@ -1432,7 +1432,7 @@ fn peek_agy_transcript_meta(path: &std::path::Path, fallback_id: &str) -> (Strin
 /// Discover recent Claude Code conversations from `~/.claude/projects/*/*.jsonl`.
 /// Sessions matching `current_cwd` are sorted first, then most-recently-modified.
 pub fn discover_claude_sessions(current_cwd: &str, limit: usize) -> Vec<SessionSummary> {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::storage::home() else {
         return Vec::new();
     };
     let projects_dir = home.join(".claude").join("projects");
@@ -1988,7 +1988,7 @@ pub fn codex_default_modes() -> Vec<ModeOption> {
 }
 
 pub fn discover_codex_sessions(limit: usize) -> Vec<SessionSummary> {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::storage::home() else {
         return Vec::new();
     };
     let root = home.join(".codex").join("sessions");

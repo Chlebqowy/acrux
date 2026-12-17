@@ -611,7 +611,7 @@ pub fn local_default_modes() -> Vec<ModeOption> {
 }
 
 fn local_chats_dir() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join("zimage").join("chats"))
+    crate::storage::home().map(|h| h.join("zimage").join("chats"))
 }
 
 pub fn discover_local_sessions(limit: usize) -> Vec<SessionSummary> {

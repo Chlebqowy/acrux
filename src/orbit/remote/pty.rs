@@ -52,7 +52,7 @@ pub async fn run_captured_command(msg: &Value, workspace: &Path, bins: &RemoteBi
     } else if workspace.is_dir() {
         workspace.to_owned()
     } else {
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+        crate::storage::home().unwrap_or_else(|| PathBuf::from("."))
     };
     let timeout_ms = msg
         .get("timeoutMs")
@@ -461,7 +461,7 @@ impl PtySession {
         cmd.args(&args);
         if req.cwd.is_dir() {
             cmd.cwd(&req.cwd);
-        } else if let Some(home) = dirs::home_dir() {
+        } else if let Some(home) = crate::storage::home() {
             cmd.cwd(home);
         }
         cmd.env("TERM", "xterm-256color");

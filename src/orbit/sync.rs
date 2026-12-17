@@ -172,7 +172,7 @@ pub fn sync_all(cfg: &AppConfig) -> SyncReport {
 }
 
 fn sync_claude_setup(cfg: &AppConfig) -> (bool, Option<String>, Option<String>) {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::storage::home() else {
         return (true, None, None);
     };
     let claude_dir = home.join(".claude");
@@ -229,7 +229,7 @@ fn sync_claude_setup(cfg: &AppConfig) -> (bool, Option<String>, Option<String>) 
 }
 
 fn sync_gemini_setup(cfg: &AppConfig, remote_url: Option<&str>) -> (bool, Option<String>) {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::storage::home() else {
         return (true, None);
     };
     let gemini_dir = home.join(".gemini");
@@ -363,7 +363,7 @@ fn first_line(s: &str) -> String {
 }
 
 pub fn gemini_setup_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".gemini"))
+    crate::storage::home().map(|h| h.join(".gemini"))
 }
 
 fn is_derived_branch(branch: &str) -> bool {

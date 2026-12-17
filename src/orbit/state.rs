@@ -466,7 +466,7 @@ impl AppState {
         }
         // Discover sibling folders in ~/Projects if list is small
         if workspaces.len() < 4
-            && let Some(home) = dirs::home_dir() {
+            && let Some(home) = crate::storage::home() {
                 let projects = home.join("Projects");
                 if let Ok(entries) = std::fs::read_dir(&projects) {
                     for entry in entries.flatten() {

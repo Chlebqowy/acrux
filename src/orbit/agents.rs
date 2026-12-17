@@ -132,7 +132,7 @@ pub fn find_on_path(bin: &str) -> Option<PathBuf> {
 
 fn detect_agy(bin: &str) -> AgentStatus {
     let found = find_on_path(bin);
-    let home = dirs::home_dir();
+    let home = crate::storage::home();
     let has_auth = home
         .as_ref()
         .map(|h| {
@@ -168,7 +168,7 @@ fn detect_agy(bin: &str) -> AgentStatus {
 
 fn detect_claude(bin: &str) -> AgentStatus {
     let found = find_on_path(bin);
-    let home = dirs::home_dir();
+    let home = crate::storage::home();
     let has_auth = std::env::var("ANTHROPIC_API_KEY").is_ok()
         || home
             .as_ref()
@@ -202,7 +202,7 @@ fn detect_claude(bin: &str) -> AgentStatus {
 
 fn detect_codex(bin: &str) -> AgentStatus {
     let found = find_on_path(bin);
-    let home = dirs::home_dir();
+    let home = crate::storage::home();
     let has_auth = std::env::var("OPENAI_API_KEY").is_ok()
         || home
             .as_ref()
@@ -234,7 +234,7 @@ fn detect_codex(bin: &str) -> AgentStatus {
 fn detect_kimi(bin: &str) -> AgentStatus {
     let found = find_on_path(bin);
     let has_auth = std::env::var("KIMI_API_KEY").is_ok()
-        || dirs::home_dir()
+        || crate::storage::home()
             .is_some_and(|home| home.join(".kimi-code").join("config.toml").exists());
     let (availability, detail) = match found {
         None => (

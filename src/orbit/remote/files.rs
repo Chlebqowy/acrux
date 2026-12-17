@@ -48,7 +48,7 @@ fn text<'a>(msg: &'a Value, key: &str) -> &'a str {
 }
 
 fn home() -> PathBuf {
-    dirs::home_dir().unwrap_or_default()
+    crate::storage::home().unwrap_or_default()
 }
 
 /// Lexically collapse `.` and `..` components, matching Node's `path.resolve`.

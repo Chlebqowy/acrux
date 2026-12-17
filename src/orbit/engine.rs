@@ -782,7 +782,7 @@ pub(crate) async fn switch_workspace(
         return;
     }
     let expanded = if let Some(rest) = raw_path.strip_prefix('~') {
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = crate::storage::home() {
             let trimmed = rest.trim_start_matches(['/', '\\']);
             home.join(trimmed).to_string_lossy().to_string()
         } else {

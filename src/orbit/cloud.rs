@@ -138,10 +138,10 @@ impl CloudLocation {
         let custom = self.local_path.trim();
         if !custom.is_empty() {
             let path = match custom.strip_prefix("~/") {
-                Some(rest) => dirs::home_dir()?.join(rest),
+                Some(rest) => crate::storage::home()?.join(rest),
                 None => PathBuf::from(custom),
             };
-            if let Some(home) = dirs::home_dir() {
+            if let Some(home) = crate::storage::home() {
                 if let Ok(relative) = path.strip_prefix(home.join(".orbit-cloud")) {
                     return cloud_root().map(|root| root.join(relative));
                 }

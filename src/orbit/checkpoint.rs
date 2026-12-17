@@ -37,7 +37,7 @@ pub fn paused_state_path() -> Option<PathBuf> {
 }
 
 pub fn handoffs_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".gemini").join("handoffs"))
+    crate::storage::home().map(|h| h.join(".gemini").join("handoffs"))
 }
 
 /// A rollover must never pick up a file from another conversation.

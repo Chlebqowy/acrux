@@ -188,7 +188,7 @@ pub fn changed_files_since(cwd: &str, since: SystemTime, commands: &[String]) ->
     };
 
     // 1. Any path-like token named in a shell command.
-    let home = dirs::home_dir();
+    let home = crate::storage::home();
     for command in commands {
         for word in split_command_tokens(command) {
             if word.starts_with('-') || !word.contains(['/', '\\', '.']) {

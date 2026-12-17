@@ -650,7 +650,7 @@ struct TranscriptTokens {
 
 /// Scans `~/.claude/projects/**/*.jsonl` (deduped by `message.id`, weighted tokens).
 fn scan_claude_transcripts(cutoff_5h: f64, cutoff_7d: f64) -> TranscriptTokens {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::storage::home() else {
         return TranscriptTokens::default();
     };
     let root = home.join(".claude").join("projects");
@@ -736,7 +736,7 @@ fn scan_claude_transcripts(cutoff_5h: f64, cutoff_7d: f64) -> TranscriptTokens {
 
 /// Scans `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`.
 fn scan_agy_transcripts(cutoff_5h: f64, cutoff_7d: f64) -> TranscriptTokens {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::storage::home() else {
         return TranscriptTokens::default();
     };
     let root = home.join(".gemini").join("antigravity-cli").join("brain");
@@ -818,7 +818,7 @@ fn scan_agy_transcripts(cutoff_5h: f64, cutoff_7d: f64) -> TranscriptTokens {
 /// (ported 1:1 from `scanCodexRateLimits` in `bridge/server.mjs`).
 fn scan_codex_rate_limits() -> Vec<(WindowKind, f64, Option<f64>)> {
     let Some(home) = std::env::var_os("CODEX_HOME").map(PathBuf::from)
-        .filter(|p| p.is_absolute()).or_else(|| dirs::home_dir().map(|p| p.join(".codex"))) else {
+        .filter(|p| p.is_absolute()).or_else(|| crate::storage::home().map(|p| p.join(".codex"))) else {
         return Vec::new();
     };
     let root = home.join("sessions");
@@ -1029,7 +1029,7 @@ fn fetch_claude_oauth_usage() -> Vec<(WindowKind, Option<f64>, Option<f64>)> {
 fn read_claude_oauth_token() -> Option<String> {
     let cfg_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|h| h.join(".claude")))?;
+        .or_else(|| crate::storage::home().map(|h| h.join(".claude")))?;
     let raw = fs::read_to_string(cfg_dir.join(".credentials.json")).ok()?;
     let v: Value = serde_json::from_str(&raw).ok()?;
     v.pointer("/claudeAiOauth/accessToken")

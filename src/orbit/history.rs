@@ -32,7 +32,7 @@ pub(super) fn transcript_path(backend: BackendKind, id: &str) -> Option<PathBuf>
     {
         return None;
     }
-    let home = dirs::home_dir()?;
+    let home = crate::storage::home()?;
     match backend {
         BackendKind::Claude => {
             std::fs::read_dir(home.join(".claude/projects")).ok().and_then(|projects| {

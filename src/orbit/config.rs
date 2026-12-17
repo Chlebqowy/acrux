@@ -370,7 +370,7 @@ impl AppConfig {
         };
         // First run: start from Orbit Deck's settings (~/.config/agytui/config.toml).
         let text = fs::read_to_string(&path).ok().or_else(|| {
-            let deck = dirs::home_dir()?.join(".config").join("agytui").join("config.toml");
+            let deck = crate::storage::home()?.join(".config").join("agytui").join("config.toml");
             fs::read_to_string(deck).ok()
         });
         text.and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()

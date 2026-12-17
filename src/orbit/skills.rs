@@ -51,7 +51,7 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
 
 /// The skills `backend` has in `cwd`, by name.
 pub fn discover(backend: BackendKind, cwd: &str) -> Vec<Skill> {
-    dirs::home_dir().map_or_else(Vec::new, |home| discover_in(backend, &home, Path::new(cwd)))
+    crate::storage::home().map_or_else(Vec::new, |home| discover_in(backend, &home, Path::new(cwd)))
 }
 
 fn discover_in(backend: BackendKind, home: &Path, cwd: &Path) -> Vec<Skill> {

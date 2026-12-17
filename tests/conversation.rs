@@ -409,6 +409,11 @@ fn a_prompt_gets_a_reply_from_claude() {
     }) {
         return;
     }
+    if !live {
+        let root = std::path::PathBuf::from(std::env::var_os("ACRUX_TEST_HOME").unwrap());
+        assert!(acrux::state_dir().unwrap().starts_with(&root));
+        assert!(acrux::config_dir().unwrap().starts_with(&root));
+    }
     let rt = tokio::runtime::Runtime::new().unwrap();
     let config = AppConfig { auto_sync_cloud: false, auto_sync_agent_setup: false, ..AppConfig::default() };
     let globals = core::demo_globals(&config, std::sync::Arc::new(|| {}));

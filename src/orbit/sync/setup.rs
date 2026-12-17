@@ -86,7 +86,7 @@ pub fn config_sync(cfg: &AppConfig, job: SetupJob) -> SyncReport {
 }
 
 pub(super) fn run(cfg: &AppConfig, job: SetupJob) -> SyncReport {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::storage::home() else {
         return report(false, "No home folder".to_owned());
     };
     run_at(&home, cfg, job)

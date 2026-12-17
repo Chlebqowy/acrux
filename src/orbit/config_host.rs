@@ -34,7 +34,7 @@ fn repository(url: &str) -> Result<String, String> {
     if !url.trim().is_empty() {
         return Ok(url.trim().to_owned());
     }
-    let claude = dirs::home_dir().ok_or("No home folder")?.join(".claude");
+    let claude = crate::storage::home().ok_or("No home folder")?.join(".claude");
     git(&claude, &["remote", "get-url", "origin"]).map_err(|_| "Enter a repository: ~/.claude has no origin".to_owned())
 }
 

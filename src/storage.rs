@@ -12,7 +12,7 @@ fn test_home() -> Option<PathBuf> {
     std::env::var_os("ACRUX_TEST_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     if let Some(root) = test_home() { return Some(root); }
     #[cfg(target_os = "android")]
     if let Some(path) =
@@ -248,6 +248,16 @@ fn reserve_backup(parent: &Path) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn child_profile_resolves_all_storage_inside_its_root() {
+        if crate::test_profile::isolated(|_, _| {}) { return; }
+        let root = test_home().unwrap();
+        assert_eq!(home().unwrap(), root);
+        assert_eq!(config_dir().unwrap(), root.join("config").join(APP_ID));
+        assert_eq!(state_dir().unwrap(), root.join("state").join(APP_ID));
+        assert_eq!(cloud_dir(".old", "cloud").unwrap(), root.join("data/naron/cloud"));
+    }
 
     #[test]
     fn only_a_folder_other_than_the_default_counts_as_redirected() {

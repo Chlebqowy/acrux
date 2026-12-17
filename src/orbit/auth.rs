@@ -83,7 +83,7 @@ impl Default for AuthManager {
 impl AuthManager {
     /// Fast, non-blocking auth status check using env vars, credential files, and cached probes.
     pub fn status(&self) -> Value {
-        let home = dirs::home_dir().unwrap_or_default();
+        let home = crate::storage::home().unwrap_or_default();
         check_auth_status_at(
             &home,
             AuthCache::get(&self.cache.claude),
