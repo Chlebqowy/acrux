@@ -967,11 +967,15 @@ async fn run_ws_session(
                                     .get("cancelled")
                                     .and_then(Value::as_bool)
                                     .unwrap_or(false);
-                                let answers = msg.get("answers").and_then(Value::as_object).map(|map| {
+                                let answers = msg.get("answers").and_then(Value::as_object).and_then(|map| {
                                     map.iter()
-                                        .filter_map(|(q, a)| Some((q.clone(), vec![a.as_str()?.to_string()])))
-                                        .collect()
+                                        .map(|(q, a)| Some((q.clone(), vec![a.as_str()?.to_string()])))
+                                        .collect::<Option<_>>()
                                 });
+                                if msg.get("answers").is_some() && answers.is_none() {
+                                    reply(json!({ "type": "permission:ack", "ok": false }));
+                                    continue;
+                                }
                                 let (result, rx) = oneshot::channel();
                                 cmd_tx.send(RemoteCommand::PermissionRespond {
                                     result,

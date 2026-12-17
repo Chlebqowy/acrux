@@ -22,10 +22,7 @@ pub(crate) fn respond(
     let chosen = match reply {
         Reply::Cancel => None,
         Reply::Answers(picks) => {
-            if questions.is_empty() || picks.len() != questions.len() || !questions.iter().all(|q| {
-                picks.iter().any(|(name, labels)| name == &q.question && !labels.is_empty()
-                    && labels.iter().all(|l| !l.trim().is_empty()))
-            }) {
+            if !question::valid_answers(&questions, picks) {
                 return None;
             }
             input = question::answered_input(&req.raw_input, picks).into();

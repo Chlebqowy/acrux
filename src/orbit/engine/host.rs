@@ -431,7 +431,7 @@ pub(crate) async fn handle_remote_command(
         } => {
             let response = match (cancelled, answers.as_ref(), option_id.as_deref()) {
                 (true, _, _) => Some(Reply::Cancel),
-                (false, Some(picks), _) => Some(Reply::Answers(picks)),
+                (false, Some(picks), Some("answer")) => Some(Reply::Answers(picks)),
                 (false, None, Some(id)) => Some(Reply::Option(id)),
                 _ => None,
             };

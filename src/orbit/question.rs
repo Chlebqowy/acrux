@@ -28,6 +28,42 @@ pub struct Choice {
 /// Question text and the labels picked for it.
 pub type Answers = Vec<(String, Vec<String>)>;
 
+impl Question {
+    fn accepts(&self, labels: &[String]) -> bool {
+        if labels.is_empty() || (!self.multi_select && labels.len() != 1) {
+            return false;
+        }
+        let offered = |label: &str| !label.trim().is_empty() && self.options.iter().any(|o| o.label == label);
+        if labels.iter().all(|label| offered(label)) {
+            return true;
+        }
+        // Orbit sends multi-select as one string. A label can itself contain ", ",
+        // so match whole offered labels at each possible boundary instead of splitting.
+        if !self.multi_select || labels.len() != 1 { return false; }
+        let joined = &labels[0];
+        let mut starts = std::collections::BTreeSet::from([0]);
+        while let Some(start) = starts.pop_first() {
+            let rest = &joined[start..];
+            if offered(rest) { return true; }
+            for option in &self.options {
+                if !option.label.trim().is_empty()
+                    && let Some(next) = rest.strip_prefix(&option.label).and_then(|s| s.strip_prefix(", "))
+                {
+                    starts.insert(joined.len() - next.len());
+                }
+            }
+        }
+        false
+    }
+}
+
+pub(super) fn valid_answers(questions: &[Question], picks: &Answers) -> bool {
+    !questions.is_empty() && picks.len() == questions.len() && questions.iter().all(|q| {
+        let mut answers = picks.iter().filter(|(name, _)| *name == q.question);
+        answers.next().is_some_and(|(_, labels)| q.accepts(labels)) && answers.next().is_none()
+    })
+}
+
 /// The questions of a request that is answered with `answers`; empty for anything else.
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
     if !matches!(req.title.as_str(), "AskUserQuestion" | CLAUDE_TITLE) {
@@ -86,6 +122,22 @@ mod tests {
             raw_input: r#"{"questions":[{"question":"Which?","multiSelect":true,"options":[{"label":"A"}]}]}"#.to_owned(),
             options: Vec::new(),
         }
+    }
+
+    #[test]
+    fn only_offered_answers_are_accepted_locally_and_from_orbit() {
+        let mut qs = questions(&request("AskUserQuestion"));
+        qs[0].options.push(Choice { label: "B, C".into(), ..Choice::default() });
+        let answer = |labels: &[&str]| vec![("Which?".into(), labels.iter().map(|s| s.to_string()).collect())];
+        assert!(valid_answers(&qs, &answer(&["A", "B, C"])));
+        assert!(valid_answers(&qs, &answer(&["A, B, C"])));
+        assert!(!valid_answers(&qs, &answer(&["A, B"])));
+        assert!(!valid_answers(&qs, &answer(&["other"])));
+        assert!(!valid_answers(&qs, &answer(&[])));
+        qs[0].multi_select = false;
+        assert!(valid_answers(&qs, &answer(&["B, C"])));
+        assert!(!valid_answers(&qs, &answer(&["A, B, C"])));
+        assert!(!valid_answers(&qs, &answer(&["A", "B, C"])));
     }
 
     #[test]
