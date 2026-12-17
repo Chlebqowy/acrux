@@ -78,7 +78,7 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         .iter()
         .map(|m| json!({
             "modelId": m.id, "id": m.id, "name": m.name, "description": m.description,
-            "efforts": m.efforts, "restricted": m.restricted,
+            "efforts": m.efforts, "restricted": m.restricted, "images": m.images,
         }))
         .collect();
     let pending_permissions = state.pending_permission.iter().map(permission_json).collect();

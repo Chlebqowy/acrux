@@ -18,6 +18,8 @@ pub enum DemoScenario {
     OutOfTokens,
     /// Driving a linked computer.
     Peer,
+    /// Images in a prompt, in a reply and attached to the draft.
+    Images,
 }
 
 impl DemoScenario {
@@ -31,6 +33,7 @@ impl DemoScenario {
             "error" => Some(Self::Error),
             "out-of-tokens" | "tokens" | "limit" => Some(Self::OutOfTokens),
             "peer" => Some(Self::Peer),
+            "images" => Some(Self::Images),
             _ => None,
         }
     }
@@ -131,6 +134,7 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
 
     match scenario {
         DemoScenario::Peer => link_peer(state),
+        DemoScenario::Images => show_images(state),
         DemoScenario::Empty => {
             if state.new_session_settings.is_none() {
                 state.sessions.truncate(1);
@@ -233,6 +237,30 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
                 ],
             });
         }
+    }
+}
+
+fn show_images(state: &mut AppState) {
+    state.used_tokens = 9_800;
+    for (text, markdown) in [
+        (
+            "Make the sky warmer, like this photo.\n\n![tall photo.jpg](</demo/tall photo.jpg>)",
+            "Here is the new sky:\n\n![Sunset over the lake](out/sunset.png)\n\nThe horizon is 12% warmer and the sun a little larger.",
+        ),
+        (
+            "![sketch.png](/demo/sketch.png)\n![missing.png](/demo/missing.png)",
+            "The sketch is clear. I couldn't find the second one:\n\n![Second sketch](/demo/missing.png)\n\nThis one is still on its way:\n\n![Draft](/demo/loading.png)",
+        ),
+    ] {
+        state.items.push(StreamItem::User { text: text.to_owned(), timestamp: "21:40".to_owned(), delivered: true });
+        state.items.push(StreamItem::Assistant {
+            thought: String::new().into(),
+            thought_expanded: false,
+            thought_seconds: None,
+            markdown: markdown.to_owned().into(),
+            streaming: false,
+            elapsed_secs: Some(8.0),
+        });
     }
 }
 

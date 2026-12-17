@@ -260,7 +260,7 @@ fn parse_claude_row(
             Some(Value::String(text)) => {
                 let clean = crate::orbit::title::strip_injected_instruction(text);
                 if !is_sidechain && parent_id.is_none() && !clean.trim().is_empty() && !is_injected(clean) {
-                    out.push(AcpEvent::UserMessageChunk(clean.to_owned()));
+                    out.push(AcpEvent::UserMessageChunk(super::images::restore(clean)));
                 }
             }
             Some(Value::Array(blocks)) => {
@@ -314,7 +314,7 @@ fn parse_claude_row(
                     let joined = user_texts.join("\n\n");
                     let clean = crate::orbit::title::strip_injected_instruction(&joined);
                     if !clean.trim().is_empty() && !is_injected(clean) {
-                        out.push(AcpEvent::UserMessageChunk(clean.to_owned()));
+                        out.push(AcpEvent::UserMessageChunk(super::images::restore(clean)));
                     }
                 }
             }
@@ -342,6 +342,8 @@ fn parse_codex_row(row: &Value, out: &mut Vec<AcpEvent>) {
                         matches!(block.get("type")?.as_str()?, "text" | "input_text" | "output_text")
                             .then(|| block.get("text")?.as_str())
                             .flatten()
+                            // Codex's own labels around an attached image.
+                            .filter(|text| !text.starts_with("<image name=") && *text != "</image>")
                     })
                     .collect::<Vec<_>>()
                     .join("\n\n"),
@@ -354,7 +356,7 @@ fn parse_codex_row(row: &Value, out: &mut Vec<AcpEvent>) {
                 Some("user") => {
                     let clean = crate::orbit::title::strip_injected_instruction(&text);
                     if !clean.trim().is_empty() && !is_injected(clean) {
-                        out.push(AcpEvent::UserMessageChunk(clean.to_owned()));
+                        out.push(AcpEvent::UserMessageChunk(super::images::restore(clean)));
                     }
                 }
                 Some("assistant") => {
@@ -690,7 +692,7 @@ fn parse_agy_row(
             let Some(raw) = row.get("content").and_then(Value::as_str) else { return };
             let text = strip_user_request_tags(raw);
             if !text.is_empty() && !is_injected(text) {
-                out.push(AcpEvent::UserMessageChunk(text.to_string()));
+                out.push(AcpEvent::UserMessageChunk(super::images::restore(text)));
             }
         }
         "PLANNER_RESPONSE" => {

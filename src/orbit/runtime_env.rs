@@ -41,6 +41,8 @@ Acrux intercepts the following commands before they reach the agent:
 
 - **Markdown rendering**: Chat messages render headings, lists, tables, blockquotes, inline code, and syntax-highlighted fenced code blocks natively.
 - **Touched files list**: Files read, written, edited, or linked via `file://` URLs appear in a collapsible file list below your message. Files modified by shell commands inside the workspace are also detected automatically (up to 30 per turn).
+- **Images**: `![alt](/absolute/path.png)` on a line of its own shows a PNG, JPEG, GIF (first frame) or WebP file of this computer; not inside a table or a link. Images Codex generates are added to its reply by Acrux, so don't embed them again. Images on the web stay links: download the file to show it.
+- **Image input**: Users attach images with `/image [path]`, the composer's image button, Ctrl+V or by dropping files. You get the image itself if your model takes images, and its path as `[Attached image: /path]`.
 - **Built-in Tabs**: Acrux has native **Agent**, **Editor** (visual + hex), **Files**, **Terminal**, **Usage**, and **App** tabs.
 
 ## Interactive Turns & Approvals
@@ -114,7 +116,7 @@ pub fn runtime_note() -> String {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| CAPABILITIES_FILENAME.to_owned());
     format!(
-        "[Acrux runtime] You are running inside Acrux (desktop agent UI). Acrux intercepts these client commands: /cd <path>, /rename <title>, /new, /resume, /clear, /halt, /theme, /backend, /model, /mode, /auto, /manual, /accept-edits, /effort, /skills, /editor, /files, /terminal, /usage, /changes, /cloud, /sync, /settings, /reconnect. For full Acrux capabilities (file links, Markdown preview, editor/terminal integration, environment), read {path_str}."
+        "[Acrux runtime] You are running inside Acrux (desktop agent UI). Acrux intercepts these client commands: /cd <path>, /rename <title>, /new, /resume, /clear, /halt, /theme, /backend, /model, /mode, /auto, /manual, /accept-edits, /effort, /skills, /editor, /files, /terminal, /usage, /changes, /cloud, /sync, /settings, /reconnect. Show images in chat with ![alt](/absolute/path). For full Acrux capabilities (file links, Markdown preview, editor/terminal integration, environment), read {path_str}."
     )
 }
 

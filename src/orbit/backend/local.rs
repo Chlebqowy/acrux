@@ -451,6 +451,7 @@ impl LocalClient {
             let _ = tx.send(AcpEvent::LocalStatus(format!("Starting {model}…")));
             let mut msgs = earlier;
             msgs.push(json!({ "role": "user", "content": prompt_text }));
+            attach_images(&mut msgs, takes_images(&ollama_addr, &model).await);
             let mut full_msgs = vec![json!({
                 "role": "system",
                 "content": LOCAL_SYSTEM_PROMPT
@@ -499,6 +500,70 @@ impl LocalClient {
         }
         Ok(())
     }
+}
+
+/// Whether an Ollama model sees images, asked once per model.
+async fn takes_images(addr: &str, model: &str) -> bool {
+    static KNOWN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+    let known = || KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, vision)) = known().iter().find(|(name, _)| name == model) {
+        return *vision;
+    }
+    let ask = async {
+        let mut stream = post_ollama(addr, "/api/show", &json!({ "model": model }).to_string()).await.ok()?;
+        let mut reply = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut reply).await.ok()?;
+        shows_vision(&reply)
+    };
+    let vision = tokio::time::timeout(std::time::Duration::from_secs(3), ask).await.ok().flatten();
+    if let Some(vision) = vision {
+        known().push((model.to_owned(), vision));
+    }
+    vision.unwrap_or(false)
+}
+
+/// Ollama's HTTP reply to `/api/show`; `None` if it isn't one.
+fn shows_vision(reply: &[u8]) -> Option<bool> {
+    let split = reply.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let body: Value = serde_json::from_slice(&reply[split + 4..]).ok()?;
+    body.get("error").is_none().then(|| body["capabilities"].as_array().is_some_and(|c| c.iter().any(|c| c == "vision")))
+}
+
+/// Turns the images of the user's messages into Ollama's `images`, the latest few of them, for a
+/// model with `vision`; the text names the files either way.
+fn attach_images(messages: &mut [Value], vision: bool) {
+    let mut left = if vision { 4 } else { 0 };
+    for message in messages.iter_mut().rev().filter(|m| m["role"] == "user") {
+        let (text, images) = crate::orbit::images::prompt(message["content"].as_str().unwrap_or_default());
+        message["content"] = json!(text);
+        let data: Vec<String> = images.iter().take(left).map(crate::orbit::images::Image::base64).collect();
+        left -= data.len();
+        if !data.is_empty() {
+            message["images"] = json!(data);
+        }
+    }
+}
+
+#[test]
+fn local_models_with_vision_get_the_latest_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.png");
+    image::RgbImage::new(4, 4).save(&file).unwrap();
+    let content = format!("See ![a]({})", file.display());
+    let history = vec![json!({ "role": "user", "content": content }), json!({ "role": "assistant", "content": content })];
+    let mut seen = history.clone();
+    attach_images(&mut seen, true);
+    assert_eq!(seen[0]["content"], format!("See [Attached image: {}]", file.display()));
+    assert_eq!(seen[0]["images"].as_array().unwrap().len(), 1);
+    assert_eq!(seen[1], history[1]);
+    let mut blind = history;
+    attach_images(&mut blind, false);
+    assert!(blind[0].get("images").is_none());
+
+    let reply = |body: &str| shows_vision(format!("HTTP/1.0 200 OK\r\nA: b\r\n\r\n{body}").as_bytes());
+    assert_eq!(reply(r#"{"capabilities":["completion","vision"]}"#), Some(true));
+    assert_eq!(reply(r#"{"capabilities":["completion"]}"#), Some(false));
+    assert_eq!(reply(r#"{"error":"model not found"}"#), None);
 }
 
 async fn stream_ollama_chat(
@@ -601,6 +666,7 @@ pub fn local_default_models() -> Vec<ModelOption> {
             id: "coder".to_string(),
             name: "Qwen2.5-Coder 14B".to_string(),
             description: "Local coding model (Ollama / llama.cpp)".to_string(),
+            images: Some(false),
             ..ModelOption::default()
         },
     ]

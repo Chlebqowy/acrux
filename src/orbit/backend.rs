@@ -399,7 +399,7 @@ impl ClaudeClient {
                 let _ = log_tx.send(AcpEvent::RawLog(RawLogEntry {
                     timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                     direction: RawDirection::Tx,
-                    payload: line.clone(),
+                    payload: super::acp::log_payload(&line),
                 }));
                 if writer.write_all(line.as_bytes()).await.is_err() {
                     break;
@@ -511,7 +511,7 @@ impl ClaudeClient {
                 let _ = out_tx.send(AcpEvent::RawLog(RawLogEntry {
                     timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                     direction: RawDirection::Rx,
-                    payload: trimmed.to_string(),
+                    payload: super::acp::log_payload(trimmed),
                 }));
                 if let Ok(msg) = serde_json::from_str::<Value>(trimmed) {
                     if let Some(sid) = msg.get("session_id").and_then(Value::as_str)
@@ -565,7 +565,7 @@ impl ClaudeClient {
             "type": "user",
             "message": {
                 "role": "user",
-                "content": text
+                "content": super::images::claude_content(text)
             }
         }))
     }
@@ -578,7 +578,7 @@ impl ClaudeClient {
             "uuid": uuid,
             "message": {
                 "role": "user",
-                "content": text
+                "content": super::images::claude_content(text)
             }
         }))
     }
@@ -852,6 +852,7 @@ pub fn claude_default_models() -> Vec<ModelOption> {
             description: m.description.to_string(),
             efforts: m.efforts.iter().map(|&e| e.to_string()).collect(),
             restricted: m.restricted,
+            images: None,
         })
         .collect()
 }
@@ -933,6 +934,7 @@ pub fn merge_claude_models(api_models: &[ModelOption], live: &[Value]) -> Vec<Mo
                     description: description.to_string(),
                     efforts,
                     restricted: false,
+                images: None,
                 });
             }
             continue;
@@ -951,6 +953,7 @@ pub fn merge_claude_models(api_models: &[ModelOption], live: &[Value]) -> Vec<Mo
             description: description.to_string(),
             efforts,
             restricted: false,
+                images: None,
         });
     }
 
@@ -1200,7 +1203,7 @@ fn dispatch_claude_message(
                                 if let Some(s) = c.as_str() {
                                     s.to_string()
                                 } else {
-                                    c.to_string()
+                                    super::images::strip_data(c).to_string()
                                 }
                             })
                             .unwrap_or_default();
@@ -1682,7 +1685,7 @@ impl CodexClient {
         let tid_arc = Arc::clone(&self.thread_id);
         let existing_tid = tid_arc.lock().await.clone();
         let tx = self.events_tx.clone();
-        let prompt = text.to_string();
+        let (prompt, images) = super::images::prompt(text);
 
         let handle = tokio::spawn(async move {
             let sandbox_mode = modes::map_codex_sandbox_mode(&mode);
@@ -1707,7 +1710,11 @@ impl CodexClient {
             if sandbox_mode == "danger-full-access" {
                 cmd.args(["-c", "tools.web_search=true"]);
             }
-            cmd.arg(&prompt)
+            for image in &images {
+                cmd.arg(format!("--image={}", image.path.display()));
+            }
+            // `--image` takes several values: without this the prompt would be one.
+            cmd.args(["--", &prompt])
                 .current_dir(&cwd)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -1725,6 +1732,7 @@ impl CodexClient {
                 payload: format!("{bin} exec --sandbox {sandbox_mode} --json{model_flag} \"{prompt}\""),
             }));
 
+            let started = std::time::SystemTime::now();
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
@@ -1754,8 +1762,9 @@ impl CodexClient {
                 });
             }
 
+            let mut reply = String::new();
             let stream_result = match child.stdout.take() {
-                Some(stdout) => read_codex_turn(BufReader::new(stdout), &tid_arc, &tx).await,
+                Some(stdout) => read_codex_turn(BufReader::new(stdout), &tid_arc, &tx, &mut reply).await,
                 None => Err(anyhow::anyhow!("Missing Codex stdout")),
             };
             let exit_result = child
@@ -1766,6 +1775,11 @@ impl CodexClient {
                     anyhow::ensure!(status.success(), "Codex exited with {status}");
                     Ok(())
                 });
+            let thread = tid_arc.lock().await.clone().unwrap_or_default();
+            for file in super::images::codex_generated(&thread, started, &reply, cwd.as_ref()) {
+                let image = super::images::markdown("Generated image", &file.to_string_lossy());
+                let _ = tx.send(AcpEvent::AgentMessageChunk(format!("\n\n{image}\n\n")));
+            }
             let stop_reason = if let Err(failure) = stream_result.and(exit_result) {
                 let _ = tx.send(AcpEvent::RpcError {
                     context: "codex".to_string(),
@@ -1791,6 +1805,7 @@ async fn read_codex_turn(
     stdout: impl tokio::io::AsyncBufRead + Unpin,
     tid_arc: &Arc<Mutex<Option<String>>>,
     tx: &mpsc::UnboundedSender<AcpEvent>,
+    reply: &mut String,
 ) -> Result<()> {
     let mut reader = stdout.lines();
     let mut turn_completed = false;
@@ -1826,7 +1841,13 @@ async fn read_codex_turn(
                     last_error = Some(message.to_owned());
                 }
             }
-            _ => dispatch_codex_event(&value, tid_arc, tx).await,
+            _ => {
+                if value["type"] == "item.completed" && value["item"]["type"] == "agent_message" {
+                    reply.push_str(value["item"]["text"].as_str().unwrap_or_default());
+                    reply.push('\n');
+                }
+                dispatch_codex_event(&value, tid_arc, tx).await;
+            }
         }
     }
     if let Some(message) = turn_failure {
@@ -1978,6 +1999,7 @@ fn parse_codex_models(bytes: &[u8]) -> Result<Vec<ModelOption>> {
             description: row["description"].as_str().unwrap_or_default().to_owned(),
             efforts: row["supported_reasoning_levels"].as_array().into_iter().flatten()
                 .filter_map(|level| level["effort"].as_str().map(str::to_owned)).collect(),
+            images: row["input_modalities"].as_array().map(|kinds| kinds.iter().any(|kind| kind == "image")),
             ..Default::default()
         })
     }).collect())
@@ -2120,7 +2142,7 @@ mod codex_turn_tests {
     fn codex_catalog_preserves_visible_models_and_efforts() {
         let catalog = br#"{"models":[
             {"slug":"new-astra","display_name":"New Astra","visibility":"list",
-             "supported_reasoning_levels":[{"effort":"high"}]},
+             "supported_reasoning_levels":[{"effort":"high"}],"input_modalities":["text"]},
             {"slug":"internal","visibility":"hide"},
             {"slug":"another","visibility":"list"}
         ]}"#;
@@ -2129,6 +2151,7 @@ mod codex_turn_tests {
         assert_eq!(models[0].name, "New Astra");
         assert_eq!(models[0].efforts, ["high"]);
         assert_eq!(models[1].id, "another");
+        assert_eq!((models[0].images, models[1].images), (Some(false), None));
         assert!(parse_codex_models(br#"{"models":[]}"#).unwrap().is_empty());
         assert!(parse_codex_models(b"{}").is_err());
         assert!(parse_codex_models(b"invalid").is_err());
@@ -2142,7 +2165,7 @@ mod codex_turn_tests {
 {"type":"turn.completed"}
 "#;
         let (tx, mut rx) = mpsc::unbounded_channel();
-        read_codex_turn(output.as_bytes(), &Arc::new(Mutex::new(None)), &tx).await.unwrap();
+        read_codex_turn(output.as_bytes(), &Arc::new(Mutex::new(None)), &tx, &mut String::new()).await.unwrap();
 
         let mut reply = None;
         while let Ok(event) = rx.try_recv() {
@@ -2163,7 +2186,7 @@ mod codex_turn_tests {
             (r#"{"type":"turn.failed","error":{"message":"Request rejected"}}"#, "Request rejected"),
         ] {
             let (tx, _rx) = mpsc::unbounded_channel();
-            let error = read_codex_turn(output.as_bytes(), &Arc::new(Mutex::new(None)), &tx)
+            let error = read_codex_turn(output.as_bytes(), &Arc::new(Mutex::new(None)), &tx, &mut String::new())
                 .await
                 .unwrap_err();
             assert_eq!(error.to_string(), expected);

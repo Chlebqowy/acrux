@@ -111,6 +111,8 @@ enum PendingKind {
 struct SinkState {
     tx: Option<mpsc::UnboundedSender<AcpEvent>>,
     initialized: Option<(String, String)>,
+    /// The agent takes images in a prompt.
+    images: bool,
     backend: crate::orbit::backend::BackendKind,
 }
 
@@ -214,6 +216,7 @@ impl AcpClient {
         let sink: EventSink = Arc::new(std::sync::Mutex::new(SinkState {
             tx: events_tx,
             initialized: None,
+            images: false,
             backend,
         }));
         let alive = Arc::new(AtomicBool::new(true));
@@ -229,7 +232,7 @@ impl AcpClient {
                     AcpEvent::RawLog(RawLogEntry {
                         timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                         direction: RawDirection::Tx,
-                        payload: line.clone(),
+                        payload: log_payload(&line),
                     }),
                 );
                 if writer.write_all(line.as_bytes()).await.is_err() {
@@ -279,7 +282,7 @@ impl AcpClient {
                     AcpEvent::RawLog(RawLogEntry {
                         timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                         direction: RawDirection::Rx,
-                        payload: trimmed.to_string(),
+                        payload: log_payload(trimmed),
                     }),
                 );
 
@@ -451,11 +454,12 @@ impl AcpClient {
     }
 
     pub async fn session_prompt(&self, session_id: &str, text: &str) -> Result<()> {
+        let images = self.sink.lock().unwrap_or_else(|p| p.into_inner()).images;
         self.send_request(
             "session/prompt",
             json!({
                 "sessionId": session_id,
-                "prompt": [{ "type": "text", "text": text }]
+                "prompt": crate::orbit::images::acp_content(text, images)
             }),
             PendingKind::SessionPrompt,
         )
@@ -565,7 +569,7 @@ async fn dispatch_incoming(
                         _ => None,
                     })
                     && let Some(update) = params.get("update")
-                    && let Some(event) = super::transcript::decode(update)
+                    && let Some(event) = decode_update(update)
                 {
                     let extra_plan = extract_plan_event(update, &event);
                     history.push(event);
@@ -630,6 +634,7 @@ async fn dispatch_incoming(
                 .to_string();
             let mut guard = sink.lock().unwrap_or_else(|p| p.into_inner());
             guard.initialized = Some((agent_name.clone(), agent_version.clone()));
+            guard.images = result.pointer("/agentCapabilities/promptCapabilities/image") == Some(&Value::Bool(true));
             if let Some(tx) = guard.tx.as_ref() {
                 let _ = tx.send(AcpEvent::Connected {
                     agent_name,
@@ -794,6 +799,7 @@ fn emit_session_ready(
                 efforts: m.get("efforts").and_then(Value::as_array).into_iter().flatten()
                     .filter_map(|value| value.as_str().map(str::to_owned)).collect(),
                 restricted: m.get("restricted").and_then(Value::as_bool).unwrap_or(false),
+                images: None,
             });
         }
     }
@@ -852,6 +858,29 @@ fn parse_config_models(result: &Value) -> (Vec<ModelOption>, Option<String>) {
     (models, current)
 }
 
+/// The transcript event for an agent's update; its images become files the conversation shows.
+fn decode_update(update: &Value) -> Option<AcpEvent> {
+    if update["sessionUpdate"] == "agent_message_chunk"
+        && let Some(image) = crate::orbit::images::from_acp(&update["content"])
+    {
+        return Some(AcpEvent::AgentMessageChunk(image));
+    }
+    super::transcript::decode(update).map(|event| match event {
+        AcpEvent::UserMessageChunk(text) => AcpEvent::UserMessageChunk(crate::orbit::images::restore(&text)),
+        event => event,
+    })
+}
+
+/// A raw message for the log: its start, if it carries a file.
+pub(crate) fn log_payload(line: &str) -> String {
+    const MAX: usize = 64 * 1024;
+    if line.len() <= MAX {
+        return line.to_owned();
+    }
+    let end = (0..=2048).rev().find(|&i| line.is_char_boundary(i)).unwrap_or(0);
+    format!("{}… ({} KB)", &line[..end], line.len() / 1024)
+}
+
 fn extract_plan_event(update: &Value, event: &AcpEvent) -> Option<AcpEvent> {
     let (AcpEvent::ToolCall(payload) | AcpEvent::ToolCallUpdate(payload)) = event else {
         return None;
@@ -869,7 +898,7 @@ fn handle_session_update(params: &Value, events_tx: &mpsc::UnboundedSender<AcpEv
     let Some(update) = params.get("update") else {
         return;
     };
-    if let Some(event) = super::transcript::decode(update) {
+    if let Some(event) = decode_update(update) {
         let extra_plan = extract_plan_event(update, &event);
         let _ = events_tx.send(event);
         if let Some(plan) = extra_plan {

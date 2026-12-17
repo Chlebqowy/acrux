@@ -36,6 +36,7 @@ use super::typography::{BODY, CONTROL, Ink, META, TITLE};
 use super::widgets::{Btn, focus_ring, xs_button, xs_width};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::core::Cmd;
+use crate::orbit::images;
 use crate::orbit::state::{AppState, StreamItem, ToolCallRecord};
 use crate::orbit::theme::contrast_ratio;
 
@@ -382,8 +383,23 @@ pub fn show_user_bubble(ui: &mut Ui, text: &str, t: &Tokens, interactive: bool) 
     }
 }
 
+/// A prompt: its attached images (mobile `chat.rs:show_user_message`), then its text's bubble.
 fn show_user_message(ui: &mut Ui, text: &str, t: &Tokens) {
-    show_user_bubble(ui, text, t, true);
+    let (text, images) = images::split(text);
+    if !images.is_empty() {
+        let align = if t.surface.bubble_align == BubbleAlign::Right { Align::Max } else { Align::Min };
+        ui.with_layout(egui::Layout::top_down(align), |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for (alt, path) in &images {
+                super::images::show(ui, t, alt, path);
+            }
+        });
+        if text.is_empty() {
+            return;
+        }
+        ui.add_space((8.0 - ui.spacing().item_spacing.y).max(0.0));
+    }
+    show_user_bubble(ui, &text, t, true);
 }
 
 /// Who an agent message is from: the tab's agent, or `System` for a turn of notes only.
@@ -488,7 +504,7 @@ fn part_ui(
 ) -> bool {
     if let (Kind::Prompt, StreamItem::User { text, delivered, .. }) = (part.kind, &s.items[part.item]) {
         if folded {
-            let first = format!("{} …", text.lines().next().unwrap_or_default());
+            let first = format!("{} …", images::summary(text).lines().next().unwrap_or_default());
             let color = if *delivered { t.ink(Ink::Accent) } else { t.ink(Ink::Muted) };
             return fold_line(ui, fold_id, &first, false, color);
         }
@@ -764,6 +780,8 @@ fn stream_parts(
         h.finish()
     };
 
+    let images_rev = super::images::revision(ui.ctx());
+
     for (turn_idx, turn) in turns.iter().enumerate() {
         let mut cursor_in_turn = false;
         let mut folded = std::collections::hash_map::DefaultHasher::new();
@@ -781,7 +799,7 @@ fn stream_parts(
         let top = ui.cursor().top();
         let height_key = HeightKey {
             content_hash, width: avail_w_q, defaults: fold_key, dark: t.dark,
-            folded: folded.finish(), guides: guide_sig,
+            folded: folded.finish(), guides: guide_sig, images: images_rev,
         };
         let is_live = (turn_idx == last_turn && s.turn_active) || (reading_mode && cursor_in_turn) || (cursor_in_turn && reading.select.is_some());
 

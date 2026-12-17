@@ -98,6 +98,8 @@ icons! {
     Shell => "shell", 16;
     /// Arrow leaving a box (open in another app).
     External => "external", 16;
+    /// Picture frame (attach and show images).
+    Image => "image", 16;
     /// Acrux: a panel with a side column (show / hide the sidebar).
     Sidebar => "sidebar", 16;
     /// Acrux: bars on a baseline (the usage view).

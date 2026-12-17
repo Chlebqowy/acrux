@@ -97,6 +97,21 @@ pub(super) fn copy_reply(acrux: &mut Acrux) {
     }
 }
 
+/// Opens the conversation's latest image, a reply's or a prompt's.
+pub(super) fn open_image(acrux: &mut Acrux) {
+    let found = acrux.active_state().and_then(|s| {
+        s.items.iter().rev().find_map(|item| match item {
+            StreamItem::Assistant { markdown, .. } => crate::ui::markdown::last_image(markdown),
+            StreamItem::User { text, .. } => crate::orbit::images::split(text).1.pop().map(|(_, path)| path),
+            _ => None,
+        })
+    });
+    match found {
+        Some(path) => crate::ui::images::open(&acrux.ctx, &path),
+        None => acrux.set_toast("No image in this conversation yet"),
+    }
+}
+
 pub(super) fn permission(acrux: &mut Acrux, kinds: [&'static str; 2]) {
     if let Some(req) = acrux.active_state().as_ref().and_then(|s| s.pending_permission.as_ref()) {
         // On a question, "Allow" sends the picks.

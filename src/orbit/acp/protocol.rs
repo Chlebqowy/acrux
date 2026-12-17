@@ -52,6 +52,8 @@ pub struct ModelOption {
     pub efforts: Vec<String>,
     /// True for restricted models (e.g. verified organizations only).
     pub restricted: bool,
+    /// Whether it takes images, if known.
+    pub images: Option<bool>,
 }
 
 #[derive(Debug, Clone)]

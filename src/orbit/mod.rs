@@ -21,6 +21,7 @@ pub mod direct_usage;
 pub mod direct_settings;
 pub mod engine;
 mod history;
+pub mod images;
 pub mod local_coder;
 pub mod modes;
 pub mod notify;

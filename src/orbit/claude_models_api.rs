@@ -284,6 +284,7 @@ pub(crate) fn parse_anthropic_models_json(body: &str) -> Result<Vec<ModelOption>
                 description: "Models API".to_owned(),
                 efforts: Vec::new(),
                 restricted: false,
+                images: None,
             });
         }
     }

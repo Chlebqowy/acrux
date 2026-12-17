@@ -42,11 +42,13 @@ pub struct PeerInfo {
     versions: HashMap<BackendKind, String>,
     bridge: String,
     limits: Value,
+    /// It answers `image:read` and `image:upload`.
+    pub(crate) images: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum PeerChange {
-    Hello(PeerInfo),
+    Hello(Box<PeerInfo>),
     Sessions(HashMap<String, PeerSettings>),
     Models(BackendKind, Vec<ModelOption>),
     Local(bool),
@@ -112,6 +114,7 @@ fn models(list: &Value) -> Vec<ModelOption> {
             description: text(m, &["description"]).to_owned(),
             efforts: m["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
             restricted: m["restricted"].as_bool().unwrap_or(false),
+            images: m["images"].as_bool(),
         })
     }).collect()
 }
@@ -161,6 +164,7 @@ pub(super) fn parse(msg: &Value) -> PeerInfo {
         versions,
         bridge,
         limits: msg["usageLimits"].clone(),
+        images: msg["features"].as_array().is_some_and(|f| f.iter().any(|f| f == "images")),
     }
 }
 
@@ -236,7 +240,7 @@ impl AppState {
             PeerChange::Notice(message) => return self.set_toast(message),
             PeerChange::Hello(info) => {
                 merge_limits(&mut self.limits, &info.limits);
-                self.peer = info;
+                self.peer = *info;
                 self.connection = ConnectionState::Connected;
                 if self.session_id.is_none() {
                     if self.peer.available.get(&self.backend) == Some(&false)

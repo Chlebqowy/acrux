@@ -13,6 +13,7 @@ pub(super) struct HeightKey {
     pub dark: bool,
     pub folded: u64,
     pub guides: u64,
+    pub images: u64,
 }
 
 /// Cached per-turn derived structures (tool partition + extracted file touches with Myers diffs).

@@ -94,7 +94,8 @@ fn models(provider: ApiProvider, settings: &DirectApiSettings) -> Vec<ModelOptio
     for (id, name) in presets.chain(fetched).chain([(current.clone(), current)]) {
         if !id.is_empty() && !out.iter().any(|m| m.id == id) {
             let description = "Direct API".to_owned();
-            out.push(ModelOption { id, name, description, ..ModelOption::default() });
+            // The chats are text only.
+            out.push(ModelOption { id, name, description, images: Some(false), ..ModelOption::default() });
         }
     }
     out

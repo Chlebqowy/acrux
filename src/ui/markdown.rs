@@ -1,7 +1,8 @@
 //! Markdown and fenced code for the conversation, copied from Orbit mobile
 //! (`agy-pocket/android-egui/src/markdown.rs`) onto Acrux's tokens and egui's own label
-//! selection. Raw HTML, images and local file links are shown as text; only a click on an
-//! HTTP(S) link opens a browser.
+//! selection. Raw HTML and local file links are shown as text; only a click on an HTTP(S) link
+//! opens a browser. Images on the agent's computer are shown (`ui::images`); images on the web
+//! become links.
 
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -21,6 +22,7 @@ use super::typography::{BODY, BODY_HEADING, BODY_STRONG, CODE, CODE_INLINE, COMM
 pub enum Block {
     Text { job: LayoutJob, links: Vec<Link>, top_gap: f32, quote: bool },
     Code { language: String, raw: String, job: LayoutJob },
+    Image { alt: String, src: String },
     Rule,
 }
 
@@ -76,6 +78,23 @@ impl<'a> Document<'a> {
         }
     }
 
+    /// A picture of its own, or its description where one can't go (a link, a table, inline data).
+    fn image(&mut self, src: String, alt: String, in_table: bool) {
+        if web_link(&src) && self.link.is_none() {
+            let start = self.job.text.chars().count();
+            self.link = Some((start, src));
+            self.text(if alt.is_empty() { "image" } else { &alt }, false);
+            if let Some((start, url)) = self.link.take() {
+                self.links.push(Link { chars: start..self.job.text.chars().count(), url });
+            }
+        } else if src.is_empty() || src.starts_with("data:") || web_link(&src) || self.link.is_some() || in_table {
+            self.text(&alt, false);
+        } else {
+            self.flush();
+            self.blocks.push(Block::Image { alt, src });
+        }
+    }
+
     fn marker(&mut self, text: &str) {
         self.job.append(text, 0.0, BODY_STRONG.format(self.t.ramp_ink[1]));
     }
@@ -119,6 +138,8 @@ impl<'a> Document<'a> {
 pub fn parse(source: &str, highlight: bool, t: &Tokens) -> Vec<Block> {
     let mut doc = Document::new(t);
     let mut code: Option<(String, String)> = None;
+    let mut image: Option<(String, String)> = None;
+    let mut in_table = false;
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     for event in Parser::new_ext(source, options) {
         if let Some((_, raw)) = &mut code {
@@ -134,7 +155,23 @@ pub fn parse(source: &str, highlight: bool, t: &Tokens) -> Vec<Block> {
             }
             continue;
         }
+        if let Some((_, alt)) = &mut image {
+            match event {
+                Event::End(TagEnd::Image) => {
+                    if let Some((src, alt)) = image.take() {
+                        doc.image(src, alt, in_table);
+                    }
+                }
+                Event::Text(text) | Event::Code(text) => alt.push_str(&text),
+                Event::SoftBreak | Event::HardBreak => alt.push(' '),
+                _ => {}
+            }
+            continue;
+        }
         match event {
+            Event::Start(Tag::Image { dest_url, .. }) => image = Some((dest_url.into_string(), String::new())),
+            Event::Start(Tag::Table(_)) => in_table = true,
+            Event::End(TagEnd::Table) => in_table = false,
             Event::Start(Tag::Heading { level, .. }) => {
                 doc.flush();
                 doc.heading_level = Some(level as u8);
@@ -208,6 +245,25 @@ pub fn parse(source: &str, highlight: bool, t: &Tokens) -> Vec<Block> {
     }
     doc.flush();
     doc.blocks
+}
+
+/// The path of the last image [`show`] draws for `source`.
+pub fn last_image(source: &str) -> Option<String> {
+    if !source.contains("![") {
+        return None;
+    }
+    let (mut found, mut inside) = (None, 0);
+    for event in Parser::new_ext(source, Options::ENABLE_TABLES) {
+        match event {
+            Event::Start(Tag::Table(_) | Tag::Link { .. }) => inside += 1,
+            Event::End(TagEnd::Table | TagEnd::Link) => inside -= 1,
+            Event::Start(Tag::Image { dest_url, .. }) if inside == 0 && !web_link(&dest_url) && !dest_url.starts_with("data:") => {
+                found = Some(dest_url.into_string());
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 fn web_link(url: &str) -> bool {
@@ -333,6 +389,9 @@ pub fn show_avoiding(ui: &mut Ui, source: &str, highlight: bool, t: &Tokens, gui
             Block::Code { language, raw, job } => {
                 super::stream::avoid_guide(ui, guide_cards, |ui| show_code_block(ui, language, raw, job, t, doc_hash));
             }
+            Block::Image { alt, src } => {
+                super::stream::avoid_guide(ui, guide_cards, |ui| super::images::show(ui, t, alt, src));
+            }
             Block::Rule => {
                 super::stream::avoid_guide(ui, guide_cards, |ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
@@ -439,6 +498,24 @@ mod tests {
         assert_eq!(raw, "fn main() { let count = 3; }\n");
         assert_eq!(job.text, *raw);
         assert!(job.sections.windows(2).any(|pair| pair[0].format.color != pair[1].format.color));
+    }
+
+    #[test]
+    fn local_images_are_blocks_and_web_images_are_links() {
+        let t = tokens();
+        let blocks = parse("Before ![a *b*](</tmp/a b.png>) after\n\n![web](https://e.com/x.png) ![](data:image/png;base64,AA)", false, &t);
+        let [Block::Text { .. }, Block::Image { alt, src }, Block::Text { .. }, Block::Text { job, links, .. }] = blocks.as_slice() else {
+            panic!("expected text, image, text, link")
+        };
+        assert_eq!((alt.as_str(), src.as_str()), ("a b", "/tmp/a b.png"));
+        assert_eq!(job.text, "web ");
+        assert_eq!(links[0].url, "https://e.com/x.png");
+        // Where a picture can't go, its description stays.
+        for source in ["[![badge](x.png)](https://e.com)", "| a |\n|---|\n| ![badge](x.png) |"] {
+            assert!(parse(source, false, &t).iter().any(|b| matches!(b, Block::Text { job, .. } if job.text == "badge")), "{source}");
+        }
+        assert_eq!(last_image("![a](/a.png)\n\n![b](b.png) end").as_deref(), Some("b.png"));
+        assert_eq!(last_image("none"), None);
     }
 
     #[test]

@@ -26,7 +26,8 @@ pub mod peers;
 pub(crate) mod diagnostics;
 mod config_repo;
 mod editor_info;
-mod files;
+pub(super) mod files;
+mod images;
 pub mod hello;
 pub mod link;
 mod link_demo;
@@ -610,7 +611,8 @@ async fn run_ws_session(
             // Prompts sent during a turn queue (and can be edited) here; shells are keyed by
             // `shellId` in `remote/pty.rs`, so a phone may open as many as it likes.
             "promptQueue": true,
-            "multipleShells": cfg!(not(target_os = "android"))
+            "multipleShells": cfg!(not(target_os = "android")),
+            "features": ["images"]
         });
         // Lets the phone offer Bash beside another default shell (`server.mjs` sends '' on Windows).
         #[cfg(all(not(windows), not(target_os = "android")))]
@@ -1007,6 +1009,12 @@ async fn run_ws_session(
                                 let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
                                 reply(skills_list::reply(&msg, &workspace));
                             }
+                            "image:read" | "image:upload" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let msg = msg.clone();
+                                let done = tokio::task::spawn_blocking(move || images::reply(&msg, &workspace)).await;
+                                reply(done.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
+                            }
                             "session:history" => {
                                 let s = snapshot.lock().await.clone();
                                 reply(json!({
@@ -1286,8 +1294,8 @@ async fn read_ws_frame<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Resul
         reader.read_exact(&mut ext).await?;
         len = u64::from_be_bytes(ext);
     }
-    // 8 MB cap allows 4 MB binary file writes after base64 + JSON framing.
-    if len > 8 * 1024 * 1024 {
+    // Holds an image of `images::WIRE_MAX` after base64 + JSON framing.
+    if len > 16 * 1024 * 1024 {
         return Ok(Some(WsFrame::Close));
     }
     let mask_key = if masked {
@@ -1739,7 +1747,7 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
         "bridge:hello" => {
             let rows = msg.get("sessions").and_then(Value::as_array);
             let sessions: Vec<_> = rows.into_iter().flatten().filter_map(phone_session).collect();
-            send_peer(tx, hello::PeerChange::Hello(hello::parse(msg)));
+            send_peer(tx, hello::PeerChange::Hello(Box::new(hello::parse(msg))));
             if let Some(first) = sessions.first() {
                 let _ = tx.send(AcpEvent::PeerCreated(first.clone()));
                 let _ = tx.send(AcpEvent::SessionReady {

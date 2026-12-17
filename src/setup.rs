@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, app_tab, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, inspector, menus, mode::{self, Mode}, notices, sidebar, stream, tabs, terminal};
+use crate::ui::{Overlay, Shell, TabKind, app_tab, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, images, inspector, menus, mode::{self, Mode}, notices, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -290,10 +290,12 @@ impl Component for Body {
                         for action in conversation::keys(ui, acrux) {
                             cx.emit(action);
                         }
+                        acrux.poll_attachments(&ctx, &state);
+                        images::set_source(&ctx, acrux.image_source(&state));
                         let focus = std::mem::take(&mut acrux.focus_composer);
                         // The conversation above, the usage notice + composer at the bottom.
                         let area = ui.max_rect();
-                        let composer_layout = composer::layout(ui, area, &acrux.tabs[index].draft, &state);
+                        let composer_layout = composer::layout(ui, area, &acrux.tabs[index].draft, &acrux.tabs[index].images, &state);
                         let composer_w = composer_layout.rect.width();
                         let notice_h = acrux.usage_notice.space(ui, &state, composer_w);
                         let room = composer_layout.conversation_bottom() - area.top();
@@ -335,7 +337,9 @@ impl Component for Body {
                             acrux.set_toast("Message is no longer editable");
                         }
                         let mut cmds = stream_out.cmds;
-                        let open_file = stream_out.open_file;
+                        let open_file = stream_out.open_file.or_else(|| {
+                            images::take_open(&ctx).map(|path| stream::FileOpenRequest { path, mode: stream::FileOpenMode::Default })
+                        });
                         let composer_top = composer_layout.rect.top();
                         if !scroll_notice && !full_prompt {
                             acrux.usage_notice.draw(ui, area, composer_top, composer_w, &state, &t, &look);
@@ -432,6 +436,14 @@ impl Component for Body {
                             toast = editor::show(ui, ed, &t, frost, tab_id, demo);
                             close_tab = ed.want_close_tab;
                             open_req = ed.pending_open.take();
+                        }
+                        if let Some(path) = images::take_open(&ctx) {
+                            let linked = acrux.tabs[index].editor().is_some_and(|ed| ed.linked().is_some());
+                            if linked {
+                                acrux.open_on_peer(&path);
+                            } else if let Err(err) = files::open("", &path) {
+                                toast = Some(err);
+                            }
                         }
                         if let Some((path, hex)) = open_req {
                             acrux.open_editor_as(Some(path), None, hex);

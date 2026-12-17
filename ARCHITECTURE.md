@@ -155,6 +155,7 @@ src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.r
                     Saved peers, pairing-link parsing (`orbit://` and `naron://`, any case) and the joining request are `remote/peers.rs`, shared with Meissa.
                     A peer tab shows the host's own agents, models, modes, effort and folder (`remote/hello.rs`), plus its limits, versions, queue and tokens per second; what the tab asks of the host (new session, effort, folder, queue edits) is `remote/peer_ops.rs`.
                     Files, shells, remote terminal editors and `/run` on the host go over `remote/link.rs` (`PeerLink`, `AppState::peer_link`): a second pinned `/ws` for `file:*`/`fs:*`/`cmd:exec` and a `/ws/tui` per terminal or remote editor (`cmd=editor&file=...`; a phone may add `shell=bash` when the hello's `shell` names another default shell); `remote/link_demo.rs` answers for the demo.
+                    Images (`remote/images.rs`, hello feature `images`): `image:read {path,cwd,mtimeMs}` answers with the bytes, `unchanged` or an `error`, and `image:upload {name,contentBase64}` stores a phone's picture and answers with its path; at most 10 MB each.
                     A peer tab's `/skills` menu and changes card ask the host with `skills:list` (`remote/peer_skills.rs`: loading state, a message when it doesn't answer) instead of scanning this disk; `acp:permission_resolved` removes a card answered elsewhere and `acp:phase` becomes the local status (`AppState::launching`).
                     The local Files/Editor/Terminal tabs carry an optional link (`*/remote.rs`) and open on the focused tab's computer (`Acrux::place`). Their paths are never touched locally, and those tabs aren't restored.
                     Further hosted messages: `skills_list.rs` (`skills:list`), `editor_info.rs` (`editor:config`, `file:baseline`), `config_repo.rs` (`config_host:push|pull`: `naron-settings.json` on a branch of its own, never `main`/`master`; the phone strips its secrets, as for the bridge), `analytics.rs` (`usage:analytics` with `agents`, on `telemetry::data`), `phase.rs` (`acp:phase`) and `unhandled.rs` (`termux:appearance_status` answers `supported:false`, other unsupported messages a `bridge:error` naming the type). The hello advertises `promptQueue` and `multipleShells`; Kimi is hosted like the other agents (`backend=kimi` on `/ws/tui`, `setup:install_kimi`, its version in `bridge:versions`) and an unknown `backend` is refused rather than starting agy. `fs:dirs` carries `lsColors` and per-file `link`/`exec`.
@@ -362,6 +363,15 @@ src/orbit/title.rs  model-generated conversation titles (copied 1:1 from `agy-po
 src/orbit/history.rs  backfills older Claude and Codex transcripts from their JSONL files.
                     Antigravity and Local hand their native replay to the same history path.
                     Native session IDs and transcripts still restore the agent's model context.
+src/orbit/images.rs  images in the chat, ported from `agy-pocket/bridge/images.mjs`. One form everywhere:
+                    Markdown `![alt](path)` with a path on the agent's computer, in replies and prompts, so
+                    history, the queue and phones need nothing special. Each backend turns a prompt's images
+                    into its own input: Claude base64 blocks, Codex `--image=`, ACP image blocks if the agent
+                    says it takes them, Ollama `images` for vision models. Direct API chats and the local coder
+                    take none (`ModelOption::images`). Pictures Codex generates are only in its own folder, so
+                    they are added to the reply when the turn ends. Data without a file (pasted, sent by a
+                    phone, from an ACP agent) is kept in `<state>/images/{uploads,generated}` and never
+                    deleted, because chats refer to it
 src/ui/dotfiles.rs  optional Acrux-only dotfiles folder (`Prefs::dotfiles`) for terminals and editor;
                     program settings use the platform config directory (`config_dir()`)
 src/ui/files.rs         tool-call file locations (`path[:line]`) opened in the system's default app (`open`);
@@ -428,8 +438,16 @@ src/ui/chat_fold.rs   1:1 port of Orbit mobile's `android-egui/src/chat_fold.rs`
                     that reset when `Prefs` defaults change in Settings > Look)
 src/ui/markdown.rs  markdown and fenced code renderer copied 1:1 from Orbit mobile
                     (`agy-pocket/android-egui/src/markdown.rs`): pulldown-cmark + syntect
-                    highlighting, quote bars, clickable HTTP(S) links, and window-dot code cards
-                    with Copy buttons
+                    highlighting, quote bars, clickable HTTP(S) links, window-dot code cards
+                    with Copy buttons, and images (web ones stay links, so a reply can't leak data by
+                    having one fetched)
+src/ui/images.rs    the images of the conversation and the Markdown preview (mobile's `images.rs`): each
+                    view names its folder and computer with `set_source`; what is on screen is read and
+                    decoded on a thread, from this disk or with `image:read`, kept as textures within
+                    96 MB, and looked at again when a turn ends. `revision` is part of a turn's height key
+src/ui/attachments.rs  images of a tab's draft (mobile's `attachments.rs`): the image button and Alt+P,
+                    `/image <path>`, paste and drop. Local files stay where they are; a peer tab uploads
+                    them. Saved with the draft as Markdown
 src/ui/conversation/ conversation mode: mod (parts, the cursor `Reading`, folding), keys (move,
                     fold, copy, select text in a read-only field), panel (skills used and files
                     changed, per turn / tool call or whole; `/changes`), touched (finds them)

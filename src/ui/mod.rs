@@ -3,6 +3,7 @@
 
 pub mod app_icon;
 pub mod app_tab;
+pub mod attachments;
 pub mod callout;
 pub mod chat_files;
 pub mod chat_fold;
@@ -22,6 +23,7 @@ pub mod fx;
 pub mod glass;
 pub mod home;
 pub mod icons;
+pub mod images;
 pub mod inspector;
 pub mod look;
 pub mod markdown;
@@ -132,6 +134,8 @@ pub struct Tab {
     pub title: Option<String>,
     /// Composer text (kept per tab).
     pub draft: String,
+    /// Images attached to the draft.
+    pub images: attachments::Attachments,
     pub history_pos: Option<usize>,
     /// The unsent draft while browsing the history.
     pub stash: String,
@@ -469,7 +473,10 @@ impl Acrux {
                     continue;
                 }
                 let backend = BackendKind::parse(name).unwrap_or(BackendKind::Claude);
-                self.open_agent(backend, cwd.clone(), ResumeMode::Fresh, Some(demo.clone()), None);
+                let index = self.open_agent(backend, cwd.clone(), ResumeMode::Fresh, Some(demo.clone()), None);
+                if demo == "images" {
+                    self.tabs[index].images = attachments::Attachments::demo();
+                }
             }
             self.active = std::env::var("ACRUX_DEMO_ACTIVE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
@@ -572,7 +579,7 @@ impl Acrux {
             TabSpec { backend, cwd, resume, demo: None }, saved.title, None,
             core::TabStartup { queued: saved.queued, work, peer },
         );
-        self.tabs[index].draft = saved.draft;
+        self.tabs[index].set_draft_message(&saved.draft);
         self.tabs[index].stash = saved.stash;
     }
 
@@ -614,6 +621,7 @@ impl Acrux {
             kind: TabKind::Agent(handle),
             title,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -639,6 +647,7 @@ impl Acrux {
             kind: TabKind::Usage,
             title: None,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -752,6 +761,7 @@ impl Acrux {
             kind: TabKind::Editor(Box::new(ed)),
             title: None,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -773,6 +783,7 @@ impl Acrux {
             kind: TabKind::Editor(Box::new(editor::EditorState::demo())),
             title: None,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -834,6 +845,18 @@ impl Acrux {
         let name = saved.map(|peer| peer.name.clone()).filter(|name| !name.is_empty());
         let ctx = self.ctx.clone();
         Some(link.for_tab(name.unwrap_or_else(|| link.name.clone()), Arc::new(move || pace::news(&ctx))))
+    }
+
+    /// Where the images of an agent tab's conversation are.
+    pub(crate) fn image_source(&self, state: &AppState) -> images::Source {
+        images::Source {
+            link: if state.remote_peer { self.tab_link(state) } else { None },
+            online: !state.remote_peer || state.peer_link.is_some(),
+            able: !state.remote_peer || state.peer.images,
+            turn_active: state.turn_active,
+            demo: self.demo.is_some(),
+            ..images::Source::local(state.cwd.clone())
+        }
     }
 
     /// The agent tab whose sessions the sidebar lists: the focused one, or on a terminal,
@@ -917,6 +940,7 @@ impl Acrux {
             kind: TabKind::Terminal(Box::new(term)),
             title,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -972,6 +996,7 @@ impl Acrux {
             kind: TabKind::Terminal(Box::new(terminal::TerminalState::demo())),
             title: None,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -1014,6 +1039,7 @@ impl Acrux {
             kind: TabKind::Files(Box::new(fm)),
             title: None,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -1034,6 +1060,7 @@ impl Acrux {
             kind: TabKind::Files(Box::new(file_manager::FileManagerState::demo())),
             title: None,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -1081,6 +1108,7 @@ impl Acrux {
             kind,
             title: None,
             draft: String::new(),
+            images: attachments::Attachments::default(),
             history_pos: None,
             stash: String::new(),
             seen_items: 0,
@@ -1150,7 +1178,7 @@ impl Acrux {
     /// shut down on switch — so we can reuse it via `session/new` or `session/load` instead of
     /// spawning a fresh `agy acp --stdio` process.
     fn can_reuse_idle_agy(tab: &Tab, demo: bool) -> bool {
-        if demo || !tab.draft.is_empty() || !tab.stash.is_empty() {
+        if demo || !tab.draft_is_empty() {
             return false;
         }
         tab.state().is_some_and(|s| {
@@ -1301,7 +1329,7 @@ impl Acrux {
             if previous.state().is_some_and(|s| {
                 s.is_working() || s.pending_permission.is_some() || !s.queued_prompts.is_empty()
                 || s.remote_url.is_some() || s.connection == crate::orbit::state::ConnectionState::Connecting
-            }) || !previous.draft.is_empty() || !previous.stash.is_empty() {
+            }) || !previous.draft_is_empty() {
                 self.parked_sessions.push(previous);
             } else {
                 previous.send(Cmd::Shutdown);
@@ -1577,7 +1605,7 @@ impl Acrux {
             },
             session_id,
             title: tab.title.clone(),
-            draft: tab.draft.clone(),
+            draft: tab.draft_message(),
             stash: tab.stash.clone(),
             peer_url: state.remote_peer.then(|| state.peer_url.clone()).filter(|url| !url.is_empty()),
             interrupted: state.is_working()

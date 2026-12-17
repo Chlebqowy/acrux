@@ -20,6 +20,8 @@ use super::icons::{Icon, paint_icon};
 use super::style::{S2, S3, Tokens, alpha};
 use super::typography::INPUT;
 use super::widgets::DISABLED;
+use super::attachments::{self, Attachments};
+use super::tui_key::{KEY_H, KeyLook, TuiKey};
 use super::Tab;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -55,6 +57,15 @@ pub fn width(area: f32) -> f32 {
     (area - 4.0).max(120.0)
 }
 
+/// The image button left of the field: mobile's icon pill, as wide as [`TuiKey`] draws it.
+const ATTACH_W: f32 = 24.0 + ATTACH_ICON;
+const ATTACH_ICON: f32 = 13.0;
+
+/// Whether there is something to send, and it is ready.
+fn has_message(draft: &str, images: &Attachments) -> bool {
+    (!draft.trim().is_empty() || !images.is_empty()) && images.ready()
+}
+
 /// Height of the text field for `draft`.
 fn field_height(ui: &Ui, draft: &str, text_w: f32) -> f32 {
     let font = INPUT.font_id();
@@ -74,6 +85,7 @@ pub struct Layout {
     disclaimer_top: f32,
     compact: bool,
     queueing: bool,
+    attach: bool,
 }
 
 impl Layout {
@@ -82,14 +94,17 @@ impl Layout {
     }
 }
 
-pub fn layout(ui: &Ui, area: Rect, draft: &str, state: &AppState) -> Layout {
+pub fn layout(ui: &Ui, area: Rect, draft: &str, images: &Attachments, state: &AppState) -> Layout {
     let connected = matches!(state.connection, ConnectionState::Connected | ConnectionState::Demo);
     let visible_draft = if connected || state.turn_active { draft } else { "" };
-    let queueing = state.turn_active && !visible_draft.trim().is_empty();
+    let queueing = state.turn_active && has_message(visible_draft, images);
+    let attach = attachments::unsupported(state).is_none();
     let width = width(area.width());
     let buttons_width = if queueing { 2.0 } else { 1.0 } * (CONTROL_H + S2);
-    let text_width = width - 2.0 * (S2 + FIELD_INSET) - buttons_width;
-    let height = field_height(ui, visible_draft, text_width) + 2.0 * S2;
+    let attach_width = if attach { ATTACH_W + S2 } else { 0.0 };
+    let text_width = width - 2.0 * (S2 + FIELD_INSET) - buttons_width - attach_width;
+    let images_height = images.height(S2);
+    let height = field_height(ui, visible_draft, text_width) + 2.0 * S2 + images_height;
     let mut disc_h = disclaimer_galley(ui, width, Color32::WHITE, false).size().y + DISCLAIMER_PAD_B;
     let compact = area.height() - disc_h < CONTROL_H * 2.0 + 2.0 * S2 + PAD_B + GAP;
     if compact {
@@ -98,12 +113,12 @@ pub fn layout(ui: &Ui, area: Rect, draft: &str, state: &AppState) -> Layout {
     let disclaimer_top = area.bottom() - disc_h;
     // Keep at least one row of conversation above even a long draft.
     let budget = disclaimer_top - area.top() - PAD_B - GAP - CONTROL_H;
-    let height = height.min(budget.max(CONTROL_H + 2.0 * S2));
+    let height = height.min(budget.max(CONTROL_H + 2.0 * S2 + images_height));
     let rect = Rect::from_min_size(
         pos2(area.center().x - width / 2.0, disclaimer_top - PAD_B - height),
         vec2(width, height),
     );
-    Layout { rect, disclaimer_top, compact, queueing }
+    Layout { rect, disclaimer_top, compact, queueing, attach }
 }
 
 /// Takes `key` from the input if it is pressed with modifiers `want` accepts.
@@ -132,7 +147,7 @@ fn alt(m: Modifiers) -> bool {
 fn history(tab: &mut Tab, sent: &[String], older: bool) -> bool {
     let next = match (tab.history_pos, older) {
         (None, true) if !sent.is_empty() => {
-            tab.stash = tab.draft.clone();
+            tab.stash = tab.draft_message();
             Some(sent.len() - 1)
         }
         (None, _) => return false,
@@ -140,23 +155,25 @@ fn history(tab: &mut Tab, sent: &[String], older: bool) -> bool {
         (Some(i), false) => (i + 1 < sent.len()).then_some(i + 1),
     };
     tab.history_pos = next;
-    tab.draft = match next {
+    let message = match next {
         Some(i) => sent.get(i).cloned().unwrap_or_default(),
         None => std::mem::take(&mut tab.stash),
     };
+    tab.set_draft_message(&message);
     true
 }
 
 /// Hands queued messages back to the composer on Stop instead of losing them
 /// (copied from Orbit mobile `android-egui/src/lib.rs` `stop_turn`).
 fn restore_queued_to_draft(tab: &mut Tab, s: &AppState) {
-    if !s.queued_prompts.is_empty() && tab.draft.trim().is_empty() {
-        tab.draft = s
+    if !s.queued_prompts.is_empty() && tab.draft.trim().is_empty() && tab.images.is_empty() {
+        let queued = s
             .queued_prompts
             .iter()
             .map(|q| q.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        tab.set_draft_message(&queued);
     }
 }
 
@@ -245,12 +262,21 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     let env = Env { t: &t.fx, frost: look.frost, busy: s.turn_active, launching: s.launching(), fx: Fx::at(look.clock, Fx::mode(ui.ctx())) };
     fx::composer(ui.painter(), rect, &env, focused.then_some(line));
 
-    let inner = rect.shrink(S2);
+    let inner = tab.images.show(ui, t, rect.shrink(S2), S2);
     let send_rect = Rect::from_min_size(pos2(inner.right() - CONTROL_H, inner.bottom() - CONTROL_H), Vec2::splat(CONTROL_H));
     // While a turn runs a draft can be queued: Stop moves left to make room for Send.
     let queueing = layout.queueing;
     let stop_rect = if queueing { send_rect.translate(vec2(-(CONTROL_H + S2), 0.0)) } else { send_rect };
-    let text_rect = Rect::from_min_max(inner.min, pos2(stop_rect.left() - S2, inner.bottom()));
+    let mut left = inner.left();
+    if layout.attach {
+        let middle = inner.bottom() - CONTROL_H / 2.0;
+        let button = Rect::from_min_size(pos2(left, middle - KEY_H / 2.0), vec2(ATTACH_W, KEY_H));
+        if attach_button(ui, t, button, id, connected).clicked() {
+            cmds.push(Cmd::Submit("/image".to_owned()));
+        }
+        left = button.right() + S2;
+    }
+    let text_rect = Rect::from_min_max(pos2(left, inner.top()), pos2(stop_rect.left() - S2, inner.bottom()));
     let field = input_surface(ui, t, look.theme, text_rect, focused.then_some(line));
     let placeholder = if connected {
         let hint = format!("Message {}", agent_short(s.backend));
@@ -268,6 +294,8 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
         ui.painter().galley(pos2(field.left(), field.center().y - hint.size().y / 2.0), hint, t.muted);
     }
 
+    // A command runs on its own: the images stay for the next message.
+    let command = tab.draft.trim_start().starts_with(['/', '!']);
     let mut send = false;
     if s.turn_active {
         let button = send_button(ui, t, stop_rect, id.with("stop"), "Stop generation", true, true);
@@ -280,13 +308,18 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
             send = button.tip("Send when the agent can take it").clicked();
         }
     } else {
-        let enabled = connected && !tab.draft.trim().is_empty();
-        let tip = if connected { "Send prompt (Enter)" } else { "Not connected" };
+        let enabled = connected && (command || has_message(&tab.draft, &tab.images));
+        let tip = match (connected, tab.images.ready()) {
+            (false, _) => "Not connected",
+            (true, false) => "Waiting for the images",
+            (true, true) => "Send prompt (Enter)",
+        };
         send = send_button(ui, t, send_rect, id.with("send"), "Send prompt", false, enabled).tip(tip).clicked();
     }
 
-    if (send || submit) && connected && !tab.draft.trim().is_empty() {
-        cmds.push(Cmd::Submit(std::mem::take(&mut tab.draft)));
+    if (send || submit) && connected && (command || has_message(&tab.draft, &tab.images)) {
+        let text = std::mem::take(&mut tab.draft);
+        cmds.push(Cmd::Submit(if command { text } else { tab.images.attach_to(&text) }));
         tab.history_pos = None;
         tab.stash.clear();
         take_focus(ui, id);
@@ -304,6 +337,15 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
         t.muted,
     );
     cmds
+}
+
+/// Mobile's "Attach images" pill.
+fn attach_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, enabled: bool) -> egui::Response {
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt(id.with("attach")));
+    let key = TuiKey::new("", KeyLook::Tone(t.muted)).icon(Icon::Image, ATTACH_ICON).enabled(enabled);
+    let resp = key.show(&mut child, t);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Attach images"));
+    resp.tip("Attach images (Alt+P), or paste or drop them")
 }
 
 /// The field: no frame of its own (the surface is behind it), one line centred, then growing
@@ -429,9 +471,11 @@ mod tests {
             state.connection = ConnectionState::Connected;
             let draft = "Follow up after the agent has finished the current task.";
             let draft_width = INPUT.galley(ui, draft, Color32::WHITE).size().x;
+            let images = Attachments::default();
+            let layout = |ui: &Ui, area, draft: &str, state: &AppState| layout(ui, area, draft, &images, state);
             let area = Rect::from_min_size(
                 egui::Pos2::ZERO,
-                vec2(draft_width + 4.0 + 2.0 * (S2 + FIELD_INSET) + 1.5 * (CONTROL_H + S2), 480.0),
+                vec2(draft_width + ATTACH_W + S2 + 4.0 + 2.0 * (S2 + FIELD_INSET) + 1.5 * (CONTROL_H + S2), 480.0),
             );
             let idle = layout(ui, area, draft, &state);
             assert!(!idle.queueing);

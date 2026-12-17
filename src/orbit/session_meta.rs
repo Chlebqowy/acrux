@@ -34,7 +34,7 @@ pub fn clean_title(raw: &str) -> String {
 /// Orbit's automatic session name (`_runPrompt` in `agy-pocket/bridge/server.mjs`): the first
 /// [`AUTO_TITLE`] characters of the prompt, whitespace collapsed.
 pub fn auto_title(prompt: &str) -> String {
-    clean_title(&prompt.chars().take(AUTO_TITLE).collect::<String>())
+    clean_title(&super::images::summary(prompt).chars().take(AUTO_TITLE).collect::<String>())
 }
 
 /// A title a session has only until its first prompt names it: empty, its folder's name, or one

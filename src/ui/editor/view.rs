@@ -21,7 +21,7 @@ use crate::ui::fonts::{self, TextStyle, Weight};
 use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line};
 use crate::ui::fx::{self, BoxShadow, Ease, Fx};
 use crate::ui::icons::{Icon, paint_icon};
-use crate::ui::markdown;
+use crate::ui::{images, markdown};
 use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
 use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
 use crate::ui::style::Tokens;
@@ -697,6 +697,12 @@ fn preview_viewport(inner: Rect, guide_cards: &[Rect]) -> Rect {
 }
 
 fn show_preview(ui: &mut Ui, pane: &EditorPane, t: &Tokens, height: f32) {
+    // Images are relative to the file.
+    let file = pane.open_path.as_deref().unwrap_or_default();
+    let folder = file.rsplit_once(['/', '\\']).map(|(folder, _)| if folder.is_empty() { "/" } else { folder });
+    let remote = pane.remote.as_ref();
+    let base = folder.or(remote.map(|r| r.base.as_str())).unwrap_or(".").to_owned();
+    images::set_source(ui.ctx(), images::Source { link: remote.map(|r| r.link.clone()), ..images::Source::local(base) });
     egui::ScrollArea::vertical()
         .id_salt(("editor-preview-scroll", pane.open_path.as_deref()))
         .max_height(height)

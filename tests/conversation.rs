@@ -46,8 +46,9 @@ fn the_conversation_renders_markdown_over_the_whole_section() {
     assert!(app.shown_errors().is_empty());
     let body = app.layout().component(Name::new("body")).unwrap().inner;
     assert!(!painted.iter().any(|(t, _)| t == "You" || t.starts_with('◆')), "{painted:?}");
-    // Conversation text starts at the section's left edge, not in a centred column.
-    assert!(painted.iter().any(|(_, x)| *x - body.left() < 24.0), "{painted:?}");
+    // Conversation text starts at the section's left edge (its margin and the message's line), not
+    // in a centred column.
+    assert!(painted.iter().any(|(t, x)| t.starts_with("Replaced") && *x - body.left() < 40.0), "{painted:?}");
     // Assistant replies render formatted markdown (bullets, code block header + Copy, no raw syntax).
     assert!(painted.iter().any(|(t, _)| t.starts_with("• Sidebar & Inspector")), "{painted:?}");
     assert!(painted.iter().any(|(t, _)| t == "rust"), "{painted:?}");

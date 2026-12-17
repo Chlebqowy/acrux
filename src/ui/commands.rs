@@ -100,6 +100,11 @@ pub enum Run {
     LastTab,
     /// Send a home screen suggestion.
     Suggest(usize),
+    /// Images for the composer's draft.
+    AttachImage,
+    RemoveImage,
+    /// The conversation's latest image, in the system's viewer.
+    OpenImage,
     CheckAgents,
     Skills,
     CloudSave,
@@ -264,6 +269,8 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Codex", "/backend codex", "alt+3", Run::Agent(BackendKind::Codex)),
     cmd(CHAT, "Local LLM", "/backend local", "alt+4", Run::Agent(BackendKind::Local)),
     cmd(CHAT, "Kimi", "/backend kimi", "alt+9", Run::Agent(BackendKind::Kimi)),
+    cmd(CHAT, "Attach images (or /image <path>)", "/image", "alt+p", Run::AttachImage),
+    cmd(CHAT, "Remove the last attached image", "/image remove", "alt+shift+p", Run::RemoveImage),
     cmd(CHAT, "Check for agents again", "/check-agents", "shift+f5", Run::CheckAgents),
     cmd(CHAT, "Skills", "/skills", "ctrl+shift+s", Run::Skills),
     cmd(CHAT, "Model", "/model", "ctrl+m", Run::Menu(menus::MODEL)),
@@ -313,6 +320,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(READ, "Next tool", "/next-tool", "alt+j", Run::Tool(1)),
     cmd(READ, "Open or close the tool", "/tool", "alt+o", Run::ToggleTool),
     cmd(READ, "Copy the last reply", "/copy", "", Run::CopyReply),
+    cmd(READ, "Open the latest image", "/open-image", "alt+v", Run::OpenImage),
     cmd(READ, "Skills used and files changed", "/changes", "", Run::Touched),
     cmd(READ, "Allow once", "/allow", "alt+y", ALLOW),
     cmd(READ, "Always allow", "/always", "alt+a", ALWAYS),
@@ -505,6 +513,7 @@ fn has_argument(line: &str) -> bool {
         || hex_arg(line).is_some()
         || rename_arg(line).is_some()
         || rc_arg(line).is_some()
+        || image_arg(line).is_some()
         || files_arg(line).is_some()
         || shell_arg(line).is_some()
 }
@@ -534,6 +543,11 @@ fn rename_arg(line: &str) -> Option<&str> {
 /// `/rc <link>`.
 fn rc_arg(line: &str) -> Option<&str> {
     line.strip_prefix("/rc ").map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// `/image <path>`.
+fn image_arg(line: &str) -> Option<&str> {
+    line.strip_prefix("/image ").map(str::trim).filter(|s| !s.is_empty() && *s != "remove")
 }
 
 fn files_arg(line: &str) -> Option<&str> {
@@ -633,6 +647,8 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                     acrux.set_toast(problem);
                 }
             });
+        } else if let Some(path) = image_arg(line) {
+            shell.with_loaded(|acrux| acrux.attach_image(Some(path)));
         } else if let Some(dir) = files_arg(line) {
             app.set_focus(Some(Name::from_static("body")));
             shell.with_loaded(|acrux| {
@@ -931,6 +947,13 @@ fn run(acrux: &mut Acrux, run: Run) {
                 acrux.send(Cmd::Submit(prompt.to_owned()));
             }
         }
+        Run::AttachImage => acrux.attach_image(None),
+        Run::RemoveImage => {
+            if !acrux.focused_mut().is_some_and(|tab| tab.images.remove_last()) {
+                acrux.set_toast("No image is attached");
+            }
+        }
+        Run::OpenImage => actions::open_image(acrux),
         Run::CheckAgents => acrux.send(Cmd::DetectAgents),
         Run::Skills => menus::toggle_skills(acrux),
         Run::CloudSave => cloud::save(acrux),
@@ -1044,6 +1067,8 @@ mod tests {
         assert!(intercept("/settings").is_some() && intercept("/setup").is_some() && intercept("/auth").is_some());
         assert!(intercept("/workspace").is_some() && intercept("/cd").is_some() && intercept("/cd /tmp").is_none());
         assert!(intercept("/model").is_some() && intercept("/resume").is_some() && intercept("/resume abc").is_none());
+        assert!(intercept("/image").is_some() && intercept("/image remove").is_some() && intercept("/image a b.png").is_some());
+        assert_eq!((image_arg("/image a b.png"), image_arg("/image remove")), (Some("a b.png"), None));
         assert!(intercept("/new").is_none());
         assert!(intercept("hello").is_none());
         let mut list = vec![SlashCommandInfo { name: "theme".to_owned(), description: String::new() }];

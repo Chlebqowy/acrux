@@ -240,8 +240,8 @@ pub fn open(acrux: &mut Acrux, id: &str, location_id: &str) {
     }
     // Waiting messages come back to the composer rather than being sent by themselves.
     let queued = conversation.queued.join("\n");
-    if let Some(tab) = acrux.focused_mut().filter(|t| t.draft.trim().is_empty()) {
-        tab.draft = queued;
+    if let Some(tab) = acrux.focused_mut().filter(|t| t.draft.trim().is_empty() && t.images.is_empty()) {
+        tab.set_draft_message(&queued);
     }
     acrux.send(Cmd::CloudOpen(Box::new(conversation)));
     acrux.focus_composer = true;

@@ -55,7 +55,8 @@ unicode-width = "0.2"
 # Lifted from telemetry-ui: agent token/cost tracking (Claude Code + Antigravity transcripts)
 # Orbit's SVG icons (copied from agy-pocket/android-egui), rasterised once per size
 resvg = { version = "0.50.0", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png"] }
+# `jpeg`, `gif`, `webp`: images in the chat
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # Conversation markdown, and code highlighting there and in the editor tab (as in agy-pocket/android-egui)
 pulldown-cmark = { version = "0.13", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
