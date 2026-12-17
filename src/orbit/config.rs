@@ -377,14 +377,13 @@ impl AppConfig {
     }
 
     pub fn save(&self) {
-        let Some(dir) = Self::config_dir() else {
-            return;
-        };
-        let _ = fs::create_dir_all(&dir);
-        let path = dir.join("config.toml");
-        if let Ok(text) = toml::to_string_pretty(self) {
-            let _ = fs::write(path, text);
-        }
+        if let Err(error) = self.try_save() { eprintln!("{error}"); }
+    }
+
+    pub(crate) fn try_save(&self) -> Result<(), String> {
+        let path = Self::config_path().ok_or("Missing config directory")?;
+        let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
+        crate::file_io::write_settings::<Self>(&path, &text)
     }
 
     pub fn push_workspace(&mut self, path: &str) {

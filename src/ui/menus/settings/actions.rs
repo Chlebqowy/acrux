@@ -72,7 +72,7 @@ pub fn draft(acrux: &mut Acrux, state: Option<&AppState>) -> Form {
     form
 }
 
-/// Applies and saves the draft. `false`: the custom colours couldn't be written.
+/// Applies and saves the draft. `false`: a settings file could not be written.
 pub fn save(acrux: &mut Acrux, form: &Form) -> bool {
     if (form.palette != form.palette_was || form.schemes != form.schemes_was) && acrux.demo.is_none() {
         if let Err(e) = save_custom_colours(&form.palette, &form.schemes) {
@@ -83,9 +83,14 @@ pub fn save(acrux: &mut Acrux, form: &Form) -> bool {
             acrux.reload_theme();
         }
     }
+    let previous = (acrux.config.clone(), acrux.prefs.clone());
     form.apply(&mut acrux.config, &mut acrux.prefs);
     acrux.prefs.shortcuts.clone_from(&form.shortcuts);
-    acrux.apply_config();
+    if let Err(error) = acrux.try_apply_config() {
+        (acrux.config, acrux.prefs) = previous;
+        acrux.menus.form.error = error;
+        return false;
+    }
     acrux.menus.form.error.clear();
     acrux.set_toast("Settings saved");
     true

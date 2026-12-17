@@ -105,6 +105,34 @@ fn stage(
     Ok(revision(&fs::metadata(target)?, data))
 }
 
+/// A settings file may contain tokens. Keep the staging file's private permissions and
+/// reject malformed existing files instead of replacing them with defaults.
+pub(crate) fn write_settings<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    text: &str,
+) -> Result<(), String> {
+    let save = || -> io::Result<()> {
+        let target = if path.is_symlink() { path.canonicalize()? } else { path.to_owned() };
+        match fs::read_to_string(&target) {
+            Ok(original) => {
+                toml::from_str::<T>(&original).map_err(|_| {
+                    io::Error::other("Invalid existing settings. Repair the file before saving.")
+                })?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let dir = target.parent().ok_or_else(|| io::Error::other("Missing settings directory"))?;
+        fs::create_dir_all(dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        temp.write_all(text.as_bytes())?;
+        temp.as_file().sync_all()?;
+        temp.persist(target)?;
+        Ok(())
+    };
+    save().map_err(|e| format!("Could not save {}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

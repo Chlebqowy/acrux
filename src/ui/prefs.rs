@@ -242,7 +242,7 @@ impl Prefs {
             return;
         }
         // Or a queued write of our own would look like their change.
-        Self::flush();
+        if let Err(error) = Self::flush() { eprintln!("{error}"); }
         let Some(stored) = Self::stored() else { return };
         self.peers = crate::orbit::remote::peers::merge(&self.peers_seen, &self.peers, &stored.peers);
         self.peers_seen.clone_from(&self.peers);
@@ -265,19 +265,24 @@ impl Prefs {
             return;
         }
         self.sync_peers();
-        self.write();
+        if let Err(error) = self.write() { eprintln!("{error}"); }
     }
 
-    fn write(&self) {
-        if self.ephemeral {
-            return;
-        }
-        let Some(path) = Self::path() else { return };
-        let Ok(text) = toml::to_string_pretty(self) else { return };
+    pub(crate) fn save_checked(&mut self) -> Result<(), String> {
+        if self.ephemeral { return Ok(()); }
+        self.sync_peers();
+        self.write()?;
+        Self::flush()
+    }
+
+    fn write(&self) -> Result<(), String> {
+        if self.ephemeral { return Ok(()); }
+        let path = Self::path().ok_or("No config folder")?;
+        let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         if let Some(tx) = prefs_writer() {
-            let _ = tx.send(SaveMsg::Write { path, text });
+            tx.send(SaveMsg::Write { path, text }).map_err(|_| "Preferences writer stopped".into())
         } else {
-            write_prefs(&path, &text);
+            crate::file_io::write_settings::<Self>(&path, &text)
         }
     }
 
@@ -291,9 +296,8 @@ impl Prefs {
             Err(e) => return Err(format!("Could not read prefs.toml: {e}")),
         };
         f(&mut prefs);
-        prefs.write();
-        Self::flush();
-        Ok(())
+        prefs.write()?;
+        Self::flush()
     }
 
     /// Replaces only the peers in the stored file (for Meissa, which owns nothing else in it).
@@ -303,19 +307,37 @@ impl Prefs {
     }
 
     /// Waits for any queued background `prefs.toml` writes to finish (called on shutdown).
-    pub fn flush() {
-        if let Some(tx) = prefs_writer() {
-            let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
-            if tx.send(SaveMsg::Flush(done_tx)).is_ok() {
-                let _ = done_rx.recv_timeout(std::time::Duration::from_secs(2));
-            }
-        }
+    pub fn flush() -> Result<(), String> {
+        let Some(tx) = prefs_writer() else { return Ok(()) };
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+        tx.send(SaveMsg::Flush(done_tx)).map_err(|_| "Preferences writer stopped")?;
+        done_rx.recv_timeout(std::time::Duration::from_secs(2))
+            .map_err(|_| "Preferences save not confirmed")?
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_save_preserves_invalid_files_and_reports_failures() {
+        if crate::test_profile::isolated(|_, _| {}) { return; }
+        let path = Prefs::path().unwrap();
+        let mut prefs = Prefs::default();
+        prefs.save_checked().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
+        std::fs::write(&path, "broken = [").unwrap();
+        assert!(prefs.save_checked().is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken = [");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(prefs.save_checked().is_err());
+    }
 
     #[test]
     fn startup_preferences_preserve_parked_conversations_and_load_older_files() {
@@ -346,20 +368,7 @@ mod tests {
 
 enum SaveMsg {
     Write { path: std::path::PathBuf, text: String },
-    Flush(std::sync::mpsc::SyncSender<()>),
-}
-
-fn write_prefs(path: &std::path::Path, text: &str) {
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(path, text);
-    // It holds bridge tokens: readable by this user only.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
+    Flush(std::sync::mpsc::SyncSender<Result<(), String>>),
 }
 
 fn prefs_writer() -> Option<&'static std::sync::mpsc::Sender<SaveMsg>> {
@@ -369,6 +378,7 @@ fn prefs_writer() -> Option<&'static std::sync::mpsc::Sender<SaveMsg>> {
         std::thread::Builder::new()
             .name("acrux-prefs-writer".into())
             .spawn(move || {
+                let mut last = Ok(());
                 while let Ok(msg) = rx.recv() {
                     let mut latest: Option<(std::path::PathBuf, String)> = None;
                     let mut flushers = Vec::new();
@@ -384,10 +394,11 @@ fn prefs_writer() -> Option<&'static std::sync::mpsc::Sender<SaveMsg>> {
                         }
                     }
                     if let Some((path, text)) = latest {
-                        write_prefs(&path, &text);
+                        last = crate::file_io::write_settings::<Prefs>(&path, &text);
+                        if let Err(error) = &last { eprintln!("{error}"); }
                     }
                     for done in flushers {
-                        let _ = done.send(());
+                        let _ = done.send(last.clone());
                     }
                 }
             })

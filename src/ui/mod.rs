@@ -1860,9 +1860,13 @@ impl Acrux {
 
     /// Settings changed: save and hand the new config to every tab.
     pub fn apply_config(&mut self) {
+        if let Err(error) = self.try_apply_config() { self.set_toast(error); }
+    }
+
+    fn try_apply_config(&mut self) -> Result<(), String> {
         if self.demo.is_none() {
-            self.config.save();
-            self.prefs.save();
+            self.config.try_save()?;
+            self.prefs.save_checked()?;
         }
         for tab in self.session_tabs() {
             tab.send(Cmd::Config(Box::new(self.config.clone())));
@@ -1876,11 +1880,12 @@ impl Acrux {
         }
         let caps = core::caps_of(&self.config);
         self.globals.caps.send_if_modified(|old| std::mem::replace(old, caps) != caps);
+        Ok(())
     }
 
     pub fn shutdown(&mut self) {
         self.save_tabs();
-        Prefs::flush();
+        if let Err(error) = Prefs::flush() { eprintln!("{error}"); }
         for tab in self.session_tabs() {
             tab.send(Cmd::Shutdown);
         }
