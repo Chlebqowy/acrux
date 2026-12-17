@@ -135,7 +135,7 @@ pub fn perform(ctx: &Context, acrux: &mut Acrux, form: &Form, ask: Ask) -> bool 
             return true;
         }
         Ask::Disconnect => {
-            acrux.send(Cmd::Submit("/reconnect".to_owned()));
+            acrux.send(Cmd::DisconnectPeer);
             acrux.set_toast("Reconnecting to this computer's agent");
         }
         Ask::ToggleShare => acrux.send(Cmd::ToggleRemote),

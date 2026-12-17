@@ -114,6 +114,7 @@ pub enum Cmd {
     Config(Box<AppConfig>),
     /// Settings "Use" on a bridge: drive the agent on another machine. Not a composer command, so
     /// the token never lands in the prompt history.
+    DisconnectPeer,
     Connect { url: String, token: String, workspace: String, fingerprint: Option<String> },
     /// Settings changed the default folder of a connected peer.
     PeerWorkspace(String),
@@ -403,7 +404,7 @@ impl Core {
                     self.restoring_peer_session = Some((self.state.backend, id));
                 }
                 connect_peer(&url, &peer.token, &peer.workspace, peer.fingerprint.as_deref(),
-                    &mut self.state, &mut client, &acp_tx).await;
+                    &mut self.state, &mut client, &acp_tx, &bins).await;
                 self.state.peer_url = url;
             } else {
                 self.state.connection = ConnectionState::Error;
@@ -605,6 +606,10 @@ impl Core {
                 {
                     bins.acp_pool.recycle(acp).await;
                 }
+                AgentClient::Local(local) => {
+                    local.cancel();
+                    bins.local_rt.release().await;
+                }
                 other => other.shutdown().await,
             }
         }
@@ -633,6 +638,7 @@ impl Core {
                 | Cmd::Pick(PickerKind::Session | PickerKind::Backend, _)
                 | Cmd::Palette(_)
                 | Cmd::Sidebar(_, _)
+                | Cmd::DisconnectPeer
                 | Cmd::Connect { .. }
         ) || matches!(&cmd, Cmd::Submit(t) if t.trim_start().starts_with(['/', '!']));
         if needs_barrier {
@@ -647,6 +653,11 @@ impl Core {
         if needs_barrier || matches!(&cmd, Cmd::Submit(_) | Cmd::Halt | Cmd::ResendUnseen | Cmd::CloudOpen(_)) {
             self.state.restored_work = RestoredWork::Normal;
             self.restoring_peer_session = None;
+        }
+        if self.state.remote_peer && (matches!(&cmd, Cmd::Submit(t) if t.trim() == "/reconnect")
+            || matches!(&cmd, Cmd::Palette(id) if id == "reconnect"))
+        {
+            self.restoring_peer_session = self.state.session_id.clone().map(|id| (self.state.backend, id));
         }
         self.preview_switch(&cmd);
         self.on_cmd(
@@ -766,6 +777,15 @@ impl Core {
             && matches!(state.backend, BackendKind::Agy | BackendKind::Kimi)
             && !state.remote_peer;
         let got_session_list = matches!(ev, AcpEvent::SessionList(_));
+        if let AcpEvent::SessionReady { session_id, .. } = &ev
+            && let Some(expected) = &state.opening_session_id
+            && expected != session_id && !super::session_journal::is_placeholder_id(session_id)
+        {
+            state.connection = ConnectionState::Error;
+            state.error_banner = Some("Agent opened a different session. Queued work was not sent.".into());
+            state.worker_generation = state.worker_generation.wrapping_add(1);
+            return;
+        }
         let got_session_ready = matches!(ev, AcpEvent::SessionReady { .. });
         let prompt_stop_reason = match &ev {
             AcpEvent::PromptFinished { stop_reason } => Some(stop_reason.clone()),
@@ -826,6 +846,7 @@ impl Core {
         let got_peer_sessions = matches!(ev, AcpEvent::PeerSessions(_));
         state.handle_acp_event(ev);
         if state.remote_peer
+            && state.connection == ConnectionState::Connected
             && state.session_id.is_some()
             && let Some(prompt) = state.peer_pending_prompt.take()
         {
@@ -1103,21 +1124,7 @@ impl Core {
                 self.title_filter = None;
                 super::session_journal::reset(state);
                 state.cwd = cwd.clone();
-                state.items.clear();
-                state.queued_prompts.clear();
-                state.tools.clear();
-                state.plan.clear();
-                state.subagents.clear();
-                state.background_tasks.clear();
-                state.pending_permission = None;
-                state.permission_queue.clear();
-                state.reset_usage();
-                state.turn_active = false;
-                state.turn_started_at = None;
-                state.fixed_turn_elapsed_secs = None;
-                state.session_id = None;
-                state.opening_session_id = None;
-                state.error_banner = None;
+                state.reset_conversation();
                 let normalized_mode = crate::orbit::modes::normalize_mode(state.backend, &mode);
                 state.current_mode = normalized_mode.to_string();
                 state.new_session_settings = Some((model, normalized_mode.to_string()));
@@ -1134,21 +1141,8 @@ impl Core {
                 self.title_filter = None;
                 super::session_journal::reset(state);
                 state.cwd = cwd.clone();
-                state.items.clear();
-                state.queued_prompts.clear();
-                state.tools.clear();
-                state.plan.clear();
-                state.subagents.clear();
-                state.background_tasks.clear();
-                state.pending_permission = None;
-                state.permission_queue.clear();
-                state.reset_usage();
-                state.turn_active = false;
-                state.turn_started_at = None;
-                state.fixed_turn_elapsed_secs = None;
-                state.session_id = None;
+                state.reset_conversation();
                 state.opening_session_id = Some(session.id.clone());
-                state.error_banner = None;
                 state.connection = ConnectionState::Connecting;
                 super::session_journal::restore_async(state, &session.id).await;
                 let resume = ResumeMode::ResumeId(session.id.clone());
@@ -1258,8 +1252,19 @@ impl Core {
                     state.effort_idx = i;
                 }
             }
+            Cmd::DisconnectPeer => {
+                if !state.remote_peer { return; }
+                if let Some(old) = client.take() { old.shutdown().await; }
+                let (backend, cwd) = state.local_workspace.take().unwrap_or_else(|| {
+                    (state.config.backend, std::env::current_dir().unwrap_or_default().to_string_lossy().into_owned())
+                });
+                state.cwd = cwd;
+                state.peer = Default::default();
+                *pending_agy_resume = ResumeMode::Fresh;
+                switch_backend(backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await;
+            }
             Cmd::Connect { url, token, workspace, fingerprint } => {
-                connect_peer(&url, &token, &workspace, fingerprint.as_deref(), state, client, acp_tx).await;
+                connect_peer(&url, &token, &workspace, fingerprint.as_deref(), state, client, acp_tx, bins).await;
             }
             Cmd::PeerWorkspace(workspace) => {
                 state.peer_workspace = workspace;

@@ -139,6 +139,10 @@ impl PeerLink {
         &self.shared.url
     }
 
+    pub(crate) fn credentials(&self) -> (&str, Option<&str>) {
+        (&self.shared.token, self.shared.fingerprint.as_deref())
+    }
+
     pub fn is_demo(&self) -> bool {
         self.shared.rt.is_none()
     }

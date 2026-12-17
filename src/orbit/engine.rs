@@ -276,18 +276,7 @@ pub(crate) async fn switch_backend(
     state.set_backend(target);
     state.config.backend = target;
     state.config.save();
-    state.items.clear();
-    state.queued_prompts.clear();
-    state.tools.clear();
-    state.plan.clear();
-    state.subagents.clear();
-    state.background_tasks.clear();
-    state.pending_permission = None;
-    state.permission_queue.clear();
-    state.reset_usage();
-    state.turn_active = false;
-    state.local_status = None;
-    state.session_id = None;
+    state.reset_conversation();
     state.opening_session_id = match resume {
         ResumeMode::ResumeId(id) => Some(id.clone()),
         _ => None,
@@ -606,6 +595,13 @@ pub(crate) async fn send_prompt_to_active_backend(
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) {
+    if state.remote_peer && (state.session_id.is_none() || state.connection != ConnectionState::Connected) {
+        state.push_user_message(text);
+        state.mark_last_user_undelivered();
+        state.turn_active = false;
+        state.error_banner = Some("Open a connected peer session before sending".into());
+        return;
+    }
     if state.remote_peer && state.session_id.is_some() {
         if state.turn_active || !state.queued_prompts.is_empty() {
             peer_ops::queue_prompt(state, client, &text);
@@ -1120,7 +1116,8 @@ pub(crate) async fn switch_workspace(
     if !state.workspaces.iter().any(|w| w.eq_ignore_ascii_case(&ws)) {
         state.workspaces.insert(0, ws.clone());
     }
-    state.items.clear();
+    super::session_journal::reset(state);
+    state.reset_conversation();
     if state.backend == BackendKind::Agy {
         if let Some(c) = client.as_ref() {
             let _ = c.session_new(&ws).await;
@@ -1305,49 +1302,46 @@ pub(crate) async fn connect_peer(
     state: &mut AppState,
     client: &mut Option<AgentClient>,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+    bins: &BinPaths,
 ) {
+    // Don't tear down a working session until the replacement has connected.
+    let (events, mut incoming) = mpsc::unbounded_channel();
+    let peer = match RemotePhoneClient::connect(url, token, fingerprint, events).await {
+        Ok(peer) => peer,
+        Err(error) => {
+            if client.is_none() { state.connection = ConnectionState::Error; }
+            state.error_banner = Some(format!("{error}. Check the bridge URL and token."));
+            return;
+        }
+    };
     if let Some(old) = client.take() {
         old.shutdown().await;
+        if matches!(old, AgentClient::Local(_)) {
+            bins.local_rt.release().await;
+        }
     }
-    state.peer_url.clear();
-    state.peer_workspace.clear();
-    state.peer_link = None;
-    state.peer = Default::default();
     if !state.remote_peer {
+        state.local_workspace = Some((state.backend, state.cwd.clone()));
         state.local_limits = std::mem::take(&mut state.limits);
     }
+    super::session_journal::reset(state);
+    state.reset_conversation();
+    state.peer = Default::default();
     state.limits = Default::default();
-    state.queued_prompts.clear();
-    state.reset_usage();
-    state.items.clear();
-    state.tools.clear();
-    state.plan.clear();
-    state.turn_active = false;
-    state.local_status = None;
+    state.remote_peer = true;
+    state.peer_url = url.to_owned();
+    state.peer_link = Some(crate::orbit::remote::link::PeerLink::new(url, token, fingerprint));
+    state.peer_workspace = workspace.to_owned();
+    state.sessions.clear();
     state.connection = ConnectionState::Connecting;
-    let events = worker_events(state, acp_tx.clone());
-    match RemotePhoneClient::connect(url, token, fingerprint, events).await {
-        Ok(peer) => {
-            state.remote_peer = true;
-            state.peer_url = url.to_owned();
-            state.peer_link = Some(crate::orbit::remote::link::PeerLink::new(url, token, fingerprint));
-            state.peer_workspace = workspace.to_owned();
-            state.sessions.clear();
-            state.background_tasks.clear();
-            state.session_id = None;
-            *client = Some(AgentClient::RemotePhone(peer));
-            state.set_toast("Connected to Naron peer");
+    let active = worker_events(state, acp_tx.clone());
+    tokio::spawn(async move {
+        while let Some(event) = incoming.recv().await {
+            if active.send(event).is_err() { break; }
         }
-        Err(error) => {
-            if !state.remote_peer {
-                state.limits = std::mem::take(&mut state.local_limits);
-            }
-            state.connection = ConnectionState::Error;
-            state.error_banner = Some(format!(
-                "{error}. Check the bridge URL and token, or use USB forwarding on port 8787."
-            ));
-        }
-    }
+    });
+    *client = Some(AgentClient::RemotePhone(peer));
+    state.set_toast("Connected to Naron peer");
 }
 
 pub(crate) fn new_peer_session(peer: &RemotePhoneClient, state: &mut AppState) {
@@ -1412,12 +1406,8 @@ pub(crate) async fn execute_slash_command(
                 return;
             }
             super::session_journal::reset(state);
-            state.items.clear();
-            state.queued_prompts.clear();
-            state.tools.clear();
-            state.plan.clear();
-            state.subagents.clear();
-            state.reset_usage();
+            state.reset_conversation();
+            state.connection = ConnectionState::Connecting;
             if state.backend == BackendKind::Claude {
                 switch_backend(
                     BackendKind::Claude,
@@ -1469,7 +1459,8 @@ pub(crate) async fn execute_slash_command(
                 state.set_toast(format!("Resuming {} session {sid}", state.backend.label()));
             } else if let Some(c) = client.as_ref() {
                 super::session_journal::reset(state);
-                state.items.clear();
+                state.reset_conversation();
+                state.opening_session_id = Some(sid.clone());
                 let _ = c.session_load(&sid, &state.cwd).await;
                 state.set_toast(format!("Resuming {} session {sid}", state.backend.label()));
             }
@@ -1607,7 +1598,7 @@ pub(crate) async fn execute_slash_command(
                 .cloned()
                 .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
             let tok = rest_args.get(1).cloned().unwrap_or_default();
-            connect_peer(&url, &tok, "", rest_args.get(2).map(String::as_str), state, client, acp_tx).await;
+            connect_peer(&url, &tok, "", rest_args.get(2).map(String::as_str), state, client, acp_tx, bins).await;
         }
         "/sync" => {
             let sub = rest_args
@@ -1895,19 +1886,26 @@ pub(crate) async fn execute_slash_command(
             }
         }
         "/reconnect" => {
-            if let Some(old) = client.take() {
-                old.shutdown().await;
+            if state.remote_peer {
+                let Some(link) = state.peer_link.clone() else {
+                    state.set_toast("Restore this connection in Settings → Bridges");
+                    return;
+                };
+                let (token, pin) = link.credentials();
+                let workspace = state.peer_workspace.clone();
+                connect_peer(link.url(), token, &workspace, pin, state, client, acp_tx, bins).await;
+                return;
             }
-            let reconnect_cwd = state.cwd.clone();
-            *client = start_backend_session(
-                bins,
-                &reconnect_cwd,
-                &ResumeMode::Fresh,
-                acp_tx.clone(),
-                state,
-            )
-            .await;
-            state.set_toast(format!("Reconnecting {}…", state.backend.label()));
+            let resume = match state.session_id.as_ref().or(state.opening_session_id.as_ref()) {
+                Some(id) if !super::session_journal::is_placeholder_id(id) => ResumeMode::ResumeId(id.clone()),
+                _ if state.queued_prompts.is_empty() && state.items.is_empty() => ResumeMode::Fresh,
+                _ => {
+                    state.error_banner = Some("Cannot reconnect without a saved session ID. Keep this tab and open a new session.".into());
+                    return;
+                }
+            };
+            *pending_agy_resume = resume.clone();
+            switch_backend(state.backend, &resume, state, client, bins, acp_tx).await;
         }
         _ => {
             // Forward all agy / Claude slash commands (/goal, /plan, /compact, /boost, /swarm, /grill-me, etc.)
@@ -2284,9 +2282,8 @@ pub(crate) async fn handle_remote_command(
                 && std::path::Path::new(&dir).is_dir() {
                     state.cwd = dir;
                 }
-            state.items.clear();
-            state.tools.clear();
-            state.plan.clear();
+            super::session_journal::reset(state);
+            state.reset_conversation();
             let changed = backend.is_some_and(|target| target != state.backend);
             if let Some(target) = backend {
                 state.set_backend(target);
@@ -2408,9 +2405,8 @@ pub(crate) async fn handle_remote_command(
                     state.workspaces.insert(0, cwd.clone());
                 }
                 if create_new {
-                    state.items.clear();
-                    state.tools.clear();
-                    state.plan.clear();
+                    super::session_journal::reset(state);
+                    state.reset_conversation();
                     if state.backend == BackendKind::Agy {
                         if let Some(c) = client.as_ref() {
                             let _ = c.session_new(&cwd).await;
@@ -2698,6 +2694,26 @@ mod turn_tests {
                 option_id: "yes".into(), name: "Allow".into(), kind: "allow_once".into(),
             }],
         }
+    }
+
+    #[tokio::test]
+    async fn replacing_a_conversation_invalidates_permissions_work_and_peer_sends() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.pending_permission = Some(allow_only());
+        state.permission_queue.push_back(allow_only());
+        state.queued_prompts.push(QueuedPrompt { id: "1".into(), text: "old".into(), steered: false });
+        state.session_id = Some("old".into());
+        state.peer_pending_prompt = Some("old".into());
+        state.runtime_context_sent = true;
+        state.reset_conversation();
+        assert!(state.queued_prompts.is_empty() && state.permission_queue.is_empty());
+        assert!(state.pending_permission.is_none() && state.peer_pending_prompt.is_none());
+        assert!(state.session_id.is_none() && !state.runtime_context_sent);
+        state.remote_peer = true;
+        state.connection = ConnectionState::Connecting;
+        send_prompt_to_active_backend("unsent".into(), &mut state, &None, &None).await;
+        assert!(state.queued_prompts.is_empty());
+        assert_eq!(state.unseen_user_messages().len(), 1);
     }
 
     #[test]

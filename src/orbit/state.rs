@@ -281,6 +281,7 @@ pub struct AppState {
     pub workspaces: Vec<String>,
     pub sessions: Vec<SessionSummary>,
     pub remote_peer: bool,
+    pub(crate) local_workspace: Option<(BackendKind, String)>,
     /// The way to the linked computer's files and shells, while connected.
     pub peer_link: Option<crate::orbit::remote::link::PeerLink>,
     /// This computer's limits while `limits` shows a peer's.
@@ -484,6 +485,7 @@ impl AppState {
             workspaces,
             sessions: Vec::new(),
             remote_peer: false,
+            local_workspace: None,
             peer_link: None,
             local_limits: Default::default(),
             peer_pending_prompt: None,
@@ -2042,6 +2044,9 @@ impl AppState {
                 }
             }
             AcpEvent::PeerCreated(session) => {
+                let pending = self.peer_pending_prompt.take();
+                self.reset_conversation();
+                self.peer_pending_prompt = pending;
                 self.set_backend(session.backend);
                 self.agent_name = session.backend.label().to_owned();
                 self.session_id = Some(session.id.clone());
@@ -2050,20 +2055,6 @@ impl AppState {
                 self.sessions.insert(0, session);
                 self.order_sessions();
                 self.connection = ConnectionState::Connected;
-                self.items.clear();
-                self.turn_changed_files.clear();
-                self.runtime_context_sent = false;
-                self.reset_title_state();
-                self.tools.clear();
-                self.plan.clear();
-                self.subagents.clear();
-                self.background_tasks.clear();
-                self.queued_prompts.clear();
-                self.pending_permission = None;
-                self.permission_queue.clear();
-                self.turn_active = false;
-                self.thought_started_at = None;
-                self.reset_usage();
                 self.apply_peer_settings();
             }
             AcpEvent::PeerHistory { id, events, streaming } => {
@@ -2102,6 +2093,35 @@ impl AppState {
         let row = self.sessions.iter().find(|row| row.matches(self.backend, Some(id)))?;
         let title = row.title.trim();
         (!crate::orbit::session_meta::is_placeholder(title, &row.cwd)).then_some(title)
+    }
+
+    /// Clear conversation-scoped state only. The caller owns transport and journal changes.
+    pub(crate) fn reset_conversation(&mut self) {
+        self.items.clear();
+        self.queued_prompts.clear();
+        self.turn_changed_files.clear();
+        self.shell_runs.clear();
+        self.tools.clear();
+        self.plan.clear();
+        self.subagents.clear();
+        self.background_tasks.clear();
+        self.pending_permission = None;
+        self.permission_queue.clear();
+        self.turn_active = false;
+        self.turn_started_at = None;
+        self.turn_started_wall = None;
+        self.thought_started_at = None;
+        self.fixed_turn_elapsed_secs = None;
+        self.session_id = None;
+        self.opening_session_id = None;
+        self.error_banner = None;
+        self.token_limit_error = None;
+        self.local_status = None;
+        self.runtime_context_sent = false;
+        self.peer_pending_prompt = None;
+        self.rollover = RolloverPhase::Idle;
+        self.reset_usage();
+        self.reset_title_state();
     }
 
     pub(crate) fn reset_title_state(&mut self) {
