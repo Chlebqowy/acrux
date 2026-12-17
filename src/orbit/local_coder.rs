@@ -1,7 +1,7 @@
 //! The local coder: one `coder agent --json-stream --review` run per message (it plans first and
 //! reviews its work). The prompt and the earlier
 //! conversation go in over stdin; tool calls, approval requests, status and the answer come back
-//! as JSON lines. Closing stdin (dropping the run) ends the process without stopping its model.
+//! as JSON lines. Close stdin on completion and terminate the process on cancellation.
 
 use crate::orbit::acp::protocol::ToolUpdatePayload;
 use crate::orbit::acp::{
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
@@ -122,15 +122,16 @@ pub async fn run_coder_agent(
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .kill_on_drop(true)
         .stderr(Stdio::piped())
         .spawn()
         .context("Could not start `coder`")?;
     let mut stdin = child.stdin.take().context("coder has no stdin")?;
     let stdout = child.stdout.take().context("coder has no stdout")?;
-    let mut stderr = child.stderr.take().context("coder has no stderr")?;
+    let stderr = child.stderr.take().context("coder has no stderr")?;
     let errors = tokio::spawn(async move {
         let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes).await;
+        super::shell_run::read_tail(Some(stderr), &mut bytes, 16_384).await;
         String::from_utf8_lossy(&bytes).trim().to_string()
     });
 
@@ -140,6 +141,7 @@ pub async fn run_coder_agent(
 
     let run = chrono::Utc::now().timestamp_millis();
     let mut lines = BufReader::new(stdout).lines();
+    let mut result = None;
     let mut tool_title = String::new();
     while let Some(line) = lines.next_line().await? {
         let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
@@ -209,16 +211,44 @@ pub async fn run_coder_agent(
                     parent_id: None,
                 }));
             }
-            "answer" => return Ok(text("content")),
+            "answer" => {
+                result = Some(text("content"));
+                break;
+            }
             _ => {}
         }
     }
 
-    let status = child.wait().await?;
-    let errors = errors.await.unwrap_or_default();
+    drop(stdin);
+    drop(lines);
+    let status = reap(&mut child).await?;
+    if let Some(answer) = result {
+        errors.abort();
+        return Ok(answer);
+    }
+    let errors = tokio::time::timeout(std::time::Duration::from_secs(1), errors)
+        .await.ok().and_then(Result::ok).unwrap_or_default();
     let tail: Vec<&str> = errors.lines().rev().take(6).collect();
     if tail.is_empty() {
         anyhow::bail!("coder ended without an answer ({status})");
     }
     anyhow::bail!("{}", tail.into_iter().rev().collect::<Vec<_>>().join("\n"))
+}
+
+async fn reap(child: &mut tokio::process::Child) -> std::io::Result<std::process::ExitStatus> {
+    match tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await {
+        Ok(status) => status,
+        Err(_) => {
+            child.start_kill()?;
+            child.wait().await
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn non_cooperative_coder_is_reaped() {
+    let mut child = Command::new("sleep").arg("60").kill_on_drop(true).spawn().unwrap();
+    assert!(!reap(&mut child).await.unwrap().success());
+    assert!(child.id().is_none());
 }

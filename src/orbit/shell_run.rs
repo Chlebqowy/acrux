@@ -181,7 +181,7 @@ async fn run_on(link: &PeerLink, command: &str, cwd: &str) -> String {
 }
 
 /// Reads `pipe` to its end, keeping the last `keep` bytes in `into` (also when cancelled).
-async fn read_tail(pipe: Option<impl AsyncRead + Unpin>, into: &mut Vec<u8>, keep: usize) {
+pub(super) async fn read_tail(pipe: Option<impl AsyncRead + Unpin>, into: &mut Vec<u8>, keep: usize) {
     let Some(mut pipe) = pipe else { return };
     let mut chunk = [0u8; 8192];
     while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
