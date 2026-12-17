@@ -41,6 +41,26 @@ impl Write {
 
 type Backlog = std::collections::VecDeque<std::sync::Arc<Write>>;
 
+/// Merge adjacent asynchronous writes only. A queue edit awaiting confirmation must
+/// remain individually reversible, and a barrier cannot be crossed.
+fn coalesce(pending: &mut Backlog, mut next: std::sync::Arc<Write>) {
+    use std::sync::Arc;
+    match (pending.back_mut().and_then(Arc::get_mut), Arc::get_mut(&mut next)) {
+        (Some(Write::Append(previous, id, events)), Some(Write::Append(latest, key, more)))
+            if previous.backend == latest.backend && id == key =>
+        {
+            events.append(more);
+            std::mem::swap(previous, latest);
+        }
+        (Some(Write::Queue(previous)), Some(Write::Queue(latest)))
+            if previous.backend == latest.backend && previous.id == latest.id =>
+        {
+            std::mem::swap(previous, latest);
+        }
+        _ => pending.push_back(next),
+    }
+}
+
 async fn drain_pending(pending: &mut Backlog) -> Result<(), String> {
     while let Some(data) = pending.front().cloned() {
         tokio::task::spawn_blocking(move || data.persist()).await.map_err(|e| e.to_string())??;
@@ -66,8 +86,9 @@ impl PersistWorker {
             let mut pending = Backlog::new();
             let mut retry = tokio::time::interval(std::time::Duration::from_secs(2));
             retry.tick().await;
+            let mut deferred = None;
             loop {
-                let job = tokio::select! {
+                let job = if let Some(job) = deferred.take() { job } else { tokio::select! {
                     next = rx.recv() => match next {
                         Some(job) => job,
                         None => return drain_pending(&mut pending).await,
@@ -78,11 +99,25 @@ impl PersistWorker {
                         }
                         continue;
                     }
-                };
+                }};
                 match job {
                     PersistJob::Write { data, reply } => {
                         let retrying = !pending.is_empty();
-                        pending.push_back(data);
+                        if reply.is_some() {
+                            pending.push_back(data);
+                        } else {
+                            coalesce(&mut pending, data);
+                            for _ in 1..64 {
+                                match rx.try_recv() {
+                                    Ok(PersistJob::Write { data, reply: None }) => coalesce(&mut pending, data),
+                                    Ok(other) => {
+                                        deferred = Some(other);
+                                        break;
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                        }
                         let outcome = drain_pending(&mut pending).await;
                         if let Some(reply) = reply {
                             // Synchronous edits are rolled back by their caller on failure.
@@ -125,7 +160,10 @@ impl PersistWorker {
                         }
                     }
                     PersistJob::Barrier(done) => {
-                        let _ = done.send(drain_pending(&mut pending).await);
+                        let retrying = !pending.is_empty();
+                        let result = drain_pending(&mut pending).await;
+                        if retrying && result.is_ok() { let _ = err_tx.send(String::new()); }
+                        let _ = done.send(result);
                     }
                 }
             }
@@ -144,13 +182,24 @@ impl PersistWorker {
             _ => return,
         };
         let snap = session_store::SessionMetaSnapshot::from_state(state, &id);
-        let _ = self.tx.send(PersistJob::Write { data: Write::Append(snap, id, pending).into(), reply: None });
+        let job = PersistJob::Write { data: Write::Append(snap, id, pending).into(), reply: None };
+        if let Err(mpsc::error::SendError(PersistJob::Write { data, .. })) = self.tx.send(job) {
+            if let Some(Write::Append(_, _, events)) = std::sync::Arc::into_inner(data)
+                && let Some(journal) = state.session_journal.as_mut()
+            {
+                journal.pending = events;
+            }
+            state.error_banner = Some("History writer stopped. Changes remain unsaved.".into());
+        }
     }
 
     /// Moves a dirty queue snapshot onto the background writer without blocking.
     pub(super) fn enqueue_queue(&self, state: &mut AppState) {
         let Some(job) = queue_job(state) else { return };
-        let _ = self.tx.send(PersistJob::Write { data: Write::Queue(job).into(), reply: None });
+        if self.tx.send(PersistJob::Write { data: Write::Queue(job).into(), reply: None }).is_err() {
+            persist_queue(state);
+            state.error_banner = Some("Queue writer stopped. Changes remain unsaved.".into());
+        }
     }
 
     /// Saves a dirty queue snapshot in FIFO order and waits for the result (used for rollback on
@@ -234,8 +283,7 @@ fn real_session_id(state: &AppState) -> Option<&str> {
         .filter(|id| !is_placeholder_id(id))
 }
 
-/// Marks the queue for saving; the write itself happens in [`flush_queue_async`] (or
-/// [`persist_queue_now`] on shutdown).
+/// Marks the queue for the next ordered write, including the final shutdown flush.
 pub(super) fn persist_queue(state: &mut AppState) {
     if let Some(journal) = &mut state.session_journal {
         journal.queue_dirty = true;
@@ -610,6 +658,22 @@ mod tests {
         assert_eq!(job.id, "real-id");
         assert_eq!(job.queued, ["later"]);
         assert!(queue_job(&mut state).is_none());
+    }
+
+    #[test]
+    fn slow_writer_combines_only_adjacent_batches_of_the_same_session() {
+        let state = AppState::new(".".into(), AppConfig::default());
+        let mut pending = Backlog::new();
+        let append = |id: &str, ts| Write::Append(
+            session_store::SessionMetaSnapshot::from_state(&state, id),
+            id.into(), vec![StoredEvent { ts, update: serde_json::Value::Null }],
+        ).into();
+        for ts in 0..100 { coalesce(&mut pending, append("a", ts)); }
+        coalesce(&mut pending, append("b", 100));
+        coalesce(&mut pending, append("a", 101));
+        assert_eq!(pending.len(), 3);
+        let Write::Append(_, _, events) = pending[0].as_ref() else { panic!() };
+        assert!(events.iter().map(|event| event.ts).eq(0..100));
     }
 
     #[tokio::test]
