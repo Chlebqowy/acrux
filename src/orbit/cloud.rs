@@ -466,35 +466,51 @@ pub fn load_conversation(id_or_prefix: &str, locations: &[CloudLocation]) -> Opt
         .cloned()
 }
 
-/// Makes the checkout a Git repository with `origin` set (cloning into an empty folder).
+/// Never retarget an existing checkout. A push includes the entire ancestry of HEAD.
 fn ensure_repo(location: &CloudLocation, logs: &mut Vec<String>) -> Result<PathBuf, String> {
     let root = location.root().ok_or_else(|| "Could not locate home directory".to_string())?;
     fs::create_dir_all(&root).map_err(|e| format!("mkdir failed: {e}"))?;
     let (repo, br) = (location.repo_url.trim(), location.branch());
-    if !root.join(".git").exists() {
-        let empty = fs::read_dir(&root).map(|mut i| i.next().is_none()).unwrap_or(false);
-        let target = root.to_string_lossy().to_string();
-        let parent = root.parent().unwrap_or(&root).to_path_buf();
-        let cloned = empty
-            && !repo.is_empty()
-            && (run_git(&parent, &["clone", "--branch", br, repo, &target]).0
-                || run_git(&parent, &["clone", repo, &target]).0);
-        if !cloned {
+    if !run_git(&root, &["check-ref-format", "--branch", br]).0 || repo.starts_with('-') {
+        return Err("Invalid cloud repository or branch".into());
+    }
+    if !root.join(".git").try_exists().map_err(|e| e.to_string())? {
+        let target = root.to_str().ok_or("Unsupported checkout path")?;
+        let (ok, heads) = if repo.is_empty() {
+            (true, String::new())
+        } else {
+            run_git(&root, &["ls-remote", "--heads", repo])
+        };
+        if !ok {
+            return Err(heads);
+        }
+        if heads.is_empty() {
             let (ok, out) = run_git(&root, &["init", "-b", br]);
-            if !ok {
-                return Err(out);
+            if !ok { return Err(out); }
+            if !repo.is_empty() {
+                let (ok, out) = run_git(&root, &["remote", "add", "origin", repo]);
+                if !ok { return Err(out); }
             }
             logs.push(format!("Initialized {target} (branch: {br})"));
+        } else {
+            let parent = root.parent().ok_or("Missing checkout parent")?;
+            let (ok, out) = run_git(parent, &["clone", "--branch", br, "--", repo, target]);
+            if !ok { return Err(out); }
         }
     }
     if !repo.is_empty() {
-        let (ok, current) = run_git(&root, &["remote", "get-url", "origin"]);
-        if !ok || current != repo {
-            let action = if ok { "set-url" } else { "add" };
-            let (updated, out) = run_git(&root, &["remote", action, "origin", repo]);
-            if !updated {
-                return Err(out);
+        for args in [
+            &["remote", "get-url", "--all", "origin"][..],
+            &["remote", "get-url", "--push", "--all", "origin"][..],
+        ] {
+            let (ok, url) = run_git(&root, args);
+            if !ok || url != repo {
+                return Err("Cloud checkout belongs to another repository. Choose a separate folder.".into());
             }
+        }
+        let (ok, branch) = run_git(&root, &["symbolic-ref", "--quiet", "HEAD"]);
+        if !ok || branch != format!("refs/heads/{br}") {
+            return Err(format!("Cloud checkout must be on branch {br}"));
         }
     }
     fs::create_dir_all(root.join("conversations")).map_err(|e| format!("mkdir failed: {e}"))?;
@@ -683,6 +699,16 @@ mod tests {
         let (ok, log) = sync_location(&b);
         assert!(ok, "{log}");
         assert_eq!(load_conversation("on", std::slice::from_ref(&b)).unwrap().title, "Hi");
+        let mut changed = at("a");
+        changed.repo_url = dir.join("other.git").to_string_lossy().into();
+        assert!(!sync_location(&changed).0);
+        let root = dir.join("a");
+        assert_eq!(run_git(&root, &["remote", "get-url", "origin"]).1, a.repo_url);
+        changed.repo_url.clone_from(&a.repo_url);
+        changed.branch = "other".into();
+        assert!(!init_location(&changed).0);
+        assert!(run_git(&root, &["checkout", "--detach"]).0);
+        assert!(!sync_location(&a).0);
         assert_eq!(list_conversations(&[a, b]).len(), 2);
         let _ = fs::remove_dir_all(dir);
     }
