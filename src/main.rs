@@ -115,7 +115,7 @@ fn run(config_path: Option<&Path>) -> Result<()> {
     // the role keys between the built-in theme and the config file's own `theme` overrides.
     let (palette, palette_error) = UserPalette::load_user(acrux::APP_ID);
     config.theme = palette.under(&config.theme);
-    let mut app = setup::build(config).with_visuals(palette.visuals());
+    let mut app = setup::try_build(config)?.with_visuals(palette.visuals());
     if let Some(error) = load_error {
         app.report(error.context("config not loaded, using the built-in one").warning());
     }

@@ -27,10 +27,16 @@ pub fn config() -> Config {
 }
 
 pub fn build(config: Config) -> App {
+    try_build(config).expect("Acrux startup failed")
+}
+
+pub fn try_build(config: Config) -> Result<App> {
     let mut config = config;
     // App tabs need X11 on a Wayland desktop (Settings > General > App tabs).
     config.window.x11 |= crate::ui::prefs::Prefs::load().run_on_x11;
-    build_with(config, Shell::from_env())
+    let shell = Shell::from_env();
+    shell.prepare_runtime()?;
+    Ok(build_with(config, shell))
 }
 
 /// `build` with a given shell (tests pass a demo one).

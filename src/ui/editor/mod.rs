@@ -37,6 +37,10 @@ pub use persistence::SaveOutcome;
 
 pub(super) const INVALID_PATH: &str = "Cannot edit a path that is not valid UTF-8";
 
+// egui shapes an entire line before clipping. A single megabyte-wide row can
+// exhaust memory during tab restoration even within the file size limit.
+const MAX_LINE_BYTES: usize = 64 * 1024;
+
 /// Styling follows the outcome of an operation regardless of the displayed wording.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
@@ -519,6 +523,9 @@ impl EditorPane {
                 return false;
             }
             Ok(bytes) => match String::from_utf8(bytes) {
+                Ok(text) if text.lines().any(|line| line.len() > MAX_LINE_BYTES) => {
+                    format!("Line exceeds {} KiB. Open in Hex mode instead.", MAX_LINE_BYTES / 1024)
+                }
                 Ok(text) if !text.contains('\0') => {
                     self.endings = persistence::LineEndings::detect(&text);
                     let normalized = text.replace("\r\n", "\n");
@@ -1128,6 +1135,32 @@ impl Default for EditorState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restoring_a_wide_line_locks_the_buffer_without_overwriting_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.txt");
+        let bytes = vec![b'a'; 1024 * 1024];
+        std::fs::write(&path, &bytes).unwrap();
+        for _ in 0..2 {
+            let mut editor = EditorState::new();
+            let pane = editor.active_mut();
+            pane.load_file(&path, EditorMode::Visual);
+            assert!(pane.unreadable && pane.draft.is_empty());
+            assert!(pane.file_error.as_deref().unwrap().contains("Hex"));
+            assert!(pane.save_file(false).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            pane.load_file(&path, EditorMode::Hex);
+            assert!(!pane.unreadable && pane.file_error.is_none());
+        }
+        let mut editor = EditorState::new();
+        let pane = editor.active_mut();
+        let rows = format!("{}\n", "a".repeat(63)).repeat(16384);
+        assert!(pane.apply_read(Ok(rows.into_bytes())));
+        let boundary = "é".repeat(MAX_LINE_BYTES / 2);
+        assert!(pane.apply_read(Ok(format!("{boundary}\r\n").into_bytes())));
+        assert!(!pane.apply_read(Ok(format!("{boundary}a").into_bytes())));
+    }
 
     #[test]
     fn markdown_preview_preserves_the_dirty_draft_and_undo_history() {

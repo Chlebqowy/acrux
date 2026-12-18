@@ -72,6 +72,7 @@ use style::Tokens;
 #[derive(Clone)]
 pub struct Shell {
     cell: Rc<RefCell<Option<Acrux>>>,
+    startup_runtime: Rc<RefCell<Option<tokio::runtime::Runtime>>>,
     /// Demo scenario (canned tabs, no agents started), e.g. `populated`.
     demo: Option<String>,
 }
@@ -83,13 +84,36 @@ impl Shell {
     }
 
     pub fn with_demo(demo: Option<String>) -> Self {
-        Self { cell: Rc::default(), demo }
+        Self { cell: Rc::default(), startup_runtime: Rc::default(), demo }
+    }
+
+    // The main window guards render callbacks against panics. Start the runtime
+    // outside that guard so startup failures can reach main and set the exit code.
+    pub(crate) fn prepare_runtime(&self) -> crate::error::Result<()> {
+        use crate::error::AppError;
+        // Reserve headroom for Tokio's signal sockets, the window and renderer.
+        // Tokio itself can panic creating a UnixStream pair at the descriptor limit.
+        #[cfg(unix)]
+        {
+            let _headroom = (0..16)
+                .map(|_| std::fs::File::open("/dev/null"))
+                .collect::<std::io::Result<Vec<_>>>()
+                .map_err(|e| AppError::msg(format!("Cannot start Acrux. Check the open file limit (ulimit -n): {e}")))?;
+        }
+        let rt = std::panic::catch_unwind(Acrux::runtime)
+            .map_err(|_| AppError::msg("Cannot start the agent runtime. Check available resources and open file limits."))?
+            .map_err(|e| AppError::msg(format!("Cannot start the agent runtime: {e}")))?;
+        *self.startup_runtime.borrow_mut() = Some(rt);
+        Ok(())
     }
 
     /// Runs `f` on Acrux, building it first if needed.
     pub fn with<R>(&self, ctx: &egui::Context, f: impl FnOnce(&mut Acrux) -> R) -> R {
         let mut slot = self.cell.borrow_mut();
-        f(slot.get_or_insert_with(|| Acrux::new(ctx, self.demo.clone())))
+        f(slot.get_or_insert_with(|| match self.startup_runtime.take() {
+            Some(rt) => Acrux::with_runtime(ctx, self.demo.clone(), rt),
+            None => Acrux::new(ctx, self.demo.clone()),
+        }))
     }
 
     /// Runs `f` only if Acrux exists already (actions before the first frame are dropped).
@@ -353,12 +377,18 @@ pub struct Acrux {
 
 impl Acrux {
     pub fn new(ctx: &egui::Context, demo: Option<String>) -> Self {
-        let rt = tokio::runtime::Builder::new_multi_thread()
+        Self::with_runtime(ctx, demo, Self::runtime().expect("tokio runtime"))
+    }
+
+    fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+        tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .worker_threads(4)
             .thread_name("acrux-agents")
             .build()
-            .expect("tokio runtime");
+    }
+
+    fn with_runtime(ctx: &egui::Context, demo: Option<String>, rt: tokio::runtime::Runtime) -> Self {
         let config = if demo.is_some() { AppConfig::default() } else { AppConfig::load() };
         let prefs = if demo.is_some() { Prefs::demo() } else { Prefs::load() };
         crate::orbit::notify::set_system_enabled(prefs.notify_system);
