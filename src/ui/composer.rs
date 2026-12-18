@@ -374,6 +374,7 @@ fn text_field(ui: &mut Ui, rect: Rect, id: Id, draft: &mut String, hint: &str, t
             .show(ui)
             .response
     });
+    super::remember_scroll(ui.ctx(), id, out.id);
     let response = out.inner;
     // A click anywhere on the surface lands in the field.
     let surface = ui.interact(rect, id.with("surface"), Sense::hover());

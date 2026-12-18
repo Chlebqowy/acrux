@@ -102,7 +102,7 @@ pub fn inline_card(ui: &mut Ui, plan: &[PlanEntry], t: &Tokens, fx: Fx, tab_id: 
         if open {
             egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 12 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                egui::ScrollArea::vertical()
+                let scroll = egui::ScrollArea::vertical()
                     .id_salt(tab_id.with("inline-steps-scroll"))
                     .max_height(180.0)
                     .auto_shrink([false, true])
@@ -110,6 +110,7 @@ pub fn inline_card(ui: &mut Ui, plan: &[PlanEntry], t: &Tokens, fx: Fx, tab_id: 
                         ui.set_width(ui.available_width());
                         draw_rows(ui, plan, t, fx, None);
                     });
+                crate::ui::remember_scroll(ui.ctx(), tab_id, scroll.id);
             });
         }
     });

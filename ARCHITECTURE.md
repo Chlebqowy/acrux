@@ -172,7 +172,10 @@ src/orbit/usage/    per-agent usage & rate-limit fetching ported from Orbit mobi
                     `~/.codex/sessions` rollout `rate_limits` (lapsed reset -> 0%), Kimi's exact
                     monthly membership quota, persisted state
                     in the Acrux state directory, plus `describe_limits` (Warn / Limit notices)
-src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select
+src/ui/mod.rs       Shell (shared Acrux state), tabs, per-frame bookkeeping, copy-on-select.
+                    Agent tab shutdown releases the composer's edit state and actual scroll IDs
+                    for conversation, composer and inline steps. Parked sessions retain them.
+                    Control transitions use egui's frame cache so obsolete widget IDs expire.
 src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys, commands and the strip
                     change tabs; the tab data and `new_tab`/`close_tab`/... stay in ui/mod.rs), strip
                     (mobile's `.settings-tab` pills above the body: agent dot that pulses while busy,

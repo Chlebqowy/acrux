@@ -170,7 +170,41 @@ pub struct Tab {
     pub pinned: bool,
 }
 
+/// ScrollArea combines the supplied salt with its parent UI scope. Remember
+/// the actual IDs, including those created only in narrow or split layouts.
+#[derive(Clone, Default)]
+struct AgentScrolls(Vec<egui::Id>);
+
+fn remember_scroll(ctx: &egui::Context, owner: egui::Id, scroll: egui::Id) {
+    ctx.data_mut(|data| {
+        let ids = &mut data.get_temp_mut_or_default::<AgentScrolls>(owner).0;
+        if !ids.contains(&scroll) {
+            ids.push(scroll);
+        }
+    });
+}
+
 impl Tab {
+    fn shutdown(&self, ctx: &egui::Context) {
+        if self.agent().is_some() {
+            let prompt = composer::field_id(self);
+            let stream = stream::id(self.id);
+            ctx.data_mut(|data| {
+                data.remove::<egui::text_edit::TextEditState>(prompt);
+                data.remove::<bool>(stream.with("inline-steps-open"));
+                data.remove::<stream::QueueEdit>(stream.with("queue-edit"));
+                for owner in [prompt, stream] {
+                    if let Some(scrolls) = data.remove_temp::<AgentScrolls>(owner) {
+                        for scroll in scrolls.0 {
+                            data.remove::<egui::scroll_area::State>(scroll);
+                        }
+                    }
+                }
+            });
+        }
+        self.send(Cmd::Shutdown);
+    }
+
     pub fn agent(&self) -> Option<&TabHandle> {
         match &self.kind {
             TabKind::Agent(h) => Some(h),
@@ -1362,7 +1396,7 @@ impl Acrux {
             }) || !previous.draft_is_empty() {
                 self.parked_sessions.push(previous);
             } else {
-                previous.send(Cmd::Shutdown);
+                previous.shutdown(&self.ctx);
             }
             self.select(index);
         } else {
@@ -1420,7 +1454,7 @@ impl Acrux {
             return;
         }
         let tab = self.tabs.remove(index);
-        tab.send(Cmd::Shutdown);
+        tab.shutdown(&self.ctx);
         if self.split == Some(tab.id) {
             self.split = None;
         }
@@ -1441,7 +1475,7 @@ impl Acrux {
         let keep_id = self.tabs[keep].id;
         for tab in &self.tabs {
             if tab.id != keep_id && !tab.pinned {
-                tab.send(Cmd::Shutdown);
+                tab.shutdown(&self.ctx);
             }
         }
         self.tabs.retain(|t| t.id == keep_id || t.pinned);
@@ -1460,7 +1494,7 @@ impl Acrux {
             let keep = position <= index || tab.pinned;
             position += 1;
             if !keep {
-                tab.send(Cmd::Shutdown);
+                tab.shutdown(&self.ctx);
             }
             keep
         });
@@ -1761,7 +1795,7 @@ impl Acrux {
         }
         self.parked_sessions.retain(|tab| {
             if tab.state().is_some_and(|s| s.should_quit) {
-                tab.send(Cmd::Shutdown);
+                tab.shutdown(&self.ctx);
                 false
             } else {
                 true
@@ -1957,7 +1991,7 @@ impl Acrux {
         self.save_tabs();
         if let Err(error) = Prefs::flush() { eprintln!("{error}"); }
         for tab in self.session_tabs() {
-            tab.send(Cmd::Shutdown);
+            tab.shutdown(&self.ctx);
         }
         // Give agents a moment to exit cleanly (Orbit Deck's shutdown path).
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);

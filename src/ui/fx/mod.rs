@@ -2095,17 +2095,20 @@ pub fn tween(ctx: &Context, id: Id, target: f32, dur: f32, ease: Ease) -> f32 {
         let x = if dur <= 0.0 { 1.0 } else { ((now - m.since) as f32 / dur).clamp(0.0, 1.0) };
         (m.from + (m.to - m.from) * ease.y(x), x >= 1.0)
     };
-    let stored = ctx.data(|d| d.get_temp::<TweenMem>(id));
-    let mut m = stored.unwrap_or(TweenMem { from: target, to: target, since: now });
-    if m.to != target {
-        let (cur, _) = value(&m);
-        m = TweenMem { from: cur, to: target, since: now };
-    }
-    if stored.is_none() || m.since == now {
-        ctx.data_mut(|d| d.insert_temp(id, m));
-    }
+    // Keep transitions across consecutive frames, without retaining every
+    // control ID ever shown (including those of closed tabs).
+    let m = ctx.memory_mut(|memory| {
+        let cache = memory.caches.cache::<egui::cache::FramePublisher<Id, TweenMem>>();
+        let mut m = cache.get(&id).copied().unwrap_or(TweenMem { from: target, to: target, since: now });
+        if m.to != target {
+            let (cur, _) = value(&m);
+            m = TweenMem { from: cur, to: target, since: now };
+        }
+        cache.set(id, m);
+        m
+    });
     let (v, done) = value(&m);
-    if !done {
+    if !done && m.from != m.to {
         ctx.request_repaint();
     }
     v

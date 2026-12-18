@@ -70,7 +70,7 @@ pub struct StreamOutput {
 }
 
 #[derive(Clone)]
-struct QueueEdit {
+pub(super) struct QueueEdit {
     id: String,
     text: String,
     focus: bool,
@@ -984,7 +984,7 @@ pub fn conversation(
                 });
             });
     }
-    egui::ScrollArea::vertical()
+    let scroll = egui::ScrollArea::vertical()
         .id_salt(follow_id)
         .auto_shrink([false, false])
         .stick_to_bottom(!s.items.is_empty())
@@ -1085,6 +1085,7 @@ pub fn conversation(
                 ui.add_space(S2);
             });
         });
+    super::remember_scroll(ui.ctx(), follow_id, scroll.id);
     if !active_guide.is_empty() {
         let notched = fx::NotchedSurface::compute(area, active_guide, 0.0);
         if notched.is_notched() || notched.bands.len() > 1 {

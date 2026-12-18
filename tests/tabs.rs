@@ -68,6 +68,35 @@ fn key(key: Key) -> Event {
 }
 
 #[test]
+fn closing_agent_tabs_releases_their_ui_state_and_preserves_survivors() {
+    use egui::text_edit::TextEditState;
+    let mut w = Window::new();
+    w.tab(TabCmd::Select(0));
+    w.tab(TabCmd::CloseOthers);
+    let original = w.shell.with(&w.ctx, |a| {
+        a.tabs[0].draft = "keep this".into();
+        acrux::ui::composer::field_id(&a.tabs[0])
+    });
+    w.run(Vec::new());
+    let counts = |w: &Window| w.ctx.data(|d| (d.count::<TextEditState>(), d.count::<egui::scroll_area::State>()));
+    let before = counts(&w);
+    let mut settled = None;
+    for _ in 0..4 {
+        w.tab(TabCmd::New(None));
+        w.tab(TabCmd::New(None));
+        assert!(counts(&w).0 > before.0);
+        w.tab(TabCmd::Close);
+        w.tab(TabCmd::Select(0));
+        w.tab(TabCmd::CloseOthers);
+        assert_eq!(counts(&w), before);
+        let entries = w.ctx.data(|d| d.len());
+        assert_eq!(entries, *settled.get_or_insert(entries));
+        assert!(TextEditState::load(&w.ctx, original).is_some());
+        w.shell.with(&w.ctx, |a| assert_eq!(a.tabs[0].draft, "keep this"));
+    }
+}
+
+#[test]
 fn commands_open_switch_move_and_close_tabs() {
     let mut w = Window::new();
     assert_eq!(w.count(), (3, 0));
