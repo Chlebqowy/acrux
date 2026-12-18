@@ -21,6 +21,7 @@ mod analytics;
 mod auth;
 pub mod devices;
 pub mod pair;
+pub mod peer_flow;
 pub mod peer_skills;
 pub mod peers;
 pub(crate) mod diagnostics;
@@ -1575,6 +1576,7 @@ impl RemotePhoneClient {
         };
 
         let rx_events = events_tx.clone();
+        let history_tx = tx.clone();
         let reading = async move {
             let _ = rx_events.send(AcpEvent::Connected {
                 agent_name: format!("Phone ({host_port})"),
@@ -1589,6 +1591,12 @@ impl RemotePhoneClient {
                             payload: txt.clone(),
                         }));
                         if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                            // A rollover's new conversation: its history is asked for as it is opened.
+                            if v["type"] == "flow:result"
+                                && let Some(new) = v["newSessionId"].as_str()
+                            {
+                                let _ = history_tx.send(json!({ "type": "session:history", "sessionId": new }).to_string());
+                            }
                             dispatch_phone_bridge_event(&v, &rx_events);
                         }
                     }
@@ -1835,7 +1843,7 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
                 send_peer(tx, change);
             }
         }
-        "acp:queue" | "usage:limits" | "bridge:versions" | "session:cwd_updated" => {
+        "acp:queue" | "usage:limits" | "bridge:versions" | "session:cwd_updated" | "flow:state" => {
             if let Some(change) = hello::change(msg) {
                 send_peer(tx, change);
             }
@@ -1845,6 +1853,16 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
                 send_peer(tx, hello::PeerChange::Prompt(text.to_owned()));
             }
         }
+        // The linked computer's answer to /pause, /resend, /rollover...: its one line, and a rollover's new conversation.
+        "flow:result" => {
+            if let Some(message) = msg["message"].as_str().filter(|m| !m.is_empty()) {
+                send_peer(tx, hello::PeerChange::Notice(message.to_owned()));
+            }
+            if let (Some(from), Some(to)) = (msg["sessionId"].as_str(), msg["newSessionId"].as_str()) {
+                let _ = tx.send(AcpEvent::PeerMoved { from: from.to_owned(), to: to.to_owned() });
+            }
+        }
+        "flow:resumed" => send_peer(tx, hello::PeerChange::Notice("The linked computer is continuing a turn an interruption cut off".to_owned())),
         "session:edit_queued_result" => {
             if let Some(error) = msg["error"].as_str() {
                 send_peer(tx, hello::PeerChange::Notice(error.to_owned()));
@@ -2096,6 +2114,22 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(AcpEvent::PermissionResolved(id)) if id == json!(7)));
         dispatch_phone_bridge_event(&json!({"type": "acp:phase", "sessionId": "s1", "phase": "launching"}), &tx);
         assert!(matches!(rx.try_recv(), Ok(AcpEvent::PeerUpdate { id, event }) if id == "s1" && matches!(*event, AcpEvent::LocalStatus(ref m) if m.starts_with("Launching"))));
+    }
+
+    #[test]
+    fn a_flow_result_toasts_and_a_rollover_moves_the_tab_to_its_new_conversation() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        dispatch_phone_bridge_event(&json!({"type": "flow:result", "action": "rollover", "sessionId": "old", "newSessionId": "new", "ok": true, "message": "Rolled over"}), &tx);
+        assert!(matches!(rx.try_recv(), Ok(AcpEvent::Peer(_))));
+        let Ok(AcpEvent::PeerMoved { from, to }) = rx.try_recv() else { panic!("no move") };
+        let mut state = crate::orbit::state::AppState::new(".".into(), Default::default());
+        state.remote_peer = true;
+        state.session_id = Some("old".into());
+        state.handle_acp_event(AcpEvent::PeerMoved { from: from.clone(), to: to.clone() });
+        assert_eq!(state.session_id.as_deref(), Some("new"));
+        // A tab on another conversation stays where it is.
+        state.handle_acp_event(AcpEvent::PeerMoved { from, to: "elsewhere".into() });
+        assert_eq!(state.session_id.as_deref(), Some("new"));
     }
 
     #[test]

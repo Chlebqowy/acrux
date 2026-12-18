@@ -348,6 +348,10 @@ pub(crate) async fn start_rollover_macro(
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) -> bool {
+    // A linked computer that has the session flow does its own rollover.
+    if crate::orbit::remote::peer_flow::send(crate::orbit::remote::FlowAction::Rollover, state, client) {
+        return true;
+    }
     if state.remote_peer || state.connection != ConnectionState::Connected || client.is_none()
         || state.session_id.is_none() || state.turn_active || !state.queued_prompts.is_empty()
         || state.pending_permission.is_some() || !matches!(state.rollover, RolloverPhase::Idle)
@@ -379,6 +383,9 @@ pub(crate) async fn pause_all_work(
     state: &mut AppState,
     client: &Option<AgentClient>,
 ) {
+    if crate::orbit::remote::peer_flow::send(crate::orbit::remote::FlowAction::Pause, state, client) {
+        return;
+    }
     // 1. Halt primary pane
     state.rollover = RolloverPhase::Idle;
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
@@ -421,6 +428,9 @@ pub(crate) async fn resume_paused_work(
     bins: &BinPaths,
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
+    if crate::orbit::remote::peer_flow::send(crate::orbit::remote::FlowAction::Unpause, state, client) {
+        return;
+    }
     let Some(snap) = load_paused_state() else {
         state.paused = false;
         state.set_toast("No saved pause checkpoint found");
@@ -511,7 +521,7 @@ pub(crate) async fn run_palette_action(
                     }
                     "rollover_session" => { start_rollover_macro(state, client, remote_srv).await; }
                     "toggle_pause" => {
-                        if state.paused || load_paused_state().is_some() {
+                        if state.is_paused() {
                             resume_paused_work(
                                 state,
                                 client,

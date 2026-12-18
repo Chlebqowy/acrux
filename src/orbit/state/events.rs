@@ -314,6 +314,17 @@ impl AppState {
                 self.connection = ConnectionState::Connected;
                 self.apply_peer_settings();
             }
+            AcpEvent::PeerMoved { from, to } => {
+                // Only a tab still showing the old conversation follows; its history is asked for already.
+                if self.session_id.as_deref() == Some(from.as_str()) {
+                    let pending = self.peer_pending_prompt.take();
+                    self.reset_conversation();
+                    self.peer_pending_prompt = pending;
+                    self.session_id = Some(to);
+                    self.connection = ConnectionState::Connected;
+                    self.apply_peer_settings();
+                }
+            }
             AcpEvent::PeerHistory { id, events, streaming } => {
                 if self.session_id.as_deref() == Some(&id) {
                     self.items.clear();

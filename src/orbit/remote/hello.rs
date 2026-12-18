@@ -44,6 +44,10 @@ pub struct PeerInfo {
     limits: Value,
     /// It answers `image:read` and `image:upload`.
     pub(crate) images: bool,
+    /// The host lists the session `flow` feature (`/pause`, `/resend`, `/rollover` act there).
+    pub(crate) flow: bool,
+    /// A pause checkpoint waits on the host.
+    pub(crate) flow_paused: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +66,8 @@ pub enum PeerChange {
     /// A prompt started over there (a queued one, or another device's).
     Prompt(String),
     Notice(String),
+    /// `flow:state`: whether the host's work is paused.
+    FlowPaused(bool),
 }
 
 /// `versionInfo`: each agent's version, and the bridge's.
@@ -87,6 +93,7 @@ pub(super) fn change(msg: &Value) -> Option<PeerChange> {
             PeerChange::Queue(msg["sessionId"].as_str()?.to_owned(), items)
         }
         "usage:limits" => PeerChange::Limits(msg["limits"].clone()),
+        "flow:state" => PeerChange::FlowPaused(msg["paused"].as_bool()?),
         "bridge:versions" => {
             let (agents, bridge) = versions(&msg["versionInfo"]);
             PeerChange::Versions(agents, bridge)
@@ -165,6 +172,8 @@ pub(super) fn parse(msg: &Value) -> PeerInfo {
         bridge,
         limits: msg["usageLimits"].clone(),
         images: msg["features"].as_array().is_some_and(|f| f.iter().any(|f| f == "images")),
+        flow: msg["features"].as_array().is_some_and(|list| list.iter().any(|f| f == "flow")),
+        flow_paused: msg["flowPaused"].as_bool().unwrap_or(false),
     }
 }
 
@@ -238,6 +247,10 @@ impl AppState {
                 return;
             }
             PeerChange::Notice(message) => return self.set_toast(message),
+            PeerChange::FlowPaused(paused) => {
+                self.peer.flow_paused = paused;
+                return;
+            }
             PeerChange::Hello(info) => {
                 merge_limits(&mut self.limits, &info.limits);
                 self.peer = *info;
@@ -283,6 +296,14 @@ impl AppState {
             Some(kind) => self.peer.versions.get(&kind).map(String::as_str),
             None => Some(self.peer.bridge.as_str()).filter(|v| !v.is_empty()),
         }
+    }
+
+    /// Work is paused: on a flow peer, over there; else by this computer's own checkpoint.
+    pub fn is_paused(&self) -> bool {
+        if self.remote_peer && self.peer.flow {
+            return self.peer.flow_paused;
+        }
+        self.paused || crate::orbit::checkpoint::load_paused_state().is_some()
     }
 
     pub(super) fn remember_peer_effort(&mut self, id: &str, effort: &str) {
@@ -335,5 +356,14 @@ mod tests {
         assert_eq!(info.available.get(&BackendKind::Kimi), Some(&true));
         assert_eq!(info.models[&BackendKind::Kimi][0].name, "Kimi K2");
         assert_eq!(info.versions.get(&BackendKind::Kimi).map(String::as_str), Some("1.2.3"));
+    }
+
+    #[test]
+    fn a_host_with_the_session_flow_is_recognised_and_its_pause_state_followed() {
+        let with = parse(&json!({ "features": ["flow"], "flowPaused": true }));
+        assert!(with.flow && with.flow_paused);
+        let without = parse(&json!({ "agyAvailable": true }));
+        assert!(!without.flow && !without.flow_paused);
+        assert!(matches!(change(&json!({ "type": "flow:state", "paused": false, "autoresume": true })), Some(PeerChange::FlowPaused(false))));
     }
 }

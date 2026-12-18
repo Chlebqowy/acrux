@@ -276,6 +276,10 @@ pub(crate) async fn resend_unseen_messages(
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
 ) {
+    // A linked computer that has the session flow resends its own unseen messages.
+    if crate::orbit::remote::peer_flow::send(crate::orbit::remote::FlowAction::Resend, state, client) {
+        return;
+    }
     let unseen = state.unseen_user_messages();
     if unseen.is_empty() {
         state.set_toast("No unseen messages to send");

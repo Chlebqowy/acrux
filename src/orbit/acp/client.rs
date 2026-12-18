@@ -50,6 +50,8 @@ pub enum AcpEvent {
     /// What the linked bridge reports about its agents and settings.
     Peer(Box<crate::orbit::remote::hello::PeerChange>),
     PeerCreated(SessionSummary),
+    /// The linked computer's `/rollover` finished: the conversation `from` went on as `to`.
+    PeerMoved { from: String, to: String },
     PeerHistory { id: String, events: Vec<AcpEvent>, streaming: bool },
     PeerUpdate { id: String, event: Box<AcpEvent> },
     AgentMessageChunk(String),
