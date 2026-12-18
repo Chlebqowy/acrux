@@ -602,7 +602,10 @@ fn invalid_filename_cannot_select_a_different_tab_or_change_recent_files() {
     let invalid = dir.path().join(std::ffi::OsStr::from_bytes(b"file-\xff "));
     let valid = dir.path().join("file-� ");
     std::fs::write(&valid, "other file").unwrap();
-    std::fs::write(&invalid, "intended file").unwrap();
+    if let Err(error) = std::fs::write(&invalid, "intended file") {
+        // APFS can reject the bytes. Still pass the original OsString to open_editor.
+        assert!(cfg!(target_os = "macos") && error.raw_os_error() == Some(92), "{error}");
+    }
     Window::new().acrux(|a| {
         a.open_editor(Some(valid.clone()), None);
         assert_eq!(a.prefs.recent_files[0], valid.to_str().unwrap());

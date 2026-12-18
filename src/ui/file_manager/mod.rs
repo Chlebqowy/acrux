@@ -282,6 +282,12 @@ impl FileManagerState {
         self.browse_and_select(target, None);
     }
 
+    fn local_name(&mut self, name: std::ffi::OsString) -> Option<String> {
+        name.into_string().map_err(|_| {
+            self.dir_error = "Some filenames are not valid UTF-8 and are hidden".into();
+        }).ok()
+    }
+
     fn browse_and_select(&mut self, target: &Path, select_name: Option<&str>) {
         if self.remote.is_some() {
             self.list(&target.to_string_lossy(), select_name);
@@ -314,10 +320,7 @@ impl FileManagerState {
         let mut files = Vec::new();
         for entry in read.flatten() {
             let path = entry.path();
-            let Ok(name) = entry.file_name().into_string() else {
-                self.dir_error = "Some filenames are not valid UTF-8 and are hidden".into();
-                continue;
-            };
+            let Some(name) = self.local_name(entry.file_name()) else { continue };
             let Ok(path_str) = path.clone().into_os_string().into_string() else { continue };
             let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or_else(|_| path.is_dir());
             let ls_style = ls_colors::style_for_local(&path);
@@ -628,9 +631,15 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
-            std::fs::write(root.join(std::ffi::OsStr::from_bytes(b"bad\xff")), "one").unwrap();
+            let invalid = std::ffi::OsStr::from_bytes(b"bad\xff");
+            let created = std::fs::write(root.join(invalid), "one");
             std::fs::write(root.join("bad�"), "two").unwrap();
             fm.browse(&root);
+            if let Err(error) = created {
+                // APFS rejects invalid bytes before read_dir can expose them.
+                assert!(cfg!(target_os = "macos") && error.raw_os_error() == Some(92), "{error}");
+                assert_eq!(fm.local_name(invalid.to_owned()), None);
+            }
             assert_eq!(fm.files.iter().filter(|e| e.name == "bad�").count(), 1);
             assert!(!fm.dir_error.is_empty());
         }
