@@ -906,6 +906,11 @@ impl Core {
                 apply_mode_selection(&mode, &mode, state, client, bins, acp_tx).await;
                 let pickup_cmd = format!("/pickup {handoff_path}");
                 state.set_toast("Rollover 3/3: picking up handoff…");
+                // A phone that asked for it learns which conversation to move to.
+                if let (Some(from), Some(srv)) = (state.flow_rollover_from.take(), remote_srv.as_ref()) {
+                    let new = state.session_id.clone();
+                    srv.broadcast_json(crate::orbit::remote::flow::rollover_done(&from, new.as_deref(), "Rolled over to a fresh session"));
+                }
                 send_prompt_to_active_backend(pickup_cmd, state, client, remote_srv).await;
             // A linked computer keeps its own mode; the direct API has only `chat`.
             } else if !state.remote_peer && !matches!(client, Some(AgentClient::Direct(_))) {
@@ -960,6 +965,9 @@ impl Core {
                 || !super::checkpoint::complete_handoff(&handoff_path, reason)
             {
                 state.error_banner = Some("Rollover stopped. Check the handoff and any queued messages.".into());
+                if let (Some(from), Some(srv)) = (state.flow_rollover_from.take(), remote_srv.as_ref()) {
+                    srv.broadcast_json(crate::orbit::remote::flow::rollover_done(&from, None, "Rollover stopped: the handoff wasn't completed"));
+                }
             } else if let Err(error) = persist_worker.barrier().await {
                 state.persistence_error = Some(error);
             } else {
@@ -970,6 +978,9 @@ impl Core {
                     state.set_toast("Rollover 2/3: creating fresh session…");
                 } else {
                     state.error_banner = Some(format!("Cannot open the new session. Handoff saved at {handoff_path}"));
+                    if let (Some(from), Some(srv)) = (state.flow_rollover_from.take(), remote_srv.as_ref()) {
+                        srv.broadcast_json(crate::orbit::remote::flow::rollover_done(&from, None, &format!("Couldn't open the new session; handoff saved at {handoff_path}")));
+                    }
                 }
             }
         }

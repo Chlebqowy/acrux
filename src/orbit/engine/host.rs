@@ -117,6 +117,7 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
             .filter(|_| !state.agent_registry.statuses.is_empty())
             .map(|kind| (kind, state.agent_registry.is_installed(kind)))
             .collect(),
+        paused: state.paused,
     }
 }
 
@@ -295,6 +296,10 @@ pub(crate) async fn handle_remote_command(
                 }
                 _ => switch_backend(state.backend, &ResumeMode::Fresh, state, client, bins, acp_tx).await,
             }
+        }
+        RemoteCommand::Flow { action, session_id, result } => {
+            let outcome = super::flow::run(action, &session_id, state, client, remote_srv, bins, acp_tx).await;
+            let _ = result.send(outcome);
         }
         RemoteCommand::Cancel => {
             if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {

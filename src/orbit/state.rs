@@ -396,6 +396,8 @@ pub struct AppState {
     pub remote_clients: usize,
 
     pub rollover: RolloverPhase,
+    /// The conversation a phone's `flow:rollover` left, until its `flow:result` says how it ended.
+    pub flow_rollover_from: Option<String>,
     pub paused: bool,
     pub paused_handoff_path: Option<String>,
     pub local_status: Option<String>,
@@ -575,6 +577,7 @@ impl AppState {
             remote_pair_code: None,
             remote_clients: 0,
             rollover: RolloverPhase::Idle,
+            flow_rollover_from: None,
             paused: false,
             paused_handoff_path: None,
             local_status: None,

@@ -342,25 +342,26 @@ pub(crate) async fn halt_active_agent(
     state.set_toast("Halted active agent");
 }
 
+/// Whether the handoff turn started.
 pub(crate) async fn start_rollover_macro(
     state: &mut AppState,
     client: &Option<AgentClient>,
     remote_srv: &Option<RemoteServer>,
-) {
+) -> bool {
     if state.remote_peer || state.connection != ConnectionState::Connected || client.is_none()
         || state.session_id.is_none() || state.turn_active || !state.queued_prompts.is_empty()
         || state.pending_permission.is_some() || !matches!(state.rollover, RolloverPhase::Idle)
     {
         state.set_toast("Rollover needs an idle, connected local session with an empty queue");
-        return;
+        return false;
     }
     let Some(handoff_path) = super::checkpoint::handoff_target() else {
         state.error_banner = Some("Cannot create the handoff destination".into());
-        return;
+        return false;
     };
     let prompt = format!("/handoff Write the complete handoff to this exact Markdown file: {handoff_path}");
     dispatch_prompt_now(prompt, state, client, remote_srv).await;
-    if !state.turn_active { return; }
+    if !state.turn_active { return false; }
     state.rollover = RolloverPhase::WritingHandoff {
         turn: state.turn_count,
         worker: state.worker_generation,
@@ -368,7 +369,10 @@ pub(crate) async fn start_rollover_macro(
         model: state.current_model.clone(),
         mode: state.current_mode.clone(),
     };
+    // Whoever started this one, an earlier phone request's answer is no longer due.
+    state.flow_rollover_from = None;
     state.set_toast("Rollover 1/3: Writing handoff…");
+    true
 }
 
 pub(crate) async fn pause_all_work(
@@ -505,7 +509,7 @@ pub(crate) async fn run_palette_action(
                             state.set_toast(rep.summary);
                         }
                     }
-                    "rollover_session" => start_rollover_macro(state, client, remote_srv).await,
+                    "rollover_session" => { start_rollover_macro(state, client, remote_srv).await; }
                     "toggle_pause" => {
                         if state.paused || load_paused_state().is_some() {
                             resume_paused_work(
@@ -1701,6 +1705,7 @@ pub(crate) async fn activate_sidebar_selection(
     state.focus = FocusPane::Composer;
 }
 
+mod flow;
 mod host;
 pub(crate) use host::*;
 

@@ -27,6 +27,7 @@ pub(crate) mod diagnostics;
 mod config_repo;
 mod editor_info;
 pub(super) mod files;
+pub mod flow;
 mod images;
 pub mod hello;
 pub mod link;
@@ -43,6 +44,7 @@ mod unhandled;
 use auth::AuthManager;
 pub use diagnostics::{RemoteBins, limits_to_bridge_json};
 pub use phase::event as phase_event;
+pub use flow::{FlowAction, FlowOutcome};
 use diagnostics::VersionCache;
 use pty::{PtyRegistry, TuiRequest};
 use transport::{BridgeStream, Endpoint};
@@ -111,6 +113,12 @@ pub enum RemoteCommand {
     RefreshUsage {
         result: oneshot::Sender<crate::orbit::usage::LimitsSnapshot>,
     },
+    /// `flow:pause|unpause|resend|rollover`: the PC's `/pause` and friends, on the shared conversation.
+    Flow {
+        action: FlowAction,
+        session_id: String,
+        result: oneshot::Sender<FlowOutcome>,
+    },
     PermissionRespond {
         result: oneshot::Sender<bool>,
         rpc_id: Value,
@@ -168,6 +176,8 @@ pub struct RemoteSnapshot {
     pub limits: crate::orbit::usage::LimitsSnapshot,
     /// Which agents are installed; empty while unknown.
     pub available: Vec<(crate::orbit::backend::BackendKind, bool)>,
+    /// A pause checkpoint waits (`/unpause` resumes it).
+    pub paused: bool,
 }
 
 impl RemoteSnapshot {
@@ -396,8 +406,12 @@ impl RemoteServer {
     }
 
     pub fn broadcast_json(&self, payload: Value) {
-        if let Ok(text) = serde_json::to_string(&payload) {
-            let _ = self.broadcast_tx.send(text);
+        // A turn that ended or an approval that opened leaves the session unread for phones.
+        let unread = flow::observe(&payload);
+        for event in std::iter::once(payload).chain(unread) {
+            if let Ok(text) = serde_json::to_string(&event) {
+                let _ = self.broadcast_tx.send(text);
+            }
         }
     }
 
@@ -608,6 +622,10 @@ async fn run_ws_session(
             "workspaceRoot": s.cwd,
             "sessions": [session_json(&s)],
             "pendingPermissions": s.pending_permissions,
+            // Session flow (`remote/flow.rs`); the PC's Autoresume is its own and a phone can't set it.
+            "features": flow::FEATURES,
+            "flowPaused": s.paused,
+            "flowAutoresume": flow::autoresume(),
             // Prompts sent during a turn queue (and can be edited) here; shells are keyed by
             // `shellId` in `remote/pty.rs`, so a phone may open as many as it likes.
             "promptQueue": true,
@@ -707,6 +725,13 @@ async fn run_ws_session(
                         match msg_type {
                             "session:prompt" => {
                                 if let Some(text) = msg.get("text").and_then(Value::as_str) {
+                                    let target = match msg["sessionId"].as_str().filter(|id| !id.is_empty()) {
+                                        Some(id) => id.to_owned(),
+                                        None => snapshot.lock().await.session_id.clone(),
+                                    };
+                                    if let Some(event) = flow::set_unread(&target, false) {
+                                        let _ = broadcast_tx.send(event.to_string());
+                                    }
                                     cmd_tx.send(RemoteCommand::Prompt {
                                         text: text.to_string(),
                                         auto_title: msg.get("autoTitle").and_then(Value::as_bool),
@@ -1005,6 +1030,31 @@ async fn run_ws_session(
                                 let found = tokio::task::spawn_blocking(move || editor_info::baseline(&msg, &workspace)).await;
                                 reply(found.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
                             }
+                            kind if FlowAction::parse(kind).is_some() => {
+                                let Some(action) = FlowAction::parse(kind) else { continue };
+                                let session_id = msg["sessionId"].as_str().unwrap_or_default().to_owned();
+                                let (result, rx) = oneshot::channel();
+                                cmd_tx.send(RemoteCommand::Flow { action, session_id: session_id.clone(), result });
+                                // A rollover answers when its handoff turn starts; its end comes as another `flow:result`.
+                                let outcome = match tokio::time::timeout(Duration::from_secs(20), rx).await {
+                                    Ok(Ok(outcome)) => outcome,
+                                    _ => FlowOutcome::refused("Acrux didn't answer in time", false),
+                                };
+                                reply(flow::result_json(action, &session_id, &outcome));
+                                if matches!(action, FlowAction::Pause | FlowAction::Unpause) && outcome.ok {
+                                    let _ = broadcast_tx.send(flow::state_json(outcome.paused, flow::autoresume()).to_string());
+                                }
+                            }
+                            // The phone's Autoresume never replaces the PC user's own setting: it is told what the PC has.
+                            "flow:options" => {
+                                let paused = snapshot.lock().await.paused;
+                                reply(flow::state_json(paused, flow::autoresume()));
+                            }
+                            "session:seen" => {
+                                if let Some(event) = flow::set_unread(msg["sessionId"].as_str().unwrap_or_default(), false) {
+                                    let _ = broadcast_tx.send(event.to_string());
+                                }
+                            }
                             "skills:list" => {
                                 let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
                                 reply(skills_list::reply(&msg, &workspace));
@@ -1165,7 +1215,8 @@ pub(crate) fn session_json(s: &RemoteSnapshot) -> Value {
         "availableModels": s.available_models,
         "effort": s.effort,
         "updatedAt": chrono::Utc::now().timestamp_millis(),
-        "eventCount": s.history_events.len()
+        "eventCount": s.history_events.len(),
+        "unread": flow::is_unread(&s.session_id)
     })
 }
 
