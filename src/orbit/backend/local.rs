@@ -407,12 +407,9 @@ impl LocalClient {
         let stored_prompt = crate::orbit::title::strip_injected_instruction(&prompt_text).to_owned();
 
         let approvals = Arc::clone(&self.approvals);
-        let earlier = {
-            let mut history = history_arc.lock().await;
-            let earlier = history.clone();
-            history.push(json!({ "role": "user", "content": stored_prompt }));
-            earlier
-        };
+        // A pending prompt is only part of this request. A failed or cancelled
+        // turn must never be resubmitted implicitly with the next prompt.
+        let earlier = history_arc.lock().await.clone();
 
         let handle = tokio::spawn(async move {
             if modes::is_local_code_mode(&mode, &model) {
@@ -427,12 +424,7 @@ impl LocalClient {
                 match res {
                     Ok(answer) => {
                         let _ = tx.send(AcpEvent::AgentMessageChunk(answer.clone()));
-                        let (_, clean_answer) = crate::orbit::title::strip_leading_tag(&answer);
-                        history_arc
-                            .lock()
-                            .await
-                            .push(json!({ "role": "assistant", "content": clean_answer }));
-                        save_local_chat_file(&session_name, "coder", &history_arc.lock().await);
+                        save_completed_turn(&history_arc, &session_name, "coder", &stored_prompt, &answer).await;
                         let _ = tx.send(AcpEvent::PromptFinished {
                             stop_reason: "end_turn".to_string(),
                         });
@@ -475,12 +467,7 @@ impl LocalClient {
             match stream_ollama_chat(&ollama_addr, &body, &tx).await {
                 Ok(reply) => {
                     let _ = tx.send(AcpEvent::LocalStatus(String::new()));
-                    let (_, clean_reply) = crate::orbit::title::strip_leading_tag(&reply);
-                    history_arc
-                        .lock()
-                        .await
-                        .push(json!({ "role": "assistant", "content": clean_reply }));
-                    save_local_chat_file(&session_name, &model, &history_arc.lock().await);
+                    save_completed_turn(&history_arc, &session_name, &model, &stored_prompt, &reply).await;
                     let _ = tx.send(AcpEvent::PromptFinished {
                         stop_reason: "end_turn".to_string(),
                     });
@@ -499,6 +486,29 @@ impl LocalClient {
             *guard = Some(handle.abort_handle());
         }
         Ok(())
+    }
+}
+
+async fn save_completed_turn(history: &Mutex<Vec<Value>>, session: &str, model: &str, prompt: &str, answer: &str) {
+    let (_, reply) = crate::orbit::title::strip_leading_tag(answer);
+    let mut messages = history.lock().await;
+    messages.push(json!({ "role": "user", "content": prompt }));
+    messages.push(json!({ "role": "assistant", "content": reply }));
+    save_local_chat_file(session, model, &messages);
+}
+
+#[tokio::test]
+async fn failed_local_turn_keeps_previous_context_unchanged() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let client = LocalClient::start("http://invalid/path".into(), ".".into(), None, &ResumeMode::Fresh, tx);
+    let prior = vec![json!({"role":"user","content":"first"}), json!({"role":"assistant","content":"reply"})];
+    *client.history.lock().await = prior.clone();
+    for prompt in ["unseen", "next"] {
+        client.send_prompt(prompt).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !matches!(rx.recv().await.unwrap(), AcpEvent::RpcError { .. }) {}
+        }).await.unwrap();
+        assert_eq!(*client.history.lock().await, prior);
     }
 }
 

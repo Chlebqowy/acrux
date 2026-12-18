@@ -459,5 +459,23 @@ fn a_prompt_gets_a_reply_from_claude() {
         println!("{:?} (reported cost: {})", acrux::orbit::session_usage::describe(&state), state.cost_reported);
         assert!(state.used_tokens > 1000 && state.context_window() >= 200_000 && state.cost_reported);
     }
+    if !live {
+        let waiting = std::env::temp_dir().join(".claude/projects/test/waiting");
+        tab.send(Cmd::Submit("hold this reply".into()));
+        wait("stalled turn", &|s| s.turn_active && waiting.exists());
+        tab.send(Cmd::Halt);
+        wait("stop", &|s| !s.turn_active);
+        let before = tab.state().items.len();
+        tab.send(Cmd::Submit("retry after stop".into()));
+        wait("retry", &|s| !s.turn_active && s.items.iter().skip(before).any(|i| {
+            matches!(i, StreamItem::Assistant { markdown, .. } if !markdown.is_empty())
+        }));
+        let state = tab.state();
+        let replies: Vec<_> = state.items.iter().skip(before).filter_map(|i| match i {
+            StreamItem::Assistant { markdown, .. } => Some(markdown.trim()),
+            _ => None,
+        }).collect();
+        assert_eq!(replies, ["fresh"]);
+    }
     tab.send(Cmd::Shutdown);
 }

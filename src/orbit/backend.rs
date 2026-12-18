@@ -430,7 +430,7 @@ impl ClaudeClient {
 
         // Stdout NDJSON reader task
         let out_tx = events_tx.clone();
-        let saw_stream_deltas = Arc::new(AtomicBool::new(false));
+        let mut turn = ClaudeTurn::default();
         let mut meter = super::session_usage::ClaudeMeter::new(resume);
         let suggestions = Suggestions::default();
         let seen = Arc::clone(&suggestions);
@@ -524,7 +524,7 @@ impl ClaudeClient {
                     dispatch_claude_message(
                         &msg,
                         &out_tx,
-                        &saw_stream_deltas,
+                        &mut turn,
                         &mut meter,
                         &known_models_reader,
                         &live_raw_reader,
@@ -964,10 +964,33 @@ pub fn claude_default_modes() -> Vec<ModeOption> {
     modes::standard_orbit_modes()
 }
 
+#[derive(Default)]
+struct ClaudeTurn {
+    streamed: bool,
+    // Keep only fingerprints, never copies of large tool inputs or replies.
+    assistant_events: std::collections::HashSet<u64>,
+}
+
+impl ClaudeTurn {
+    fn replay(&mut self, msg: &Value) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        if ![msg.pointer("/message/id"), msg.get("uuid")].into_iter().flatten()
+            .any(|id| id.as_str().is_some_and(|s| !s.is_empty()))
+        {
+            return false;
+        }
+        // Several distinct blocks can share a message id. Include the entire
+        // event (including parent tool and block contents) in the comparison.
+        let mut hash = DefaultHasher::new();
+        msg.hash(&mut hash);
+        !self.assistant_events.insert(hash.finish())
+    }
+}
+
 fn dispatch_claude_message(
     msg: &Value,
     tx: &mpsc::UnboundedSender<AcpEvent>,
-    saw_stream_deltas: &Arc<AtomicBool>,
+    turn: &mut ClaudeTurn,
     meter: &mut super::session_usage::ClaudeMeter,
     known_models: &Arc<std::sync::Mutex<Vec<ModelOption>>>,
     live_claude_raw: &Arc<std::sync::Mutex<Vec<Value>>>,
@@ -1071,13 +1094,13 @@ fn dispatch_claude_message(
                     match delta.get("type").and_then(Value::as_str).unwrap_or_default() {
                         "text_delta" if parent_id.is_none() => {
                             if let Some(t) = delta.get("text").and_then(Value::as_str) {
-                                saw_stream_deltas.store(true, Ordering::Relaxed);
+                                turn.streamed = true;
                                 let _ = tx.send(AcpEvent::AgentMessageChunk(t.to_string()));
                             }
                         }
                         "thinking_delta" if parent_id.is_none() => {
                             if let Some(t) = delta.get("thinking").and_then(Value::as_str) {
-                                saw_stream_deltas.store(true, Ordering::Relaxed);
+                                turn.streamed = true;
                                 let _ = tx.send(AcpEvent::AgentThoughtChunk(t.to_string()));
                             }
                         }
@@ -1087,13 +1110,16 @@ fn dispatch_claude_message(
         }
 
         "assistant" => {
+            if turn.replay(msg) {
+                return;
+            }
             let parent_id = msg
                 .get("parent_tool_use_id")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string);
             let streamed = if parent_id.is_none() {
-                saw_stream_deltas.swap(false, Ordering::Relaxed)
+                std::mem::take(&mut turn.streamed)
             } else {
                 false
             };
@@ -1285,7 +1311,8 @@ fn dispatch_claude_message(
         }
 
         "result" => {
-            saw_stream_deltas.store(false, Ordering::Relaxed);
+            turn.streamed = false;
+            turn.assistant_events.clear();
             let _ = tx.send(meter.result(msg));
             let is_error = msg.get("is_error").and_then(Value::as_bool).unwrap_or(false);
             if is_error {
@@ -2135,8 +2162,44 @@ pub async fn run_agy_subcommand(agy_bin: &str, cwd: &str, args: &[String]) -> Re
 }
 
 #[cfg(test)]
-mod codex_turn_tests {
+mod turn_tests {
     use super::*;
+
+    #[test]
+    fn claude_replays_are_scoped_to_complete_events_in_a_turn() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut meter = super::super::session_usage::ClaudeMeter::new(&ResumeMode::Fresh);
+        let mut turn = ClaudeTurn::default();
+        let mut dispatch = |msg: Value| {
+            dispatch_claude_message(
+                &msg, &tx, &mut turn, &mut meter,
+                &Default::default(), &Default::default(), &Default::default(),
+            );
+        };
+        let assistant = |id: &str, text: &str| json!({
+            "type":"assistant", "message":{"id":id,"content":[{"type":"text","text":text}]}
+        });
+        dispatch(assistant("a", "once"));
+        dispatch(assistant("a", "once"));
+        dispatch(assistant("a", "next block"));
+        dispatch(assistant("b", "once"));
+        let mut child = assistant("a", "once");
+        child["parent_tool_use_id"] = json!("tool");
+        dispatch(child);
+        dispatch(json!({"type":"result","subtype":"success"}));
+        dispatch(assistant("a", "once"));
+        let mut chunks = Vec::new();
+        let mut children = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                AcpEvent::AgentMessageChunk(text) => chunks.push(text),
+                AcpEvent::SubagentMessage { text, .. } => children.push(text),
+                _ => {}
+            }
+        }
+        assert_eq!(chunks, ["once", "next block", "once", "once"]);
+        assert_eq!(children, ["once"]);
+    }
 
     #[test]
     fn codex_catalog_preserves_visible_models_and_efforts() {

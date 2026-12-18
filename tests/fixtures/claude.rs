@@ -9,8 +9,10 @@ fn main() {
     }
     let project = std::env::current_dir().unwrap().join(".claude/projects/test");
     std::fs::create_dir_all(&project).unwrap();
-    let mut log = std::fs::File::create(project.join("acrux-fixture.jsonl")).unwrap();
+    let mut log = std::fs::OpenOptions::new().create(true).append(true)
+        .open(project.join("acrux-fixture.jsonl")).unwrap();
     let mut turns = 0;
+    let mut stalled = false;
     for line in std::io::stdin().lock().lines() {
         let line = line.unwrap();
         if line.contains("acrux-models") {
@@ -18,6 +20,23 @@ fn main() {
             continue;
         }
         if !line.contains(r#""type":"user""#) {
+            continue;
+        }
+        if line.contains("hold this reply") {
+            stalled = true;
+            std::fs::write(project.join("waiting"), "").unwrap();
+            continue;
+        }
+        if line.contains("retry after stop") {
+            // An unretired worker ignores interrupt and emits the delayed turn first.
+            if stalled {
+                println!(r#"{{"type":"assistant","message":{{"id":"late","content":[{{"type":"text","text":"late"}}]}}}}"#);
+                println!(r#"{{"type":"result","subtype":"success"}}"#);
+            } else {
+                assert!(std::env::args().any(|arg| arg == "acrux-fixture"));
+            }
+            println!(r#"{{"type":"assistant","message":{{"id":"retry","content":[{{"type":"text","text":"fresh"}}]}}}}"#);
+            println!(r#"{{"type":"result","subtype":"success"}}"#);
             continue;
         }
         turns += 1;

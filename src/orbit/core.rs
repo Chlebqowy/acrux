@@ -1215,7 +1215,7 @@ impl Core {
                 self.title_filter = None;
                 state.title_filter_armed = false;
                 let had_queue = !state.queued_prompts.is_empty();
-                halt_active_agent(state, client).await;
+                halt_active_agent(state, client, bins, acp_tx).await;
                 if had_queue && state.queued_prompts.is_empty() {
                     broadcast_queue(state, remote_srv).await;
                 }

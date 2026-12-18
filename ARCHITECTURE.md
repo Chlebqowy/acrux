@@ -137,7 +137,8 @@ src/orbit/credit.rs  Commit credit: Kimi and local coder processes get a `commit
 src/orbit/local_coder.rs  Local LLM code mode: one `coder agent --json-stream` per message (prompt and
                     history over stdin; `.cmd` arguments can't hold line breaks). Tool events become
                     tool cards with diffs, approvals use the usual card, dropping the run closes stdin
-                    and cancels it. Chat mode streams Ollama (`backend/local.rs`). The coder always runs its own
+                    and cancels it. Chat mode streams Ollama (`backend/local.rs`). Local history appends
+                    the prompt and answer together after a successful turn. The coder always runs its own
                     model, so labels use `AppState::active_model_id`, and it gets no title instruction
                     (it must reply in JSON). Only the last local session or an active
                     local runtime at exit triggers cleanup. The coder stop timeout is three seconds.
@@ -195,6 +196,8 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     Up/Down history; micro action names also work; `term [cmd]` opens the shell bar (or runs cmd)).
                     `view/toolbar.rs` collects and applies toolbar actions. Commands and remote completions
                     return typed messages for the info bar. A queued remote save remains pending until acknowledged.
+                    Text loads reject lines over 64 KiB before layout, including on restore. The existing
+                    read-error guard prevents saves and offers the virtualized Hex editor.
                     Remote `wq` remembers the requesting pane ID and closes it only after the write succeeds
                     with no further edits. `shell.rs` runs local shell commands on worker threads and wakes
                     the UI for completion. Dismissing a result panel leaves the command running.
@@ -279,7 +282,9 @@ src/ui/menus/       floating menus copied from mobile: mod (keys, which is open,
                     modal (`ErrorModal`: the app's `ErrorView`, errors as mobile's TOS-style
                     modal; set in `setup::build_with`, framework popup until Acrux is built).
                     Model, mode and effort selections go to the active engine. "Always allow"
-                    returns Claude's `permission_suggestions` (`orbit/backend.rs`).
+                    returns Claude's `permission_suggestions` (`orbit/backend.rs`). Stopping an active
+                    Claude turn retires its worker generation and resumes the known session in a new
+                    worker. The reader filters identical, identified assistant events until the turn result.
 src/ui/stream/file_row.rs  Orbit-style conversation file row. Only the name and path scroll.
                     File lists default to collapsed and open to changed files.
 src/ui/chat_subagents.rs  Active, idle and finished cards derived from tool status and approvals.
@@ -521,7 +526,9 @@ Theme precedence: built-in `Theme::default()` < chezmoi palette < `theme` in the
 Frame and input flow: see `docs/design/framework.md` ("Mental model").
 
 Acrux: one `ui::Shell` (`Rc<RefCell<Option<Acrux>>>`) is shared by `SkyPass` and every component;
-Acrux is built on the first frame (needs the egui context). Each frame `SkyPass::before` runs
+Desktop startup uses `setup::try_build` to prepare the agent runtime before opening a window, so
+resource errors reach the process exit code. The shell moves it into Acrux on the first frame
+(which needs the egui context). Each frame `SkyPass::before` runs
 `Acrux::begin_frame` (time, busy ease, linked-mode hue, `Tokens`) and paints the sky; then the
 sidebar reads the focused tab's `AppState` snapshot and turns clicks/keys into `Act`s, applied
 after drawing as `orbit::core::Cmd`s to the tab's tokio task (same commands Deck used).

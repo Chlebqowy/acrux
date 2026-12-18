@@ -309,6 +309,21 @@ fn cancel_permissions(
 
 pub(crate) async fn halt_active_agent(
     state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    let retire = state.turn_active && matches!(client, Some(AgentClient::Claude(_)));
+    halt_turn(state, client).await;
+    // Claude's interrupt is advisory. Its untagged stdout can otherwise append
+    // a late reply or result to the next turn. Retire queued events as well.
+    if retire {
+        restart_claude_worker(state, client, bins, acp_tx).await;
+    }
+}
+
+async fn halt_turn(
+    state: &mut AppState,
     client: &Option<AgentClient>,
 ) {
 
@@ -506,7 +521,7 @@ pub(crate) async fn run_palette_action(
                         );
                         state.show_setup = true;
                     }
-                    "halt_agent" => halt_active_agent(state, client).await,
+                    "halt_agent" => halt_active_agent(state, client, bins, acp_tx).await,
                     "resend_unseen" => resend_unseen_messages(state, client, remote_srv).await,
                     "sync_all" => {
                         let cfg = state.config.clone();
@@ -1082,7 +1097,7 @@ pub(crate) async fn execute_slash_command(
 
     match head {
         "/halt" | "/stop" => {
-            halt_active_agent(state, client).await;
+            halt_active_agent(state, client, bins, acp_tx).await;
         }
         "/resend" => {
             resend_unseen_messages(state, client, remote_srv).await;
@@ -1905,7 +1920,7 @@ mod turn_tests {
         let mut state = AppState::new(".".into(), AppConfig::default());
         state.pending_permission = Some(allow_only());
         state.permission_queue.push_back(allow_only());
-        halt_active_agent(&mut state, &None).await;
+        halt_turn(&mut state, &None).await;
         assert!(state.pending_permission.is_none());
         assert!(state.permission_queue.is_empty());
     }
