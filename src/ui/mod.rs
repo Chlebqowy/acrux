@@ -189,18 +189,27 @@ impl Tab {
         if self.agent().is_some() {
             let prompt = composer::field_id(self);
             let stream = stream::id(self.id);
-            ctx.data_mut(|data| {
+            let had_scrolls = ctx.data_mut(|data| {
+                let mut had_scrolls = false;
                 data.remove::<egui::text_edit::TextEditState>(prompt);
                 data.remove::<bool>(stream.with("inline-steps-open"));
                 data.remove::<stream::QueueEdit>(stream.with("queue-edit"));
                 for owner in [prompt, stream] {
                     if let Some(scrolls) = data.remove_temp::<AgentScrolls>(owner) {
+                        had_scrolls = true;
                         for scroll in scrolls.0 {
                             data.remove::<egui::scroll_area::State>(scroll);
                         }
                     }
                 }
+                had_scrolls
             });
+            if had_scrolls {
+                // egui 0.37 keeps scrollbar transitions outside IdTypeMap forever.
+                // Only a context-wide reset is available. Scroll offsets and our
+                // frame-cached transitions live separately and survive the reset.
+                ctx.clear_animations();
+            }
         }
         self.send(Cmd::Shutdown);
     }
@@ -2007,6 +2016,21 @@ impl Acrux {
             rt.shutdown_all_local().await;
         });
     }
+}
+
+#[test]
+fn closing_a_rendered_agent_forgets_scrollbar_animations() {
+    let ctx = egui::Context::default();
+    let mut app = Acrux::new(&ctx, Some("empty".into()));
+    let scroll = egui::Id::unique("closing-scroll");
+    let bar = scroll.with("h");
+    let owner = composer::field_id(&app.tabs[0]);
+    remember_scroll(&ctx, owner, scroll);
+    assert_eq!(ctx.animate_bool_with_time(bar, false, 60.0), 0.0);
+    assert!(ctx.animate_bool_with_time(bar, true, 60.0) < 1.0);
+    app.close_tab(0);
+    // A fresh animation starts at its target instead of resuming the old fade.
+    assert_eq!(ctx.animate_bool_with_time(bar, true, 60.0), 1.0);
 }
 
 impl Drop for Acrux {
