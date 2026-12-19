@@ -723,6 +723,12 @@ impl Core {
             }
             *chunk = filtered.text;
         }
+        // Only the CLI emits whole Codex messages. Direct API and peer updates are deltas.
+        if matches!(client, Some(AgentClient::Codex(_)) | Some(AgentClient::Agy(_)))
+            && let AcpEvent::AgentMessageChunk(text) = &mut ev
+        {
+            super::message_breaks::live(state, text);
+        }
         if matches!(ev, AcpEvent::PromptFinished { .. } | AcpEvent::RpcError { .. } | AcpEvent::Disconnected(_))
             && let Some(mut filter) = self.title_filter.take()
         {

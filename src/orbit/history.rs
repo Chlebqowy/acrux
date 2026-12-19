@@ -362,7 +362,11 @@ fn parse_codex_row(row: &Value, out: &mut Vec<AcpEvent>) {
                 Some("assistant") => {
                     let (_, clean) = crate::orbit::title::strip_leading_tag(&text);
                     if !clean.is_empty() {
-                        out.push(AcpEvent::AgentMessageChunk(clean.to_owned()));
+                        let mut message = clean.to_owned();
+                        if let Some(AcpEvent::AgentMessageChunk(previous)) = out.last() {
+                            super::message_breaks::separate(previous, &mut message);
+                        }
+                        out.push(AcpEvent::AgentMessageChunk(message));
                     }
                 }
                 _ => {}

@@ -372,6 +372,10 @@ src/orbit/title.rs  model-generated conversation titles (copied 1:1 from `agy-po
 src/orbit/history.rs  backfills older Claude and Codex transcripts from their JSONL files.
                     Antigravity and Local hand their native replay to the same history path.
                     Native session IDs and transcripts still restore the agent's model context.
+src/orbit/message_breaks.rs  separates complete Codex CLI messages and Kimi compaction notices
+                    before journaling and mirroring. On restore, old Codex replies regain paragraph
+                    breaks only if the full turn's assistant text matches a unique turn in the
+                    native completed-item log. Repairs affect the decoded copy only.
 src/orbit/images.rs  images in the chat, ported from `agy-pocket/bridge/images.mjs`. One form everywhere:
                     Markdown `![alt](path)` with a path on the agent's computer, in replies and prompts, so
                     history, the queue and phones need nothing special. Each backend turns a prompt's images

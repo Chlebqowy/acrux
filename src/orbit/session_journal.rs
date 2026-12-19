@@ -494,7 +494,13 @@ pub(super) async fn restore_async(state: &mut AppState, id: &str) {
     let id_owned = id.to_owned();
     let loaded = tokio::task::spawn_blocking(move || {
         let saved = session_store::load_session(backend, &id_owned)
-            .map(|(events, queue)| (decode_history(events), queue));
+            .map(|(events, queue)| {
+                let mut decoded = decode_history(events);
+                if !decoded.is_empty() && !super::direct_chat::is_direct_session(&id_owned) {
+                    super::message_breaks::restore(backend, &id_owned, &mut decoded);
+                }
+                (decoded, queue)
+            });
         let native = if saved.as_ref().is_ok_and(|(events, _)| !events.is_empty()) {
             Vec::new()
         } else {
