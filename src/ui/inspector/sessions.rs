@@ -189,6 +189,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
 fn session_row(ui: &mut Ui, x: &ActiveSession, t: &Tokens, clock: fx::Fx) -> egui::Response {
     let h = if x.usage.is_some() { ROW_H + USAGE_H } else { ROW_H };
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    crate::ui::remember_focus(ui.ctx(), x.tab_id, r.id);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &x.title));
     if !ui.is_rect_visible(rect) {
         return r;

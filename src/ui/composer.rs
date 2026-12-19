@@ -271,7 +271,9 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     if layout.attach {
         let middle = inner.bottom() - CONTROL_H / 2.0;
         let button = Rect::from_min_size(pos2(left, middle - KEY_H / 2.0), vec2(ATTACH_W, KEY_H));
-        if attach_button(ui, t, button, id, connected).clicked() {
+        let attach = attach_button(ui, t, button, id, connected);
+        super::remember_focus(ui.ctx(), tab.id, attach.id);
+        if attach.clicked() {
             cmds.push(Cmd::Submit("/image".to_owned()));
         }
         left = button.right() + S2;

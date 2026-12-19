@@ -184,8 +184,50 @@ fn remember_scroll(ctx: &egui::Context, owner: egui::Id, scroll: egui::Id) {
     });
 }
 
+// egui 0.37 only prunes its focus cache during directional navigation.
+// The session row and attachment button use auto IDs scoped to their layout.
+#[derive(Clone, Default)]
+struct TabFocus(Vec<egui::Id>);
+
+fn remember_focus(ctx: &egui::Context, tab: u64, widget: egui::Id) {
+    ctx.data_mut(|data| {
+        let ids = &mut data.get_temp_mut_or_default::<TabFocus>(tab_chip_id(tab)).0;
+        if !ids.contains(&widget) {
+            ids.push(widget);
+        }
+    });
+}
+
+fn tab_chip_id(tab: u64) -> egui::Id {
+    egui::Id::unique(("acrux-tab", tab))
+}
+
+fn tab_name_id(tab: u64) -> egui::Id {
+    egui::Id::unique(("acrux-tab-name", tab))
+}
+
 impl Tab {
     fn shutdown(&self, ctx: &egui::Context) {
+        ctx.memory_mut(|mem| {
+            let chip = tab_chip_id(self.id);
+            let name = tab_name_id(self.id);
+            for id in [chip, chip.with("close"), name] {
+                mem.ignore_focus(id);
+            }
+            mem.data.remove::<egui::text_edit::TextEditState>(name);
+            mem.data.remove::<bool>(name.with("started"));
+            if let Some(targets) = mem.data.remove_temp::<TabFocus>(chip) {
+                for id in targets.0 {
+                    mem.ignore_focus(id);
+                }
+            }
+            if self.agent().is_some() {
+                let prompt = composer::field_id(self);
+                for id in [prompt, prompt.with("send"), prompt.with("stop")] {
+                    mem.ignore_focus(id);
+                }
+            }
+        });
         if self.agent().is_some() {
             let prompt = composer::field_id(self);
             let stream = stream::id(self.id);
@@ -2016,6 +2058,29 @@ impl Acrux {
             rt.shutdown_all_local().await;
         });
     }
+}
+
+#[test]
+fn closing_tabs_forgets_only_their_focus_targets() {
+    let ctx = egui::Context::default();
+    let mut app = Acrux::new(&ctx, Some("empty".into()));
+    let kept = composer::field_id(&app.tabs[0]);
+    for generated in [true, false] {
+        app.new_tab(None);
+        let tab = app.tabs.last().unwrap();
+        let chip = tab_chip_id(tab.id);
+        let widget = egui::Id::unique(("session-row", tab.id));
+        remember_focus(&ctx, tab.id, widget);
+        let focus = if generated { widget } else { composer::field_id(tab) };
+        ctx.memory_mut(|mem| mem.request_focus(focus));
+        app.close_tab(app.tabs.len() - 1);
+        assert!(!ctx.memory(|mem| mem.has_focus(focus)));
+        assert!(ctx.data(|data| data.get_temp::<TabFocus>(chip).is_none()));
+    }
+    app.new_tab(None);
+    ctx.memory_mut(|mem| mem.request_focus(kept));
+    app.close_tab(app.tabs.len() - 1);
+    assert!(ctx.memory(|mem| mem.has_focus(kept)));
 }
 
 #[test]

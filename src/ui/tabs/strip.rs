@@ -217,7 +217,7 @@ fn pill(
     active: bool,
     acts: &mut Vec<Act>,
 ) {
-    let id = Id::unique(("acrux-tab", chip.id));
+    let id = crate::ui::tab_chip_id(chip.id);
     let resp = ui.interact(rect, id, Sense::click_and_drag());
     let resp = if chip.out_of_usage && !chip.waiting {
         resp.tip("Out of usage")
@@ -353,7 +353,7 @@ fn menu(resp: &Response, index: usize, acts: &mut Vec<Act>) {
 
 /// The name field in a pill's place: Enter or clicking away keeps it, Esc drops it.
 fn name_editor(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens, rect: Rect, index: usize, tab: u64) {
-    let id = Id::unique(("acrux-tab-name", tab));
+    let id = crate::ui::tab_name_id(tab);
     let started = id.with("started");
     // Read before the field, and before the composer would take them.
     let (enter, escape) = ui.input_mut(|i| {
