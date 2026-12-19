@@ -159,6 +159,10 @@ pub struct AppConfig {
     /// Automatically maintain stripped portable branches (`main-lite`, `gemini-lite`) for phone/laptop use.
     #[serde(default = "default_true")]
     pub auto_publish_lite_branches: bool,
+    #[serde(default = "default_true")]
+    pub runtime_note: bool,
+    #[serde(default)]
+    pub custom_instructions: String,
     /// Ask the model to generate a short title on the first turn of an unnamed conversation.
     #[serde(default = "default_true")]
     pub auto_title: bool,
@@ -233,6 +237,8 @@ impl Default for AppConfig {
             sync_codex: false,
             setup_merge_branch: String::new(),
             auto_publish_lite_branches: true,
+            runtime_note: true,
+            custom_instructions: String::new(),
             auto_title: true,
             title_prompt: String::new(),
         }
@@ -450,4 +456,18 @@ mod theme_mode_tests {
         let saved: ThemeMode = toml::Value::String("paper".into()).try_into().unwrap();
         assert_eq!(saved, ThemeMode::Laptop);
     }
+}
+
+#[test]
+fn legacy_overlay_defaults_and_custom_round_trip() {
+    let mut value = serde_json::to_value(AppConfig::default()).unwrap();
+    value.as_object_mut().unwrap().retain(|key, _| !matches!(key.as_str(),
+        "runtimeNote" | "runtime_note" | "customInstructions" | "custom_instructions"));
+    let mut config: AppConfig = serde_json::from_value(value).unwrap();
+    assert!(config.runtime_note && config.custom_instructions.is_empty());
+    config.runtime_note = false;
+    config.custom_instructions = "Concise\nanswers".into();
+    let saved: AppConfig = serde_json::from_value(serde_json::to_value(config).unwrap()).unwrap();
+    assert!(!saved.runtime_note);
+    assert_eq!(saved.custom_instructions, "Concise\nanswers");
 }

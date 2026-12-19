@@ -924,6 +924,8 @@ impl Core {
                 state.config.persist_agent_mode = fresh.persist_agent_mode;
                 state.config.default_modes = fresh.default_modes;
                 state.config.startup_modes = fresh.startup_modes;
+                state.config.runtime_note = fresh.runtime_note;
+                state.config.custom_instructions = fresh.custom_instructions;
                 state.config.auto_title = fresh.auto_title;
                 state.config.title_prompt = fresh.title_prompt;
                 let desired = state.new_session_settings.as_ref()

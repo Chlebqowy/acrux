@@ -669,3 +669,10 @@ owns are taken in `setup.rs` before they reach the engine; the rest go to the ag
 * Errors are also printed to stderr (`AppSettings::log_errors`); the screenshot run shows them.
 * Desktop Diagnostics opens `~/.config/acrux-ai/events.log`. Acrux appends reported errors,
   raw agent traffic and connection failures there before the per-tab preview buffer trims entries.
+
+## Prompt overlay
+
+Settings → Agents stores runtime_note (default on) and custom_instructions (default empty).
+engine/prompts.rs adds trimmed instructions after the optional title request on the first
+turn, after recording the original message. Linked prompts carry optional runtimeNote and
+customInstructions. Claude's system note follows the host configuration at process launch.

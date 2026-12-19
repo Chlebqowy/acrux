@@ -41,6 +41,35 @@ pub fn defaults(ui: &mut Ui, form: &mut Form, codex: &[String], t: &Tokens) {
         ui,
         Category::Read,
         Icon::Chat,
+        "Prompt overlay",
+        "Instructions for new chats",
+        t,
+        |ui| {
+            checkbox(ui, &mut form.runtime_note, "Include app runtime instructions", t);
+            field(ui, "Custom instructions", t, |ui| {
+                input_multiline(ui, "Custom instructions", &mut form.custom_instructions,
+                    "Optional first-turn instructions", 3, t);
+            });
+            let custom = form.custom_instructions.trim();
+            let runtime = if form.runtime_note { "App instructions where supported" } else { "" };
+            let title = if form.auto_title { crate::orbit::title::build_instruction(&form.title_prompt) } else { String::new() };
+            let preview = [runtime, &title, custom, "Your message"].into_iter()
+                .filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+            hint(ui, &format!("Preview for a new unnamed chat\n{preview}"), t);
+            if !form.runtime_note || !form.custom_instructions.is_empty() {
+                row(ui, |ui| {
+                    if pill(ui, None, "Reset overlay", false, t) {
+                        form.runtime_note = true;
+                        form.custom_instructions.clear();
+                    }
+                });
+            }
+        },
+    );
+    section(
+        ui,
+        Category::Read,
+        Icon::Chat,
         "Conversation titles",
         "Let the model name new chats on the first reply",
         t,

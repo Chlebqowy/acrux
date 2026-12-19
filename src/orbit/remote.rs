@@ -72,6 +72,7 @@ pub enum RemoteCommand {
         text: String,
         auto_title: Option<bool>,
         title_prompt: Option<String>,
+        overlay: Option<(bool, String)>,
     },
     EditQueued {
         session_id: String,
@@ -736,6 +737,9 @@ async fn run_ws_session(
                                     cmd_tx.send(RemoteCommand::Prompt {
                                         text: text.to_string(),
                                         auto_title: msg.get("autoTitle").and_then(Value::as_bool),
+                                        overlay: msg["runtimeNote"].as_bool().map(|enabled| (
+                                            enabled, msg["customInstructions"].as_str().unwrap_or_default().to_owned(),
+                                        )),
                                         title_prompt: msg
                                             .get("titlePrompt")
                                             .and_then(Value::as_str)
@@ -1665,12 +1669,15 @@ impl RemotePhoneClient {
         text: &str,
         auto_title: bool,
         title_prompt: Option<&str>,
+        overlay: (bool, &str),
     ) -> Result<()> {
         let mut payload = json!({
             "type": "session:prompt",
             "sessionId": session_id,
             "text": text,
             "autoTitle": auto_title,
+            "runtimeNote": overlay.0,
+            "customInstructions": overlay.1,
         });
         if let Some(prompt) = title_prompt.map(str::trim).filter(|s| !s.is_empty()) {
             payload["titlePrompt"] = json!(prompt);

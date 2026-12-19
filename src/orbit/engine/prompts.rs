@@ -204,6 +204,10 @@ pub(crate) async fn dispatch_prompt_now(
         }));
     }
     if let (Some(c), Some(sid)) = (client.as_ref(), state.session_id.as_deref()) {
+        let overlay = state.overlay_override.take();
+        let (runtime, instructions) = overlay.as_ref()
+            .map(|(enabled, text)| (*enabled, text.trim()))
+            .unwrap_or((state.config.runtime_note, state.config.custom_instructions.trim()));
         let (auto_title, custom_prompt) = state.title_override.take().unwrap_or_else(|| {
             let prompt = state.config.title_prompt.trim();
             (
@@ -217,6 +221,7 @@ pub(crate) async fn dispatch_prompt_now(
                 &text,
                 auto_title,
                 custom_prompt.as_deref(),
+                (runtime, instructions),
             ) {
                 state.mark_last_user_undelivered();
                 state.error_banner = Some(format!("Failed to send prompt: {e}"));
@@ -226,7 +231,8 @@ pub(crate) async fn dispatch_prompt_now(
         }
         // Inject the lightweight in-memory `[Acrux runtime]` note once on the first turn of a
         // fresh local session without mutating the user's visible/persisted message.
-        let use_inline_note = !state.remote_peer
+        let first = !state.runtime_context_sent && state.items.len() <= 1;
+        let use_inline_note = runtime && !state.remote_peer
             && !state.runtime_context_sent
             && !c.skips_inline_note()
             && state.items.len() <= 1;
@@ -249,6 +255,9 @@ pub(crate) async fn dispatch_prompt_now(
             prefixes.push(crate::orbit::title::build_instruction(
                 custom_prompt.as_deref().unwrap_or(""),
             ));
+        }
+        if first && !instructions.is_empty() {
+            prefixes.push(instructions.to_owned());
         }
         let wire_text = if prefixes.is_empty() {
             text.clone()

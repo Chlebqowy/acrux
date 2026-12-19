@@ -324,6 +324,7 @@ impl ClaudeClient {
         model: Option<&str>,
         mode: Option<&str>,
         resume: &ResumeMode,
+        runtime_enabled: bool,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Result<Self> {
         let mut cmd = Command::new(claude_bin);
@@ -359,7 +360,7 @@ impl ClaudeClient {
         if perm_mode != "default" {
             cmd.args(["--permission-mode", perm_mode]);
         }
-        let runtime_note_in_system = matches!(resume, ResumeMode::Fresh)
+        let runtime_note_in_system = runtime_enabled && matches!(resume, ResumeMode::Fresh)
             && crate::orbit::runtime_env::claude_supports_append_system_prompt(claude_bin);
         if runtime_note_in_system {
             cmd.args(["--append-system-prompt", &crate::orbit::runtime_env::runtime_note()]);

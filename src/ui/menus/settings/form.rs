@@ -39,6 +39,8 @@ pub struct Form {
     /// Explicit default mode per agent, in `AGENTS` order.
     pub startup_modes: [Option<String>; 5],
     pub ollama_url: String,
+    pub runtime_note: bool,
+    pub custom_instructions: String,
     pub auto_title: bool,
     pub title_prompt: String,
     /// Token budgets: agy 5h, agy 7d, Claude 5h, Claude 7d (`25M`, `500k` or a number).
@@ -98,6 +100,8 @@ impl Form {
             models: AGENTS.map(|k| c.default_model_for(k).unwrap_or_default()),
             startup_modes: AGENTS.map(|k| c.startup_mode_for(k)),
             ollama_url: c.ollama_url.clone(),
+            runtime_note: c.runtime_note,
+            custom_instructions: c.custom_instructions.clone(),
             auto_title: c.auto_title,
             title_prompt: if c.title_prompt.trim().is_empty() {
                 crate::orbit::title::DEFAULT_TITLE_PROMPT.to_owned()
@@ -169,6 +173,8 @@ impl Form {
             }
         };
         keep(&self.ollama_url, &mut c.ollama_url);
+        c.runtime_note = self.runtime_note;
+        c.custom_instructions = self.custom_instructions.trim().to_owned();
         c.auto_title = self.auto_title;
         c.title_prompt = crate::orbit::title::normalize_prompt_for_storage(&self.title_prompt);
         let caps = [&mut c.agy_5h_cap, &mut c.agy_7d_cap, &mut c.claude_5h_cap, &mut c.claude_7d_cap];

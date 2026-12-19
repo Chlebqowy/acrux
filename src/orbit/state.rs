@@ -360,6 +360,7 @@ pub struct AppState {
     pub manual_title_set: bool,
     /// Armed when the active turn injected a `[Title]` instruction so `Core` filters its reply.
     pub title_filter_armed: bool,
+    pub overlay_override: Option<(bool, String)>,
     /// Optional per-prompt `(auto_title, title_prompt)` override sent by a linked phone.
     pub title_override: Option<(bool, Option<String>)>,
     /// Shell-modified files detected via `changed_files_since`, keyed by the turn's `User` item index
@@ -556,6 +557,7 @@ impl AppState {
             provisional_title: false,
             manual_title_set: false,
             title_filter_armed: false,
+            overlay_override: None,
             title_override: None,
             turn_changed_files: std::collections::BTreeMap::new(),
             used_tokens: 0,
@@ -1825,6 +1827,7 @@ impl AppState {
         self.provisional_title = false;
         self.manual_title_set = false;
         self.title_filter_armed = false;
+        self.overlay_override = None;
         self.title_override = None;
     }
 

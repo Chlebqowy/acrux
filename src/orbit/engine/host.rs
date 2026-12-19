@@ -258,9 +258,11 @@ pub(crate) async fn handle_remote_command(
         }
         // Or this tab's next save would undo what the phone just set.
         RemoteCommand::ReloadConfig => state.config = crate::orbit::config::AppConfig::load(),
-        RemoteCommand::Prompt { text, auto_title, title_prompt } => {
+        RemoteCommand::Prompt { text, auto_title, title_prompt, overlay } => {
+            state.overlay_override = overlay;
             state.title_override = auto_title.map(|enabled| (enabled, title_prompt));
             send_prompt_to_active_backend(text, state, client, remote_srv).await;
+            state.overlay_override = None;
         }
         RemoteCommand::EditQueued { session_id, id, text, result } => {
             let outcome = if session_id == state.session_id.as_deref().unwrap_or("live") {

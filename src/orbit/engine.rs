@@ -163,7 +163,7 @@ async fn start_backend_session_inner(
         }
         BackendKind::Claude => {
             let initial_model = initial_model.or_else(|| state.config.default_model_for(BackendKind::Claude));
-            match ClaudeClient::spawn(&bins.claude, cwd, initial_model.as_deref(), Some(initial_mode), resume, acp_tx) {
+            match ClaudeClient::spawn(&bins.claude, cwd, initial_model.as_deref(), Some(initial_mode), resume, state.config.runtime_note, acp_tx) {
                 Ok(c) => Some(AgentClient::Claude(c)),
                 Err(e) => {
                     state.connection = ConnectionState::Error;
@@ -964,7 +964,7 @@ pub(crate) async fn restart_claude_worker(
     let events = worker_events(state, acp_tx.clone());
     let model = (!state.current_model.is_empty()).then_some(state.current_model.as_str());
     let mode = Some(state.current_mode.as_str());
-    match ClaudeClient::spawn(&bins.claude, &state.cwd, model, mode, &resume, events) {
+    match ClaudeClient::spawn(&bins.claude, &state.cwd, model, mode, &resume, state.config.runtime_note, events) {
         Ok(c) => {
             *client = Some(AgentClient::Claude(c));
         }
