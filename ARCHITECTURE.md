@@ -472,7 +472,9 @@ src/ui/composer.rs  the composer: mobile's terminal input (frosted composer glas
 src/sky/            the animated background (Acrux's own, no planets; never Orbit's backdrop):
                     WGSL GPU fragment shader (`sky.wgsl`, `gpu.rs`) for the mesh gradient, glows,
                     ribbons, vignette, grain and 96x64 frost texture, with a CPU fallback in `mod.rs`
-src/telemetry/      Usage tab (F3 / `/usage`): telemetry-ui's transcript parsing and aggregation,
+src/telemetry/      Usage tab (New tab → Usage, U in the picker, `/new-tab usage`, F3 or `/usage`).
+                    All routes call `Acrux::open_usage` to open or focus a single tab.
+                    Uses telemetry-ui's transcript parsing and aggregation,
                     with Acrux Settings controls and five analysis views. A background scan
                     reads native Claude Code projects, Antigravity brain transcripts, Gemini CLI
                     JSON/JSONL chats, and active/archived Codex rollouts. Codex usage comes from

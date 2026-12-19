@@ -23,6 +23,8 @@ pub enum TabCmd {
     NewTerminal(super::terminal::Shell),
     /// A new file manager tab.
     NewFiles,
+    /// Open or focus the token analyser.
+    NewUsage,
     /// The new-tab picker's app list: a command to run or an open window to take over.
     PickApp,
     /// A tab holding another app's window.
@@ -47,7 +49,7 @@ pub enum TabCmd {
     Pin,
 }
 
-pub const USAGE: &str = "/new-tab [claude|agy|codex|local|app [command]], /close-tab, /close-other-tabs, /close-tabs-right, \
+pub const USAGE: &str = "/new-tab [claude|agy|codex|local|editor|terminal|files|usage|app [command]], /close-tab, /close-other-tabs, /close-tabs-right, \
                          /duplicate-tab, /tab-mode, /pin-tab, /next-tab, /prev-tab, /tab <number>, /move-tab left|right, /rename-tab [name]";
 
 /// Applies `cmd` to the active tab. An open menu closes: it belonged to the tab in front.
@@ -65,6 +67,7 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
         TabCmd::NewEditor => acrux.open_editor(None, None),
         TabCmd::NewTerminal(shell) => acrux.open_terminal(None, shell),
         TabCmd::NewFiles => acrux.open_files(None),
+        TabCmd::NewUsage => acrux.open_usage(&acrux.ctx.clone()),
         TabCmd::PickApp => new_tab::open(acrux, None, false, true),
         TabCmd::NewApp(source) => acrux.open_app(source),
         TabCmd::Close => acrux.close_tab(active),
@@ -119,6 +122,7 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
         "/new-tab" if arg.eq_ignore_ascii_case("files") || arg.eq_ignore_ascii_case("fm") => {
             Ok(TabCmd::NewFiles)
         }
+        "/new-tab" if arg.eq_ignore_ascii_case("usage") => Ok(TabCmd::NewUsage),
         "/new-tab" if arg.eq_ignore_ascii_case("app") => Ok(TabCmd::PickApp),
         "/new-tab" if arg.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("app ")) => {
             match apphost::Launch::parse(&arg[4..]) {
@@ -128,7 +132,7 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
         }
         "/new-tab" => match BackendKind::parse(arg) {
             Some(kind) => Ok(TabCmd::New(Some(kind))),
-            None => usage("/new-tab [claude|agy|codex|local|editor|terminal|files|app [command]]"),
+            None => usage("/new-tab [claude|agy|codex|local|editor|terminal|files|usage|app [command]]"),
         },
         "/close-tab" | "/close" => bare(TabCmd::Close),
         "/close-other-tabs" => bare(TabCmd::CloseOthers),
@@ -161,6 +165,8 @@ mod tests {
         let ok = |line| parse(line).unwrap().unwrap();
         assert_eq!(ok("/new-tab"), TabCmd::New(None));
         assert_eq!(ok("/new-tab codex "), TabCmd::New(Some(BackendKind::Codex)));
+        assert_eq!(ok("/new-tab Usage "), TabCmd::NewUsage);
+        assert!(parse("/new-tab usage extra").unwrap().is_err());
         assert_eq!(ok("/tab 3"), TabCmd::Select(2));
         assert_eq!(ok("/move-tab left"), TabCmd::Move(-1));
         assert_eq!(ok("/rename-tab fix the build"), TabCmd::Rename(Some("fix the build".to_owned())));

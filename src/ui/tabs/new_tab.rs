@@ -43,6 +43,7 @@ fn choices() -> Vec<Choice> {
         command: TabCmd::NewTerminal(shell),
     }));
     rows.push(Choice { name: "Files", shortcut: Some((Key::F, "F")), command: TabCmd::NewFiles });
+    rows.push(Choice { name: "Usage", shortcut: Some((Key::U, "U")), command: TabCmd::NewUsage });
     rows.push(Choice { name: "App", shortcut: Some((Key::P, "P")), command: TabCmd::PickApp });
     rows
 }

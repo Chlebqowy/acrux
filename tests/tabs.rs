@@ -191,6 +191,26 @@ fn tab_mode_n_and_plus_open_the_full_picker() {
 }
 
 #[test]
+fn picker_and_new_tab_command_share_the_usage_tab() {
+    let mut w = Window::new();
+    let plus = w.pill(2) + vec2(122.0, 0.0);
+    w.click(plus, PointerButton::Primary);
+    w.run(vec![key(Key::U)]);
+    let usage = w.shell.with(&w.ctx, |a| {
+        assert_eq!(a.overlay, Overlay::None);
+        let tab = a.focused().unwrap();
+        assert!(matches!(tab.kind, acrux::ui::TabKind::Usage));
+        tab.id
+    });
+    w.tab(TabCmd::Select(0));
+    w.run(vec![Event::Text("/new-tab usage".to_owned())]);
+    w.run(vec![key(Key::Enter)]);
+    w.run(Vec::new());
+    assert_eq!(w.count().0, 4);
+    assert_eq!(w.shell.with(&w.ctx, |a| a.focused().unwrap().id), usage);
+}
+
+#[test]
 fn the_picker_opens_app_tabs_from_a_typed_command() {
     let mut w = Window::new();
     let plus = w.pill(2) + vec2(122.0, 0.0);

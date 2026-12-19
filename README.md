@@ -41,7 +41,8 @@ To start a project by hand: replace `src/setup.rs` (the only app-specific file),
 
 ## Features
 
-**Token analyser.** Open Usage with F3 or `/usage` to see token counts and estimated API costs
+**Token analyser.** Select **+ → Usage** (or press **U** in the picker). F3, `/usage` and
+`/new-tab usage` open the same tab. It shows token counts and estimated API costs
 from local Claude Code, Antigravity, Gemini CLI and Codex transcripts. Filter by provider, project,
 date or chat and inspect the overview, categories, subagents and hourly, daily or weekly totals.
 The Subagents view can copy the filtered report as CSV.
