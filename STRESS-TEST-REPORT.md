@@ -1,5 +1,306 @@
 # Acrux AI 1.0 stress and failure report
 
+## Release decision · 19 December 2026
+
+**NO-GO for 1.0.** The fixes passed their targeted checks on `5bc6ba6f7da637b5f8f966e50bc075be47c94c1f`, version `1.0.0-pre`. No open confirmed P0 or P1 was reproduced on that candidate. There was no unexplained Acrux crash or evidence of corruption of previously saved bytes in the completed checks. The remaining release risks include incomplete remote and native recovery coverage, timing variability and incomplete attribution of process memory. The last two hours on ARM macOS ended with stable RSS, but a headless demo cannot settle the behavior of a working desktop with real terminals and editor saves.
+
+### Release gates and next steps
+
+1. **Keep the data-loss and failure-recovery gates open.** Run guest-to-guest PC-link disconnects during write, stale-version retry, interrupted transfer and session disappearance. Verify both endpoints' hashes and exactly-once behavior. Run the remaining save and recovery matrix in the historical coverage section. Local HTTP fixture results do not certify PC-link behavior.
+2. **Verify performance with matched measurements.** Compare live Mac allocations at matching phases before classifying growth as a leak. Repeat on native hardware with stable load and interactive frame timing. Verify keyboard and pointer access to the lower sidebar at the minimum size.
+3. **Complete platform coverage.** Windows x64 and ARM64 installer checks passed. The separate QEMU desktop remained inaccessible. The user libvirt registry was empty and a time-limited system query did not return. Mac checks ran on GitHub runners and the GPU measurements on Linux were offscreen. No VM result establishes native GPU performance or desktop parity. The two-hour workload was the agreed revision to the original duration. A combined two-hour interactive run with PTYs, file saves and fault injection remains open.
+
+The dated sections below retain the original findings, failed attempts, coverage gaps and reproduction details. The latest outcomes here supersede older statuses. The builds also include intervening repository changes, including `d3dd8cb` and `40a6012` between the last two candidates. The comparisons cannot isolate the effect of one patch on frame time.
+
+### Test suite and builds
+
+| Revision | Linux workspace | macOS ARM64 / Intel | Packaging |
+|---|---:|---:|---|
+| `bc073f2` | [533 passed](https://github.com/Chlebqowy/acrux/actions/runs/50427610735) | [531 / 531 passed](https://github.com/Chlebqowy/acrux/actions/runs/50427607941) | 6 passed |
+| `5bc6ba6` | [540 passed](https://github.com/Chlebqowy/acrux/actions/runs/50429770733) | [538 / 538 passed](https://github.com/Chlebqowy/acrux/actions/runs/50429768106) | 6 passed |
+
+Each included ignored tests, with zero failed or ignored. Example targets compiled with zero example tests. Clippy passed with warnings denied. The final source export also passed 540 tests locally in an isolated offline environment. The first local lint wrapper could not select a rustup toolchain under the empty HOME. Direct invocation of `/usr/bin/cargo-clippy clippy --locked --offline --workspace --all-targets -- -D warnings` passed. A prior local profile driver exited 143 and was rerun from the start. Only completed samples are reported. All six Linux, Windows and macOS x86-64 and ARM64 packaging jobs passed on each revision. Publishing was skipped. No tags were changed.
+
+**Branch scope.** During the idle test the branch advanced to `4c079c60b1248f7ab8ee646d17f63c1ac24d00d5`, changing first-turn prompt configuration and linked preferences. A separate Linux source export passed 541 tests with zero failures or ignored tests, example targets and Clippy. See `resolved/branch`. The two-hour, package, graphical and VM tests apply to the earlier commit. Retest the changed prompt and link paths before signing off on the newer revision.
+
+### Two-hour macOS endurance
+
+The two new ARM jobs used the same continuous release demo as the previous pair below. macOS 15.8.3, Apple silicon, three CPUs, 7 GiB. Sampling excluded only the transient startup row. Each produced 241 process samples, five threads, 13 descriptors, zero direct children and empty stderr. Frame summaries cover complete five-second windows. The headless loop actively drives frames and does not measure OS-driven repaint frequency or GPU utilization.
+
+| ARM metric | `bc073f2` | `5bc6ba6` |
+|---|---:|---:|
+| Frames | 41,163 | 41,459 |
+| Full / no effects streaming UI p95 | 1.08 / 0.48 ms | 3.02 / 0.77 ms |
+| Median active p95 at 10 / 25 / 50 tabs | 12.48 / 12.28 / 12.26 ms | 12.35 / 11.81 / 12.36 ms |
+| Worst step | 77.13 ms | 50.70 ms |
+| Median recovery p95 | 4.10 ms | 4.10 ms |
+| CPU median / maximum | 3.9% / 10.6% | 3.5% / 11.3% |
+| First post-start → last RSS | 47.34 → 59.91 MiB | 47.38 → 63.41 MiB |
+| Net increase | 12.56 MiB | 16.03 MiB |
+
+```mermaid
+xychart-beta
+    title "ARM RSS in MiB, bc073f2 then 5bc6ba6, 20-sample medians"
+    x-axis "Approximate minutes" [10,20,30,40,50,60,70,80,90,100,110,120]
+    y-axis "MiB" 45 --> 75
+    line [53.9,55.9,56.8,57.3,57.3,57.3,57.4,57.5,57.9,58.7,59.1,59.9]
+    line [53.7,56.3,57.5,58.8,60.1,61.7,62.6,63.1,63.3,63.4,63.4,63.4]
+```
+
+**P2 investigation, reduced concern.** The final 25 samples on `5bc6ba6` were identical at 64,928 KiB for 724 seconds, including recovery. Both two-hour series were nondecreasing. Earlier runs grew 21.94 and 23.33 MiB. Allocator or framework caching is plausible. There is no Mac live-object trace establishing a remaining leak or proving the reason for the plateau. Intel's three-minute control on the latest build completed 1,309 frames, peaked at 73.02 ms, and recorded 3.43 ms full-effects streaming UI p95 versus 4.17 ms on `bc073f2`. No Mac stderr. Intel variation across runs remains unresolved.
+
+### Linux release profiles
+
+| Offscreen measurements | `bc073f2` | `5bc6ba6` | `5bc6ba6` repeat with idle guest |
+|---|---:|---:|---:|
+| Streaming UI p95 full / none, ms | 3.31 / 1.20 | 3.12 / 1.49 | 2.70 / 1.48 |
+| Tessellation p95 full / none, ms | 0.66 / 0.52 | 0.88 / 0.64 | 0.63 / 0.64 |
+| Heavy conversation / 500-line editor UI p95, ms | 4.20 / 1.46 | 7.51 / 1.86 | 5.38 / 1.73 |
+| Warm llvmpipe median, ms, two runs | 40.34 / 49.93 | 51.67 / 51.91 | 40.54 / 39.32 |
+| NVIDIA RTX 5070 median, ms, two runs | 13.50 / 14.02 | 14.06 / 15.22 | 14.15 / 15.08 |
+
+The latest streaming fill estimate was 6.18 screen areas with full effects and 2.52 without. With the normal allocator the last Linux samples after 180 seconds plus recovery were 49.8 and 51.4 MiB RSS, five threads and nine descriptors. The small screenshots on Linux and both Mac architectures retain the composer but clip lower sidebar content. The Linux 720×480 diagnostic again flagged a code-label overflow. See the visual evidence in the illustrated report. No layout or control changes were made.
+
+### Matched Linux comparison after guest shutdown
+
+Four rounds used identical profiler source and lockfile, release flags and host. Each round ran both commits, reversing the order every round. The Vulkan loader confirmed the driver for every render. Results are medians of four per-run statistics, in milliseconds. Each render statistic covers ten samples including readback. The editor and heavy UI timings measure CPU work in the respective profile invocation.
+
+| Statistic | `7df3943` | `5bc6ba6` |
+|---|---:|---:|
+| Streaming UI p95, full | 2.385 | 2.460 |
+| Streaming UI p95, none | 1.265 | 1.220 |
+| Tessellation p95, full | 0.590 | 0.585 |
+| Heavy conversation UI p95, software run | 4.975 | 4.775 |
+| 500-line editor UI p95, software run | 1.065 | 1.280 |
+| 500-line editor UI p95, NVIDIA run | 1.255 | 1.280 |
+| llvmpipe full render p50 | 40.160 | 40.660 |
+| RTX 5070 full render p50 | 13.875 | 14.410 |
+
+**P2 suspected performance issue, low confidence.** Editor p95 rose 20% in the software series, with overlapping 1.03–1.87 ms and 1.05–1.48 ms ranges. In the NVIDIA series the difference was 2%. Editor p50 changed from 0.90 to 0.93 ms and from 0.875 to 0.89 ms respectively. The earlier large heavy-conversation difference did not persist. Timing variability and short sampling are plausible contributors. No code cause was isolated. Before changing the editor, reproduce on a quiet host with more samples and collect per-frame layout costs. Retain the paired profile as a regression check. See `examples/profile.rs` and `resolved/paired/{metrics,editor}.txt`.
+
+To replay, use source exports at the two revisions. Build the profiler in each with the flags below, copy the resulting executables to `$D/pair/7df3943` and `$D/pair/5bc6ba6`, then run `bash "$D/resolved/paired/run.sh"`. Its SHA-256 check is for the original executables. For a fresh build, preserve the original manifest and record the rebuilt hashes in a working copy using `(cd "$D/pair" && sha256sum 5bc6ba6 7df3943 > "$D/resolved/paired/SHA256SUMS")`.
+
+### Final guest retest
+
+An isolated copy of the existing powered-off `orbit-linux` definition ran under VirtualBox 7.2.22, UUID `b4462ac1-c2ac-4959-941b-ff622507b66c`. Snapshot `97b76336-8e50-4f90-bec4-cf23d6f23846` preceded boot. Debian 13.8, kernel 6.12.118+deb13-cloud-amd64, 2 vCPUs, 2 GiB, VMSVGA, Xvfb 1440×900, software Vulkan. Disposable profiles, systemd private networking, 1,100 MiB memory and 160 tasks per service. The candidate's x86-64 Debian package SHA-256 was `d4088b7740c71dbce98c6a22a2a01f0810572d07df50140e1e17a7e54d8d300b` on both sides. Extracted executable SHA-256 was `05b3cf137cd2feb8fd2f29955ddf064e8859b91756c4b30dac97339e119289b7`.
+
+The first expanded run stopped during an interruption of the testing environment. VirtualBox was found powered off with no normal shutdown record in that log. The cause is unresolved. The last agent transcript had a zero-filled tail. The guest rebooted from the same disposable disk, package and executable hashes still matched, and partial evidence was saved as `resolved/guest/interrupted`. No evidence attributes the VM shutdown to Acrux. The full expanded rerun finished in 455 seconds with a 493.5 MiB service peak, empty driver stderr and no unexpected panic in application logs. Only the completed rerun counts for that sequence.
+
+| Check on `5bc6ba6` | Result and evidence under `resolved/guest/` |
+|---|---|
+| Fresh demo and startup guards | Initial application window mapped at 400 ms on a fresh profile. OS disk cache was not flushed. Limits 14, 16 and 18 exited 1 with descriptor guidance, 24 opened, and all four unrestricted retries exited 0. Both 1 MiB single-line starts exited 0 with 163.0 and 165.5 MiB settled RSS, all original hashes preserved. Short-row control displayed normally. Same guard outcomes on `bc073f2`. See `baseline.jsonl`, `fd*.jsonl`, `long.jsonl` and `short.jsonl`. |
+| Configuration, graphics and UI | `expanded/cases.jsonl` covers missing agent PATH, malformed, mistyped, stale and read-only preferences, idle and terminal SIGKILL followed by restart, resizing, shortcuts, unmap/remap, descriptor and CPU restrictions. Forced Vulkan with a nonexistent driver exited 1 with a WGPU surface error, no window. Automatic selection opened and exited 0 in `expanded/fault.jsonl`. |
+| Editor and file manager | `expanded/saved.jsonl` hashes matched expected edits for text, empty, 1 MiB, mixed endings and symlink after typing, undo, redo and two saves. The 10, 50 and 100 MiB and binary fixtures were open-only and retained the original hashes. These results do not prove full edit support at those sizes. Directories with 1,000 and 10,000 Unicode names opened. The read-only fixture remained unchanged. |
+| Save failures and restart | `expanded/fault.jsonl` preserved external bytes `newer`, the moved file's original hash and the absence of the deleted path. A private 2 MiB tmpfs reached zero remaining blocks. The editor displayed ENOSPC and the original SHA-256 survived restart. The driver deliberately killed after recording each of these four cases. All restarted and exited 0. |
+| Staged writes | `expanded/interrupt.jsonl` recorded temporary-file changes before deliberate SIGKILL in editor save, preferences save and shutdown. On all three restarts, preferences parsed, the saved editor hash remained `91b6ff2eb97abc19525bb8d4692654a037e00ab246f0b3c290ad8b085ac86f1b` and exit was 0. The uncommitted append was lost. Staging files of 1,048,581, 1,265 and 1,107 bytes respectively remained on disk. |
+| Terminal cleanup | Sets of 1, 5, 10 and 20 shells, output of 20,000 lines and a bounded sleep on the active shell, ten resizes per set. No tracked direct shell PID remained after exit. This is a point check with only one busy shell per set. See `expanded/saved.jsonl`. |
+| Conversations | `expanded/agents.txt` recorded RSS of 173.2, 200.1 and 365.2 MiB for 100, 1,000 and 10,000 messages. The final result 4,999 is visible in `expanded/10000latest.png`. The 250-tool fixture included reasoning, a 24-level list and a 2,500-line code block. The clipboard contained 35,757 characters including the end marker. A full byte comparison of copied text was not performed. |
+| Mock agents and reconnect | Startup failure, slow launch, process exit, malformed, truncated and out-of-order input, rapid stream, tool cancellation and pending manual permission all completed the bounded driver sequence. Malformed input followed by valid input displayed one reply. Duplicate event produced one reply. Cancellation followed by retry showed only SECOND REPLY. The last chat request contained 2, 4, 6 and 8 only. Three fixture BrokenPipeError exceptions on one-way unload callbacks are explained in the earlier repair section. No paid calls or real agents. See `expanded/*.txt`, `distinct.txt`, `duplicate.txt`, `rec.txt` and screenshots. |
+
+For a guest replay use the same snapshotted environment, package and isolated profile instructions below, substituting `resolved/guest` for `final/guest`. Place the additional Python files and shell script from `expanded/` in the same guest working directory before starting. The commands below run in the disposable guest. The initial and repeat services have the same limits as the intermediate run. Inspect the service journals and stderr even if a completion marker is present.
+
+```bash
+cd /home/orbit/acrux-lab
+sha256sum -c app.sha256
+bash guest-test.sh
+timeout 550 bash -c 'until test -f finished; do sleep 5; done' && bash guest-expanded.sh
+timeout 1360 bash -c 'until test -f expanded/finished; do sleep 5; done' && bash guest-repeat.sh
+timeout 4460 bash -c 'until test -f repeat/finished; do sleep 10; done'
+```
+
+### Launch and idle measurements on the final guest build
+
+All 50 launches mapped a window and exited 0 with no surviving process group. Median map time was 338.5 ms, nearest-rank p95 was 370 ms and the slowest was 535 ms. Median sampled RSS for the first and last ten was 170.0 and 169.7 MiB. The individual launch samples had 15–17 threads, 16 descriptors and no direct children. No accumulating startup resources were detected by those checks.
+
+| Idle, 30 min each | Samples | Average CPU, one core | Median RSS | Median PSS | Threads / FDs / children |
+|---|---:|---:|---:|---:|---:|
+| Full effects | 61 | 17.11% | 195.45 MiB | 172.90 MiB | 15 / 16 / 0 |
+| No effects | 61 | 10.00% | 198.05 MiB | 175.30 MiB | 15 / 16 / 0 |
+
+CPU uses the change in process ticks at 100 ticks per second divided by elapsed sample time. Both processes exited 0 with no remaining process group. The guest kernel check on this boot found no OOM or segfault records. See `resolved/guest/repeat/{idle,repeat}.jsonl`. After the final checks the copy shut down normally. VirtualBox restored the intended snapshot and confirmed its UUID and powered-off state in `resolved/restored.txt`. The test copy was unregistered from its private registry. The original guest, its disks and settings remained untouched.
+
+```mermaid
+xychart-beta
+    title "Guest idle RSS in MiB, full effects then no effects"
+    x-axis "Elapsed minutes" [0,5,10,15,20,25,30]
+    y-axis "MiB" 165 --> 205
+    line [173.49,195.34,195.35,195.29,195.45,195.45,195.38]
+    line [180.02,198.05,198.05,198.05,198.05,198.63,198.05]
+```
+
+### Retained state found by profiling
+
+| Defect and evidence | Cause, correction and regression |
+|---|---|
+| P1 · closed agent tabs left editor, scroll and animation state behind. Expected the original draft and only live state to survive. On `ecb0160`, 36 cycles of closing 16 new tabs left 4,519 entries. | `6df9203` releases recorded scroll and text state in `src/ui/mod.rs` and uses a frame cache for transitions. The same test ended at 67 entries. See `tests/tabs.rs:71` for repeated single and bulk closes and draft preservation. |
+| P1 · egui scroll animations survived closed tabs. In a separate 120-cycle probe on `6df9203` the sampled hash-table allocation site grew to about 1,793 KiB. On `bc073f2` that dropped to 897 KiB. The site aggregates multiple callers. | egui 0.37 keeps these transitions outside its normal UI data store. `bc073f2` clears the animation manager when closing an agent with recorded scrolls. A surviving built-in fade can snap to its target because egui only exposes a context-wide reset. Drafts and scroll offsets are stored separately. See `closing_a_rendered_agent_forgets_scrollbar_animations` and the shutdown path in `src/ui/mod.rs`. Prefer per-ID release if egui exposes it later. |
+| P1 · stale keyboard targets. The full stack on `bc073f2` led through `Focus::interested_in_focus`, despite the optimized hash-table symbol naming `BoolAnim`. The table occupied 917,509 bytes at cycle 120. The cache went from 179 entries at baseline to 454, 562, 792, 822 and 927. After warmup, each additional agent left five entries. The fixed-tab run lacked comparable sampled growth. | egui 0.37 inserts new targets in `memory/mod.rs:659` and prunes on directional navigation at lines 637 and 737. No arrow navigation was needed for tab churn. `5bc6ba6` calls `ignore_focus` on shutdown in `src/ui/mod.rs:210`, including generated attachment and session IDs from `src/ui/composer.rs:275` and `src/ui/inspector/sessions.rs:192`. The tab, close and rename controls share IDs with `src/ui/tabs/strip.rs:220,356`. The new test `closing_tabs_forgets_only_their_focus_targets` covers explicit and generated focus, removal of tracking state and preservation of another tab's focus. The matching short probe counted 424, 427, 427, 427 and 427 after baseline. |
+
+The Linux allocation comparison used an accelerated copy of the demo workload. Each of 120 cycles had 308 active ticks, alternating 10, 25 and 50 tabs, then 40 idle ticks back at four. The control held 25 tabs until recovery. The demo updates every fourth active tick with synthetic Unicode text. The same two sizes alternate in both workloads. The probe reads jemalloc live allocation counters and dumps sampled live stacks at cycles 1, 30, 60, 120 and 121. One allocation is sampled per 128 KiB of allocation traffic on average. These runs measure retention. They skip wall-clock sleeps and do not measure interactive performance.
+
+| Churn, Linux release | Median live MiB, first / last 15 idle samples | Estimated KiB at shared reserve site, cycles 30 / 60 / 120 |
+|---|---:|---:|
+| `6df9203` | 26.02 / 27.87 | 269 / 926 / 1,793 |
+| `bc073f2` | 25.94 / 26.91 | no sample / 463 / 897 |
+| `5bc6ba6` | 25.85 / 26.53 | no sample / 158 / 158 |
+
+A missing sample is inconclusive. The last two samples for the focus allocation have the same size and stack. Other retained allocations include glyphs and meshes. Neither this table nor returning to four tabs establishes that all heaps returned to baseline. The direct cache counts carry more weight for this specific bug.
+
+In the separate full-length cache probe (`resolved/focus/churn.csv`), focus counts ranged from 423 to 427 after closing back to four tabs, with 427 in 111 of 120 idle samples. The fixed control ranged from 528 to 532 while it held 25 tabs. Both ended at 427 after recovery. The count is independent of the sampled stack names. The latest burst cycle finished with 69 entries in the egui data map and three text editors. These are separate stores from the focus cache.
+
+### Additional reproduction notes
+
+Use the matching source revision and release build flags in the repair instructions below. Set `D` to an isolated scratch directory containing the extracted evidence. Create private empty `home`, `run` and `work` directories, with `run` mode 0700. Use a fresh copy of the evidence for replay because outputs are overwritten. The Rust probe scripts expect the recorded openSUSE Cargo layout under `$D/target/release/build/*/*/out`, one matching rlib per crate, GNU addr2line, Python 3 and system jemalloc with profiling support. Run each build separately. Re-symbolize before replacing the linked executable.
+
+```bash
+export D CARGO_TARGET_DIR="$D/target"
+bash "$D/resolved/host-profile.sh"
+bash "$D/resolved/quiet/run.sh"
+(cd "$D/resolved/alloc" && bash run.sh && python3 analyze.py >analysis.txt)
+(cd "$D/resolved/focus" && bash run.sh && bash count.sh)
+```
+
+The shortened diagnostic skips 97 active ticks per cycle after visiting the tabs. The separate count probe keeps the full schedule. It reads the debug representation of egui 0.37 memory only in the probe. The trace on the earlier build used a disposable egui source copy to log new registrations with backtraces. `verified/focus/trace.log` records the originating widgets. The first unpatched standalone probe invocation omitted its required mode argument and panicked in the wrapper before starting the application. The corrected probe took `churn`. For that diagnostic, use the `bc073f2` source export in `$D/probesrc`, copy the cached egui 0.37.0 source to `$D/probe-egui`, and run the following in a fresh scratch directory with the environment above. No dependency instrumentation shipped.
+
+```bash
+patch -d "$D/probe-egui" -p1 < "$D/verified/focus/trace.patch"
+cp "$D/verified/focus/trace.rs" "$D/probesrc/examples/focus.rs"
+printf '\n[patch.crates-io]\negui = { path = "%s/probe-egui" }\n' "$D" >> "$D/probesrc/Cargo.toml"
+bash "$D/verified/focus/trace.sh"
+```
+
+### Evidence index
+
+The private archive `~/.local/state/acrux-stress/acrux-repair-evidence-2026-12-19.tar.gz` contains an illustrated report, diagnostics and the SHA-256 manifest. The same files are available under `~/.local/state/acrux-stress/repair.bOpd7G2S/`. The subdirectories `baseline`, `after`, `final`, `verified` and `resolved` correspond to `7df3943`, `ecb0160`, `6df9203`, `bc073f2` and `5bc6ba6` respectively. The latest guest and profiler results are in `resolved`. The original campaign has its own archive at `~/.local/state/acrux-stress/acrux-stress-2026-12-18.tar.gz`. The guest package and screenshots remain outside source control.
+
+## Intermediate repair verification · 18–19 December 2026
+
+**Candidate `6df92032eee9607e4565accab9d5c8be18a8ea26` · 1.0.0-pre.** All six originally confirmed defects passed their targeted retests. Profiling uncovered a seventh defect, retained state after closing tabs. That regression now passes too. **Release remains on hold** pending an explanation of the ARM Mac memory trend and the remaining coverage gaps. This section records the earlier decision at that revision. See the December 19 decision above for the latest results. No protocol, layout, release or tag changes.
+
+### Repairs and regression evidence
+
+| Finding | Change and observed behavior |
+|---|---|
+| P0 · wide-line startup loop | `41d13f4` checks loaded UTF-8 lines before shaping. The existing read-error guard blocks saving and suggests Hex above 64 KiB per line, excluding LF and CRLF terminators. This new load limit does not truncate text or impose a typing limit. Two starts on the same saved profile with 1 MiB of ASCII on one line exited 0 at 164.5 and 154.3 MiB settled RSS. The same number of bytes in short rows opened normally. All hashes matched the originals. Unit coverage includes the UTF-8 byte boundary, refused save and Hex fallback. |
+| P0 · descriptor exhaustion | `41d13f4` checks for 16 free descriptors on Unix and prepares the agent runtime before entering the guarded renderer. At limits 14, 16 and 18, the guest exited 1 before opening a window with guidance to check `ulimit -n`. At 24 it opened. All four unrestricted restarts exited 0. Linux CI also checked the error text and status at 16. At the lowest limits the user must free descriptors or raise the limit. |
+| P2 · cancelled turn contaminates retry | `a0e0ce0` retires the active Claude worker generation and restarts the worker, resuming a known session when available. With no known session ID the replacement starts fresh. Both delayed guest retries showed only SECOND REPLY, with two launches and one result. The offline integration test now also checks cancellation and resumed identity. |
+| P2 · replayed assistant message | `a0e0ce0` filters identical, identified assistant events within a turn. In both guest runs a duplicate produced one reply. Regression cases retain different blocks, parents, message IDs and subsequent turns. Unidentified repeated text deltas remain legal. |
+| P2 · refused prompt reused | `a0e0ce0` adds the prompt and answer to local history together on success. In two guest trials the final request contained 2, 4, 6 and 8 only. Incomplete turns 1, 3 and 5 and refused prompt 7 stayed out. This also means incomplete turns are omitted from later local model context. Each run logged three Python BrokenPipeError exceptions when the fixture answered fire-and-forget unload requests to /api/generate during shutdown. The client closes those sockets immediately in `unload_ollama_model`. No chat response triggered these exceptions. Both app exits were 0. |
+| P2 · invalid Mac filenames | `ecb0160` keeps the disk round trip on supporting filesystems. When macOS rejects the bytes with error 92 the tests pass the invalid OS string to the same entry conversion and editor opening logic. The original collision, tab and recent-file assertions passed on both architectures. |
+| P1 · retained UI state after closing tabs | Confirmed during profiling on `ecb0160`. After each 16-tab cycle another 122 egui entries survived, including 16 text editors and 42 scroll states. `6df9203` removes agent edit and scroll state on shutdown, keeps parked sessions intact and expires unused animation values with egui's frame cache. The repeat held at 67 entries and three text editors. `tests/tabs.rs` exercises single and bulk closes and checks that the original draft and editor state survive. |
+
+### Intermediate checks
+
+[Desktop checks](https://github.com/Chlebqowy/acrux/actions/runs/50298190905) passed 532 Linux tests and all six x86-64 and ARM64 packaging jobs on Linux, Windows and macOS. Publishing was skipped. [Mac checks](https://github.com/Chlebqowy/acrux/actions/runs/50298163422) passed 530 tests on each architecture. Both suites included ignored tests, with zero failed or ignored. Example tests and Clippy with warnings denied passed. The [Intel repeat](https://github.com/Chlebqowy/acrux/actions/runs/50303622230) passed. The [earlier package run](https://github.com/Chlebqowy/acrux/actions/runs/50295605172) on `ecb0160` failed in x86-64 openSUSE repository metadata retrieval with HTTP 403. The candidate completed the same step. No test or packaging check was removed.
+
+The x86-64 Debian package SHA-256 was `48cc5ace495ad1d85383f003226a1c64e109b4007211196f22531bc53b9ca868` on both sides of the transfer. Reused the isolated Debian 13.8 guest described below, recovery snapshot `1be5ea23-e85d-456d-80e5-f9e0f9efa7d7`, 2 vCPUs, 2 GiB, software Vulkan. No kernel OOM events. Verified normal shutdown and snapshot restoration, then removed the test copy and temporary SSH key. The original VM was untouched.
+
+All 50 repeated launches exited cleanly without a surviving process group. Median map time was 373 ms, p95 427 ms, maximum 658 ms. First and last ten median RSS values were 177.8 and 170.5 MiB. Both 30-minute idle cases produced 61 samples, 15 threads, 16 descriptors and zero children throughout sampling.
+
+| Guest idle | CPU, one core | Median RSS | Median PSS |
+|---|---:|---:|---:|
+| Full | 17.12% | 197.5 MiB | 175.0 MiB |
+| None | 9.05% | 197.4 MiB | 174.8 MiB |
+
+### Profiling and retention
+
+Linux host on openSUSE Tumbleweed, Intel Core i5-10400F, 31 GiB RAM, NVIDIA RTX 5070 driver 620.85.02. Optimized locked builds with LTO disabled, 16 codegen units, debug information stripped. Disposable profile, isolated network namespace and no credentials. These are offscreen samples. Driver logs showed the harness preferred software when both adapters were available. NVIDIA-only trials explicitly selected the hardware ICD. The first baseline default run had a 523.85 ms maximum which did not repeat. Its cause is unresolved.
+
+| Host release metric | `7df3943` before | `6df9203` intermediate |
+|---|---:|---:|
+| Streaming UI p95 full / none, 2,000 frames per mode | 2.41 / 1.25 ms | 1.98 / 0.97 ms |
+| Tessellation p95 full / none | 0.64 / 0.57 ms | 0.37 / 0.35 ms |
+| Heavy conversation / 500-line editor UI p95 | 4.94 / 1.20 ms | 4.00 / 0.89 ms |
+| Estimated streaming fill full / none, screen areas | 6.18 / 2.52 | 6.18 / 2.52 |
+| Warm llvmpipe full render medians, two trials | 43.38 / 43.28 ms | 35.79 / 35.18 ms |
+| RTX 5070 full render medians, two trials | 17.62 / 16.67 ms | 12.86 / 14.21 ms |
+| Normal allocator RSS after 180 s plus recovery | 51.4 MiB | 52.5 MiB |
+
+The rendering cases have ten samples per mode including readback. Differences do not establish native frame rates or causal speedups. The 720×480 and 1440×900 screenshots retained the composer. The small screenshot still shows a clipped lower sidebar and the existing potential overflow warning. Native scroll reachability remains open.
+
+The retention diagnostic used a scratch copy of `examples/endurance.rs` linked to release libraries. It advanced workload time by half a second per tick without sleeping. Over 36 cycles it selected 20 tabs in active periods and closed back to four in idle periods. The control kept 20 tabs across idle intervals and returned to four at recovery. Both used the same frame count, alternating sizes and synthetic updates. The control went from 248 retained entries at recovery to 66 after the fix. The churn run went from 4,519 to 67. This test isolates retained state and is unsuitable for timing.
+
+```mermaid
+xychart-beta
+    title "Retained egui entries after closing back to four tabs, before then after"
+    x-axis "Completed cycles" [1,6,12,18,24,30,36]
+    y-axis "Entries" 0 --> 4600
+    line [249,859,1591,2323,3055,3787,4519]
+    line [67,67,67,67,67,67,67]
+```
+
+The 180 s Linux run used five threads and nine descriptors through recovery. A separate jemalloc trial sampled one allocation per 64 KiB on average, with heap dumps every 128 MiB of allocation traffic. The last ten periodic dumps had estimated median live sizes of 24.9 MiB before and 26.9 MiB after. Sampling, allocator caches and differently timed phases limit that comparison. The state-count regression is stronger evidence of this specific fix than a single RSS or sampled heap value.
+
+
+### macOS comparison
+
+The two ARM release jobs ran the same headless two-hour workload with 120 cycles, a ten-second baseline and one minute of recovery on macOS 15.8.3, 3 CPUs and 7 GiB. See the [pre-cleanup control](https://github.com/Chlebqowy/acrux/actions/runs/50295599432) and [intermediate candidate](https://github.com/Chlebqowy/acrux/actions/runs/50298163422). Both reached recovery with four tabs. Neither recorded stderr. Each had 241 post-start samples with five threads, 13 descriptors and no direct children.
+
+| ARM64 | `ecb0160` control | `6df9203` intermediate |
+|---|---:|---:|
+| Frames in complete windows | 41,622 | 41,571 |
+| Streaming UI p95 full / none | 3.00 / 1.49 ms | 2.47 / 0.68 ms |
+| Median five-second p95 at 10 / 25 / 50 tabs | 11.76 / 11.39 / 11.68 ms | 9.25 / 9.08 / 9.56 ms |
+| Worst step | 96.29 ms | 71.08 ms |
+| Median recovery p95 | 4.58 ms | 3.91 ms |
+| CPU median / maximum | 3.0% / 10.9% | 2.8% / 9.0% |
+| First post-start → last RSS | 48.0 → 70.0 MiB | 47.8 → 71.1 MiB |
+| Net increase | 21.9 MiB | 23.3 MiB |
+
+```mermaid
+xychart-beta
+    title "ARM64 RSS in MiB, control then intermediate, medians of 20 consecutive samples"
+    x-axis "Approximate minutes elapsed" [10,20,30,40,50,60,70,80,90,100,110,120]
+    y-axis "MiB" 45 --> 75
+    line [53.8,58.5,60.5,62.2,63.8,64.8,65.7,66.3,68.9,69.2,69.6,69.8]
+    line [53.7,56.7,58.9,61.6,64.3,65.7,66.9,67.8,68.9,69.6,69.9,70.9]
+```
+
+**Open P2 investigation.** Both ARM traces were nondecreasing. The last three samples held steady, but the control also did that. Removing stale egui entries did not eliminate this growth. RSS includes allocator and framework caches. There is no Mac live-object trace establishing a leak. Capture retained allocations at matching phases on macOS and compare fixed tabs with churn over a longer recovery period.
+
+Intel Mac streaming p95 with full effects measured 2.46 ms on the control and 4.66 and 5.42 ms in the two intermediate jobs. Full tessellation also rose from 0.50 to 0.91 and 1.08 ms with unchanged geometry. The earlier historical Intel result was 6.09 ms. The two intermediate runs had similar UI medians of 3.04 and 2.96 ms. Runner variability is plausible, but a matched comparison on the same host is needed to rule out a regression. The repeat included a 223.91 ms maximum. Intel workload durations were three minutes, separate from the ARM endurance campaign.
+
+### Replay and remaining work
+
+The local repair evidence is under `~/.local/state/acrux-stress/repair.bOpd7G2S/`. The directories `baseline`, `after` and `final` correspond to `7df3943`, `ecb0160` and `6df9203`. The illustrated report includes guest and host images. See `final/guest/long.jsonl`, `fd*.log`, `fd*.jsonl`, `distinct.txt`, `rec.txt`, `repeat/repeat.jsonl` and `repeat/idle.jsonl`. For read-only row probes the applicable check is equality of before and after hashes. The inherited generic expected field describes an edit that these probes did not perform.
+
+Use a disposable build directory with the selected revision, a private HOME and XDG directories, pre-fetched dependencies and the prerequisites below. Linux measurements used the release profile shown here. The Mac workflows and original guest setup are described in the historical section.
+
+```bash
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+export CARGO_PROFILE_RELEASE_STRIP=debuginfo CARGO_BUILD_JOBS=4
+cargo build --offline --locked --release --example profile --example endurance --example screenshot --bin acrux-ai
+cargo test --offline --locked --workspace --no-fail-fast -- --include-ignored
+cargo test --offline --locked --workspace --examples -- --include-ignored
+cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+bin="${CARGO_TARGET_DIR:-target}/release/examples"
+export ACRUX_DEMO=populated WGPU_BACKEND=vulkan
+unshare -Urn -- "$bin/profile" --cpu
+unshare -Urn -- "$bin/profile" --fill
+unshare -Urn -- "$bin/profile"
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json unshare -Urn -- "$bin/profile"
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json LP_NUM_THREADS=4 unshare -Urn -- "$bin/profile"
+ACRUX_DEMO_TABS=claude,editor,terminal,files unshare -Urn -- "$bin/endurance" 180
+```
+
+For the exact guest retest, copy the contents of `final/guest` matching `*.py`, `app.deb`, `app.sha256`, `claude`, `peer`, `distinct` and `guest-*.sh` into an empty `/home/orbit/acrux-lab` on a snapshotted copy. Inside that guest run the following. Both services run detached. Wait for the first marker before starting the repeat and collect the second service's outputs after its marker. Check the service journal and results, including stderr.
+
+```bash
+cd /home/orbit/acrux-lab
+sha256sum -c app.sha256
+bash guest-test.sh
+timeout 550 bash -c 'until test -f finished; do sleep 5; done' && bash guest-repeat.sh
+timeout 4460 bash -c 'until test -f repeat/finished; do sleep 10; done'
+```
+
+At this stage the decision was **NO-GO** under the specified gates. Prioritize the unexplained ARM memory growth, the Intel timing discrepancy, and the native and remote recovery gaps described below. The Mac workload was headless. Windows installer successes do not cover the unavailable Windows QEMU desktop. This targeted retest did not rerun every historical stress scenario on the intermediate candidate.
+
+---
+
+## Original campaign · historical results before repairs
+
+The following findings and acceptance table describe the original builds. Use the December 19 release decision above for current status.
+
 **NO-GO · 17–18 December 2026 · version 1.0.0-pre**
 
 Two reproducible startup failures under memory and descriptor pressure, two failed macOS tests per architecture, incorrect attribution of agent replies, and unexplained memory growth block approval. In the checksum-verified cases, previously saved bytes survived interrupted or refused writes. No persistent deadlock was confirmed. A passing installer or a zero exit status alone is insufficient to certify this application.
@@ -317,7 +618,7 @@ sudo journalctl -k --grep='Memory cgroup out of memory' -n 5
 
 Collect only the test outputs. Shut down the copy, restore its snapshot, verify power state and UUID, then retire the disposable copy. The evidence bundle includes a SHA-256 manifest. The illustrated copy of this report embeds selected boundary and failure screenshots from that bundle.
 
-## Release decision
+## Original release decision
 
 | Gate | Decision |
 |---|---|
