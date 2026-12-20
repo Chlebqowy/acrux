@@ -35,6 +35,7 @@ mod storage;
 mod test_profile;
 pub mod telemetry;
 pub mod theme;
+mod filename_colors;
 pub mod ui;
 pub mod window;
 

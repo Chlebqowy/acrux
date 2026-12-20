@@ -69,6 +69,7 @@ apphost = { path = "apphost", package = "acrux-apphost" }
 vt100 = "0.16.2"
 # LS_COLORS parsing and path matching for the file manager tab
 lscolors = { version = "0.21", default-features = false }
+serde_yaml_ng = "0.10"
 
 # Everything Android can't have: accessibility, winit's X11/Wayland defaults and the folder
 # picker.

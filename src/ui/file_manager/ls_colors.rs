@@ -5,7 +5,7 @@
 //! Acrux's theme-aware terminal palette ([`crate::ui::terminal::view::xterm_256`]).
 
 use std::path::Path;
-use std::sync::OnceLock;
+use crate::filename_colors::{Rules, rules};
 
 use egui::Color32;
 use lscolors::{Color, Indicator, LsColors, Style};
@@ -162,31 +162,40 @@ fn ensure_readable(fg: Color32, on: Color32) -> Color32 {
     mix(hi)
 }
 
-fn env_ls_colors() -> Option<&'static LsColors> {
-    static CACHE: OnceLock<Option<LsColors>> = OnceLock::new();
-    CACHE
-        .get_or_init(|| {
-            std::env::var("LS_COLORS")
-                .ok()
-                .filter(|raw| !raw.trim().is_empty())
-                .map(|raw| LsColors::from_string(&raw))
-        })
-        .as_ref()
-}
-
-/// Resolves the `LS_COLORS` style for a local filesystem entry (inspecting metadata/symlinks).
 pub fn style_for_local(path: &Path) -> Option<EntryStyle> {
-    let ls = env_ls_colors()?;
-    style_for_local_with(ls, path)
+    let rules = rules(None)?;
+    let meta = path.symlink_metadata().ok();
+    let kind = match meta.as_ref() {
+        Some(m) if m.is_symlink() => "ln",
+        Some(m) if m.is_dir() => "di",
+        #[cfg(unix)]
+        Some(m) if std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0 => "ex",
+        _ => "fi",
+    };
+    rules.eza(path.to_str()?, kind).and_then(EntryStyle::from_ls)
+        .or_else(|| rules.ls.as_ref()?.style_for_path_with_metadata(path, meta.as_ref()).and_then(EntryStyle::from_ls))
 }
 
-/// Resolves the `LS_COLORS` style for a non-local entry (remote peer or demo) by name and kind,
-/// without touching the local filesystem.
 pub fn style_for_virtual(name: &str, is_dir: bool) -> Option<EntryStyle> {
-    let ls = env_ls_colors()?;
-    style_for_virtual_with(ls, name, is_dir)
+    virtual_entry(&*rules(None)?, name, if is_dir { "di" } else { "fi" })
 }
 
+pub(super) fn virtual_entry(rules: &Rules, name: &str, kind: &str) -> Option<EntryStyle> {
+    rules.eza(name, kind).and_then(EntryStyle::from_ls).or_else(|| {
+        let ls = rules.ls.as_ref()?;
+        match kind {
+            "ln" => ls.style_for_indicator(Indicator::SymbolicLink).and_then(EntryStyle::from_ls),
+            "ex" => ls.style_for_indicator(Indicator::ExecutableFile).and_then(EntryStyle::from_ls),
+            _ => style_for_virtual_with(ls, name, kind == "di"),
+        }
+    })
+}
+
+pub(crate) fn filename(path: &str, peer: Option<&str>, t: &Tokens) -> Option<Color32> {
+    virtual_entry(&*rules(peer)?, path, "fi")?.resolve(t).fg
+}
+
+#[cfg(test)]
 fn style_for_local_with(ls: &LsColors, path: &Path) -> Option<EntryStyle> {
     ls.style_for_path(path).and_then(EntryStyle::from_ls)
 }

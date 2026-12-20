@@ -53,6 +53,7 @@ impl Component for TabStrip {
 struct Chip {
     id: u64,
     label: String,
+    filename_color: Option<Color32>,
     colour: Color32,
     /// A turn runs: the dot pulses.
     busy: bool,
@@ -84,6 +85,10 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
             Chip {
                 id: tab.id,
                 label: tab.label(),
+                filename_color: editor.and_then(|ed| {
+                    let peer = ed.active().remote.as_ref().map(|r| r.link.url());
+                    crate::ui::file_manager::filename(ed.open_path()?, peer, t)
+                }),
                 colour: own.unwrap_or(t.ramp[1]),
                 busy: s.is_some_and(|s| s.turn_active || s.local_status.is_some())
                     || terminal.is_some_and(crate::ui::terminal::TerminalState::command_running),
@@ -285,7 +290,7 @@ fn pill(
 
     let closable = active || hovered;
     let right = rect.right() - if closable { CLOSE + 8.0 } else { 10.0 };
-    let fg = if active || hovered { t.text } else { t.text2 };
+    let fg = chip.filename_color.unwrap_or(if active || hovered { t.text } else { t.text2 });
     let label = match chip.pin {
         Some(n) => format!("{n} · {}", chip.label),
         None => chip.label.clone(),

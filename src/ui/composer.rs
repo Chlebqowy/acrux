@@ -262,7 +262,7 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     let env = Env { t: &t.fx, frost: look.frost, busy: s.turn_active, launching: s.launching(), fx: Fx::at(look.clock, Fx::mode(ui.ctx())) };
     fx::composer(ui.painter(), rect, &env, focused.then_some(line));
 
-    let inner = tab.images.show(ui, t, rect.shrink(S2), S2);
+    let inner = tab.images.show(ui, t, rect.shrink(S2), S2, s.remote_peer.then_some(s.peer_url.as_str()));
     let send_rect = Rect::from_min_size(pos2(inner.right() - CONTROL_H, inner.bottom() - CONTROL_H), Vec2::splat(CONTROL_H));
     // While a turn runs a draft can be queued: Stop moves left to make room for Send.
     let queueing = layout.queueing;

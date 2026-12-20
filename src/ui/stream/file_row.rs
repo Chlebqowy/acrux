@@ -8,14 +8,14 @@ use crate::ui::fonts::{Family, TextStyle, Weight};
 use crate::ui::paint::{fade, mix};
 use crate::ui::style::Tokens;
 
-pub(super) fn file_row(ui: &mut Ui, t: &Tokens, file: &FileTouch) -> Option<FileOpenRequest> {
+pub(super) fn file_row(ui: &mut Ui, t: &Tokens, file: &FileTouch, peer: Option<&str>) -> Option<FileOpenRequest> {
     let (badge_bg, badge_fg) = match file.action {
         "Written" => (fade(t.success, 0.14), t.success),
         "Edited" | "Changed" => (fade(t.warning, 0.14), t.warning),
         _ => (fade(t.info, 0.14), t.info),
     };
     let badge = TextStyle::new(Family::Sans, Weight::W600, 11.0).galley(ui, file.action, badge_fg);
-    let name = TextStyle::new(Family::Mono, Weight::W600, TEXT_XS).galley(ui, &file.name, t.text);
+    let name = TextStyle::new(Family::Mono, Weight::W600, TEXT_XS).galley(ui, &file.name, crate::ui::file_manager::filename(&file.name, peer, t).unwrap_or(t.text));
     let path = TextStyle::new(Family::Mono, Weight::W400, 11.0).galley(ui, &file.path, t.muted);
     let diff_style = TextStyle::new(Family::Mono, Weight::W600, 11.0);
     let counts = [
@@ -133,7 +133,7 @@ mod tests {
             };
             let mut output = ctx.run_ui(input, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    assert!(file_row(ui, &tokens, &file).is_none());
+                    assert!(file_row(ui, &tokens, &file, None).is_none());
                 });
             });
             output.textures_delta.clear();

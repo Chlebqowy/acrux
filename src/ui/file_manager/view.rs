@@ -246,7 +246,8 @@ pub fn show(
         }
         for path in recent_files.iter().take(3) {
             let selected = fm.selected_entry().is_some_and(|(e, _)| e.path == *path);
-            let look = if selected { KeyLook::Agent } else { KeyLook::Tone(t.info) };
+            let color = super::filename(path, fm.remote.as_ref().map(|link| link.url()), t).unwrap_or(t.info);
+            let look = if selected { KeyLook::Agent } else { KeyLook::Tone(color) };
             if TuiKey::new(leaf_name(path), look)
                 .icon(Icon::File, 12.0)
                 .max_width(145.0)

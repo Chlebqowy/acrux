@@ -616,6 +616,7 @@ async fn run_ws_session(
         let s = snapshot.lock().await.clone();
         let mut hello = json!({
             "type": "bridge:hello",
+            "filenameColors": crate::filename_colors::snapshot(),
             "peerCompat": crate::PEER_COMPAT,
             "host": s.host,
             "platform": if cfg!(target_os = "windows") { "win32" } else { std::env::consts::OS },

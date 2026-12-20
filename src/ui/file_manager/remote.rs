@@ -94,10 +94,12 @@ impl FileManagerState {
             self.dir_error = error.to_owned();
             return;
         }
+        let rules = crate::filename_colors::remember(self.remote.as_ref().map_or("", PeerLink::url), reply);
         let entries = |key: &str, is_dir: bool| {
             reply[key].as_array().into_iter().flatten().filter_map(|entry| {
                 let name = entry["name"].as_str()?.to_owned();
-                let ls_style = super::ls_colors::style_for_virtual(&name, is_dir);
+                let kind = if entry["link"] == true { "ln" } else if is_dir { "di" } else if entry["exec"] == true { "ex" } else { "fi" };
+                let ls_style = super::ls_colors::virtual_entry(&rules, &name, kind);
                 Some(DirEntry { name, path: entry["path"].as_str()?.to_owned(), ls_style })
             }).collect()
         };

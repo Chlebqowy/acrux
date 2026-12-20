@@ -34,6 +34,7 @@ pub struct PeerSettings {
 /// What the linked computer reported.
 #[derive(Debug, Clone, Default)]
 pub struct PeerInfo {
+    filename_colors: Value,
     available: HashMap<BackendKind, bool>,
     models: HashMap<BackendKind, Vec<ModelOption>>,
     sessions: HashMap<String, PeerSettings>,
@@ -161,6 +162,7 @@ pub(super) fn parse(msg: &Value) -> PeerInfo {
         (kind, if full { msg[key].as_bool().unwrap_or(false) } else { shared == Some(kind) })
     }).collect();
     PeerInfo {
+        filename_colors: msg["filenameColors"].clone(),
         available: if full || shared.is_some() { available } else { HashMap::new() },
         models: AGENTS.iter()
             .map(|&(kind, _)| (kind, models(&msg["availableModelsByBackend"][kind.short_label()])))
@@ -252,6 +254,7 @@ impl AppState {
                 return;
             }
             PeerChange::Hello(info) => {
+                crate::filename_colors::remember(&self.peer_url, &info.filename_colors);
                 merge_limits(&mut self.limits, &info.limits);
                 self.peer = *info;
                 self.connection = ConnectionState::Connected;

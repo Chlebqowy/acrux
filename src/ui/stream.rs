@@ -638,6 +638,7 @@ fn draw_part(
 /// Collapsible files modified/touched section for an assistant turn (copied 1:1 from Orbit mobile
 /// `agy-pocket/android-egui/src/chat.rs:files_block`).
 fn files_block(
+    peer: Option<&str>,
     ui: &mut Ui,
     t: &Tokens,
     touched: &[FileTouch],
@@ -657,7 +658,7 @@ fn files_block(
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
             for f in touched.iter().filter(|f| mode.shows_file(f)) {
-                if let Some(req) = avoid_guide(ui, guide_cards, |ui| file_row::file_row(ui, t, f)).inner {
+                if let Some(req) = avoid_guide(ui, guide_cards, |ui| file_row::file_row(ui, t, f, peer)).inner {
                     open_file = Some(req);
                 }
             }
@@ -896,7 +897,7 @@ fn stream_parts(
                 let mut open_file = None;
                 if !touched.is_empty() {
                     open_file = ui
-                        .push_id(("turn-files", turn_idx), |ui| files_block(ui, t, touched, guide_cards, fold.files_mode))
+                        .push_id(("turn-files", turn_idx), |ui| files_block(s.remote_peer.then_some(s.peer_url.as_str()), ui, t, touched, guide_cards, fold.files_mode))
                         .inner;
                 }
 

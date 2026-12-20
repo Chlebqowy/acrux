@@ -390,7 +390,7 @@ fn list_dirs(raw: &str, base: &Path, include_files: bool) -> Value {
                 row
             })
             .collect();
-        reply["lsColors"] = json!(std::env::var("LS_COLORS").unwrap_or_default());
+        reply.as_object_mut().unwrap().extend(crate::filename_colors::snapshot().as_object().unwrap().clone());
         reply["files"] = Value::Array(rows);
     }
     reply

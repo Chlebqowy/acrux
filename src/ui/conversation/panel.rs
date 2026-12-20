@@ -208,7 +208,7 @@ pub fn show(ui: &Ui, acrux: &mut Acrux, s: &AppState, area: Rect) {
                 egui::ScrollArea::vertical().max_height((area.height() - 190.0).max(ROW * 2.0)).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (i, file) in files.iter().enumerate() {
-                        let response = file_row(ui, file, i == panel.index, &t);
+                        let response = file_row(ui, file, i == panel.index, &t, s.remote_peer.then_some(s.peer_url.as_str()));
                         if i == panel.index && panel.reveal {
                             response.scroll_to_me(Some(Align::Center));
                         }
@@ -266,7 +266,7 @@ fn heading(ui: &mut Ui, text: &str, t: &Tokens) {
 }
 
 /// The path's end, then the lines added and removed.
-fn file_row(ui: &mut Ui, file: &Changed, lit: bool, t: &Tokens) -> egui::Response {
+fn file_row(ui: &mut Ui, file: &Changed, lit: bool, t: &Tokens, peer: Option<&str>) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &file.path));
     if response.hovered() {
@@ -282,7 +282,8 @@ fn file_row(ui: &mut Ui, file: &Changed, lit: bool, t: &Tokens) -> egui::Respons
             right -= 6.0;
         }
     }
-    let path = path_tail(ui, &file.path, PATH, t.ink(Ink::Primary), (right - rect.left() - 12.0).max(16.0));
+    let fg = crate::ui::file_manager::filename(&file.path, peer, t).unwrap_or(t.ink(Ink::Primary));
+    let path = path_tail(ui, &file.path, PATH, fg, (right - rect.left() - 12.0).max(16.0));
     text_left(ui.painter(), path, rect.left() + 6.0, cy, t.text);
     if lit {
         focus_ring(ui, rect.shrink(1.5), t.surface.ctrl_radius, t);

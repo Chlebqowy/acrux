@@ -2,6 +2,7 @@
 //! and extended with local filesystem operations and full arrow-key navigation.
 
 mod ls_colors;
+pub(crate) use ls_colors::filename;
 mod remote;
 mod view;
 

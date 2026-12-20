@@ -145,7 +145,7 @@ impl Attachments {
     }
 
     /// The row of chips at the top of `content`; a click removes one. Returns the rest of `content`.
-    pub fn show(&mut self, ui: &mut Ui, t: &Tokens, content: Rect, gap: f32) -> Rect {
+    pub fn show(&mut self, ui: &mut Ui, t: &Tokens, content: Rect, gap: f32, peer: Option<&str>) -> Rect {
         if self.items.is_empty() {
             return content;
         }
@@ -167,7 +167,8 @@ impl Attachments {
                         };
                         let ink = if matches!(a.state, State::Ready(_)) { Ink::Accent } else { Ink::Muted };
                         let label = format!("Remove {}", a.name);
-                        if chip(ui, t, &text, ink, &label).tip("Remove image").clicked() {
+                        let fg = crate::ui::file_manager::filename(&a.name, peer, t).unwrap_or(t.ink(ink));
+                        if chip(ui, t, &text, fg, &label).tip("Remove image").clicked() {
                             removed = Some(i);
                         }
                     }
@@ -192,9 +193,8 @@ impl Attachments {
 }
 
 /// Mobile's `style.rs` `Chip` with a close icon.
-fn chip(ui: &mut Ui, t: &Tokens, text: &str, ink: Ink, label: &str) -> egui::Response {
+fn chip(ui: &mut Ui, t: &Tokens, text: &str, fg: egui::Color32, label: &str) -> egui::Response {
     let (pad, lead) = (8.0, 11.0 + 4.0);
-    let fg = t.ink(ink);
     let g = CONTROL.galley_ellipsized(ui, text, fg, CHIP_W - 2.0 * pad - lead);
     let h = (g.size().y + 6.0).clamp(22.0, CHIP_H);
     let (rect, resp) = ui.allocate_exact_size(vec2(2.0 * pad + lead + g.size().x, h), Sense::click());

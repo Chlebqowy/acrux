@@ -252,8 +252,10 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
 src/ui/file_manager/view/request.rs  resolves keyboard and pointer requests after rendering the directory
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
-                    local directory browsing, `LS_COLORS` file/type colouring (`ls_colors.rs` via
-                    the `lscolors` crate mapped onto `terminal::view::xterm_256`), inline file/folder creation, `.orbit-trash` move,
+                    local directory browsing, filename colours (`src/filename_colors.rs` resolves
+                    EZA_COLORS, eza theme and LS_COLORS for Files, editor tabs, attachments and changes.
+                    Peers exchange optional `filenameColors` on hello and refresh rules in file listings.
+                    `ls_colors.rs` maps styles onto `terminal::view::xterm_256`), inline file/folder creation, `.orbit-trash` move,
                     recent-file pills, link-to-chat, open in Editor/default app/Terminal (toolbar
                     & folder-row buttons + `T`/`Shift+T`/`Alt+T`/`F5`), and full arrow-key
                     navigation (`↑`/`↓`/`←`/`→`/Enter/Bksp/Home/End/PgUp/PgDn + E/O/C/Del/N/R)
