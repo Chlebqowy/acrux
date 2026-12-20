@@ -711,3 +711,8 @@ through Zenity, even in auto mode. Esc can cancel during the second after approv
 A shot prints original dimensions and a private temporary JPEG path. The caller
 must delete it. No continuous capture. X11 focus and geometry checks reduce
 accidents but cannot prevent races, synthetic approval or independent shell access.
+
+Screen access requires logind to confirm a local active unlocked X11 session on the
+target display before prompting and again before execution. Linux sharing and screen
+control bind the same per-user abstract socket in the desktop network namespace.
+Failure to acquire it blocks startup. This only coordinates cooperating processes.

@@ -19,7 +19,23 @@ class Screen(unittest.TestCase):
     def test_limit(self):
         screen["parse"](["window", "type", "a" * 80])
 
-    @patch.dict(os.environ, DISPLAY=":fake", XDG_SESSION_TYPE="x11")
+    @patch.dict(os.environ, DISPLAY=":7", clear=True)
+    @patch("subprocess.check_output")
+    def test_require_local(self, query):
+        good = f"User={os.getuid()}\nType=x11\nDisplay=:7\nActive=yes\nRemote=no\nLockedHint=no"
+        query.return_value = good
+        screen["require_local"]()
+        for bad in ("", "Remote=yes", "Display=:9", "User=-1", "Type=tty",
+                    "LockedHint=yes", "Active=no"):
+            key = bad.split("=")[0]
+            query.return_value = good + "\n" + bad if key else ""
+            with self.assertRaises(ValueError):
+                screen["require_local"]()
+        query.return_value = good
+        with patch.dict(os.environ, SSH_CONNECTION="remote"), self.assertRaises(ValueError):
+            screen["require_local"]()
+
+    @patch.dict(screen["run"].__globals__, require_local=lambda: None)
     @patch("subprocess.check_output", return_value="960 640")
     @patch("subprocess.run", side_effect=PermissionError)
     def test_deny(self, dialog, query):

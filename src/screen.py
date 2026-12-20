@@ -46,10 +46,26 @@ def snapshot(target, w, h):
     print(f"{w}x{h} original pixels {out.name}")
 
 
+def require_local():
+    # logind resolves "self" from the process, independent of XDG_SESSION_ID.
+    if any(os.getenv(k) for k in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
+        raise ValueError("Screen control is local only")
+    props = ("User", "Type", "Display", "Active", "Remote", "LockedHint")
+    result = sp.check_output(
+        ["/usr/bin/loginctl", "show-session", "self", *[f"--property={p}" for p in props]],
+        text=True, timeout=3, env={"PATH": "/usr/bin"})
+    session = dict(line.split("=", 1) for line in result.splitlines())
+    display = session.get("Display", "")
+    if (not display.startswith(":") or os.getenv("DISPLAY") not in (display, display + ".0")
+            or session.get("User") != str(os.getuid()) or session.get("Type") != "x11"
+            or session.get("Remote") != "no" or session.get("Active") != "yes"
+            or session.get("LockedHint") != "no"):
+        raise ValueError("Requires an active unlocked local X11 login on this display")
+
+
 def run(args):
     parse(args)
-    if os.getenv("XDG_SESSION_TYPE") != "x11" or not os.getenv("DISPLAY"):
-        raise ValueError("Requires a Linux X11 desktop")
+    require_local()
     scope, action, *values = args
     target = "root" if scope == "desktop" else mouse("getactivewindow")
     geometry = bounds(target)
@@ -80,6 +96,7 @@ def run(args):
         if not code or keys.raw[code // 8] & (1 << (code % 8)):
             raise ValueError("Cancelled")
         time.sleep(.025)
+    require_local()
     if bounds(target) != geometry or (target != "root" and mouse("getactivewindow") != target):
         raise ValueError("Target changed")
     if action == "shot":
@@ -101,7 +118,10 @@ if __name__ == "__main__":
         # Anonymous per-user abstract socket prevents overlapping requests.
         import socket
         lock = socket.socket(socket.AF_UNIX)
-        lock.bind(f"\0acrux-screen-{os.getuid()}")
+        try:
+            lock.bind(f"\0acrux-screen-{os.getuid()}")
+        except OSError:
+            sys.exit("Screen control unavailable. Stop remote sharing or another screen request first.")
         run(sys.argv[1:])
     except (ValueError, OSError) as exc:
         sys.exit(str(exc))

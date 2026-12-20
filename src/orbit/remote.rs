@@ -17,6 +17,8 @@ mod test_loopback;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
+#[cfg(target_os = "linux")]
+mod desktop_lock;
 mod analytics;
 mod auth;
 pub mod devices;
@@ -198,6 +200,8 @@ impl RemoteSnapshot {
 /// Server-wide state that every connection shares.
 #[derive(Clone, Default)]
 struct Hosted {
+    #[cfg(target_os = "linux")]
+    _desktop_lock: Option<Arc<std::os::unix::net::UnixListener>>,
     bins: Arc<RemoteBins>,
     versions: VersionCache,
     ptys: PtyRegistry,
@@ -265,6 +269,8 @@ impl RemoteServer {
         (config, fingerprint): (Arc<rustls::ServerConfig>, String),
         devices_dir: std::path::PathBuf,
     ) -> Result<Self> {
+        #[cfg(target_os = "linux")]
+        let _desktop_lock = if address.ip().is_loopback() { None } else { Some(Arc::new(desktop_lock::acquire()?)) };
         let acceptor = tokio_rustls::TlsAcceptor::from(config);
         let id = NEXT_SERVER_ID.fetch_add(1, Ordering::Relaxed);
         let cmd_tx = RemoteSender { server_id: id, events };
@@ -289,6 +295,8 @@ impl RemoteServer {
         let client_count = Arc::new(AtomicUsize::new(0));
         let label = snapshot.lock().await.host.clone();
         let hosted = Hosted {
+            #[cfg(target_os = "linux")]
+            _desktop_lock,
             bins: Arc::new(bins),
             pairing: Arc::new(LinkBase { url: lan_url.clone(), port, fingerprint: fingerprint.clone(), label }),
             invitations: Invitations::new().map_err(anyhow::Error::msg)?,
