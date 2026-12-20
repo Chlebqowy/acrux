@@ -7,6 +7,13 @@ pub(super) fn leave(acrux: &mut Acrux) {
     acrux.tool_focused = None;
 }
 
+/// Manual mode docks the AI sidebar with agent tabs only: goes to one (or opens it).
+pub(super) fn agent_for_sidebar(acrux: &mut Acrux) {
+    if !acrux.has_sidebar() {
+        agent_tab(acrux);
+    }
+}
+
 pub(super) fn focus_conversation(acrux: &mut Acrux) {
     agent_tab(acrux);
     leave_text(acrux);

@@ -21,6 +21,8 @@ use super::style::Tokens;
 pub enum Edge {
     Left,
     Right,
+    /// The body on one side and the window's margin on the other: rounded all round.
+    Both,
 }
 
 #[derive(Clone)]
@@ -32,6 +34,11 @@ struct CachedPanel {
 /// Paints a docked panel's surface in `rect` (before its content). `clock` is the sky's clock
 /// (advances only while busy); `busy` lets the ribbons sway and the edge flow.
 pub fn panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool) {
+    panel_at(ui, rect, t, edge, clock, busy, "");
+}
+
+/// [`panel`] for a second panel with the same edge; `name` keeps their caches apart.
+pub fn panel_at(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool, name: &'static str) {
     let painter = ui.painter_at(rect);
     let mode = Fx::mode(ui.ctx());
     let fx = Fx::at(clock, mode);
@@ -39,8 +46,9 @@ pub fn panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool
     let shape = t.surface;
     let animating = busy && fx.full() && shape.glass_strength > 0.05;
 
-    let cache_id = egui::Id::unique(("acrux-glass-panel", edge));
-    let cache_key = if !animating {
+    let cache_id = egui::Id::unique(("acrux-glass-panel", edge, name));
+    // An area's first pass only measures: its shapes are blank and must not be kept.
+    let cache_key = if !animating && ui.is_visible() && !ui.is_sizing_pass() {
         let mut h = DefaultHasher::new();
         (
             rect.min.x.to_bits(),
@@ -84,11 +92,16 @@ pub fn panel(ui: &Ui, rect: Rect, t: &Tokens, edge: Edge, clock: f64, busy: bool
     let start = painter.ctx().graphics(|g| g.get(painter.layer_id()).map_or(0, |l| l.next_idx().0));
     let stops = [(0.0, ft.glass_strong_grad[0]), (1.0, ft.glass_strong_grad[1])];
     let radius = shape.card_radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
-    let corners = Corners { ne: radius, se: radius, nw: 0.0, sw: 0.0 };
+    let left = if edge == Edge::Both { radius } else { 0.0 };
+    let corners = Corners { ne: radius, se: radius, nw: left, sw: left };
     fx::glass(&painter, rect, corners, &Glass::new(Fill::Linear(150.0, &stops)), fx);
     let bw = shape.border_width;
     let border_col = if shape.paper_trim { ft.border_strong } else { ft.border };
-    paint_right_border(&painter, rect, radius, bw, border_col);
+    if edge == Edge::Both {
+        painter.rect_stroke(rect, radius, egui::Stroke::new(bw, border_col), egui::StrokeKind::Inside);
+    } else {
+        paint_right_border(&painter, rect, radius, bw, border_col);
+    }
     let pad = Rect::from_min_max(rect.min, pos2(rect.right() - bw, rect.bottom()));
     let inner_corners = corners.grow(-bw);
     let edge_top = pad.top() + radius;

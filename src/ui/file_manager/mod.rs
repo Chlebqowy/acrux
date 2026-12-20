@@ -15,6 +15,7 @@ use crate::ui::editor::highlight::{detect_filetype, leaf_name};
 
 pub use ls_colors::EntryStyle;
 pub use view::show;
+pub(crate) use view::dock;
 
 /// Kind of item being created in the inline creator bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,8 @@ pub enum FileAction {
     OpenExternal(PathBuf),
     OpenTerminal(PathBuf),
     LinkToChat(String),
+    /// Show it in the inspector's Document card (Markdown).
+    Pin(PathBuf),
     Toast(String),
 }
 
@@ -69,6 +72,8 @@ pub struct FileManagerState {
     /// Browsing the linked computer: every path is one of its own and never touches this disk.
     pub remote: Option<PeerLink>,
     pending: Vec<remote::Pending>,
+    /// When the listed folder last changed ([`Self::refresh_if_changed`]).
+    stamp: Option<std::time::SystemTime>,
 }
 
 impl FileManagerState {
@@ -97,6 +102,7 @@ impl FileManagerState {
             demo: false,
             remote: None,
             pending: Vec::new(),
+            stamp: None,
         };
         state.browse(&initial);
         state
@@ -122,6 +128,7 @@ impl FileManagerState {
             demo: true,
             remote: None,
             pending: Vec::new(),
+            stamp: None,
         };
         state.load_demo_dir("~/projects/acrux", None);
         state
@@ -339,6 +346,7 @@ impl FileManagerState {
         self.path_input = canonical.to_string_lossy().into_owned();
         self.dirs = dirs;
         self.files = files;
+        self.stamp = modified(&self.cwd);
         self.selected_idx = 0;
         self.restore_selection(select_name);
     }
@@ -360,6 +368,21 @@ impl FileManagerState {
         let current_name = self.selected_entry().map(|(e, _)| e.name.clone());
         let cwd = self.cwd.clone();
         self.browse_and_select(&cwd, current_name.as_deref());
+    }
+
+    /// Reads the folder again if something was added, removed or renamed in it. Leaves a path or
+    /// a new name being typed, the scroll position and an armed delete alone.
+    pub fn refresh_if_changed(&mut self) {
+        let typing = self.creating.is_some() || self.path_input != self.cwd.to_string_lossy();
+        if self.demo || self.remote.is_some() || typing || modified(&self.cwd) == self.stamp {
+            return;
+        }
+        let (reveal, armed) = (self.reveal, self.confirm_trash.take());
+        self.refresh();
+        // A folder that is gone keeps its last listing; don't try again each time.
+        self.stamp = modified(&self.cwd);
+        self.reveal = reveal;
+        self.confirm_trash = armed.filter(|path| self.files.iter().any(|f| f.path == *path));
     }
 
     /// Creates a new file or folder inside `self.cwd`, refreshes, and selects it.
@@ -502,6 +525,10 @@ impl FileManagerState {
     }
 }
 
+fn modified(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(dir).and_then(|meta| meta.modified()).ok()
+}
+
 /// Strip Windows `\\?\` verbatim prefix from `canonicalize()` so paths stay readable.
 fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
@@ -619,6 +646,17 @@ mod tests {
         assert_eq!(fm.total_entries(), 0);
         fm.go_up();
         assert_eq!(fm.selected_entry().map(|(e, _)| e.name.as_str()), Some("alpha"));
+
+        // Another program's file appears without moving the selection.
+        fm.restore_selection(Some("hello.rs"));
+        fm.refresh_if_changed();
+        std::fs::write(root.join("aaa.txt"), "").unwrap();
+        fm.stamp = None;
+        fm.refresh_if_changed();
+        assert_eq!(fm.files.len(), 2);
+        assert_eq!(fm.selected_entry().map(|(e, _)| e.name.as_str()), Some("hello.rs"));
+        std::fs::remove_file(root.join("aaa.txt")).unwrap();
+        fm.refresh();
 
         // Trash hello.rs into .orbit-trash
         let msg = fm.trash_item(&file_path.to_string_lossy()).unwrap();

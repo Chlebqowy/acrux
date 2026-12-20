@@ -2,7 +2,7 @@
 //! model, mode and effort controls (Orbit's drawer head, agent grid and address row; Deck's
 //! "Agent" section).
 
-use crate::ui::typography::{BADGE, BRAND, CAPTION, CONTROL};
+use crate::ui::typography::{BADGE, BRAND, CAPTION, CONTROL, HEADING, Ink};
 use egui::{Color32, Rect, Response, Ui, pos2, vec2};
 
 use super::super::tip::Tip;
@@ -14,10 +14,10 @@ use crate::orbit::state::AppState;
 use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
 use crate::ui::paint::{Gradient, fade, galley, gradient_rect, gradient_text, one_line, text_left};
-use crate::ui::style::S1;
+use crate::ui::style::{S1, Tokens};
 use crate::ui::widgets::{focus_ring, icon_button, interact};
 
-const HEAD_H: f32 = 44.0;
+pub const HEAD_H: f32 = 44.0;
 const TILE_H: f32 = 48.0;
 const CHIP_H: f32 = pill::HEIGHT;
 const GAP: f32 = 6.0;
@@ -77,17 +77,33 @@ impl Layout {
     }
 }
 
-/// Draws the top block; returns where it ends.
-pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 {
-    let t = v.t;
-    let l = layout(inner);
-    let head = l.head;
+/// The mark, the wordmark and the hide button; true when that was clicked.
+pub fn brand(ui: &Ui, head: Rect, hide_label: &str, t: &Tokens) -> bool {
     paint_acrux_mark(ui.painter(), pos2(head.left() + 15.0, head.center().y), 30.0, t);
     let g = galley(ui, "Acrux", BRAND, Color32::WHITE);
     let at = pos2(head.left() + 30.0 + 12.0, head.center().y - g.size().y / 2.0);
     gradient_text(ui.painter(), at, g, &Gradient::even(120.0, &[t.ramp_ink[0], t.ramp_ink[2]]));
-    let hide = Rect::from_center_size(pos2(head.right() - 15.0, head.center().y), vec2(32.0, 32.0));
-    if icon_button(ui, hide, "Hide sidebar (Ctrl+Shift+B)", Icon::Menu, 17.0, true, t).clicked() {
+    hide_button(ui, head, hide_label, t)
+}
+
+fn hide_button(ui: &Ui, head: Rect, label: &str, t: &Tokens) -> bool {
+    let rect = Rect::from_center_size(pos2(head.right() - 15.0, head.center().y), vec2(32.0, 32.0));
+    icon_button(ui, rect, label, Icon::Menu, 17.0, true, t).clicked()
+}
+
+/// Draws the top block; returns where it ends.
+pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 {
+    let t = v.t;
+    let l = layout(inner);
+    let hide = "Hide sidebar (Ctrl+Shift+B)";
+    let hidden = if v.manual {
+        let title = HEADING.galley(ui, "Agent", t.ink(Ink::Primary));
+        ui.painter().galley(pos2(l.head.left(), l.head.center().y - title.size().y / 2.0), title, t.text);
+        hide_button(ui, l.head, hide, t)
+    } else {
+        brand(ui, l.head, hide, t)
+    };
+    if hidden {
         acts.push(Act::Collapse);
     }
 

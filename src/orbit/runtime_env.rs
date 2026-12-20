@@ -46,6 +46,7 @@ Acrux intercepts the following commands before they reach the agent:
 - **Agent & model**: `/backend`, `/model`, `/mode`, `/auto`, `/manual`, `/accept-edits`, `/effort`, `/skills`
 - **Approval modes**: `auto` (auto-approve tool calls), `manual` (interactive Allow/Deny cards), `accept-edits`, `plan`
 - **Tabs & tools**: `/editor [path]`, `/files [path]`, `/terminal`, `/usage`, `/changes`, `/settings`
+- **Project**: `/task build|run|test|debug|profile` runs the project's command in a tab, `/layout ai|manual` switches what the window is built around
 - **App & sync**: `/theme`, `/cloud`, `/sync`, `/keys`, `/reconnect`
 
 ## Chat, Files & Rich Preview

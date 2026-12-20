@@ -30,10 +30,22 @@ pub struct Prefs {
     /// Written by a restart in place, so the new copy restores the tabs even with
     /// `restore_tabs` off.
     pub restarting: bool,
+    /// Manual mode: files on the left, agents as one kind of tab (`ui::manual`).
+    pub manual_mode: bool,
     pub show_sidebar: bool,
     pub show_inspector: bool,
+    /// The file sidebar, remembered for each mode: an extra in AI mode, the main one in Manual.
+    pub show_files_ai: bool,
+    pub show_files_manual: bool,
     pub sidebar_width: f32,
     pub inspector_width: f32,
+    pub files_width: f32,
+    /// The folder the file sidebar was in.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub files_dir: String,
+    /// The Markdown file pinned to the inspector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inspector_doc: Option<String>,
     /// Keep the mode-switch shortcuts on screen, even while typing.
     pub show_mode_tips: bool,
     /// How panes adjust around floating mode-guide cards (`morph` or `shrink`).
@@ -112,10 +124,16 @@ impl Default for Prefs {
             restore_tabs: true,
             autoresume: false,
             restarting: false,
+            manual_mode: false,
             show_sidebar: true,
             show_inspector: true,
+            show_files_ai: false,
+            show_files_manual: true,
             sidebar_width: super::sidebar::WIDTH,
             inspector_width: super::sidebar::WIDTH,
+            files_width: super::sidebar::WIDTH,
+            files_dir: String::new(),
+            inspector_doc: None,
             show_mode_tips: true,
             guide_fit: super::fx::GuideFit::Morph,
             sidebar_split: 0.45,
@@ -178,6 +196,19 @@ pub struct SavedTab {
 }
 
 impl Prefs {
+    /// Whether the file sidebar is docked in the current mode.
+    pub fn show_files(&self) -> bool {
+        if self.manual_mode { self.show_files_manual } else { self.show_files_ai }
+    }
+
+    pub fn set_show_files(&mut self, show: bool) {
+        if self.manual_mode {
+            self.show_files_manual = show;
+        } else {
+            self.show_files_ai = show;
+        }
+    }
+
     pub fn has_accepted_tos(&self, key: &str) -> bool {
         self.accepted_tos.iter().any(|k| k == key)
     }

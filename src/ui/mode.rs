@@ -19,6 +19,7 @@ pub enum Mode {
     Conversation,
     Tabs,
     Sidebar,
+    FileSidebar,
     Inspector,
     Files,
     Terminal,
@@ -36,6 +37,7 @@ impl Mode {
             Mode::Conversation => "Conversation",
             Mode::Tabs => "Tabs",
             Mode::Sidebar => "Sidebar",
+            Mode::FileSidebar => "File sidebar",
             Mode::Inspector => "Inspector",
             Mode::Files => "Files",
             Mode::Terminal => "Terminal",
@@ -56,7 +58,7 @@ fn current(acrux: &Acrux, ctx: &egui::Context, focus: Option<Name>) -> Mode {
     }
     let tab = acrux.focused();
     let panel = focus.map(|name| name.as_str());
-    if matches!(panel, Some("sidebar" | "inspector"))
+    if matches!(panel, Some("sidebar" | "files" | "inspector"))
         && tab.and_then(super::Tab::app).is_some_and(super::app_tab::AppTab::has_keyboard_focus)
     {
         return Mode::App;
@@ -66,7 +68,10 @@ fn current(acrux: &Acrux, ctx: &egui::Context, focus: Option<Name>) -> Mode {
     if typing_prompt || (acrux.focus_composer && agent.is_some()) {
         return Mode::Composer;
     }
-    if panel == Some("sidebar") {
+    if panel == Some("files") && super::file_sidebar::visible(acrux) {
+        return Mode::FileSidebar;
+    }
+    if panel == Some("sidebar") && acrux.has_sidebar() {
         return Mode::Sidebar;
     }
     if panel == Some("inspector") && acrux.prefs.show_inspector {
@@ -105,7 +110,7 @@ pub fn update(acrux: &mut Acrux, ui: &Ui, focus: Option<Name>) -> Mode {
     vim_keys(ctx, acrux, mode);
     // Tab is the sidebar's and inspector's own key (next part / card). egui would also take it
     // as focus traversal and hand the keyboard to the first widget drawn, leaving the panel deaf.
-    if matches!(mode, Mode::Sidebar | Mode::Inspector) && ctx.memory(|m| m.focused().is_none()) {
+    if matches!(mode, Mode::Sidebar | Mode::FileSidebar | Mode::Inspector) && ctx.memory(|m| m.focused().is_none()) {
         ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
     }
     mode
@@ -247,6 +252,7 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     // foreground, especially at the minimum window size.
     if matches!(acrux.mode, Mode::App | Mode::Usage | Mode::Settings)
         || acrux.sidebar.drawer
+        || acrux.file_sidebar.drawer
         || acrux.active_state().is_some_and(|s| s.pending_permission.is_some())
     {
         clear_guide(ui.ctx());
@@ -259,7 +265,11 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
         && acrux.reading.panel.is_none()
         && acrux.reading.select.is_none();
     let viewport = ui.ctx().content_rect().shrink(8.0);
-    let strip = ui.max_rect();
+    let mut strip = ui.max_rect();
+    if acrux.prefs.manual_mode {
+        // The strip runs over the agent tab's own sidebar; the cards belong to the body.
+        strip.min.x += super::panel_width::Panel::Sidebar.measure(&acrux.prefs, acrux.room());
+    }
     let top = strip.bottom() + 8.0;
     let portrait = viewport.height() > viewport.width();
     let gap = 8.0;

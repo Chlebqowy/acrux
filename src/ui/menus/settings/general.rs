@@ -20,7 +20,19 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
     let mut asked = None;
     let report = super::actions::read(&acrux.menus.form.report);
     section(ui, Category::Read, Icon::Sidebar, "Window", "Which panels are docked", t, |ui| {
-        changed |= checkbox(ui, &mut acrux.prefs.show_sidebar, "Show the sidebar (Ctrl+Shift+B)", t);
+        field(ui, "Built around", t, |ui| {
+            let mut cur = usize::from(acrux.prefs.manual_mode);
+            if segmented(ui, &["AI", "Manual"], &mut cur, t) {
+                crate::ui::manual::set(acrux, cur == 1);
+            }
+        });
+        hint(ui, "Manual puts files on the left and keeps agents in their own tabs; the inspector leads with a document and the project's build commands. Alt+M switches.", t);
+        changed |= checkbox(ui, &mut acrux.prefs.show_sidebar, "Show the AI sidebar (Ctrl+Shift+B)", t);
+        let mut files = acrux.prefs.show_files();
+        if checkbox(ui, &mut files, "Show the file sidebar (Alt+Shift+B)", t) {
+            acrux.prefs.set_show_files(files);
+            changed = true;
+        }
         changed |= checkbox(ui, &mut acrux.prefs.show_inspector, "Show the inspector (Ctrl+Shift+I)", t);
         hint(ui, "The inspector also hides in windows narrower than 1100 points.", t);
         field(ui, "Around mode guide", t, |ui| {

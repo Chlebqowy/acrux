@@ -1,6 +1,7 @@
 //! File manager tab UI, ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`)
 //! and adapted to Acrux's [`Tokens`], [`fx`], and desktop keyboard/arrow navigation.
 
+pub(crate) mod dock;
 mod request;
 use request::Request;
 
@@ -12,7 +13,8 @@ use egui::{
 
 use super::super::tip::Tip;
 use super::{CreateKind, EntryStyle, FileAction, FileManagerState};
-use crate::ui::editor::highlight::leaf_name;
+use crate::ui::editor::{highlight::leaf_name, is_previewable};
+use crate::ui::file_drag;
 use crate::ui::fonts::{Family::Mono, TextStyle, Weight::W700};
 use crate::ui::fx::selected_line::paint_selected_line;
 use crate::ui::fx::{self, Fx};
@@ -121,6 +123,12 @@ fn keyboard(ui: &Ui, fm: &mut FileManagerState, path_id: Id, new_item_id: Id, pe
             if let Some((entry, false)) = fm.selected_entry() {
                 pending.queue(Request::Link(entry.path.clone()));
             }
+        } else if consume(Key::I, Modifiers::NONE) {
+            if let Some((entry, false)) = fm.selected_entry()
+                && is_previewable(&entry.path)
+            {
+                pending.queue(Request::Pin(entry.path.clone()));
+            }
         } else if consume(Key::Delete, Modifiers::NONE) {
             if let Some((entry, false)) = fm.selected_entry() {
                 let p = entry.path.clone();
@@ -159,38 +167,8 @@ fn keyboard(ui: &Ui, fm: &mut FileManagerState, path_id: Id, new_item_id: Id, pe
     }
 }
 
-/// Draws the File Manager tab inside the body area.
-#[allow(clippy::too_many_arguments)]
-pub fn show(
-    ui: &mut Ui,
-    fm: &mut FileManagerState,
-    recent_files: &[String],
-    t: &Tokens,
-    frost: Option<fx::Frost>,
-    tab_id: u64,
-    keyboard_active: bool,
-) -> Vec<FileAction> {
-    let area = crate::ui::mode::files_area(ui.ctx(), ui.available_rect_before_wrap());
-    let mut area_ui = ui.new_child(UiBuilder::new().max_rect(area));
-    area_ui.set_clip_rect(area.intersect(ui.clip_rect()));
-    let ui = &mut area_ui;
-
-    let mut actions = Vec::new();
-    if let Some(toast) = fm.poll() {
-        actions.push(FileAction::Toast(toast));
-    }
-    // Recent files are this computer's.
-    let recent_files = if fm.remote.is_some() { &[] } else { recent_files };
-    let base_id = Id::unique(("acrux-files", tab_id));
-    let path_id = base_id.with("files-path");
-    let new_item_id = base_id.with("files-new-item");
-
-    let mut pending = Request::default();
-    if keyboard_active {
-        keyboard(ui, fm, path_id, new_item_id, &mut pending);
-    }
-
-    // Toolbar (mobile `.tui-toolbar`: Home, Up, + File, + Folder, Refresh, recent files)
+/// The toolbar (mobile `.tui-toolbar`: Home, Up, + File, + Folder, Refresh, recent files).
+fn action_bar(ui: &mut Ui, base_id: Id, fm: &mut FileManagerState, recent_files: &[String], t: &Tokens, pending: &mut Request) {
     toolbar(ui, base_id, |ui| {
         if let Some(link) = &fm.remote {
             TuiKey::new(&link.name, KeyLook::Agent).static_label().show(ui, t).tip(format!("Files on {}", link.url()));
@@ -259,6 +237,110 @@ pub fn show(
             }
         }
     });
+}
+
+/// The path bar with its Go button, and the inline creator under it. True when Escape left one.
+fn fields(ui: &mut Ui, fm: &mut FileManagerState, path_id: Id, new_item_id: Id, t: &Tokens, pending: &mut Request) -> bool {
+    let mut field_escaped = false;
+    // Path bar + Go
+    ui.horizontal(|ui| {
+        let go_w = 50.0;
+        let avail = (ui.available_width() - go_w - 8.0).max(80.0);
+        let (submitted, escaped) = field_input(
+            ui,
+            path_id,
+            &mut fm.path_input,
+            "~/projects",
+            avail,
+            t,
+            std::mem::take(&mut fm.focus_path),
+            true,
+        );
+        if submitted {
+            pending.queue(Request::Browse(fm.path_input.trim().to_owned()));
+            ui.ctx().memory_mut(|m| m.surrender_focus(path_id));
+        } else if escaped {
+            field_escaped = true;
+            fm.path_input = fm.cwd.to_string_lossy().into_owned();
+            ui.ctx().memory_mut(|m| m.surrender_focus(path_id));
+        }
+        let (go_rect, _) = ui.allocate_exact_size(vec2(go_w, 34.0), Sense::hover());
+        if widgets::button(ui, go_rect, Btn::Secondary, t.surface.ctrl_radius, None, "Go", true, t).clicked() {
+            pending.queue(Request::Browse(fm.path_input.trim().to_owned()));
+        }
+    });
+
+    // Inline new file / folder creator
+    if let Some(kind) = fm.creating {
+        ui.horizontal(|ui| {
+            let btn_create_w = 68.0;
+            let btn_cancel_w = 64.0;
+            let avail = (ui.available_width() - btn_create_w - btn_cancel_w - 16.0).max(80.0);
+            let hint = if kind == CreateKind::File { "New file name" } else { "New folder name" };
+            let (submitted, escaped) = field_input(
+                ui,
+                new_item_id,
+                &mut fm.new_name,
+                hint,
+                avail,
+                t,
+                std::mem::take(&mut fm.focus_new_name),
+                false,
+            );
+            let can_create = !fm.new_name.trim().is_empty();
+            let (create_rect, _) = ui.allocate_exact_size(vec2(btn_create_w, 34.0), Sense::hover());
+            let create_clicked =
+                widgets::button(ui, create_rect, Btn::Primary, t.surface.ctrl_radius, None, "Create", can_create, t).clicked();
+            let (cancel_rect, _) = ui.allocate_exact_size(vec2(btn_cancel_w, 34.0), Sense::hover());
+            let cancel_clicked =
+                widgets::button(ui, cancel_rect, Btn::Ghost, t.surface.ctrl_radius, None, "Cancel", true, t).clicked();
+
+            if (create_clicked || submitted) && can_create {
+                pending.queue(Request::Create(kind, fm.new_name.trim().to_owned()));
+                ui.ctx().memory_mut(|m| m.surrender_focus(new_item_id));
+            } else if cancel_clicked || escaped {
+                field_escaped |= escaped;
+                fm.creating = None;
+                fm.new_name.clear();
+                ui.ctx().memory_mut(|m| m.surrender_focus(new_item_id));
+            }
+        });
+    }
+    field_escaped
+}
+
+/// Draws the File Manager tab inside the body area.
+#[allow(clippy::too_many_arguments)]
+pub fn show(
+    ui: &mut Ui,
+    fm: &mut FileManagerState,
+    recent_files: &[String],
+    t: &Tokens,
+    frost: Option<fx::Frost>,
+    tab_id: u64,
+    keyboard_active: bool,
+) -> Vec<FileAction> {
+    let area = crate::ui::mode::files_area(ui.ctx(), ui.available_rect_before_wrap());
+    let mut area_ui = ui.new_child(UiBuilder::new().max_rect(area));
+    area_ui.set_clip_rect(area.intersect(ui.clip_rect()));
+    let ui = &mut area_ui;
+
+    let mut actions = Vec::new();
+    if let Some(toast) = fm.poll() {
+        actions.push(FileAction::Toast(toast));
+    }
+    // Recent files are this computer's.
+    let recent_files = if fm.remote.is_some() { &[] } else { recent_files };
+    let base_id = Id::unique(("acrux-files", tab_id));
+    let path_id = base_id.with("files-path");
+    let new_item_id = base_id.with("files-new-item");
+
+    let mut pending = Request::default();
+    if keyboard_active {
+        keyboard(ui, fm, path_id, new_item_id, &mut pending);
+    }
+
+    action_bar(ui, base_id, fm, recent_files, t, &mut pending);
 
     ui.add_space(GAP);
 
@@ -291,70 +373,7 @@ pub fn show(
     egui::Frame::new().inner_margin(egui::Margin::same(10)).show(&mut inner_ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
 
-        // Path bar + Go
-        ui.horizontal(|ui| {
-            let go_w = 50.0;
-            let avail = (ui.available_width() - go_w - 8.0).max(80.0);
-            let (submitted, escaped) = field_input(
-                ui,
-                path_id,
-                &mut fm.path_input,
-                "~/projects",
-                avail,
-                t,
-                std::mem::take(&mut fm.focus_path),
-                true,
-            );
-            if submitted {
-                pending.queue(Request::Browse(fm.path_input.trim().to_owned()));
-                ui.ctx().memory_mut(|m| m.surrender_focus(path_id));
-            } else if escaped {
-                field_escaped = true;
-                fm.path_input = fm.cwd.to_string_lossy().into_owned();
-                ui.ctx().memory_mut(|m| m.surrender_focus(path_id));
-            }
-            let (go_rect, _) = ui.allocate_exact_size(vec2(go_w, 34.0), Sense::hover());
-            if widgets::button(ui, go_rect, Btn::Secondary, t.surface.ctrl_radius, None, "Go", true, t).clicked() {
-                pending.queue(Request::Browse(fm.path_input.trim().to_owned()));
-            }
-        });
-
-        // Inline new file / folder creator
-        if let Some(kind) = fm.creating {
-            ui.horizontal(|ui| {
-                let btn_create_w = 68.0;
-                let btn_cancel_w = 64.0;
-                let avail = (ui.available_width() - btn_create_w - btn_cancel_w - 16.0).max(80.0);
-                let hint = if kind == CreateKind::File { "New file name" } else { "New folder name" };
-                let (submitted, escaped) = field_input(
-                    ui,
-                    new_item_id,
-                    &mut fm.new_name,
-                    hint,
-                    avail,
-                    t,
-                    std::mem::take(&mut fm.focus_new_name),
-                    false,
-                );
-                let can_create = !fm.new_name.trim().is_empty();
-                let (create_rect, _) = ui.allocate_exact_size(vec2(btn_create_w, 34.0), Sense::hover());
-                let create_clicked =
-                    widgets::button(ui, create_rect, Btn::Primary, t.surface.ctrl_radius, None, "Create", can_create, t).clicked();
-                let (cancel_rect, _) = ui.allocate_exact_size(vec2(btn_cancel_w, 34.0), Sense::hover());
-                let cancel_clicked =
-                    widgets::button(ui, cancel_rect, Btn::Ghost, t.surface.ctrl_radius, None, "Cancel", true, t).clicked();
-
-                if (create_clicked || submitted) && can_create {
-                    pending.queue(Request::Create(kind, fm.new_name.trim().to_owned()));
-                    ui.ctx().memory_mut(|m| m.surrender_focus(new_item_id));
-                } else if cancel_clicked || escaped {
-                    field_escaped |= escaped;
-                    fm.creating = None;
-                    fm.new_name.clear();
-                    ui.ctx().memory_mut(|m| m.surrender_focus(new_item_id));
-                }
-            });
-        }
+        field_escaped |= fields(ui, fm, path_id, new_item_id, t, &mut pending);
 
         if !fm.dir_error.is_empty() {
             ui.label(TEXT.rich(&fm.dir_error).color(t.danger));
@@ -382,6 +401,7 @@ pub fn show(
                     return;
                 }
 
+                let link = fm.remote.as_ref().map(|link| link.url().to_owned());
                 // Directories
                 for (i, d) in fm.dirs.iter().enumerate() {
                     let selected = i == fm.selected_idx;
@@ -405,7 +425,9 @@ pub fn show(
                                 (ui.available_width() - (ACTION_W + ui.spacing().item_spacing.x)).max(60.0);
                             ui.allocate_ui(vec2(entry_width, ROW_H), |ui| {
                                 ui.set_width(entry_width);
-                                if entry_row(ui, t, &d.path, &d.name, true, selected, d.ls_style).clicked() {
+                                let row = entry_row(ui, t, &d.path, &d.name, true, selected, d.ls_style, ROW_H);
+                                file_drag::source(&row, &d.path, true, link.as_deref());
+                                if row.clicked() {
                                     fm.selected_idx = i;
                                     pending.queue(Request::Browse(d.path.clone()));
                                 }
@@ -445,7 +467,9 @@ pub fn show(
                                 (ui.available_width() - 4.0 * (ACTION_W + ui.spacing().item_spacing.x)).max(60.0);
                             ui.allocate_ui(vec2(entry_width, ROW_H), |ui| {
                                 ui.set_width(entry_width);
-                                if entry_row(ui, t, &f.path, &f.name, false, selected, f.ls_style).clicked() {
+                                let row = entry_row(ui, t, &f.path, &f.name, false, selected, f.ls_style, ROW_H);
+                                file_drag::source(&row, &f.path, false, link.as_deref());
+                                if row.clicked() {
                                     fm.selected_idx = idx;
                                     pending.queue(Request::open(&f.path));
                                 }
@@ -547,7 +571,8 @@ fn field_input(
     );
 
     let inner = rect.shrink2(vec2(10.0, 6.0));
-    let resp = ui.put(
+    // In a child, so the row goes on after the box and not after the text in it.
+    let resp = ui.new_child(UiBuilder::new().max_rect(inner)).put(
         inner,
         egui::TextEdit::singleline(text)
             .id(id)
@@ -590,6 +615,7 @@ fn action_button(ui: &mut Ui, t: &Tokens, icon: Icon, label: &str, tint: Color32
 
 const CODE_INLINE_BOLD: TextStyle = TextStyle::new(Mono, W700, 13.0).line_height(1.5);
 
+#[allow(clippy::too_many_arguments)]
 fn entry_row(
     ui: &mut Ui,
     t: &Tokens,
@@ -598,10 +624,11 @@ fn entry_row(
     is_dir: bool,
     selected: bool,
     ls_style: Option<EntryStyle>,
+    height: f32,
 ) -> Response {
     ui.push_id(id, |ui| {
         let w = ui.available_width();
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, height), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

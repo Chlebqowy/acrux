@@ -16,6 +16,10 @@ The desktop home for coding agents (Antigravity, Claude Code, Codex, Kimi and lo
 an animated sky and usage tracking. Named after Acrux (α Crucis), the brightest star of the
 Southern Cross. Settings live in the per-user config directory under `acrux-ai`.
 
+Don't want the AI in front? **Manual mode** (`Alt+M`) puts a file manager on the left and makes agents
+just another kind of tab. The inspector then leads with a Markdown file of your choice and buttons to
+build, run, test, debug and profile the project.
+
 It is built on a general-purpose [egui](https://github.com/emilk/egui) / eframe framework
 (from `egui-template`) that assumes nothing about the app: the window is a data-driven layout tree of blocks (any
 of which can size itself to its content), every algorithm (layout, draw order, rendering,

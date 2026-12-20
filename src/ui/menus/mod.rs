@@ -33,6 +33,7 @@ use crate::orbit::core::Cmd;
 use crate::orbit::state::{AppState, PickerKind, PickerOption};
 pub use modal::ErrorModal;
 pub use question::Picks;
+pub(super) use settings::kit::checkbox;
 pub use settings::{Report, SettingsTab, join_remote_control, open_remote_control, sign_in};
 pub use skills::toggle as toggle_skills;
 pub(super) use workspace::open as open_workspace;

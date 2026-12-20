@@ -105,7 +105,8 @@ site/               Acrux's one-page website (static, opens from file://; publis
 apphost/            `acrux-apphost`: holds other apps' windows (Win32 `SetParent` into a frameless child
                     container, X11/XWayland `ReparentWindow` via x11rb, macOS Accessibility docking over
                     the tab). Its own crate because those calls need `unsafe`, which acrux forbids
-src/setup.rs        ★ the app: sidebar + body + inspector row, the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
+src/setup.rs        ★ the app: two layouts of the same parts, AI (sidebar, files, body, inspector) and Manual
+                    (files, then tabs over the AI sidebar + body, inspector), the keymap (`ui::commands::bind`) + the menu keys, the sky pass (runs Acrux's frame start)
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (Kimi uses `kimi acp`, with
                     its own modes in `modes.rs`: auto/manual/yolo/plan, auto-approving only in auto;
@@ -259,7 +260,14 @@ src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`,
                     recent-file pills, link-to-chat, open in Editor/default app/Terminal (toolbar
                     & folder-row buttons + `T`/`Shift+T`/`Alt+T`/`F5`), and full arrow-key
                     navigation (`↑`/`↓`/`←`/`→`/Enter/Bksp/Home/End/PgUp/PgDn + E/O/C/Del/N/R)
-                    (`mod.rs`, `view.rs`, `ls_colors.rs`)
+                    (`mod.rs`, `view.rs`, `ls_colors.rs`). `view/dock.rs` is the same manager as a sidebar
+src/ui/manual.rs    AI / Manual mode (`prefs.manual_mode`): which layout, new-tab default, `work_dir`
+src/ui/file_sidebar.rs  the docked file manager (component "files"), its drawer and rail; this computer's files only
+src/ui/file_drag.rs files dragged from the sidebar or a Files tab: `Drop` is what each landing place does
+                    (chat: link or attach, editor/tab strip: open, terminal: quoted path, inspector: pin). Nothing on disk moves
+src/ui/tasks/       build, run, test, debug, profile: `detect.rs` finds the project above the folder in use and
+                    its commands (Cargo, Node, Go, Gradle, .NET, Zig, CMake, Python, just, Make), `mod.rs` runs them in
+                    reused terminal tabs, as argument lists without a shell, and keeps the results
                     In Files mode the guide cards stack in a right-hand column and the whole tab moves
                     aside (`mode::files_area`; below the cards if too narrow) instead of notching its surface.
 src/ui/restart.rs   restart in place (`/restart`, `/restart now|cancel`): waits for running turns, approvals and
@@ -330,7 +338,8 @@ src/ui/inspector/    right sidebar = Deck's inspector in mobile's look: mod (com
                     header, scroll), card (mobile .steps-card shell, meters), steps, sessions,
                     usage (Antigravity, Claude and Codex 5h/7d limits plus Kimi's monthly limit
                     from `orbit::usage`, tooltips,
-                    reset countdowns and manual Refresh), remote; hidden under 1100 px
+                    reset countdowns and manual Refresh), remote, document (a pinned Markdown file,
+                    `prefs.inspector_doc`), build (`ui::tasks`); hidden under 1100 px
 src/ui/usage.rs     Orbit mobile's usage colour ramp and `.usage-notice` banner above the composer
                     (dismissible warnings at >= 90%, persistent limit errors). The banner, Active
                     Sessions and the tab strip share `AppState::usage_view`. Out of usage takes
@@ -596,14 +605,14 @@ panel); `ramp_ink` is the ramp for gradient text.
   egui layers (popups, tooltips) are not checked against layout boxes.
 * `panic = "unwind"` must stay (panics in components become error popups).
 
-* Sidebar and inspector widths come from `Component::measure` (300 pt by default, 52 pt for the sidebar rail). Dragging the inner edge or pressing Shift+- / Shift+= in the corresponding mode saves each width in `prefs.toml`. When the sidebar would fall below 220 pt it becomes a rail with a temporary drawer. Short docks scroll vertically. Layout caps the displayed widths to leave room for the conversation, so Ctrl+Shift+B needs no
-  layout edits. Its lists open as an `egui::Area` under the chip; keyboard and mouse share rows.
+* Sidebar, file sidebar and inspector widths come from `Component::measure` (300 pt by default, 52 pt for the sidebar rail). Dragging the inner edge or pressing Shift+- / Shift+= in the corresponding mode saves each width in `prefs.toml`. When the sidebar would fall below 220 pt it becomes a rail with a temporary drawer. Short docks scroll vertically. Layout caps the displayed widths to leave room for the conversation, so Ctrl+Shift+B needs no
+  layout edits. `panel_width::Room` gives hidden panels no width (the AI sidebar away from agent tabs in Manual mode). Its lists open as an `egui::Area` under the chip; keyboard and mouse share rows.
 * Filled controls use `Tokens::fill`: ramp stops scaled down (not blended to grey) until
   `on_fill` text reads at 4.5:1 after the linked hue shift; a test checks every world and hue.
 
 ## Modes
 
-`ui::mode::Mode` says where the keyboard is (composer, conversation, tabs, sidebar, inspector,
+`ui::mode::Mode` says where the keyboard is (composer, conversation, tabs, sidebar, file sidebar, inspector,
 files, terminal, editor, settings, usage). It is derived every pass from the overlay, egui's and
 the app's focus and the tab kind (`mode::update`, called from the keymap filter), never set by
 hand. A command key works only in its section's modes (`commands::key_active`): globals
@@ -615,13 +624,20 @@ In short panes the plan and usage banner scroll with chat and a pending card can
 occupy the body, preserving the draft and stop shortcuts.
 
 Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversation, Ctrl+Space
-tabs, Ctrl+B sidebar, Ctrl+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
+tabs, Ctrl+B sidebar, Alt+Shift+F file sidebar, Ctrl+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
 Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
 
 Ctrl+. (`/fold`, every mode but a terminal) expands or collapses what is current: the
 inspector's selected tool or its cards, the sidebar's list, the conversation's part.
 
-Ctrl+Shift+B and Ctrl+Shift+I toggle the sidebar and inspector. In Sidebar mode N starts a
+**AI and Manual mode** (Alt+M, `/layout ai|manual`, Settings > General) are not `Mode`s but what the
+window is built around. AI: the AI sidebar, with the file sidebar an extra that starts hidden.
+Manual: the file sidebar on the left, agents as one kind of tab, and the AI sidebar only beside an
+agent tab; the inspector leads with Document and Build and its AI cards start folded. Each mode
+remembers whether the file sidebar shows. Alt+Shift+C / R / T build, run and test;
+`/task profile|debug` the rest.
+
+Ctrl+Shift+B, Alt+Shift+B and Ctrl+Shift+I toggle the sidebar, file sidebar and inspector. In Sidebar mode N starts a
 session, S syncs the cloud and C saves to it. Tab and Shift+Tab traverse parts, Ctrl+arrows /
 Ctrl+HJKL follow positions, and arrows or HJKL move within the workspace/model/mode/effort block.
 On a local session row, Ctrl+Enter or right-clicking and choosing Open in new tab opens and
@@ -651,6 +667,9 @@ owns are taken in `setup.rs` before they reach the engine; the rest go to the ag
 
 ## Gotchas
 
+* Never call a `Context` method inside `ctx.data_mut(|d| ..)` or `ctx.input(|i| ..)`: egui's lock isn't
+  reentrant, and the window freezes. Read it into a variable first.
+* An `egui::Area`'s first pass only measures and paints nothing, so caches of shapes must skip it (`glass.rs`).
 * Every demo with content has a phone linked, so its colours are hue-shifted (+36°); add
   `ACRUX_DEMO_LINKED=0` to see a theme's normal colours.
 

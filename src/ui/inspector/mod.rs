@@ -1,7 +1,8 @@
-//! Acrux's right sidebar: Steps, Active sessions, Limits, and Remote, each a mobile
+//! Acrux's right sidebar: the Document and Build cards (`ui::manual`), then Steps, Active
+//! sessions, Limits and Remote, each a mobile
 //! `.steps-card`-style card (glass, 44 px header with a gradient badge, title, meta, chevron).
 //! Keys while it has focus are the left sidebar's: the keyboard stands on a card and a row in
-//! it (the card's header is row 0). 1…4 jump to a card (again: open or close it), ←/→, H/L and
+//! it (the card's header is row 0). 1…6 jump to a card (again: open or close it), ←/→, H/L and
 //! Tab/Shift+Tab change card, Ctrl+↑/↓ (K/J) go to the card above or below, ↑/↓ (K/J) choose a row,
 //! Enter/Space use it (switch to a session, copy the phone URL, share, open or close a card),
 //! Esc goes back. Ctrl+Shift+I hides the panel (all keys: `ui::commands`). The header has
@@ -10,12 +11,15 @@
 //! The panel itself is the left sidebar's surface, mirrored (`glass::panel`). It reads the
 //! focused tab's `AppState` and open agent tabs; there is no backend of its own.
 
+mod build;
 mod card;
+mod document;
 mod remote;
 mod sessions;
 mod steps;
 mod usage;
 
+pub use document::Document;
 pub(crate) use steps::inline_card as inline_steps;
 
 use std::sync::Arc;
@@ -26,7 +30,9 @@ use super::Shell;
 use super::panel_width::Panel;
 use super::fx::Fx;
 use super::glass::{self, Edge};
+use super::file_drag;
 use super::style::Tokens;
+use super::tasks::{Slot, Tasks};
 use super::typography::{HEADING, Ink};
 use super::icons::Icon;
 use super::widgets;
@@ -51,23 +57,72 @@ pub enum Section {
     Sessions,
     Limits,
     Remote,
+    /// The pinned Markdown file.
+    Document,
+    /// The project's build, run, test, profile and debug buttons.
+    Build,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [Section::Steps, Section::Sessions, Section::Limits, Section::Remote];
+    /// The cards about agents: AI mode's, and the lower ones in Manual mode.
+    pub const AI: [Section; 4] = [Section::Steps, Section::Sessions, Section::Limits, Section::Remote];
+    const ALL: [Section; 6] =
+        [Section::Document, Section::Build, Section::Steps, Section::Sessions, Section::Limits, Section::Remote];
+    /// The cards of the keys 1 … 6.
+    const KEYS: [(Key, Section); 6] = [
+        (Key::Num1, Section::Steps),
+        (Key::Num2, Section::Sessions),
+        (Key::Num3, Section::Limits),
+        (Key::Num4, Section::Remote),
+        (Key::Num5, Section::Document),
+        (Key::Num6, Section::Build),
+    ];
 
-    fn position(self) -> usize {
-        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
-    }
-
-    /// The card `by` places on, wrapping (←/→, Tab).
-    fn step(self, by: isize) -> Section {
-        Self::ALL[(self.position() as isize + by).rem_euclid(Self::ALL.len() as isize) as usize]
+    /// The card `by` places on in `shown`, wrapping (←/→, Tab).
+    fn step(self, by: isize, shown: &[Section]) -> Section {
+        let at = shown.iter().position(|s| *s == self).unwrap_or(0) as isize;
+        shown[(at + by).rem_euclid(shown.len() as isize) as usize]
     }
 
     /// The card above (-1) or below (1), if any (Ctrl+↑/↓ or K/J, like the sidebar's Ctrl+arrows).
-    fn neighbor(self, by: isize) -> Option<Section> {
-        Self::ALL.get(self.position().checked_add_signed(by)?).copied()
+    fn neighbor(self, by: isize, shown: &[Section]) -> Option<Section> {
+        shown.get(shown.iter().position(|s| *s == self)?.checked_add_signed(by)?).copied()
+    }
+}
+
+/// The cards on show, in order: Manual mode leads with the document and the project; AI mode has
+/// the agents' cards, after a pinned document.
+fn shown(acrux: &super::Acrux) -> Vec<Section> {
+    let manual = acrux.prefs.manual_mode;
+    Section::ALL
+        .into_iter()
+        .filter(|section| match section {
+            Section::Document => manual || acrux.prefs.inspector_doc.is_some(),
+            Section::Build => manual,
+            _ => true,
+        })
+        .collect()
+}
+
+/// The cards a mode starts with folded: the agents' ones in Manual mode.
+pub fn closed_in(manual: bool) -> Vec<Section> {
+    if manual { Section::AI.to_vec() } else { Vec::new() }
+}
+
+/// Shows a Markdown file in the Document card, and remembers it.
+pub fn pin(acrux: &mut super::Acrux, path: &str) {
+    if !super::editor::is_previewable(path) {
+        acrux.set_toast("The inspector shows Markdown files");
+        return;
+    }
+    acrux.prefs.inspector_doc = Some(path.to_owned());
+    acrux.prefs.show_inspector = true;
+    if acrux.demo.is_none() {
+        acrux.prefs.save();
+    }
+    acrux.inspector.closed.retain(|s| *s != Section::Document);
+    if acrux.ctx.content_rect().width() < MIN_WINDOW {
+        acrux.set_toast("Pinned. The inspector shows in windows from 1100 points wide");
     }
 }
 
@@ -85,10 +140,26 @@ pub enum Row {
     CopyUrl,
     /// Share to phone / Stop sharing.
     Share,
+    /// The document's edit button, and a file offered while none is pinned.
+    EditDocument,
+    OfferedDocument(usize),
+    Task(Slot),
+    /// Debug or release builds.
+    Release,
+}
+
+/// What decides the rows, besides the open cards.
+struct Facts<'a> {
+    s: Option<&'a AppState>,
+    sessions: &'a [sessions::ActiveSession],
+    shown: &'a [Section],
+    document: &'a Document,
+    tasks: &'a Tasks,
 }
 
 /// The keyboard rows of `section`, in display order (the header first; a closed card has only it).
-fn rows(section: Section, open: bool, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> Vec<Row> {
+fn rows(section: Section, open: bool, f: &Facts<'_>) -> Vec<Row> {
+    let (s, sessions) = (f.s, f.sessions);
     let mut rows = vec![Row::Head(section)];
     if !open {
         return rows;
@@ -97,6 +168,16 @@ fn rows(section: Section, open: bool, s: Option<&AppState>, sessions: &[sessions
         Section::Steps => rows.extend((0..s.map_or(0, |s| s.plan.len())).map(Row::Step)),
         Section::Sessions => rows.extend((0..sessions.len()).map(Row::Session)),
         Section::Limits => rows.push(Row::RefreshLimits),
+        Section::Document if f.document.pinned() => rows.push(Row::EditDocument),
+        Section::Document => rows.extend((0..f.document.offers.len()).map(Row::OfferedDocument)),
+        Section::Build => {
+            if let Some(project) = &f.tasks.project {
+                rows.extend(Slot::ALL.into_iter().filter(|slot| project.ready(*slot)).map(Row::Task));
+                if project.has_release {
+                    rows.push(Row::Release);
+                }
+            }
+        }
         Section::Remote => {
             if s.is_some_and(|s| s.remote_url.is_some()) {
                 rows.push(Row::CopyUrl);
@@ -111,7 +192,8 @@ fn rows(section: Section, open: bool, s: Option<&AppState>, sessions: &[sessions
 
 /// Where the keyboard lands when entering `section`: the focused tab's session or the current
 /// plan step, else the header.
-fn entry_index(section: Section, rows: &[Row], s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> usize {
+fn entry_index(section: Section, rows: &[Row], f: &Facts<'_>) -> usize {
+    let (s, sessions) = (f.s, f.sessions);
     rows.iter()
         .position(|row| match *row {
             Row::Session(i) => section == Section::Sessions && sessions.get(i).is_some_and(|x| x.active),
@@ -157,6 +239,13 @@ pub enum Act {
     Hide,
     /// Esc: back to the tab.
     Leave,
+    /// Show this Markdown file in the Document card; `None` takes it down.
+    Pin(Option<String>),
+    EditDocument,
+    Task(Slot),
+    /// Go to the tab a task runs in.
+    ShowTask(Slot),
+    SetRelease(bool),
 }
 
 /// One frame's inputs for the cards.
@@ -165,6 +254,10 @@ pub struct View<'a> {
     pub state: Option<Arc<AppState>>,
     pub sessions: Vec<sessions::ActiveSession>,
     pub nav: &'a InspectorState,
+    pub shown: &'a [Section],
+    pub document: &'a Document,
+    pub tasks: &'a Tasks,
+    pub now: f64,
     /// The inspector has keyboard focus and the keyboard is in use.
     pub ring: bool,
     /// The keyboard's row, while the ring shows.
@@ -211,23 +304,45 @@ impl Component for Inspector {
             if !cx.focused {
                 acrux.inspector.keyboard = false;
             }
-            let mut acts = if cx.focused { keys(ui, &mut acrux.inspector, state.as_deref(), &active_sessions) } else { Vec::new() };
+            let shown = shown(acrux);
+            if shown.contains(&Section::Document) {
+                document::refresh(acrux);
+            }
+            if shown.contains(&Section::Build) {
+                super::tasks::refresh(acrux, false);
+            }
+            if !shown.contains(&acrux.inspector.section) {
+                acrux.inspector.section = shown[0];
+                acrux.inspector.index = 0;
+            }
+            let facts = Facts {
+                s: state.as_deref(),
+                sessions: &active_sessions,
+                shown: &shown,
+                document: &acrux.document,
+                tasks: &acrux.tasks,
+            };
+            let mut acts = if cx.focused { keys(ui, &mut acrux.inspector, &facts) } else { Vec::new() };
             if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
                 acrux.inspector.keyboard = false;
             }
             glass::panel(ui, rect, &acrux.tokens, Edge::Left, acrux.sky_clock, acrux.busy > 0.01);
             let ring = cx.focused && acrux.inspector.keyboard;
             let nav = &acrux.inspector;
-            let kb = ring.then(|| current(nav, state.as_deref(), &active_sessions)).flatten();
+            let kb = ring.then(|| current(nav, &facts)).flatten();
             let limits = state
                 .as_deref()
                 .map(|s| s.limits.clone())
                 .unwrap_or_else(|| acrux.globals.limits.borrow().clone());
             let view = View {
                 t: &acrux.tokens,
-                state,
-                sessions: active_sessions,
+                state: state.clone(),
+                sessions: active_sessions.clone(),
                 nav,
+                shown: &shown,
+                document: &acrux.document,
+                tasks: &acrux.tasks,
+                now: acrux.now,
                 ring,
                 kb,
                 fx: Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx())),
@@ -236,8 +351,11 @@ impl Component for Inspector {
             };
             acts.extend(draw(ui, rect, &view));
             Panel::Inspector.resize(ui, acrux, cx.focused);
+            if let Some((drop, file)) = file_drag::target(ui, rect, file_drag::Drop::on_inspector) {
+                acrux.dropped(drop, &file);
+            }
             acrux.inspector.reveal = false;
-            if acts.iter().any(|act| matches!(act, Act::Leave | Act::SwitchTab(_))) {
+            if acts.iter().any(|act| matches!(act, Act::Leave | Act::SwitchTab(_) | Act::EditDocument | Act::Task(_) | Act::ShowTask(_))) {
                 cx.emit(Action::Focus(Name::from_static("body")));
             }
             acts.into_iter().filter_map(|act| apply(acrux, act, &ctx).err()).collect::<Vec<_>>()
@@ -274,8 +392,10 @@ pub fn focus(acrux: &mut super::Acrux) {
     }
     let sessions = sessions::ActiveSession::collect(acrux);
     let state = acrux.active_state();
-    let section = acrux.inspector.section;
-    enter(&mut acrux.inspector, section, state.as_deref(), &sessions);
+    let shown = shown(acrux);
+    let section = Some(acrux.inspector.section).filter(|s| shown.contains(s)).unwrap_or(shown[0]);
+    let facts = Facts { s: state.as_deref(), sessions: &sessions, shown: &shown, document: &acrux.document, tasks: &acrux.tasks };
+    enter(&mut acrux.inspector, section, &facts);
     acrux.inspector.keyboard = true;
     acrux.inspector.reveal = true;
 }
@@ -302,20 +422,21 @@ pub fn fold_cards(acrux: &mut super::Acrux) {
 }
 
 /// The keyboard's row (its index clamped to the card's rows).
-fn current(nav: &InspectorState, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> Option<Row> {
-    let rows = rows(nav.section, !nav.closed.contains(&nav.section), s, sessions);
+fn current(nav: &InspectorState, f: &Facts<'_>) -> Option<Row> {
+    let rows = rows(nav.section, !nav.closed.contains(&nav.section), f);
     rows.get(nav.index.min(rows.len() - 1)).copied()
 }
 
 /// Puts the keyboard on `section`, at its entry row.
-fn enter(nav: &mut InspectorState, section: Section, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) {
-    let rows = rows(section, !nav.closed.contains(&section), s, sessions);
+fn enter(nav: &mut InspectorState, section: Section, f: &Facts<'_>) {
+    let rows = rows(section, !nav.closed.contains(&section), f);
     nav.section = section;
-    nav.index = entry_index(section, &rows, s, sessions);
+    nav.index = entry_index(section, &rows, f);
 }
 
 /// The keyboard row's action (Enter / Space).
-fn activate(row: Row, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> Option<Act> {
+fn activate(row: Row, f: &Facts<'_>) -> Option<Act> {
+    let (s, sessions) = (f.s, f.sessions);
     match row {
         Row::Head(section) => Some(Act::Toggle(section)),
         Row::Step(_) => None,
@@ -323,11 +444,15 @@ fn activate(row: Row, s: Option<&AppState>, sessions: &[sessions::ActiveSession]
         Row::RefreshLimits => Some(Act::RefreshUsage),
         Row::CopyUrl => s?.remote_url.clone().map(Act::Copy),
         Row::Share => Some(Act::Send(Cmd::ToggleRemote)),
+        Row::EditDocument => Some(Act::EditDocument),
+        Row::OfferedDocument(i) => f.document.offers.get(i).map(|path| Act::Pin(Some(path.clone()))),
+        Row::Task(slot) => Some(Act::Task(slot)),
+        Row::Release => Some(Act::SetRelease(!f.tasks.release)),
     }
 }
 
 /// The sidebar's navigation keys, over the cards (read while no text field has the keyboard).
-fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>, sessions: &[sessions::ActiveSession]) -> Vec<Act> {
+fn keys(ui: &Ui, nav: &mut InspectorState, f: &Facts<'_>) -> Vec<Act> {
     if ui.ctx().egui_wants_keyboard_input() {
         return Vec::new();
     }
@@ -337,14 +462,14 @@ fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>, sessions: &[ses
     }
     let mut acts = Vec::new();
     let mut moved = false;
-    // 1…4 jump to a card (opening it); on that card already, they open or close it.
-    let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
-    if let Some((_, card)) = digits.into_iter().zip(Section::ALL).find(|(key, _)| pressed(&[*key])) {
+    // 1…6 jump to a card (opening it); on that card already, they open or close it.
+    let mut digits = Section::KEYS.into_iter().filter(|(_, card)| f.shown.contains(card));
+    if let Some((_, card)) = digits.find(|(key, _)| pressed(&[*key])) {
         if nav.section == card {
             acts.push(Act::Toggle(card));
         } else {
             nav.closed.retain(|c| *c != card);
-            enter(nav, card, s, sessions);
+            enter(nav, card, f);
         }
         moved = true;
     }
@@ -353,8 +478,8 @@ fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>, sessions: &[ses
         .into_iter()
         .find(|key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, *key) || i.consume_key(Modifiers::CTRL, *key)));
     let vertical = match direction {
-        Some(Key::ArrowUp) => nav.section.neighbor(-1),
-        Some(Key::ArrowDown) => nav.section.neighbor(1),
+        Some(Key::ArrowUp) => nav.section.neighbor(-1, f.shown),
+        Some(Key::ArrowDown) => nav.section.neighbor(1, f.shown),
         _ => None,
     };
     // ←/→ (H/L) and Tab/Shift+Tab: the previous / next card.
@@ -372,8 +497,8 @@ fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>, sessions: &[ses
     } else {
         tabbed
     };
-    if let Some(section) = vertical.or(across.map(|by| nav.section.step(by))) {
-        enter(nav, section, s, sessions);
+    if let Some(section) = vertical.or(across.map(|by| nav.section.step(by, f.shown))) {
+        enter(nav, section, f);
         moved = true;
     }
     moved |= direction.is_some();
@@ -386,12 +511,12 @@ fn keys(ui: &Ui, nav: &mut InspectorState, s: Option<&AppState>, sessions: &[ses
         0
     };
     if down != 0 {
-        let len = rows(nav.section, !nav.closed.contains(&nav.section), s, sessions).len();
+        let len = rows(nav.section, !nav.closed.contains(&nav.section), f).len();
         nav.index = nav.index.min(len - 1).saturating_add_signed(down).min(len - 1);
         moved = true;
     }
     if pressed(&[Key::Enter, Key::Space]) {
-        acts.extend(current(nav, s, sessions).and_then(|row| activate(row, s, sessions)));
+        acts.extend(current(nav, f).and_then(|row| activate(row, f)));
         moved = true;
     }
     if moved {
@@ -416,7 +541,7 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     if widgets::icon_button(ui, btn(0.0), "Hide inspector (Ctrl+Shift+I)", Icon::Close, 15.0, true, t).clicked() {
         acts.push(Act::Hide);
     }
-    let any_open = Section::ALL.iter().any(|s| v.open(*s));
+    let any_open = v.shown.iter().any(|s| v.open(*s));
     let (label, icon) = if any_open { ("Collapse all", Icon::ChevronRight) } else { ("Expand all", Icon::ChevronDown) };
     if widgets::icon_button(ui, btn(1.0), label, icon, 15.0, true, t).clicked() {
         acts.push(Act::SetAllOpen(!any_open));
@@ -429,8 +554,10 @@ fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD as i8, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(0.0, 10.0);
-            for section in Section::ALL {
+            for section in v.shown {
                 match section {
+                    Section::Document => document::card(ui, v, rect.height() * 0.5, &mut acts),
+                    Section::Build => build::card(ui, v, &mut acts),
                     Section::Steps => steps::card(ui, v, &mut acts),
                     Section::Sessions => sessions::card(ui, v, &mut acts),
                     Section::Limits => usage::limits_card(ui, v, &mut acts),
@@ -460,6 +587,25 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) -> std::result
             acrux.inspector.keyboard = false;
             acrux.focus_composer = true;
             acrux.tool_focused = None;
+        }
+        Act::Pin(Some(path)) => pin(acrux, &path),
+        Act::Pin(None) => {
+            acrux.prefs.inspector_doc = None;
+            if acrux.demo.is_none() {
+                acrux.prefs.save();
+            }
+        }
+        Act::EditDocument => {
+            if let Some(path) = acrux.prefs.inspector_doc.clone() {
+                acrux.tool_focused = None;
+                acrux.open_editor_at(None, Some(path.into()), None);
+            }
+        }
+        Act::Task(slot) => super::tasks::start(acrux, slot),
+        Act::ShowTask(slot) => super::tasks::show(acrux, slot),
+        Act::SetRelease(release) => {
+            acrux.tasks.release = release;
+            super::tasks::refresh(acrux, true);
         }
         Act::RefreshUsage => acrux.refresh_usage(),
         Act::Copy(text) => ctx.copy_text(text),

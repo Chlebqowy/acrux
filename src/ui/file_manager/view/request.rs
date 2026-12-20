@@ -15,6 +15,7 @@ pub(super) enum Request {
     Editor(String),
     Preview(String),
     Link(String),
+    Pin(String),
     External(String),
     Terminal(String),
     Trash(String),
@@ -43,9 +44,10 @@ impl Request {
             Self::Editor(_) => 6,
             Self::Preview(_) => 7,
             Self::Link(_) => 8,
-            Self::External(_) => 9,
-            Self::Terminal(_) => 10,
-            Self::Trash(_) => 11,
+            Self::Pin(_) => 9,
+            Self::External(_) => 10,
+            Self::Terminal(_) => 11,
+            Self::Trash(_) => 12,
         }
     }
 
@@ -98,6 +100,7 @@ impl Request {
             Self::Terminal(path) => FileAction::OpenTerminal(path.into()),
             Self::External(path) => FileAction::OpenExternal(path.into()),
             Self::Link(path) => FileAction::LinkToChat(path),
+            Self::Pin(path) => FileAction::Pin(path.into()),
             Self::Preview(path) => FileAction::OpenPreview(path.into()),
             Self::Editor(path) => FileAction::OpenEditor(path.into()),
         };

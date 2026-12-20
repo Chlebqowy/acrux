@@ -27,7 +27,7 @@ pub fn enter(acrux: &mut Acrux) {
 /// The command a one-key "new tab" shortcut stands for.
 fn new_tab(key: Key) -> Option<TabCmd> {
     Some(match key {
-        Key::A => TabCmd::New(None),
+        Key::A => TabCmd::NewAgent,
         Key::B => TabCmd::NewTerminal(Shell::Bash),
         Key::F => TabCmd::NewFiles,
         _ => return None,

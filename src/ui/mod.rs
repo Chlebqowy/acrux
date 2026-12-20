@@ -15,7 +15,9 @@ pub mod conversation;
 pub mod dotfiles;
 pub mod editor;
 pub mod fade;
+pub mod file_drag;
 pub mod file_manager;
+pub mod file_sidebar;
 pub mod files;
 pub mod font_sets;
 pub mod fonts;
@@ -26,6 +28,7 @@ pub mod icons;
 pub mod images;
 pub mod inspector;
 pub mod look;
+pub mod manual;
 pub mod markdown;
 pub mod menus;
 pub mod mode;
@@ -42,6 +45,7 @@ pub mod stream;
 pub mod style;
 pub mod system;
 pub mod tabs;
+pub mod tasks;
 pub mod terminal;
 pub mod tip;
 pub mod tool;
@@ -130,8 +134,8 @@ impl Shell {
     fn panel_width(&self, panel: panel_width::Panel, window: f32) -> f32 {
         match self.cell.try_borrow() {
             Ok(slot) => slot.as_ref().map_or_else(
-                || panel.measure(&self.saved_prefs(), window),
-                |acrux| panel.measure(&acrux.prefs, window),
+                || panel.measure(&self.saved_prefs(), panel_width::Room { window, agent: true }),
+                |acrux| panel.measure(&acrux.prefs, acrux.room_in(window)),
             ),
             Err(_) => sidebar::WIDTH,
         }
@@ -446,8 +450,13 @@ pub struct Acrux {
     /// Live session override for `prefs.guide_fit` toggled by keyboard shortcut.
     pub guide_fit_override: Option<fx::GuideFit>,
     pub sidebar: sidebar::SidebarState,
+    pub file_sidebar: file_sidebar::FileSidebarState,
     pub cloud: cloud::CloudState,
     pub inspector: inspector::InspectorState,
+    /// The inspector's pinned Markdown file, as last read.
+    pub document: inspector::Document,
+    /// The current project and what was run in it.
+    pub tasks: tasks::Tasks,
     /// Conversation mode's cursor.
     pub reading: conversation::Reading,
     pub menus: menus::MenuState,
@@ -497,6 +506,7 @@ impl Acrux {
         }
         let theme = Theme::load(config.theme_mode);
         let tokens = Tokens::build_with_look(&theme, None, 0.0, 1.0, &prefs.look);
+        let manual = prefs.manual_mode;
         let mut acrux = Acrux {
             ctx: ctx.clone(),
             rt,
@@ -547,7 +557,10 @@ impl Acrux {
             guide_fit_override: None,
             cloud: Default::default(),
             sidebar: sidebar::SidebarState::default(),
-            inspector: inspector::InspectorState::default(),
+            file_sidebar: Default::default(),
+            document: Default::default(),
+            tasks: Default::default(),
+            inspector: inspector::InspectorState { closed: inspector::closed_in(manual), ..Default::default() },
             reading: conversation::Reading::default(),
             menus: menus::MenuState::default(),
             sat: 1.0,
@@ -654,7 +667,11 @@ impl Acrux {
             }
         }
         if self.tabs.is_empty() {
-            self.open_agent(self.config.backend, cwd, ResumeMode::Fresh, None, None);
+            if self.prefs.manual_mode {
+                self.open_editor_in(None, None, None, false);
+            } else {
+                self.open_agent(self.config.backend, cwd, ResumeMode::Fresh, None, None);
+            }
         }
     }
 
@@ -789,21 +806,28 @@ impl Acrux {
     }
 
     pub fn open_editor(&mut self, path: Option<std::path::PathBuf>, line: Option<usize>) {
+        if let Some(place) = self.place() {
+            self.open_editor_at(place, path, line);
+        }
+    }
+
+    fn open_editor_at(&mut self, place: Option<Place>, path: Option<std::path::PathBuf>, line: Option<usize>) {
         let mode = path.is_some().then_some(editor::EditorMode::Visual);
-        if let Some(place) = self.place()
-            && self.open_editor_in(place, path, line, false)
-        {
+        if self.open_editor_in(place, path, line, false) {
             self.set_editor_mode(mode);
         }
     }
 
     /// Opens `path` in an editor tab, rendered when it is Markdown (its source otherwise).
     pub fn open_preview(&mut self, path: std::path::PathBuf) {
+        if let Some(place) = self.place() {
+            self.open_preview_at(place, path);
+        }
+    }
+
+    fn open_preview_at(&mut self, place: Option<Place>, path: std::path::PathBuf) {
         let rendered = path.to_str().is_some_and(editor::is_previewable);
-        if let Some(place) = self.place()
-            && self.open_editor_in(place, Some(path), None, false)
-            && rendered
-        {
+        if self.open_editor_in(place, Some(path), None, false) && rendered {
             self.set_editor_mode(Some(editor::EditorMode::Preview));
         }
     }
@@ -1245,15 +1269,55 @@ impl Acrux {
         }
     }
 
-    /// Appends a `File: "<path>"` reference to the nearest agent tab's composer draft and switches to it.
-    pub fn link_file_to_chat(&mut self, path: &str) {
+    /// Runs what a file listing asks for. `docked`: the file sidebar, whose files are always this
+    /// computer's; a Files tab works on the computer it lists.
+    pub(crate) fn file_action(&mut self, action: file_manager::FileAction, docked: bool) {
+        use file_manager::FileAction;
+        let remote = !docked && self.focused().and_then(Tab::files).is_some_and(|fm| fm.remote.is_some());
+        let Some(place) = (if docked { Some(None) } else { self.place() }) else { return };
+        match action {
+            FileAction::OpenEditor(path) => self.open_editor_at(place, Some(path), None),
+            FileAction::OpenPreview(path) => self.open_preview_at(place, path),
+            FileAction::OpenExternal(path) if remote => self.open_on_peer(&path.to_string_lossy()),
+            FileAction::OpenExternal(path) => {
+                let p = path.to_string_lossy().into_owned();
+                self.record_recent_file(&p);
+                if self.demo.is_some() {
+                    self.set_toast(format!("Opened {p} in default app"));
+                } else if let Err(err) = files::open("", &p) {
+                    self.set_toast(err);
+                }
+            }
+            FileAction::OpenTerminal(dir) => {
+                self.add_terminal(place, Some(dir.to_string_lossy().into_owned()), terminal::Shell::Default, None, None);
+                if let Some(term) = self.focused_mut().and_then(Tab::terminal_mut) {
+                    term.focus_requested = true;
+                }
+            }
+            FileAction::LinkToChat(path) => self.link_file_to_chat(&path, docked),
+            FileAction::Pin(_) if remote => self.set_toast("The inspector shows this computer's files"),
+            FileAction::Pin(path) => inspector::pin(self, &path.to_string_lossy()),
+            FileAction::Toast(msg) => self.set_toast(msg),
+        }
+    }
+
+    /// Links a file to the nearest conversation on its computer: the focused tab's, the one last
+    /// looked at, else the first. `docked`: the file is the file sidebar's.
+    pub fn link_file_to_chat(&mut self, path: &str, docked: bool) {
         // The conversation has to be on the computer the file is on.
-        let url = self.focused().and_then(Tab::files).and_then(|fm| fm.remote.as_ref()).map(|link| link.url().to_owned());
+        let url = self.focused().filter(|_| !docked).and_then(Tab::files).and_then(|fm| fm.remote.as_ref()).map(|link| link.url().to_owned());
         let fits = |t: &Tab| t.state().is_some_and(|s| url.as_deref() == s.remote_peer.then_some(s.peer_url.as_str()));
-        let Some(agent_idx) = self.tabs.iter().position(fits) else {
+        let nearest = [self.focused().map(|t| t.id), self.last_agent_tab];
+        let found = nearest.into_iter().flatten().find_map(|id| self.tabs.iter().position(|t| t.id == id && fits(t)));
+        let Some(index) = found.or_else(|| self.tabs.iter().position(fits)) else {
             self.set_toast("Open an agent tab on that computer first to link files");
             return;
         };
+        self.link_to_tab(index, path);
+    }
+
+    /// Appends a `File: "<path>"` reference to agent tab `agent_idx`'s draft and switches to it.
+    fn link_to_tab(&mut self, agent_idx: usize, path: &str) {
         let reference = format!("File: {}", serde_json::Value::String(path.to_owned()));
         let draft = &mut self.tabs[agent_idx].draft;
         if !draft.lines().any(|line| line == reference) {
@@ -1510,7 +1574,7 @@ impl Acrux {
             self.split = None;
         }
         if self.tabs.is_empty() {
-            self.new_tab(None);
+            self.new_default_tab();
         }
         if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
@@ -1820,6 +1884,7 @@ impl Acrux {
         self.last_time = Some(now);
         self.now = now;
         self.poll_background_editors();
+        tasks::poll(self);
         if ctx.input(|i| i.viewport().close_requested()) && self.block_close(|_, _| true) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }

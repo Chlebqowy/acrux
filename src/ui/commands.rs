@@ -14,7 +14,8 @@ use super::menus::SettingsTab;
 use super::mode::Mode;
 use super::tabs::{self, TabCmd};
 use super::notices::Do;
-use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, home, menus};
+use super::tasks::Slot;
+use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, file_sidebar, home, manual, menus};
 use crate::orbit::acp::SlashCommandInfo;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -34,13 +35,22 @@ pub enum Run {
     Keys,
     /// `Keys` again while they have the keyboard: back to the commands and the tab.
     HideKeys,
+    /// The keys in Settings, where no sidebar can list them.
+    KeysPage,
     /// Expand or collapse whatever is current (`fold`).
     Fold,
     Sidebar,
     Inspector,
+    /// Shows or hides the file sidebar.
+    FileSidebar,
+    /// AI or Manual mode (`ui::manual`); `None`: the other one.
+    ManualMode(Option<bool>),
+    /// Build, run, test, profile or debug the project (`ui::tasks`).
+    Task(super::tasks::Slot),
     FocusComposer,
     FocusConversation,
     FocusSidebar,
+    FocusFileSidebar,
     FocusInspector,
     /// Go to the nearest files, terminal or editor tab, or open one.
     ModeFiles,
@@ -136,7 +146,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 13] = [
+    pub const ALL: [Group; 14] = [
         Group::Switch,
         Group::Global,
         Group::Notices,
@@ -144,6 +154,7 @@ impl Group {
         Group::In(Mode::Conversation),
         Group::In(Mode::Tabs),
         Group::In(Mode::Sidebar),
+        Group::In(Mode::FileSidebar),
         Group::In(Mode::Inspector),
         Group::In(Mode::Files),
         Group::In(Mode::Terminal),
@@ -161,6 +172,7 @@ impl Group {
             Group::In(Mode::Conversation) => "Conversation mode",
             Group::In(Mode::Tabs) => "Tab mode",
             Group::In(Mode::Sidebar) => "Sidebar mode",
+            Group::In(Mode::FileSidebar) => "File sidebar mode",
             Group::In(Mode::Inspector) => "Inspector mode",
             Group::In(Mode::Files) => "Files mode",
             Group::In(Mode::Terminal) => "Terminal mode",
@@ -197,6 +209,7 @@ const CHAT: Group = Group::In(Mode::Composer);
 const READ: Group = Group::In(Mode::Conversation);
 const TABS: Group = Group::In(Mode::Tabs);
 const SIDE: Group = Group::In(Mode::Sidebar);
+const DOCK: Group = Group::In(Mode::FileSidebar);
 const LOOK: Group = Group::In(Mode::Inspector);
 const FILES: Group = Group::In(Mode::Files);
 const TERM: Group = Group::In(Mode::Terminal);
@@ -215,6 +228,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Conversation mode", "/conversation-mode", "ctrl+shift+m", Run::FocusConversation),
     cmd(SWITCH, "Tab mode", "/tab-mode", "ctrl+space", Run::Tab),
     cmd(SWITCH, "Sidebar mode", "/sidebar-mode", "ctrl+b", Run::FocusSidebar),
+    cmd(SWITCH, "File sidebar mode", "/file-sidebar-mode", "alt+shift+f", Run::FocusFileSidebar),
     cmd(SWITCH, "Inspector mode", "/inspector-mode", "ctrl+i", Run::FocusInspector),
     cmd(SWITCH, "Files mode (cycles tabs)", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
     cmd(SWITCH, "Terminal mode (cycles tabs)", "/terminal-mode", "ctrl+shift+j", Run::ModeTerminal),
@@ -225,7 +239,16 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Expand or collapse the current item", "/fold", "ctrl+period", Run::Fold),
     cmd(GLOBAL, "Browse quick commands", "/commands", "ctrl+shift+p", Run::QuickCommands),
     cmd(GLOBAL, "Show or hide the sidebar", "/sidebar", "ctrl+shift+b", Run::Sidebar),
+    cmd(GLOBAL, "Show or hide the file sidebar", "/file-sidebar", "alt+shift+b", Run::FileSidebar),
     cmd(GLOBAL, "Show or hide the inspector", "/inspector", "ctrl+shift+i", Run::Inspector),
+    cmd(GLOBAL, "Switch between AI and Manual mode", "/layout", "alt+m", Run::ManualMode(None)),
+    cmd(GLOBAL, "AI mode: agents first", "/layout ai", "", Run::ManualMode(Some(false))),
+    cmd(GLOBAL, "Manual mode: files first", "/layout manual", "", Run::ManualMode(Some(true))),
+    cmd(GLOBAL, "Build the project", "/task build", "alt+shift+c", Run::Task(Slot::Build)),
+    cmd(GLOBAL, "Run the project", "/task run", "alt+shift+r", Run::Task(Slot::Run)),
+    cmd(GLOBAL, "Test the project", "/task test", "alt+shift+t", Run::Task(Slot::Test)),
+    cmd(GLOBAL, "Profile the project", "/task profile", "", Run::Task(Slot::Profile)),
+    cmd(GLOBAL, "Debug the project", "/task debug", "", Run::Task(Slot::Debug)),
     cmd(GLOBAL, "Next theme", "/theme", "ctrl+t", Run::Theme(1)),
     cmd(GLOBAL, "Previous theme", "/theme prev", "ctrl+shift+t", Run::Theme(-1)),
     cmd(GLOBAL, "Usage", "/usage", "f3", Run::Usage),
@@ -361,7 +384,18 @@ pub const COMMANDS: &[Command] = &[
     info(SIDE, "Back to the tab", "Esc"),
     cmd(SIDE, "Taller session list", "/more-sessions", "alt+equals", Run::Split(0.08)),
     cmd(SIDE, "Taller command list", "/more-commands", "alt+minus", Run::Split(-0.08)),
+    info(DOCK, "Choose a file", "↑ ↓, K J, Tab / Shift+Tab"),
+    info(DOCK, "Folder up / open", "← → or H L, Enter"),
+    info(DOCK, "Edit / default app / link to chat", "E / O / C"),
+    info(DOCK, "Show Markdown in the inspector", "I"),
+    info(DOCK, "Terminal: current / selected folder", "T, Alt+T / Shift+T"),
+    info(DOCK, "New file / folder", "N / M"),
+    info(DOCK, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
+    info(DOCK, "Trash / refresh", "Del / R"),
+    info(DOCK, "Narrow / widen panel", "Shift+- / Shift+="),
+    info(DOCK, "Back to the tab", "Esc"),
     info(LOOK, "Plan, sessions, limits, remote (again: open or close)", "1 … 4"),
+    info(LOOK, "Document, build (Manual mode)", "5 / 6"),
     info(LOOK, "Previous / next card", "← →, H L, Tab / Shift+Tab"),
     info(LOOK, "Card above / below", "Ctrl + ↑ ↓ or K J"),
     info(LOOK, "Choose a row (the header is the first)", "↑ ↓ or K J"),
@@ -372,6 +406,8 @@ pub const COMMANDS: &[Command] = &[
     cmd(LOOK, "Active sessions card", "/card sessions", "alt+6", Run::Card(Card::Sessions)),
     cmd(LOOK, "Limits card", "/card limits", "alt+7", Run::Card(Card::Limits)),
     cmd(LOOK, "Remote card", "/card remote", "alt+8", Run::Card(Card::Remote)),
+    cmd(LOOK, "Document card", "/card document", "", Run::Card(Card::Document)),
+    cmd(LOOK, "Build card", "/card build", "", Run::Card(Card::Build)),
     cmd(LOOK, "Scroll inspector up", "/inspector-up", "shift+pageup", Run::ScrollInspector(-1.0)),
     cmd(LOOK, "Scroll inspector down", "/inspector-down", "shift+pagedown", Run::ScrollInspector(1.0)),
     info(FILES, "Choose a file", "↑ ↓, K J, Tab / Shift+Tab"),
@@ -381,6 +417,7 @@ pub const COMMANDS: &[Command] = &[
     info(FILES, "New file / folder", "N / M"),
     info(FILES, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
     info(FILES, "Trash / refresh", "Del / R"),
+    info(FILES, "Show Markdown in the inspector", "I"),
     cmd(TERM, "Next shell or agent TUI", "/terminal-next", "alt+shift+j", Run::TerminalKind),
     info(TERM, "Copy selection (or Ctrl+C) / paste", "Ctrl+Shift+C / V"),
     info(TERM, "Scroll back / forward", "Shift+PageUp / Down"),
@@ -699,12 +736,16 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 };
                 chosen = if on_keys && c.run == Run::Keys {
                     Run::HideKeys
+                } else if c.run == Run::Keys && !acrux.has_sidebar() {
+                    // Manual mode's other tabs have no AI sidebar to list them in.
+                    Run::KeysPage
                 } else {
                     toggled(acrux.mode, c.run, can_cycle)
                 };
             });
             let focus = match chosen {
                 Run::Keys | Run::FocusSidebar | Run::QuickCommands | Run::Sessions => Some("sidebar"),
+                Run::FocusFileSidebar => Some("files"),
                 Run::FocusInspector => Some("inspector"),
                 Run::FocusComposer
                 | Run::FocusConversation
@@ -744,7 +785,7 @@ fn toggled(mode: Mode, run: Run, can_cycle: bool) -> Run {
         {
             Run::FocusComposer
         }
-        (Mode::Sidebar, Run::FocusSidebar) | (Mode::Inspector, Run::FocusInspector) => Run::Leave,
+        (Mode::Sidebar, Run::FocusSidebar) | (Mode::FileSidebar, Run::FocusFileSidebar) | (Mode::Inspector, Run::FocusInspector) => Run::Leave,
         _ => run,
     }
 }
@@ -752,6 +793,7 @@ fn toggled(mode: Mode, run: Run, can_cycle: bool) -> Run {
 /// Closes whatever holds the keyboard, before another mode takes it.
 pub fn close_all(acrux: &mut Acrux) {
     acrux.sidebar.drawer = false;
+    acrux.file_sidebar.drawer = false;
     acrux.overlay = Overlay::None;
     acrux.read_conversation = false;
     acrux.sidebar.open = None;
@@ -827,7 +869,19 @@ fn run(acrux: &mut Acrux, run: Run) {
             acrux.sidebar.show_keys = false;
             actions::leave(acrux);
         }
+        Run::KeysPage => {
+            acrux.menus.tab = SettingsTab::Keys;
+            acrux.overlay = Overlay::Settings;
+        }
         Run::Fold => fold(acrux),
+        Run::FileSidebar => file_sidebar::toggle(acrux),
+        Run::ManualMode(to) => manual::set(acrux, to.unwrap_or(!acrux.prefs.manual_mode)),
+        Run::Task(slot) => super::tasks::start(acrux, slot),
+        Run::FocusFileSidebar => {
+            close_all(acrux);
+            leave_text(acrux);
+            file_sidebar::focus(acrux);
+        }
         Run::Sidebar => sidebar::apply(acrux, sidebar::Act::Collapse, &ctx),
         Run::Inspector => inspector::toggle(acrux),
         Run::FocusComposer => {
@@ -847,12 +901,14 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::Leave => actions::leave(acrux),
         Run::FocusSidebar => {
             close_all(acrux);
+            actions::agent_for_sidebar(acrux);
             leave_text(acrux);
             sidebar::focus_section(acrux, acrux.sidebar.section, false);
         }
         Run::QuickCommands => {
             acrux.overlay = Overlay::None;
             acrux.sidebar.show_keys = false;
+            actions::agent_for_sidebar(acrux);
             leave_text(acrux);
             sidebar::focus_section(acrux, Section::Commands, false);
         }

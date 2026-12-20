@@ -12,12 +12,12 @@
 
 mod cloud;
 mod dropdown;
-mod foot;
+pub(super) mod foot;
 mod keylist;
 pub(crate) mod lists;
 mod pill;
 mod session_row;
-mod top;
+pub(super) mod top;
 
 use std::sync::Arc;
 
@@ -185,6 +185,8 @@ pub enum Act {
 pub struct View<'a> {
     pub t: &'a Tokens,
     pub config: &'a AppConfig,
+    /// Manual mode: the file sidebar has the app's name, theme and settings.
+    pub manual: bool,
     pub state: Option<Arc<AppState>>,
     /// Whose sessions are listed: `state`, or another tab's when the focused one has no agent.
     pub listed: Option<Arc<AppState>>,
@@ -454,11 +456,19 @@ pub struct Sidebar {
 
 impl Component for Sidebar {
     fn ui(&mut self, ui: &mut Ui, cx: &mut ComponentCx<'_>) -> Result<()> {
-        let rect = ui.max_rect();
+        let mut rect = ui.max_rect();
+        if rect.width() < 1.0 {
+            return Ok(());
+        }
         let ctx = ui.ctx().clone();
         self.shell.with(&ctx, |acrux| {
+            if acrux.prefs.manual_mode {
+                rect.max.x -= super::manual::GAP;
+            }
+            let mut docked = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            let ui = &mut docked;
             let screen = ctx.content_rect();
-            let narrow = compact(screen.width());
+            let narrow = acrux.sidebar_narrow();
             if !narrow {
                 acrux.sidebar.drawer = false;
             }
@@ -501,6 +511,7 @@ impl Component for Sidebar {
             let view = View {
                 t: &acrux.tokens,
                 config: &acrux.config,
+                manual: acrux.prefs.manual_mode,
                 state: state.clone(),
                 listed: listed.clone(),
                 hide_host_address: acrux.prefs.peers.iter().any(|peer| peer.builtin && peer.hide_url),
@@ -518,7 +529,8 @@ impl Component for Sidebar {
                 location: &location,
             };
             let paint = |ui: &mut Ui| {
-                glass::panel(ui, panel, view.t, Edge::Right, acrux.sky_clock, acrux.busy > 0.01);
+                let edge = if acrux.prefs.manual_mode && !(narrow && expanded) { Edge::Both } else { Edge::Right };
+                glass::panel(ui, panel, view.t, edge, acrux.sky_clock, acrux.busy > 0.01);
                 let render = |ui: &mut Ui, area| {
                     if expanded { draw(ui, area, &view) } else { foot::rail(ui, area, &view) }
                 };
@@ -608,8 +620,9 @@ impl Component for Sidebar {
 
 /// Expands the sidebar and puts the keyboard on `section` (opening its list with `open`).
 pub fn focus_section(acrux: &mut super::Acrux, section: Section, open: bool) {
-    if compact(acrux.ctx.content_rect().width()) {
+    if acrux.sidebar_narrow() {
         acrux.sidebar.drawer = true;
+        acrux.file_sidebar.drawer = false;
     } else if !acrux.prefs.show_sidebar {
         toggle(acrux);
     }
@@ -654,9 +667,14 @@ pub(super) fn compact(width: f32) -> bool {
 }
 
 fn toggle(acrux: &mut super::Acrux) {
-    if compact(acrux.ctx.content_rect().width()) {
+    if !acrux.has_sidebar() {
+        acrux.set_toast("In Manual mode the AI sidebar belongs to agent tabs");
+        return;
+    }
+    if acrux.sidebar_narrow() {
         acrux.sidebar.drawer = !acrux.sidebar.drawer;
         acrux.sidebar.open = None;
+        acrux.file_sidebar.drawer = false;
         return;
     }
     acrux.prefs.show_sidebar = !acrux.prefs.show_sidebar;

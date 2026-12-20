@@ -10,6 +10,7 @@ use egui::{Color32, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKin
 use super::super::tip::Tip;
 use super::{TabCmd, mode, new_tab, rename, run, start_rename};
 use crate::prelude::*;
+use crate::ui::file_drag;
 use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::menus::context::{self, Entry};
@@ -40,7 +41,12 @@ impl Component for TabStrip {
             let (clicked, tab_anchor, plus) = strip(ui, acrux);
             crate::ui::mode::guide(ui, acrux);
             let picked = new_tab::show(ui, acrux, tab_anchor, plus);
-            left || clicked || picked
+            let dropped = file_drag::target(ui, ui.max_rect(), file_drag::Drop::on_strip);
+            let opened = dropped.is_some();
+            if let Some((drop, file)) = dropped {
+                acrux.dropped(drop, &file);
+            }
+            left || clicked || picked || opened
         });
         if focus_body {
             cx.emit(Action::Focus(Name::from_static("body")));

@@ -15,8 +15,11 @@ use crate::orbit::backend::BackendKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabCmd {
-    /// A tab next to the active one, in the same folder (`None` = the same agent too).
+    /// A tab next to the active one, in the same folder. `None`: what the mode opens by default
+    /// (the same agent; an editor in Manual mode away from agents).
     New(Option<BackendKind>),
+    /// The same agent again, or the last one used.
+    NewAgent,
     /// A new editor tab.
     NewEditor,
     /// A new terminal tab.
@@ -63,7 +66,9 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
     acrux.focus_composer = true;
     acrux.read_conversation = false;
     match cmd {
+        TabCmd::New(None) => acrux.new_default_tab(),
         TabCmd::New(backend) => acrux.new_tab(backend),
+        TabCmd::NewAgent => acrux.new_tab(None),
         TabCmd::NewEditor => acrux.open_editor(None, None),
         TabCmd::NewTerminal(shell) => acrux.open_terminal(None, shell),
         TabCmd::NewFiles => acrux.open_files(None),

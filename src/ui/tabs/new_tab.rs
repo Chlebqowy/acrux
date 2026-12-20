@@ -18,7 +18,8 @@ struct Choice {
     command: TabCmd,
 }
 
-fn choices() -> Vec<Choice> {
+/// The rows: agents first, or last in Manual mode.
+fn choices(manual: bool) -> Vec<Choice> {
     let agent_keys = [(Key::Num1, "1"), (Key::Num2, "2"), (Key::Num3, "3"), (Key::Num4, "4")];
     let mut rows: Vec<_> = sidebar::AGENTS
         .into_iter()
@@ -29,8 +30,9 @@ fn choices() -> Vec<Choice> {
             command: TabCmd::New(Some(agent)),
         })
         .collect();
+    rows.push(Choice { name: "Current agent", shortcut: Some((Key::A, "A")), command: TabCmd::NewAgent });
+    let agents = rows.len();
     rows.extend([
-        Choice { name: "Current agent", shortcut: Some((Key::A, "A")), command: TabCmd::New(None) },
         Choice { name: "Editor", shortcut: Some((Key::E, "E")), command: TabCmd::NewEditor },
     ]);
     rows.extend(Shell::available().into_iter().map(|shell| Choice {
@@ -45,6 +47,9 @@ fn choices() -> Vec<Choice> {
     rows.push(Choice { name: "Files", shortcut: Some((Key::F, "F")), command: TabCmd::NewFiles });
     rows.push(Choice { name: "Usage", shortcut: Some((Key::U, "U")), command: TabCmd::NewUsage });
     rows.push(Choice { name: "App", shortcut: Some((Key::P, "P")), command: TabCmd::PickApp });
+    if manual {
+        rows.rotate_left(agents);
+    }
     rows
 }
 
@@ -125,7 +130,7 @@ fn app_keys(ui: &Ui, acrux: &mut Acrux) -> bool {
 
 fn page_keys(ui: &Ui, acrux: &mut Acrux) -> bool {
     let Overlay::NewTab { mut index, return_to, from_plus, .. } = acrux.overlay else { return false };
-    let rows = choices();
+    let rows = choices(acrux.prefs.manual_mode);
     index = index.min(rows.len() - 1);
     let mut keys = Vec::new();
     ui.input_mut(|input| {
@@ -174,7 +179,7 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, tab_anchor: f32, plus: Rect) -> b
     let open = matches!(acrux.overlay, Overlay::NewTab { .. });
     let p = fx::presence(ui.ctx(), Id::unique("acrux-new-tab"), open, Motion::Float);
     let Overlay::NewTab { index, return_to, from_plus, apps } = acrux.overlay else { return false };
-    let choices = choices();
+    let choices = choices(acrux.prefs.manual_mode);
     let picks = if apps { apps::picks(acrux) } else { Vec::new() };
     let state = acrux.active_state();
     let active_agent = state.as_ref().map(|state| state.backend);
@@ -182,10 +187,11 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, tab_anchor: f32, plus: Rect) -> b
         .iter()
         .map(|choice| {
             let caption = match choice.command {
-                TabCmd::New(kind) => {
-                    let kind = kind.unwrap_or_else(|| {
-                        state.as_deref().map_or(acrux.config.backend, |s| s.backend)
-                    });
+                TabCmd::New(_) | TabCmd::NewAgent => {
+                    let kind = match choice.command {
+                        TabCmd::New(Some(kind)) => kind,
+                        _ => state.as_deref().map_or(acrux.config.backend, |s| s.backend),
+                    };
                     Some(models::agent_caption(&acrux.config, state.as_deref(), kind))
                 }
                 _ => None,

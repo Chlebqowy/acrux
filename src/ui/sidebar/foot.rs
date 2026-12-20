@@ -6,12 +6,14 @@ use egui::{Rect, Ui, pos2, vec2};
 use super::super::tip::Tip;
 use super::{AGENTS, Act, View};
 use crate::ui::icons::{Icon, paint_icon, paint_acrux_mark};
+use crate::orbit::config::ThemeMode;
 use crate::ui::paint::{Gradient, fade, gradient_rect};
+use crate::ui::style::Tokens;
 
 use crate::ui::widgets::{Btn, icon_button, interact, sm_button};
 
-const FOOT_H: f32 = 54.0;
-const BTN_H: f32 = 34.0;
+pub const FOOT_H: f32 = 54.0;
+pub const BTN_H: f32 = 34.0;
 
 /// Top edge of the footer in the sidebar `rect`.
 pub fn top(rect: Rect) -> f32 {
@@ -23,11 +25,16 @@ pub fn draw(ui: &mut Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
     let t = v.t;
     let cy = rect.top() + (FOOT_H - 1.0) / 2.0;
     let theme = Rect::from_center_size(pos2(rect.left() + BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
-    theme_button(ui, theme, v, acts);
+    if !v.manual {
+        acts.extend(theme_button(ui, theme, v.t, v.theme).map(Act::CycleTheme));
+    }
     let settings = Rect::from_center_size(pos2(rect.right() - BTN_H / 2.0, cy), vec2(BTN_H, BTN_H));
-    settings_button(ui, settings, v, acts);
+    if !v.manual && settings_button(ui, settings, v.t) {
+        acts.push(Act::Settings);
+    }
     // The phone bridge (Ctrl+Shift+L), hosted by the focused tab (Orbit mobile's .btn-secondary.btn-sm.foot-grow).
-    let bridge = Rect::from_min_max(pos2(theme.right() + 4.0, cy - 18.0), pos2(settings.left() - 4.0, cy + 18.0));
+    let (left, right) = if v.manual { (rect.left(), rect.right()) } else { (theme.right() + 4.0, settings.left() - 4.0) };
+    let bridge = Rect::from_min_max(pos2(left, cy - 18.0), pos2(right, cy + 18.0));
     let s = v.state.as_deref();
     let on = s.is_some_and(|s| s.remote_url.is_some());
     let (kind, label, hint) = match s {
@@ -63,7 +70,11 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
     let t = v.t;
     let mut acts = Vec::new();
     let x = rect.center().x - 0.5;
-    paint_acrux_mark(ui.painter(), pos2(x, rect.top() + 32.0), 28.0, t);
+    if v.manual {
+        paint_icon(ui.painter(), Icon::Spark, pos2(x, rect.top() + 32.0), 18.0, t.accent_strong);
+    } else {
+        paint_acrux_mark(ui.painter(), pos2(x, rect.top() + 32.0), 28.0, t);
+    }
     let show = Rect::from_center_size(pos2(x, rect.top() + 72.0), vec2(36.0, 36.0));
     if icon_button(ui, show, "Show sidebar (Ctrl+Shift+B)", Icon::Sidebar, 17.0, true, t).clicked() {
         acts.push(Act::Collapse);
@@ -89,27 +100,30 @@ pub fn rail(ui: &mut Ui, rect: Rect, v: &View<'_>) -> Vec<Act> {
             acts.push(Act::Agent(kind));
         }
     }
+    if v.manual {
+        return acts;
+    }
     let bottom = Rect::from_center_size(pos2(x, rect.bottom() - 30.0), vec2(36.0, 36.0));
-    settings_button(ui, bottom, v, &mut acts);
-    theme_button(ui, bottom.translate(vec2(0.0, -42.0)), v, &mut acts);
+    if settings_button(ui, bottom, t) {
+        acts.push(Act::Settings);
+    }
+    acts.extend(theme_button(ui, bottom.translate(vec2(0.0, -42.0)), t, v.theme).map(Act::CycleTheme));
     acts
 }
 
-fn settings_button(ui: &Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
-    if icon_button(ui, rect, "Settings (Ctrl+,)", Icon::Settings, 17.0, true, v.t).clicked() {
-        acts.push(Act::Settings);
-    }
+pub fn settings_button(ui: &Ui, rect: Rect, t: &Tokens) -> bool {
+    icon_button(ui, rect, "Settings (Ctrl+,)", Icon::Settings, 17.0, true, t).clicked()
 }
 
 /// Orbit's theme cycle (sun in light themes, moon in dark ones): click for the next theme,
-/// right-click for the previous one.
-fn theme_button(ui: &Ui, rect: Rect, v: &View<'_>, acts: &mut Vec<Act>) {
-    let icon = if v.t.dark { Icon::Moon } else { Icon::Sun };
-    let label = format!("Theme: {} (click for the next, right-click for the previous, Ctrl+T)", v.theme.label());
-    let r = icon_button(ui, rect, &label, icon, 17.0, true, v.t);
+/// right-click for the previous one. Returns the step to take.
+pub fn theme_button(ui: &Ui, rect: Rect, t: &Tokens, theme: ThemeMode) -> Option<i32> {
+    let icon = if t.dark { Icon::Moon } else { Icon::Sun };
+    let label = format!("Theme: {} (click for the next, right-click for the previous, Ctrl+T)", theme.label());
+    let r = icon_button(ui, rect, &label, icon, 17.0, true, t);
     if r.clicked() {
-        acts.push(Act::CycleTheme(1));
-    } else if r.secondary_clicked() {
-        acts.push(Act::CycleTheme(-1));
+        Some(1)
+    } else {
+        r.secondary_clicked().then_some(-1)
     }
 }

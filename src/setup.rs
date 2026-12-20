@@ -1,7 +1,8 @@
 //! Acrux: components, layouts, keymap and the background pass.
 //!
-//! The window is a row: the sidebar (`ui::sidebar`, folds to a rail with Ctrl+B), the body and
-//! the inspector (`ui::inspector`, the right sidebar; hidden in narrow windows).
+//! The window is a row: the AI sidebar (`ui::sidebar`, folds to a rail with Ctrl+Shift+B), the file
+//! sidebar (`ui::file_sidebar`), the body and the inspector (`ui::inspector`, the right sidebar;
+//! hidden in narrow windows). Manual mode (`ui::manual`) is a second layout of the same parts.
 //! The body shows the focused tab's conversation with the composer (`ui::composer`) under it,
 //! below the tab strip (`ui::tabs`). Every component shares one `ui::Shell` (Acrux's state, built on the first frame).
 //!
@@ -15,7 +16,7 @@ use std::collections::BTreeMap;
 use crate::prelude::*;
 use crate::sky::{self, World};
 use crate::orbit::core::Cmd;
-use crate::ui::{Overlay, Shell, TabKind, app_tab, chat_fold, commands, composer, conversation, editor, file_manager, files, fx, images, inspector, menus, mode::{self, Mode}, notices, sidebar, stream, tabs, terminal};
+use crate::ui::{Overlay, Shell, TabKind, app_tab, chat_fold, commands, composer, conversation, editor, file_manager, file_sidebar, files, fx, images, inspector, manual, menus, mode::{self, Mode}, notices, sidebar, stream, tabs, terminal};
 
 pub fn config() -> Config {
     let mut config = Config { layouts: layouts(), keymap: keymap(), ..Config::default() };
@@ -52,6 +53,7 @@ pub fn build_with(config: Config, shell: Shell) -> App {
     let sender = app.sender();
     let mut previous = crate::ui::shortcuts::Overrides::new();
     let mut remapped = Vec::new();
+    let mut shown_mode = None;
     let mut app = app
         .with_components(components(shell).with(app_tab::Fullscreen::NAME, fullscreen.clone()))
         .with_renderer(renderer)
@@ -73,6 +75,14 @@ pub fn build_with(config: Config, shell: Shell) -> App {
                         Ok(())
                     });
                 }
+                // The layout follows the preference (and a restored one doesn't outlive it).
+                let manual = acrux.prefs.manual_mode;
+                if shown_mode.replace(manual) != Some(manual) {
+                    sender.run(move |app| {
+                        follow_mode(app, manual);
+                        Ok(())
+                    });
+                }
                 if acrux.overlay == Overlay::None
                     && let Some(app) = acrux.focused_mut().and_then(|tab| tab.app_mut())
                 {
@@ -90,6 +100,10 @@ pub fn build_with(config: Config, shell: Shell) -> App {
                 let mut claim = false;
                 shell.with_loaded(|acrux| {
                     if acrux.overlay == Overlay::None
+                        && mode == Mode::FileSidebar
+                    {
+                        claim = acrux.file_sidebar.files.as_ref().is_some_and(|fm| fm.handles_key(key, mods));
+                    } else if acrux.overlay == Overlay::None
                         && let Some(tab) = acrux.focused()
                     {
                         // The editor's own keys come first, as do the file manager's.
@@ -134,6 +148,14 @@ pub fn build_with(config: Config, shell: Shell) -> App {
     }
     app.set_focus(Some(Name::from_static("body")));
     app
+}
+
+/// Shows the mode's layout, unless another one (an app tab's fullscreen) is up.
+fn follow_mode(app: &mut App, manual: bool) {
+    let name = |manual| Name::from_static(manual::layout(manual));
+    if app.current == name(!manual) {
+        app.current = name(manual);
+    }
 }
 
 pub fn keymap() -> Keymap {
@@ -226,6 +248,7 @@ impl RenderPass for SkyPass {
     fn after(&mut self, _scene: &mut Scene<'_>, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.shell.with_loaded(|acrux| app_tab::preserve_cursor(&ctx, &acrux.tabs));
+        crate::ui::file_drag::ghost(&ctx);
     }
 }
 
@@ -233,7 +256,8 @@ pub fn components(shell: Shell) -> Components {
     let body = Body { shell: shell.clone() };
     let inspector = inspector::Inspector { shell: shell.clone() };
     let strip = tabs::TabStrip { shell: shell.clone() };
-    Components::new().with("sidebar", sidebar::Sidebar { shell }).with("inspector", inspector).with("tabs", strip).with("body", body)
+    let files = file_sidebar::FileSidebar { shell: shell.clone() };
+    Components::new().with("sidebar", sidebar::Sidebar { shell }).with("files", files).with("inspector", inspector).with("tabs", strip).with("body", body)
 }
 
 struct Body {
@@ -517,58 +541,30 @@ impl Component for Body {
                             Vec::new()
                         };
                         for act in actions {
-                            match act {
-                                file_manager::FileAction::OpenEditor(path) => {
-                                    acrux.open_editor(Some(path), None);
-                                }
-                                file_manager::FileAction::OpenPreview(path) => acrux.open_preview(path),
-                                file_manager::FileAction::OpenExternal(path) if acrux.focused().and_then(|t| t.files()).is_some_and(|fm| fm.remote.is_some()) => {
-                                    acrux.open_on_peer(&path.to_string_lossy());
-                                }
-                                file_manager::FileAction::OpenExternal(path) => {
-                                    let p = path.to_string_lossy().into_owned();
-                                    acrux.record_recent_file(&p);
-                                    if acrux.demo.is_some() {
-                                        acrux.set_toast(format!("Opened {p} in default app"));
-                                    } else if let Err(err) = files::open("", &p) {
-                                        acrux.set_toast(err);
-                                    }
-                                }
-                                file_manager::FileAction::OpenTerminal(dir) => {
-                                    acrux.open_terminal(
-                                        Some(dir.to_string_lossy().into_owned()),
-                                        terminal::Shell::Default,
-                                    );
-                                    if let Some(term) = acrux.focused_mut().and_then(|t| t.terminal_mut()) {
-                                        term.focus_requested = true;
-                                    }
-                                }
-                                file_manager::FileAction::LinkToChat(path) => {
-                                    acrux.link_file_to_chat(&path);
-                                }
-                                file_manager::FileAction::Toast(msg) => {
-                                    acrux.set_toast(msg);
-                                }
-                            }
+                            acrux.file_action(act, false);
                         }
                         menus::show_without_agent(ui, acrux);
                     }
                 }
                 notices::show(ui, acrux, stage);
+                acrux.drop_on_body(ui, ui.max_rect());
             });
             Ok(())
     }
 }
 
+/// AI mode's row and Manual mode's (`ui::manual`): the same parts, with the AI sidebar beside the
+/// body it belongs to. Panels of no width (`panel_width`) are hidden.
 pub fn layouts() -> BTreeMap<Name, Node> {
-    let main = Node::row([
-        Node::leaf("sidebar").width(Extent::Auto),
-        Node::column([Node::leaf("tabs").height(Extent::Length(tabs::HEIGHT)), Node::leaf("body")])
-            .spacing(8.0)
-            .margin(Insets::all(12.0)),
-        Node::leaf("inspector")
-            .width(Extent::Auto)
-            .when(Condition::ALWAYS.min_width(inspector::MIN_WINDOW)),
-    ]);
-    BTreeMap::from([(Name::from_static("main"), main)])
+    let dock = |name: &'static str| Node::leaf(name).width(Extent::Auto);
+    let strip = || Node::leaf("tabs").height(Extent::Length(tabs::HEIGHT));
+    let work = |body: Node| Node::column([strip(), body]).spacing(8.0).margin(Insets::all(12.0));
+    let inspector = || dock("inspector").when(Condition::ALWAYS.min_width(inspector::MIN_WINDOW));
+    let main = Node::row([dock("sidebar"), dock("files"), work(Node::leaf("body")), inspector()]);
+    let beside = Node::row([dock("sidebar"), Node::leaf("body")]);
+    let manual = Node::row([dock("files"), work(beside), inspector()]);
+    BTreeMap::from([
+        (Name::from_static(manual::AI_LAYOUT), main),
+        (Name::from_static(manual::MANUAL_LAYOUT), manual),
+    ])
 }
