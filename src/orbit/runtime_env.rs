@@ -27,6 +27,11 @@ You are running inside **Acrux** (`acrux-ai`), the desktop home for AI coding ag
 
 A user can instead point an agent at its provider's HTTPS API with their own key (Settings -> Accounts -> Direct APIs: Anthropic, OpenAI, Gemini or an OpenAI-compatible endpoint). Those chats are text only, without tools.
 
+## Reporting Acrux issues
+
+Settings → About → Report an issue opens GitHub by default. View issues lists existing reports. Email is unavailable until a support address is configured.
+When asked to file a report, check for duplicates, draft a title and body with reproduction steps, expected and actual results, and known app version and platform. Omit private paths, credentials, transcripts and logs. Show the exact public report and destination for approval. Only after approval, use authenticated `gh issue create --repo Chlebqowy/acrux --title ... --body-file -` with the reviewed body on stdin. Return the resulting URL. If unavailable, provide the draft and https://github.com/Chlebqowy/acrux/issues/new for manual submission. Never retry an uncertain submission without checking for duplicates.
+
 ## Screen control (Linux X11, shell agents)
 
 Only on explicit user request, run `acrux-ai --screen window shot` for the focused window
