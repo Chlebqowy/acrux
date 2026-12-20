@@ -12,7 +12,7 @@ OUT=$ROOT/site/shots
 TMP=$ROOT/site/.shots
 mkdir -p "$OUT" "$TMP"
 cargo build --example screenshot
-BIN=$ROOT/target/debug/examples/screenshot
+BIN=${CARGO_TARGET_DIR:-$ROOT/target}/debug/examples/screenshot
 [ -f "$BIN.exe" ] && BIN=$BIN.exe
 
 # name demo-scenario tabs
@@ -42,8 +42,8 @@ render_embedded_app() {
 
   if [ -z "$url" ]; then
     local serve_dir="$ROOT/site"
-    if [ -d "${TMPDIR:-/tmp}/chlebqowy.github.io/orbit" ]; then
-      serve_dir="${TMPDIR:-/tmp}/chlebqowy.github.io/orbit"
+    if [ -d "${TMPDIR:-/tmp}/chlebqowy.github.io/naron" ]; then
+      serve_dir="${TMPDIR:-/tmp}/chlebqowy.github.io/naron"
     elif [ -d "$ROOT/../agy-pocket/site" ]; then
       serve_dir="$ROOT/../agy-pocket/site"
     fi
