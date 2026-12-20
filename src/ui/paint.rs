@@ -53,20 +53,22 @@ pub struct Stop {
     pub color: Color32,
 }
 
-/// A CSS `linear-gradient(<angle>, stops..)` as data (up to four stops, enough for every
-/// gradient in `theme.css`). Angle in CSS degrees: 0 = to top, 90 = to right, clockwise.
+const MAX_STOPS: usize = 5; // The busy terminal row uses a five-stop shimmer.
+
+/// A CSS `linear-gradient(<angle>, stops..)` as data.
+/// Angle in CSS degrees: 0 = to top, 90 = to right, clockwise.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gradient {
     pub angle: f32,
     len: u8,
-    stops: [Stop; 4],
+    stops: [Stop; MAX_STOPS],
 }
 
 impl Gradient {
     /// Stops with explicit positions (0..=1, ascending), like `linear-gradient(120deg, a, b 55%, c)`.
     pub fn new(angle: f32, stops: &[(f32, Color32)]) -> Self {
-        assert!((1..=4).contains(&stops.len()), "1..=4 stops");
-        let mut out = [Stop { pos: 0.0, color: T }; 4];
+        assert!((1..=MAX_STOPS).contains(&stops.len()), "1..={MAX_STOPS} stops");
+        let mut out = [Stop { pos: 0.0, color: T }; MAX_STOPS];
         for (o, (p, c)) in out.iter_mut().zip(stops) {
             *o = Stop { pos: *p, color: *c };
         }
@@ -499,4 +501,13 @@ pub fn hsl(h: f32, s: f32, l: f32) -> Color32 {
         (v.clamp(0.0, 1.0) * 255.0).round() as u8
     };
     Color32::from_rgb(ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0))
+}
+
+#[test]
+fn busy_terminal_gradient_preserves_all_five_stops() {
+    let stops = [(0.0, T), (0.35, Color32::RED), (0.5, WHITE), (0.65, Color32::BLUE), (1.0, T)];
+    let gradient = Gradient::new(90.0, &stops);
+    for (position, color) in stops {
+        assert_eq!(gradient.at(position), color);
+    }
 }
