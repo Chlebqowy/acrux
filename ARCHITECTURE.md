@@ -678,3 +678,17 @@ Settings → Agents stores runtime_note (default on) and custom_instructions (de
 engine/prompts.rs adds trimmed instructions after the optional title request on the first
 turn, after recording the original message. Linked prompts carry optional runtimeNote and
 customInstructions. Claude's system note follows the host configuration at process launch.
+
+## Linux X11 screen control
+
+The desktop entry point embeds src/screen.py and replaces itself with isolated
+/usr/bin/python3 (3.10+) for an explicit --screen invocation. Shell agents learn
+the syntax from src/orbit/runtime_env.rs. Requires /usr/bin/zenity, /usr/bin/import
+(ImageMagick), /usr/bin/xdotool and libX11. No daemon or remote protocol changes.
+Run python3 -B tests/screen.py for validation and refusal tests.
+
+Each invocation holds an abstract socket lock and requests one local decision
+through Zenity, even in auto mode. Esc can cancel during the second after approval.
+A shot prints original dimensions and a private temporary JPEG path. The caller
+must delete it. No continuous capture. X11 focus and geometry checks reduce
+accidents but cannot prevent races, synthetic approval or independent shell access.

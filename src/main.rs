@@ -20,6 +20,7 @@ usage: acrux-ai [--config <file>] [--dump-config] [--restart]
   -c, --config <file>  load a RON config file
       --dump-config    print the built-in config and exit
       --restart        ask the running Acrux to restart when idle, and exit
+      --screen           Linux X11 screen controls (run alone for usage)
   -h, --help           show this help";
 
 fn main() -> ExitCode {
@@ -31,6 +32,16 @@ fn main() -> ExitCode {
             "-h" | "--help" => {
                 println!("{HELP}");
                 return ExitCode::SUCCESS;
+            }
+            #[cfg(target_os = "linux")]
+            "--screen" => {
+                use std::os::unix::process::CommandExt;
+                let error = std::process::Command::new("/usr/bin/python3")
+                    .args(["-I", "-c", include_str!("screen.py")])
+                    .args(args)
+                    .exec();
+                eprintln!("Cannot launch screen control: {error}");
+                return ExitCode::FAILURE;
             }
             "--restart" => {
                 return match acrux::restart::request() {
