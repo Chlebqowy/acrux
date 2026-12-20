@@ -1,4 +1,4 @@
-//! About (mobile's tab): diagnostics, versions, the settings folder and where Orbit is.
+//! About (mobile's tab): diagnostics, versions, the settings folder and Naron on mobile.
 
 use egui::Ui;
 
@@ -41,6 +41,11 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, state: Option<&AppState>, t: &Tokens
                 ui.ctx().open_url(egui::OpenUrl::new_tab(&format!("mailto:{address}?subject=Acrux%20issue&body={body}")));
             }
         });
+    });
+    section(ui, Category::Web, Icon::Phone, "Naron on mobile", "Explore Naron, the Android companion for Acrux.", t, |ui| {
+        if button(ui, Btn::Secondary, None, "Visit Naron", true, t) {
+            asked = Some(Ask::OpenUrl(crate::ui::system::NARON_URL.to_owned()));
+        }
     });
     let (fps, worst) = frame_stats(ui);
     section(ui, Category::Search, Icon::Terminal, "Diagnostics", "", t, |ui| {
@@ -94,12 +99,6 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, state: Option<&AppState>, t: &Tokens
                 asked = Some(Ask::CopyFolder);
             }
         });
-    });
-    section(ui, Category::Web, Icon::Phone, "On a phone or tablet?", "Acrux is for desktops only", t, |ui| {
-        hint(ui, "Get Naron, the mobile app (Android). It can connect to this computer: see Bridges.", t);
-        if button(ui, Btn::Primary, Some(Icon::Globe), "Get Naron", true, t) {
-            asked = Some(Ask::OpenUrl(crate::ui::system::ORBIT_URL.to_owned()));
-        }
     });
     asked
 }

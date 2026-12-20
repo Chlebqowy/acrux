@@ -6,8 +6,8 @@ use std::process::Command;
 
 use crate::orbit::backend::BackendKind;
 
-/// Orbit, the mobile sibling (Acrux is desktop only).
-pub const ORBIT_URL: &str = "https://chlebqowy.github.io/orbit/";
+/// Naron, the mobile sibling (Acrux is desktop only).
+pub const NARON_URL: &str = "https://chlebqowy.github.io/naron/";
 
 /// Installing or updating an agent.
 pub fn install_command(kind: BackendKind, update: bool) -> Option<&'static str> {
