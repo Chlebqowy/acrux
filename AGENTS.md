@@ -66,5 +66,3 @@ General rules (shared with agy-pocket):
   GitHub stars, or equivalent elsewhere) over building the same feature from scratch.
 * Keep premium checks light and trust-based; no strong DRM or source-integrity checks. Premium
   functionality may be a separate proprietary extension binary.
-* Keep the `-b` version suffix until 1.0.0, including when asked for an untagged version name.
-  Update existing version tags retroactively. Remove this rule for 1.0.0 and its prereleases.

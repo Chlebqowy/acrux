@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           acrux-ai
-Version:        1.0.0~pre
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        Desktop workspace for coding agents
 License:        MIT
@@ -82,5 +82,8 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
 %{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
 
 %changelog
+* Sun Dec 20 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.0.0-1
+- Release Acrux AI 1.0.0
+
 * Sun Dec 13 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.0.0~pre-1
 - Initial OBS package for Acrux AI 1.0.0-pre

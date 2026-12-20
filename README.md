@@ -5,6 +5,8 @@
 
 Website and downloads: **https://chlebqowy.github.io/acrux/**
 
+![Acrux AI showing a streaming demo session](screenshots/release.png)
+
 > [!IMPORTANT]
 > **On a phone or tablet? Don't install this. Get [Naron](https://chlebqowy.github.io/orbit/)**, the
 > mobile app (Android only; there is no iOS version). Acrux is for desktops: Linux, macOS and
