@@ -43,6 +43,8 @@ pub struct News {
 pub struct Homes {
     pub claude_json: PathBuf,
     pub codex: PathBuf,
+    /// Who the letter is to when Claude Code knows no name.
+    pub username: String,
 }
 
 impl Homes {
@@ -50,7 +52,8 @@ impl Homes {
         let home = crate::storage::home()?;
         let claude = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.clone(), PathBuf::from);
         let codex = std::env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from);
-        Some(Self { claude_json: claude.join(".claude.json"), codex })
+        let username = ["USER", "LOGNAME", "USERNAME"].iter().find_map(|key| std::env::var(key).ok().filter(|name| !name.is_empty()));
+        Some(Self { claude_json: claude.join(".claude.json"), codex, username: username.unwrap_or_default() })
     }
 }
 
@@ -131,6 +134,7 @@ pub fn letter(homes: &Homes, version: &str, now: DateTime<Local>) -> Option<News
     let held = &flag["ifHeld"];
     let words = if held["id"].is_string() && flags.iter().any(|f| f["grantId"] == held["id"]) { &held["words"] } else { &Value::Null };
     let name = state["oauthAccount"]["displayName"].as_str().unwrap_or_default().trim();
+    let name = if name.is_empty() { homes.username.as_str() } else { name };
     let part = |key: &str| letter_text(words[key].as_str().or(flag[key].as_str()).unwrap_or_default(), name);
     let back = [part("details"), part("footer")].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n");
     Some(News {
@@ -222,7 +226,7 @@ mod tests {
     }
 
     fn homes(dir: &Path) -> Homes {
-        Homes { claude_json: dir.join(".claude.json"), codex: dir.join(".codex") }
+        Homes { claude_json: dir.join(".claude.json"), codex: dir.join(".codex"), username: String::new() }
     }
 
     #[test]
@@ -259,6 +263,9 @@ mod tests {
                 claim: "Claim your stickers".into(),
             }
         );
+        let named = Homes { username: "sam".into(), ..super::tests::homes(dir.path()) };
+        let Some(News { action: Action::Letter { front, .. }, .. }) = letter(&named, "2.1.354", now) else { panic!("no letter") };
+        assert!(front.starts_with("Dear sam,"), "the username without a Claude name");
         assert!(letter(&homes, "2.1.351", now).is_none(), "a Claude Code without /letter");
         assert!(letter(&homes, "2.1.354", at("2026-12-21T19:14:59Z")).is_none());
         assert!(letter(&homes, "2.1.354", at("2027-01-04T00:00:00Z")).is_none());
