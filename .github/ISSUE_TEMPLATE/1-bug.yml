@@ -1,0 +1,100 @@
+name: Bug report
+description: Something in Acrux is broken or behaves unexpectedly
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: Please check the [existing issues](https://github.com/Chlebqowy/acrux/issues?q=is%3Aissue) first. Issues are public. Leave out private paths, API keys, pairing links and conversation content.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the exact error message, if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |-
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Acrux version
+      description: Shown in Settings → About.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System details
+      description: OS version and architecture. On Linux, also the desktop and X11 or Wayland.
+      placeholder: Fedora 43, x86_64, KDE on Wayland
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Installer or package from the website
+        - AppImage
+        - Install script
+        - Built from source
+        - Other
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      description: If it matters.
+      options:
+        - Claude Code
+        - Codex
+        - Antigravity
+        - Kimi Code
+        - Local LLM
+        - Direct API
+      multiple: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Chat
+        - Files
+        - Editor
+        - Terminal
+        - Tabs or layout
+        - Inspector
+        - Usage
+        - Settings
+        - Bridges or pairing
+        - Themes or visuals
+        - Installation
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Settings → About → Diagnostics has the event and crash logs. Remove anything private before pasting.

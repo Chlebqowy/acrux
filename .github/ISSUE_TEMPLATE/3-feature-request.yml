@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest something new for Acrux
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Leave out private paths, API keys, pairing links and conversation content.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The problem or use case, and why it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What should Acrux do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds you use now, or other apps that do this well.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Mockups, screenshots or links.

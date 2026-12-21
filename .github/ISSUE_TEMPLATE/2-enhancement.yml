@@ -1,0 +1,45 @@
+name: Enhancement
+description: Improve something Acrux already does
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Leave out private paths, API keys, pairing links and conversation content.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Chat
+        - Files
+        - Editor
+        - Terminal
+        - Tabs or layout
+        - Inspector
+        - Usage
+        - Settings
+        - Bridges or pairing
+        - Themes or visuals
+        - Installation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: How does it work now?
+      description: And what is slow, awkward or missing about it?
+    validations:
+      required: true
+  - type: textarea
+    id: proposed
+    attributes:
+      label: How should it work instead?
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Mockups, screenshots or links.
