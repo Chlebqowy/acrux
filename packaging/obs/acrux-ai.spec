@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           acrux-ai
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Desktop workspace for coding agents
 License:        MIT
@@ -82,6 +82,10 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
 %{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
 
 %changelog
+* Mon Dec 21 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.0.1-1
+- Claude Opus 5.6, Sonnet 5.6 and Gemini Helium
+- The Claude Code letter and a fullscreen Codex Recap
+
 * Sun Dec 20 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.0.0-1
 - Release Acrux AI 1.0.0
 

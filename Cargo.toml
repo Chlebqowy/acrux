@@ -1,6 +1,6 @@
 [package]
 name = "acrux-ai"
-version = "1.0.0"
+version = "1.0.1"
 license = "MIT"
 edition = "2024"
 rust-version = "1.95"
@@ -70,6 +70,8 @@ vt100 = "0.16.2"
 # LS_COLORS parsing and path matching for the file manager tab
 lscolors = { version = "0.21", default-features = false }
 serde_yaml_ng = "0.10"
+# Codex sessions it has compressed, for the Codex Recap
+ruzstd = "0.9"
 
 # Everything Android can't have: accessibility, winit's X11/Wayland defaults and the folder
 # picker.

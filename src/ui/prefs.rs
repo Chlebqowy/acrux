@@ -105,6 +105,9 @@ pub struct Prefs {
     /// Terms of Service & safety consent keys the user has accepted (`cli:claude`, `api:anthropic`, `mode:auto`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accepted_tos: Vec<String>,
+    /// Announcements the user closed or used (`ui::news`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_news: Vec<String>,
     pub tabs: Vec<SavedTab>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parked_sessions: Vec<SavedTab>,
@@ -160,6 +163,7 @@ impl Default for Prefs {
             run_on_x11: false,
             terminal_log: false,
             accepted_tos: Vec::new(),
+            dismissed_news: Vec::new(),
             tabs: Vec::new(),
             parked_sessions: Vec::new(),
             active: 0,

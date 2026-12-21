@@ -36,6 +36,7 @@ pub use question::Picks;
 pub(super) use settings::kit::checkbox;
 pub use settings::{Report, SettingsTab, join_remote_control, open_remote_control, sign_in};
 pub use skills::toggle as toggle_skills;
+pub(crate) use settings::cli_version;
 pub(super) use workspace::open as open_workspace;
 
 /// Custom action names (keymap).
@@ -295,6 +296,12 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
     if !ui.is_enabled() {
         return;
     }
+    super::news::update(acrux);
+    if acrux.news.letter.is_some() || acrux.news.recap.is_some() {
+        // The letter or recap lies over everything and reads its own keys.
+        acrux.focus_composer = false;
+        return;
+    }
     if acrux.menus.auto_mode_prompt.is_some() {
         acrux.focus_composer = false;
         if take(ui, Key::Escape) {
@@ -466,6 +473,8 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
         settings::execute_tos_action(&ctx, acrux, action);
     }
     tos_modal::show_auto_mode_modal(&ctx, acrux, &env);
+    super::news::show_letter(&ctx, acrux);
+    super::news::show_recap(&ctx, acrux);
     workspace::show(ui, acrux, &state.workspaces, &env);
     toast::show(&ctx, acrux, &env, (area.center().x, composer_top));
     cmds
@@ -487,6 +496,8 @@ pub fn show_without_agent(ui: &Ui, acrux: &mut Acrux) {
         settings::execute_tos_action(&ctx, acrux, action);
     }
     tos_modal::show_auto_mode_modal(&ctx, acrux, &env);
+    super::news::show_letter(&ctx, acrux);
+    super::news::show_recap(&ctx, acrux);
     toast::show(&ctx, acrux, &env, (ui.max_rect().center().x, ui.max_rect().bottom()));
 }
 

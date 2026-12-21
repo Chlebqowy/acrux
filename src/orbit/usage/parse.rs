@@ -17,6 +17,7 @@ pub fn model_quota_weight(model: &str) -> f64 {
         || m.contains("mini")
         || m.contains("lite")
         || m.contains("hydrogen")
+        || m.contains("helium")
     {
         return 0.35;
     }
@@ -403,6 +404,7 @@ mod tests {
     fn model_weights_and_weighted_tokens_match_bridge() {
         assert_eq!(model_quota_weight("claude-opus-4-6"), 3.5);
         assert_eq!(model_quota_weight("gemini-4-hydrogen"), 0.35);
+        assert_eq!(model_quota_weight("gemini-helium-xhigh"), 0.35);
         assert_eq!(model_quota_weight("claude-sonnet-4-6"), 1.0);
         assert_eq!(weighted_tokens(1000, 200, 400, 1000, "sonnet"), 2600);
     }

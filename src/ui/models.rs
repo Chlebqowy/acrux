@@ -80,7 +80,10 @@ fn variant<'a>(id: &'a str, label: &'a str) -> Option<(&'a str, &'a str, String)
     let effort: String =
         effort.trim().to_ascii_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
     let suffix = format!("-{effort}");
-    if effort.is_empty() || id.len() <= suffix.len() || !id.to_ascii_lowercase().ends_with(&suffix)
+    // Only real effort levels: agy also names "Orchestrator (Neon)" (`...-orchestrator-neon`).
+    if !EFFORT_ORDER.contains(&effort.as_str())
+        || id.len() <= suffix.len()
+        || !id.to_ascii_lowercase().ends_with(&suffix)
     {
         return None;
     }
@@ -327,10 +330,10 @@ mod tests {
     #[test]
     fn default_models_are_up_to_date() {
         assert_eq!(AGY_DEFAULT_MODEL, "gemini-4-neon");
-        assert_eq!(AGY_MODELS[0], ("gemini-4-neon", "Gemini 4 Neon"));
-        assert_eq!(CLAUDE_DEFAULT_MODEL, "claude-sonnet-5-5");
-        assert_eq!(CLAUDE_MODELS[0], ("claude-sonnet-5-5", "Sonnet (latest)"));
-        assert_eq!(claude_default_models()[0].id, "claude-sonnet-5-5");
+        assert_eq!(AGY_MODELS[0], ("gemini-4-neon", "Gemini Neon"));
+        assert_eq!(CLAUDE_DEFAULT_MODEL, "claude-sonnet-5-6");
+        assert_eq!(CLAUDE_MODELS[0], ("claude-sonnet-5-6", "Sonnet (latest)"));
+        assert_eq!(claude_default_models()[0].id, "claude-sonnet-5-6");
 
         let state = AppState::new(".".into(), AppConfig::default());
         assert_eq!(state.current_model, "gemini-4-neon");
@@ -341,7 +344,7 @@ mod tests {
         assert_eq!(agy_pairs, expected_agy);
 
         let cfg = AppConfig::default();
-        assert_eq!(agent_caption(&cfg, None, BackendKind::Agy), "Gemini 4 Neon");
+        assert_eq!(agent_caption(&cfg, None, BackendKind::Agy), "Gemini Neon");
         assert_eq!(agent_caption(&cfg, None, BackendKind::Codex), "Codex default");
         assert_eq!(agent_caption(&cfg, None, BackendKind::Claude), "Sonnet");
     }
@@ -360,9 +363,9 @@ mod tests {
 
     #[test]
     fn agy_fallback_models_are_gemini_4_and_ignore_legacy_config() {
-        assert_eq!(AGY_MODELS[0], ("gemini-4-neon", "Gemini 4 Neon"));
-        assert_eq!(AGY_MODELS[1], ("gemini-4-carbon", "Gemini 4 Carbon"));
-        assert_eq!(AGY_MODELS[2], ("gemini-4-hydrogen", "Gemini 4 Hydrogen"));
+        assert_eq!(AGY_MODELS[0], ("gemini-4-neon", "Gemini Neon"));
+        assert_eq!(AGY_MODELS[1], ("gemini-4-carbon", "Gemini Carbon"));
+        assert_eq!(AGY_MODELS[2], ("gemini-helium", "Gemini Helium"));
         for &(id, _) in AGY_MODELS {
             assert!(
                 !crate::orbit::backend::is_legacy_agy_model(id),
@@ -372,14 +375,14 @@ mod tests {
 
         let mut legacy_cfg = AppConfig::default();
         legacy_cfg.default_models.insert("agy".into(), "gemini-2.5-pro".into());
-        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Agy), "Gemini 4 Neon");
+        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Agy), "Gemini Neon");
         legacy_cfg.default_models.insert("agy".into(), "gemini-3-flash".into());
-        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Agy), "Gemini 4 Neon");
+        assert_eq!(agent_caption(&legacy_cfg, None, BackendKind::Agy), "Gemini Neon");
 
         let live = vec![
-            ModelOption { id: "gemini-4-carbon-low".into(), name: "Gemini 4 Carbon (Low)".into(), ..Default::default() },
-            ModelOption { id: "gemini-4-carbon-medium".into(), name: "Gemini 4 Carbon (Medium)".into(), ..Default::default() },
-            ModelOption { id: "gemini-4-carbon-high".into(), name: "Gemini 4 Carbon (High)".into(), ..Default::default() },
+            ModelOption { id: "gemini-4-carbon-low".into(), name: "Gemini Carbon (Low)".into(), ..Default::default() },
+            ModelOption { id: "gemini-4-carbon-medium".into(), name: "Gemini Carbon (Medium)".into(), ..Default::default() },
+            ModelOption { id: "gemini-4-carbon-high".into(), name: "Gemini Carbon (High)".into(), ..Default::default() },
         ];
         assert_eq!(
             crate::orbit::backend::resolve_live_model_id(&live, "gemini-4-carbon", "high"),
@@ -389,6 +392,31 @@ mod tests {
             crate::orbit::backend::resolve_live_model_id(&live, "gemini-4-carbon", "max"),
             "gemini-4-carbon-medium"
         );
+    }
+
+    #[test]
+    fn agys_current_list_groups_like_its_own_picker() {
+        let mut state = AppState::new(".".into(), AppConfig::default());
+        state.connection = ConnectionState::Connected;
+        state.session_id = Some("agy-live".into());
+        state.current_model = "gemini-helium-xhigh".into();
+        state.models = [
+            ("gemini-4-neon-high", "Gemini Neon (High)"),
+            ("gemini-4-neon-xhigh", "Gemini Neon (XHigh)"),
+            ("gemini-helium-low", "Gemini Helium (Low)"),
+            ("gemini-helium-high", "Gemini Helium (High)"),
+            ("gemini-helium-xhigh", "Gemini Helium (XHigh)"),
+            ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+            ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+        ]
+        .map(|(id, name)| ModelOption { id: id.into(), name: name.into(), ..Default::default() })
+        .to_vec();
+        let rows = model_options(&state);
+        let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(labels, ["Gemini Neon", "Gemini Helium", "Orchestrator (Neon)", "Orchestrator (Carbon)"]);
+        assert!(rows[1].active);
+        let efforts: Vec<_> = effort_options(&state).into_iter().map(|e| e.id).collect();
+        assert_eq!(efforts, ["low", "high", "xhigh"]);
     }
 
     #[test]
@@ -415,9 +443,9 @@ mod tests {
 
     #[test]
     fn claude_aliases_resolve_to_latest_and_catalog_lists_all_available() {
-        assert_eq!(resolve_claude_model("opus"), "claude-opus-5-5");
-        assert_eq!(resolve_claude_model("claude-opus"), "claude-opus-5-5");
-        assert_eq!(resolve_claude_model("Sonnet"), "claude-sonnet-5-5");
+        assert_eq!(resolve_claude_model("opus"), "claude-opus-5-6");
+        assert_eq!(resolve_claude_model("claude-opus"), "claude-opus-5-6");
+        assert_eq!(resolve_claude_model("Sonnet"), "claude-sonnet-5-6");
         assert_eq!(resolve_claude_model("haiku"), "claude-haiku-5-5");
         assert_eq!(resolve_claude_model("fable"), "claude-fable-5-2");
         assert_eq!(resolve_claude_model("mythos"), "claude-mythos-5-2");
@@ -426,6 +454,8 @@ mod tests {
 
         let defaults = claude_default_models();
         for expected in [
+            "claude-sonnet-5-6",
+            "claude-opus-5-6",
             "claude-sonnet-5-5",
             "claude-opus-5-5",
             "claude-haiku-5-5",
@@ -445,8 +475,8 @@ mod tests {
             assert!(CLAUDE_MODELS.iter().any(|&(id, _)| id == expected), "missing CLAUDE_MODELS entry {expected}");
         }
 
-        let opus55 = defaults.iter().find(|m| m.id == "claude-opus-5-5").unwrap();
-        assert_eq!(opus55.efforts, ["low", "medium", "high", "xhigh", "max"]);
+        let opus = defaults.iter().find(|m| m.id == "claude-opus-5-6").unwrap();
+        assert_eq!(opus.efforts, ["low", "medium", "high", "xhigh", "max"]);
 
         let mut alias_cfg = AppConfig::default();
         alias_cfg.default_models.insert("claude".into(), "opus".into());

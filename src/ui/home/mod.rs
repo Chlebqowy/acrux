@@ -16,7 +16,7 @@ use crate::ui::paint::{Gradient, fade, gradient_rect};
 use crate::ui::style::Tokens;
 use crate::ui::tool::{self, Category};
 use crate::ui::typography::{HERO, ITEM, TEXT, TEXT_BOLD};
-use crate::ui::{callout, stream, widgets};
+use crate::ui::{callout, news, stream, widgets};
 
 /// Title, prompt sent on click, tone and icon.
 const SUGGESTIONS: [(&str, &str, Category, Icon); 4] = [
@@ -52,6 +52,8 @@ const GAP: f32 = 8.0;
 /// Draw the home screen into the (empty) conversation column. Returns commands for clicks.
 pub fn show(ui: &mut Ui, s: &AppState, t: &Tokens) -> Vec<Cmd> {
     let mut cmds = Vec::new();
+    let clock = Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx()));
+    ui.vertical_centered(|ui| news::show_card(ui, s, t, clock));
     // The viewport left below the cursor (inside the scroll area's row `available_height` is one line).
     let avail_h = ui.clip_rect().bottom() - ui.cursor().top();
     let compact = avail_h < 240.0;
@@ -74,8 +76,6 @@ pub fn show(ui: &mut Ui, s: &AppState, t: &Tokens) -> Vec<Cmd> {
         196.0
     };
     ui.add_space(if compact { 4.0 } else { ((avail_h - size - extra) * 0.36).max(8.0) });
-    let clock = Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx()));
-
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = if compact { 6.0 } else { 12.0 };
         let (scene, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());

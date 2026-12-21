@@ -129,7 +129,7 @@ impl Shell {
 }
 
 /// The agent's CLI on the PATH; a Windows `.cmd` shim runs through `cmd.exe`.
-fn agent_program(agent: BackendKind) -> Option<(String, Vec<String>)> {
+pub(crate) fn agent_program(agent: BackendKind) -> Option<(String, Vec<String>)> {
     let bin = match agent {
         BackendKind::Agy => "agy",
         BackendKind::Claude => "claude",

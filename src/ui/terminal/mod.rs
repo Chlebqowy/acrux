@@ -11,6 +11,7 @@ pub mod view;
 mod wrap;
 
 pub use pty::Shell;
+pub(crate) use pty::agent_program;
 pub use view::show;
 
 use std::fmt::Write as _;

@@ -62,6 +62,8 @@ pub enum Run {
     /// Grows the sidebar's session list by this share (negative: the command list).
     Split(f32),
     Usage,
+    Letter,
+    Recap,
     Editor,
     Hex,
     Restart(super::restart::Request),
@@ -252,6 +254,8 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Next theme", "/theme", "ctrl+t", Run::Theme(1)),
     cmd(GLOBAL, "Previous theme", "/theme prev", "ctrl+shift+t", Run::Theme(-1)),
     cmd(GLOBAL, "Usage", "/usage", "f3", Run::Usage),
+    cmd(GLOBAL, "Open the letter from the Claude Code team", "/letter", "", Run::Letter),
+    cmd(GLOBAL, "Watch your Codex Recap", "/recap", "", Run::Recap),
     cmd(GLOBAL, "New tab", "/new-tab", "ctrl+shift+n", Run::Tab),
     cmd(GLOBAL, "New editor tab", "/editor", "f4", Run::Editor),
     cmd(GLOBAL, "New hex editor tab", "/hex", "", Run::Hex),
@@ -944,6 +948,8 @@ fn run(acrux: &mut Acrux, run: Run) {
             sidebar::apply(acrux, sidebar::Act::SetSplit(split), &ctx);
         }
         Run::Usage => acrux.open_usage(&ctx),
+        Run::Letter => super::news::open_letter(acrux),
+        Run::Recap => super::news::open_recap(acrux),
         Run::Editor => acrux.open_editor(None, None),
         Run::Hex => acrux.open_editor_as(None, None, true),
         Run::Pwd => {

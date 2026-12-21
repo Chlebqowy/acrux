@@ -216,6 +216,8 @@ const MONO_400: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular
 const MONO_700: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf");
 /// Nerd Font symbols (v3.4.0): prompt capsules and icons in the terminal, as in Orbit.
 const NERD_SYMBOLS: &[u8] = include_bytes!("../../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
+/// Caveat Medium, Latin and Cyrillic: the handwriting of `letter.rs`.
+const CAVEAT_500: &[u8] = include_bytes!("../../assets/fonts/Caveat-Medium.ttf");
 const NOTO_EMOJI: &[u8] = include_bytes!("../../assets/fonts/NotoEmoji.ttf");
 
 /// Builds the font definitions. `system`: the computer's UI font ([`crate::ui::system::font`]),
@@ -246,6 +248,7 @@ pub fn definitions_with_custom(custom: super::font_sets::LoadedFontSet) -> FontD
     };
     add("noto_emoji", FontData::from_static(NOTO_EMOJI));
     add("nerd_symbols", FontData::from_static(NERD_SYMBOLS));
+    add("caveat-500", FontData::from_static(CAVEAT_500));
     // Acrux: glyphs none of the bundled faces have (arrows, shapes) come from Windows.
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_owned());
     let symbols = std::fs::read(format!(r"{windir}\Fonts\seguisym.ttf")).ok().map(|b| add("symbols", FontData::from_owned(b)));
@@ -302,6 +305,8 @@ pub fn definitions_with_custom(custom: super::font_sets::LoadedFontSet) -> FontD
     }
     let sans = defs.families[&FontFamily::Name(family_name(Family::Sans, Weight::W400).into())].clone();
     let mono = defs.families[&FontFamily::Name(family_name(Family::Mono, Weight::W400).into())].clone();
+    let hand = std::iter::once("caveat-500".to_owned()).chain(sans.iter().cloned()).collect();
+    defs.families.insert(FontFamily::Name(super::letter::HAND.into()), hand);
     defs.families.insert(FontFamily::Proportional, sans);
     defs.families.insert(FontFamily::Monospace, mono);
     defs

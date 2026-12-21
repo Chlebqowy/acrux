@@ -495,12 +495,12 @@ fn link_peer(state: &mut AppState) {
         "agyAvailable": true, "claudeAvailable": true, "codexAvailable": false, "localAvailable": false,
         "workspaceRoot": "/home/sam/projects",
         "availableModelsByBackend": { "claude": [
-            { "id": "claude-opus-5-5", "name": "Opus 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"] },
-            { "id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "efforts": ["low", "medium", "high"] },
+            { "id": "claude-opus-5-6", "name": "Opus 5.6", "efforts": ["low", "medium", "high", "xhigh", "max"] },
+            { "id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "efforts": ["low", "medium", "high"] },
         ] },
         "sessions": [{
             "id": "peer-weather", "backend": "claude", "title": "Calibrate the rain gauge",
-            "cwd": "/home/sam/projects/weather-station", "mode": "plan", "model": "claude-opus-5-5",
+            "cwd": "/home/sam/projects/weather-station", "mode": "plan", "model": "claude-opus-5-6",
             "effort": "xhigh", "updatedAt": 1
         }]
     });
