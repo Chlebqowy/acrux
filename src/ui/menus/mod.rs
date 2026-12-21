@@ -296,8 +296,8 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
         return;
     }
     super::news::update(acrux);
-    if acrux.news.letter.is_some() {
-        // The letter lies over everything and reads its own keys.
+    if acrux.news.letter.is_some() || acrux.news.recap.is_some() {
+        // The letter or recap lies over everything and reads its own keys.
         acrux.focus_composer = false;
         return;
     }
@@ -473,6 +473,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     }
     tos_modal::show_auto_mode_modal(&ctx, acrux, &env);
     super::news::show_letter(&ctx, acrux);
+    super::news::show_recap(&ctx, acrux);
     workspace::show(ui, acrux, &state.workspaces, &env);
     toast::show(&ctx, acrux, &env, (area.center().x, composer_top));
     cmds
@@ -495,6 +496,7 @@ pub fn show_without_agent(ui: &Ui, acrux: &mut Acrux) {
     }
     tos_modal::show_auto_mode_modal(&ctx, acrux, &env);
     super::news::show_letter(&ctx, acrux);
+    super::news::show_recap(&ctx, acrux);
     toast::show(&ctx, acrux, &env, (ui.max_rect().center().x, ui.max_rect().bottom()));
 }
 

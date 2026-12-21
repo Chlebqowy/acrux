@@ -1,17 +1,20 @@
 //! What the agents' CLIs announce, as a card on the matching agent's home screen, like the line
-//! the CLI shows at start: the Claude Code letter (`letter.rs` shows it), the Codex Recap (it
-//! plays in Codex's own TUI) and a new Gemini model. Closing a card or using it keeps it away;
+//! the CLI shows at start: the Claude Code letter (`letter.rs` shows it), the Codex Recap
+//! (`recap.rs` plays it) and a new Gemini model. Closing a card or using it keeps it away;
 //! `/letter` and `/recap` work regardless. Copied from Naron's `news.rs`.
 
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use chrono::Datelike;
 use egui::{Rect, Sense, Ui, vec2};
 
 use super::callout::{self, Callout};
 use super::fx::{Effects, Fx};
 use super::icons::Icon;
 use super::letter::{LetterAct, LetterText, LetterView, Motion};
+use super::recap::{self, RecapView, Stats};
 use super::style::Tokens;
 use super::{Acrux, terminal, widgets};
 use crate::orbit::acp::ModelOption;
@@ -34,6 +37,16 @@ struct Found {
 pub struct NewsState {
     found: Arc<Mutex<Found>>,
     pub letter: Option<LetterView>,
+    pub recap: Option<Recap>,
+}
+
+/// The playing recap.
+pub struct Recap {
+    view: RecapView,
+    /// Its totals, once they are counted.
+    stats: Receiver<Result<Stats, String>>,
+    /// The window was fullscreen before.
+    fullscreen: bool,
 }
 
 fn lock(found: &Mutex<Found>) -> std::sync::MutexGuard<'_, Found> {
@@ -177,10 +190,58 @@ pub fn open_letter(acrux: &mut Acrux) {
     }
 }
 
-/// `/recap`: Codex's own TUI, whose start screen offers the recap.
+/// `/recap`: the year in Codex, counted from this computer's sessions and played over the whole
+/// screen.
 pub fn open_recap(acrux: &mut Acrux) {
-    acrux.open_terminal(None, terminal::Shell::Agent(BackendKind::Codex));
-    acrux.set_toast("Choose Watch now, or type /usage for the recap later");
+    let ctx = acrux.ctx.clone();
+    let (send, stats) = channel();
+    let demo = acrux.demo.is_some();
+    let view = if demo { RecapView::demo(std::env::var("ACRUX_DEMO_RECAP").ok().and_then(|t| t.parse().ok())) } else { RecapView::default() };
+    if !demo {
+        let done = ctx.clone();
+        let count = move || {
+            // In January, the year that just ended.
+            let now = chrono::Local::now();
+            let year = now.year() - i32::from(now.month() == 1);
+            let found = Homes::find().and_then(|homes| crate::orbit::recap::stats(&homes.codex, year, now.to_utc()));
+            let why = "Your recap needs 5 prompts in 3 conversations on 2 days with Codex on this computer.";
+            let _ = send.send(found.ok_or_else(|| why.to_owned()));
+            done.request_repaint();
+        };
+        // A thread that can't start drops `send`, which the view reports.
+        let _ = std::thread::Builder::new().name("acrux-recap".into()).spawn(count);
+    }
+    let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+    if !fullscreen {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+    }
+    acrux.news.recap = Some(Recap { view, stats, fullscreen });
+    ctx.request_repaint();
+}
+
+/// The playing recap, over everything.
+pub fn show_recap(ctx: &egui::Context, acrux: &mut Acrux) {
+    let Some(mut recap) = acrux.news.recap.take() else { return };
+    acrux.focus_composer = false;
+    if recap.view.is_waiting() {
+        match recap.stats.try_recv() {
+            Ok(stats) => recap.view.set(stats),
+            Err(TryRecvError::Disconnected) => recap.view.set(Err("The Codex sessions could not be read.".into())),
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+    let motion = match Fx::mode(ctx) {
+        Effects::Full => recap::Motion::Full,
+        Effects::Fast => recap::Motion::Calm,
+        Effects::None => recap::Motion::Still,
+    };
+    let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let screen = ctx.content_rect();
+    if !escape && recap.view.show(ctx, screen, screen, motion) {
+        acrux.news.recap = Some(recap);
+    } else if !recap.fullscreen {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+    }
 }
 
 /// The card of the home screen of `state`'s agent.

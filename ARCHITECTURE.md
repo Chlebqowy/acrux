@@ -468,6 +468,11 @@ src/orbit/news.rs   what Claude Code and Codex announce, read from their own fil
                     the team letter and the Codex Recap; also the Gemini Helium card from agy's model list
 src/ui/news.rs      those as one card on the home screen (`Prefs::dismissed_news`), `/letter` and `/recap`
 src/ui/letter.rs    the drawn, animated letter; identical to Naron's `android-egui/src/letter.rs`
+src/orbit/recap.rs  the year's Codex totals for the recap, counted from the Codex sessions with Codex's own
+                    rules (Naron's `bridge/recap.mjs`)
+src/ui/recap.rs     plays them fullscreen; `recap/ocean.rs` paints Codex's scenes (ported, Apache-2.0) at
+                    screen resolution on a worker thread, with fewer pixels when that takes too long.
+                    Both identical to Naron's. Screenshots: `ACRUX_DEMO_RECAP=<seconds into the film>`
 src/ui/home/        a fresh agent's home screen (mobile `empty_chat`): mod (name, model pill,
                     suggestion pills that send their prompt, "needs setup" card with the install
                     hint and Check again = `Cmd::DetectAgents`), planet (mobile's `planet.rs`;

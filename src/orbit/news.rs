@@ -21,7 +21,7 @@ const TEXT_MAX: usize = 4000;
 pub enum Action {
     /// The letter's front, back and the label for what is attached.
     Letter { front: String, back: String, claim: String },
-    /// Codex's own TUI plays it.
+    /// The year in Codex, played by `ui/recap.rs`.
     Recap,
     /// Use this model.
     Model(&'static str),

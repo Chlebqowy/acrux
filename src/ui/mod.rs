@@ -32,6 +32,7 @@ pub mod menus;
 pub mod mode;
 mod models;
 pub mod news;
+pub mod recap;
 pub mod notices;
 pub mod pace;
 pub mod paint;

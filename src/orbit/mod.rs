@@ -26,6 +26,7 @@ pub mod local_coder;
 mod message_breaks;
 pub mod modes;
 pub mod news;
+pub mod recap;
 pub mod notify;
 pub mod question;
 pub mod remote;
