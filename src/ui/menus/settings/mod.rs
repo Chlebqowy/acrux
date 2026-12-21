@@ -22,6 +22,7 @@ mod look;
 mod search;
 mod sync;
 mod versions;
+pub(crate) use versions::probe as cli_version;
 
 use egui::emath::TSTransform;
 use egui::{Context, Id, Key, Modifiers, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};

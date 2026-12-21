@@ -464,6 +464,10 @@ src/ui/attachments.rs  images of a tab's draft (mobile's `attachments.rs`): the 
 src/ui/conversation/ conversation mode: mod (parts, the cursor `Reading`, folding), keys (move,
                     fold, copy, select text in a read-only field), panel (skills used and files
                     changed, per turn / tool call or whole; `/changes`), touched (finds them)
+src/orbit/news.rs   what Claude Code and Codex announce, read from their own files (Naron's `bridge/news.mjs`):
+                    the team letter and the Codex Recap; also the Gemini Helium card from agy's model list
+src/ui/news.rs      those as one card on the home screen (`Prefs::dismissed_news`), `/letter` and `/recap`
+src/ui/letter.rs    the drawn, animated letter; identical to Naron's `android-egui/src/letter.rs`
 src/ui/home/        a fresh agent's home screen (mobile `empty_chat`): mod (name, model pill,
                     suggestion pills that send their prompt, "needs setup" card with the install
                     hint and Check again = `Cmd::DetectAgents`), planet (mobile's `planet.rs`;

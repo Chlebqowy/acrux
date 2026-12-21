@@ -91,7 +91,7 @@ pub fn price(model: &str, prompt_tokens: u64) -> Option<Price> {
     let g = |input, output, read| p(input, output, 0.0, 0.0, read);
     let has = |prefix: &str| m.starts_with(prefix);
     // Claude models
-    if has("claude-opus-5-5") {
+    if has("claude-opus-5-6") || has("claude-opus-5-5") {
         p(4.0, 20.0, 5.0, 8.0, 0.20)
     } else if has("claude-fable-5-2") || has("claude-mythos-5-2") {
         p(8.0, 40.0, 10.0, 16.0, 0.20)
@@ -99,7 +99,7 @@ pub fn price(model: &str, prompt_tokens: u64) -> Option<Price> {
         p(10.0, 50.0, 12.5, 20.0, 0.25)
     } else if has("claude-fable-5") || has("claude-mythos-5") {
         p(10.0, 50.0, 12.5, 20.0, 1.0)
-    } else if has("claude-sonnet-5-5") {
+    } else if has("claude-sonnet-5-6") || has("claude-sonnet-5-5") {
         p(2.0, 10.0, 2.5, 4.0, 0.10)
     } else if has("claude-sonnet-5") {
         p(2.0, 10.0, 2.5, 4.0, 0.20)
@@ -136,7 +136,7 @@ pub fn price(model: &str, prompt_tokens: u64) -> Option<Price> {
         g(2.0, 10.0, 0.10)
     } else if has("gemini-4-neon") {
         g(3.0, 15.0, 0.15)
-    } else if has("gemini-4-hydrogen") {
+    } else if has("gemini-4-hydrogen") || has("gemini-helium") {
         g(1.5, 7.5, 0.075)
     } else if has("gemini-3.8-flash")
         || has("gemini-3-8-flash")

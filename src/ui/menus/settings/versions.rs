@@ -65,7 +65,7 @@ pub fn refresh(ctx: &egui::Context) {
     }
 }
 
-fn probe(bin: &str) -> Option<String> {
+pub(crate) fn probe(bin: &str) -> Option<String> {
     let path = crate::orbit::agents::find_on_path(bin)?;
     let mut cmd = Command::new(path);
     cmd.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());

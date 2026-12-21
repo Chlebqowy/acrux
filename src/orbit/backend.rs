@@ -692,9 +692,10 @@ pub const AGY_DEFAULT_MODEL: &str = "gemini-4-neon";
 
 /// Supported Antigravity models shown when `agy` has not loaded its live model list yet.
 pub const AGY_MODELS: &[(&str, &str)] = &[
-    ("gemini-4-neon", "Gemini 4 Neon"),
-    ("gemini-4-carbon", "Gemini 4 Carbon"),
-    ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+    ("gemini-4-neon", "Gemini Neon"),
+    ("gemini-4-carbon", "Gemini Carbon"),
+    ("gemini-helium", "Gemini Helium"),
+    ("gemini-4-hydrogen", "Gemini Hydrogen"),
     ("claude-opus-5-5", "Claude Opus 5.5"),
     ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
 ];
@@ -703,6 +704,7 @@ pub const AGY_MODELS: &[(&str, &str)] = &[
 pub const AGY_MODEL_IDS: &[&str] = &[
     "gemini-4-neon",
     "gemini-4-carbon",
+    "gemini-helium",
     "gemini-4-hydrogen",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
@@ -756,9 +758,9 @@ pub fn agy_default_models() -> Vec<ModelOption> {
         .collect()
 }
 
-/// Default Claude Code model id (`"claude-sonnet-5-5"`), matching Orbit mobile
+/// Default Claude Code model id (`"claude-sonnet-5-6"`), matching Orbit mobile
 /// (`agy-pocket/bridge/server.mjs` and `android-egui/src/composer.rs`).
-pub const CLAUDE_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+pub const CLAUDE_DEFAULT_MODEL: &str = "claude-sonnet-5-6";
 
 const CLAUDE_EFFORTS_5: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_EFFORTS_46: &[&str] = &["low", "medium", "high", "max"];
@@ -775,11 +777,13 @@ struct ClaudeModelSpec {
 /// `CLAUDE_CURRENT_MODELS` + `CLAUDE_OLDER_MODELS`). Explicit IDs avoid older CLI builds resolving
 /// bare aliases (such as `opus`) to older versions like Opus 4.8.
 const CLAUDE_MODEL_SPECS: &[ClaudeModelSpec] = &[
-    ClaudeModelSpec { id: "claude-sonnet-5-5", name: "Sonnet (latest)", description: "Sonnet 5.5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
-    ClaudeModelSpec { id: "claude-opus-5-5", name: "Opus (latest)", description: "Opus 5.5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-sonnet-5-6", name: "Sonnet (latest)", description: "Sonnet 5.6", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-5-6", name: "Opus (latest)", description: "Opus 5.6", restricted: false, efforts: CLAUDE_EFFORTS_5 },
     ClaudeModelSpec { id: "claude-haiku-5-5", name: "Haiku (latest)", description: "Haiku 5.5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
     ClaudeModelSpec { id: "claude-fable-5-2", name: "Fable (latest, requires usage credits)", description: "Fable 5.2 · requires usage credits", restricted: false, efforts: CLAUDE_EFFORTS_5 },
     ClaudeModelSpec { id: "claude-mythos-5-2", name: "Mythos (latest, verified organizations only)", description: "Mythos 5.2 · verified organizations only", restricted: true, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-opus-5-5", name: "Opus 5.5", description: "Opus 5.5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
+    ClaudeModelSpec { id: "claude-sonnet-5-5", name: "Sonnet 5.5", description: "Sonnet 5.5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
     ClaudeModelSpec { id: "claude-fable-5-1", name: "Fable 5.1", description: "Fable 5.1", restricted: false, efforts: CLAUDE_EFFORTS_5 },
     ClaudeModelSpec { id: "claude-fable-5", name: "Fable 5", description: "Fable 5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
     ClaudeModelSpec { id: "claude-opus-5", name: "Opus 5", description: "Opus 5", restricted: false, efforts: CLAUDE_EFFORTS_5 },
@@ -793,11 +797,13 @@ const CLAUDE_MODEL_SPECS: &[ClaudeModelSpec] = &[
 
 /// Supported Claude Code models (id, display label), matching Orbit mobile.
 pub const CLAUDE_MODELS: &[(&str, &str)] = &[
-    ("claude-sonnet-5-5", "Sonnet (latest)"),
-    ("claude-opus-5-5", "Opus (latest)"),
+    ("claude-sonnet-5-6", "Sonnet (latest)"),
+    ("claude-opus-5-6", "Opus (latest)"),
     ("claude-haiku-5-5", "Haiku (latest)"),
     ("claude-fable-5-2", "Fable (latest, requires usage credits)"),
     ("claude-mythos-5-2", "Mythos (latest, verified organizations only)"),
+    ("claude-opus-5-5", "Opus 5.5"),
+    ("claude-sonnet-5-5", "Sonnet 5.5"),
     ("claude-fable-5-1", "Fable 5.1"),
     ("claude-fable-5", "Fable 5"),
     ("claude-opus-5", "Opus 5"),
@@ -811,11 +817,13 @@ pub const CLAUDE_MODELS: &[(&str, &str)] = &[
 
 /// Model ids matching [`CLAUDE_MODELS`], for settings pickers and cycling.
 pub const CLAUDE_MODEL_IDS: &[&str] = &[
-    "claude-sonnet-5-5",
-    "claude-opus-5-5",
+    "claude-sonnet-5-6",
+    "claude-opus-5-6",
     "claude-haiku-5-5",
     "claude-fable-5-2",
     "claude-mythos-5-2",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
     "claude-fable-5-1",
     "claude-fable-5",
     "claude-opus-5",
@@ -835,8 +843,8 @@ pub fn resolve_claude_model(model: &str) -> &str {
     let lower = trimmed.to_ascii_lowercase();
     let family = lower.strip_prefix("claude-").unwrap_or(&lower);
     match family {
-        "sonnet" => "claude-sonnet-5-5",
-        "opus" => "claude-opus-5-5",
+        "sonnet" => "claude-sonnet-5-6",
+        "opus" => "claude-opus-5-6",
         "haiku" => "claude-haiku-5-5",
         "fable" => "claude-fable-5-2",
         "mythos" => "claude-mythos-5-2",

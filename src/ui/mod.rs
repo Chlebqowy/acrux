@@ -25,11 +25,13 @@ pub mod home;
 pub mod icons;
 pub mod images;
 pub mod inspector;
+pub mod letter;
 pub mod look;
 pub mod markdown;
 pub mod menus;
 pub mod mode;
 mod models;
+pub mod news;
 pub mod notices;
 pub mod pace;
 pub mod paint;
@@ -426,6 +428,8 @@ pub struct Acrux {
     last_engine_toast: Option<std::time::Instant>,
     /// Notification cards for agents in other tabs (`notices`).
     pub notices: notices::Notices,
+    /// The CLIs' announcements and the open letter (`news`).
+    pub news: news::NewsState,
     /// Usage warning / limit banner above the composer (Orbit mobile `.usage-notice`).
     pub usage_notice: usage::UsageNoticeState,
     pub now: f64,
@@ -531,6 +535,7 @@ impl Acrux {
             toast: None,
             last_engine_toast: None,
             notices: notices::Notices::default(),
+            news: news::NewsState::default(),
             usage_notice: usage::UsageNoticeState::default(),
             now: 0.0,
             next_id: 1,
@@ -911,6 +916,12 @@ impl Acrux {
     pub fn open_terminal(&mut self, cwd: Option<String>, shell: terminal::Shell) {
         let Some(place) = self.place() else { return };
         self.add_terminal(place, cwd, shell, None, None);
+    }
+
+    /// A program in a local terminal tab of its own, in the active tab's folder.
+    pub(crate) fn open_terminal_running(&mut self, launch: apphost::Launch, title: &str) {
+        let local = self.active_state().filter(|s| !s.remote_peer).map(|s| s.cwd.clone());
+        self.add_terminal(None, local, terminal::Shell::Default, Some(launch), Some(title.to_owned()));
     }
 
     /// The linked computer the focused tab works on, and the folder there. `Some(None)`: this

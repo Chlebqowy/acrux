@@ -26,7 +26,7 @@ impl ApiProvider {
     pub fn default_model(self) -> &'static str {
         match self {
             Self::Gemini => "gemini-4-neon",
-            Self::Anthropic => "claude-sonnet-5-5",
+            Self::Anthropic => "claude-sonnet-5-6",
             Self::OpenAi => "gpt-6.2-sol",
             Self::Kimi => "kimi-k3.1-pro",
             Self::Custom => "",
@@ -37,16 +37,19 @@ impl ApiProvider {
     pub fn preset_models(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::Gemini => &[
-                ("gemini-4-neon", "Gemini 4 Neon"),
+                ("gemini-4-neon", "Gemini Neon"),
+                ("gemini-helium", "Gemini Helium"),
                 ("gemini-3-pro", "Gemini 3 Pro"),
                 ("gemini-3-flash", "Gemini 3 Flash"),
             ],
             Self::Anthropic => &[
-                ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
-                ("claude-opus-5-5", "Claude Opus 5.5"),
+                ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+                ("claude-opus-5-6", "Claude Opus 5.6"),
                 ("claude-haiku-5-5", "Claude Haiku 5.5"),
                 ("claude-fable-5-2", "Claude Fable 5.2"),
                 ("claude-mythos-5-2", "Claude Mythos 5.2 (verified organizations only)"),
+                ("claude-opus-5-5", "Claude Opus 5.5"),
+                ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
                 ("claude-fable-5-1", "Claude Fable 5.1"),
                 ("claude-fable-5", "Claude Fable 5"),
                 ("claude-opus-5", "Claude Opus 5"),
@@ -731,7 +734,8 @@ fn parse_sse_json(
                     usage.input_tokens = i;
                 }
                 if let Some(o) = u.get("candidatesTokenCount").and_then(Value::as_u64) {
-                    usage.output_tokens = o;
+                    // Thinking is counted apart but billed as output.
+                    usage.output_tokens = o + u.get("thoughtsTokenCount").and_then(Value::as_u64).unwrap_or(0);
                 }
             }
         }
