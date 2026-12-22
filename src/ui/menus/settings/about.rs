@@ -27,7 +27,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, state: Option<&AppState>, t: &Tokens
         }
         row(ui, |ui| {
             if button(ui, Btn::Primary, None, "Report on GitHub", true, t) {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(&format!("{TRACKER}/new")));
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{TRACKER}/new")));
             }
             if button(ui, Btn::Secondary, None, "View issues", true, t) {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(TRACKER));
@@ -38,7 +38,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, state: Option<&AppState>, t: &Tokens
                 let version = env!("CARGO_PKG_VERSION");
                 let body = format!("Acrux {version} ({} {})\r\n\r\nWhat happened?\r\n\r\nSteps to reproduce\r\n\r\nExpected result\r\n", std::env::consts::OS, std::env::consts::ARCH);
                 let body = url::form_urlencoded::byte_serialize(body.as_bytes()).collect::<String>().replace('+', "%20");
-                ui.ctx().open_url(egui::OpenUrl::new_tab(&format!("mailto:{address}?subject=Acrux%20issue&body={body}")));
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("mailto:{address}?subject=Acrux%20issue&body={body}")));
             }
         });
     });
