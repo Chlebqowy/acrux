@@ -131,36 +131,70 @@ impl SkyStyle {
     }
 }
 
-/// Quick one-click UI scale (multiplied with the window's base zoom).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum UiScale {
-    S90,
-    #[default]
-    S100,
-    S110,
-    S120,
-}
+/// Interface scale as a percentage of the window's base zoom (multiplied with it).
+///
+/// Stored as whole percent in `prefs.toml`. Older builds saved one of four names (`s90`..`s120`);
+/// those still load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub struct UiScale(pub u16);
 
 impl UiScale {
-    pub const ALL: [Self; 4] = [Self::S90, Self::S100, Self::S110, Self::S120];
+    pub const MIN: u16 = 70;
+    pub const MAX: u16 = 200;
+    /// One stepper press.
+    pub const STEP: u16 = 5;
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::S90 => "90%",
-            Self::S100 => "100%",
-            Self::S110 => "110%",
-            Self::S120 => "120%",
-        }
+    /// Clamps to the supported range and snaps to whole steps from `MIN`.
+    pub fn new(percent: u16) -> Self {
+        let clamped = percent.clamp(Self::MIN, Self::MAX);
+        let steps = (clamped - Self::MIN + Self::STEP / 2) / Self::STEP;
+        Self((Self::MIN + steps * Self::STEP).min(Self::MAX))
+    }
+
+    /// Moves by `steps` stepper presses (negative = smaller), clamped to the range.
+    pub fn stepped(self, steps: i32) -> Self {
+        let next = i32::from(self.0) + steps * i32::from(Self::STEP);
+        Self::new(next.clamp(i32::from(Self::MIN), i32::from(Self::MAX)) as u16)
+    }
+
+    pub fn label(self) -> String {
+        format!("{}%", self.0)
     }
 
     pub fn factor(self) -> f32 {
-        match self {
-            Self::S90 => 0.90,
-            Self::S100 => 1.0,
-            Self::S110 => 1.10,
-            Self::S120 => 1.20,
+        f32::from(self.0) / 100.0
+    }
+
+    /// Maps a stored value: a percent number, or a legacy name like `s110`.
+    fn from_stored(value: &StoredScale) -> Self {
+        match value {
+            StoredScale::Percent(p) => Self::new(*p),
+            StoredScale::Legacy(name) => match name.as_str() {
+                "s90" => Self::new(90),
+                "s110" => Self::new(110),
+                "s120" => Self::new(120),
+                _ => Self::default(),
+            },
         }
+    }
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredScale {
+    Percent(u16),
+    Legacy(String),
+}
+
+impl<'de> Deserialize<'de> for UiScale {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        StoredScale::deserialize(deserializer).map(|v| Self::from_stored(&v))
     }
 }
 
@@ -374,7 +408,7 @@ impl LookPrefs {
             || self.border != BorderWeight::Theme
             || self.sky != SkyStyle::Theme
             || self.accent != AccentPreset::Theme
-            || self.ui_scale != UiScale::S100
+            || self.ui_scale != UiScale::default()
     }
 
     /// Resets shape/surface/sky/accent/scale overrides back to theme defaults (keeps speech bubble).
@@ -384,7 +418,7 @@ impl LookPrefs {
         self.border = BorderWeight::Theme;
         self.sky = SkyStyle::Theme;
         self.accent = AccentPreset::Theme;
-        self.ui_scale = UiScale::S100;
+        self.ui_scale = UiScale::default();
     }
 }
 
@@ -692,6 +726,30 @@ impl SurfaceStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_scale_steps_clamps_and_snaps() {
+        assert_eq!(UiScale::default(), UiScale(100));
+        assert_eq!(UiScale::new(1), UiScale(UiScale::MIN));
+        assert_eq!(UiScale::new(999), UiScale(UiScale::MAX));
+        assert_eq!(UiScale::new(93), UiScale(95));
+        assert_eq!(UiScale::default().stepped(1), UiScale(105));
+        assert_eq!(UiScale(UiScale::MAX).stepped(1), UiScale(UiScale::MAX));
+        assert_eq!(UiScale(UiScale::MIN).stepped(-3), UiScale(UiScale::MIN));
+        assert_eq!(UiScale(150).label(), "150%");
+        assert!((UiScale(125).factor() - 1.25).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn ui_scale_loads_percent_and_legacy_names() {
+        let load = |text: &str| toml::from_str::<LookPrefs>(text).unwrap().ui_scale;
+        assert_eq!(load("ui_scale = 135"), UiScale(135));
+        assert_eq!(load("ui_scale = \"s110\""), UiScale(110));
+        assert_eq!(load("ui_scale = \"s90\""), UiScale(90));
+        assert_eq!(load("ui_scale = \"s120\""), UiScale(120));
+        assert_eq!(load("ui_scale = \"bogus\""), UiScale::default());
+        assert_eq!(load(""), UiScale::default());
+    }
 
     #[test]
     fn paper_theme_uses_dotfiles_shapes_and_shadows() {

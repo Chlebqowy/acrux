@@ -3,7 +3,7 @@
 //! themes). All changes apply live; custom theme hex colours
 //! are written on "Save settings".
 
-use egui::Ui;
+use egui::{Sense, Ui, vec2};
 
 use super::fonts_ui;
 use super::form::Form;
@@ -23,6 +23,7 @@ use crate::ui::look::{
 };
 use crate::ui::style::Tokens;
 use crate::ui::tool::Category;
+use crate::ui::typography::CONTROL;
 use crate::ui::widgets::Btn;
 
 fn theme_summary(mode: ThemeMode) -> &'static str {
@@ -201,15 +202,24 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
                 });
             });
             field(ui, "Interface scale", t, |ui| {
-                let labels = UiScale::ALL.map(UiScale::label);
-                let mut cur = UiScale::ALL
-                    .iter()
-                    .position(|s| *s == acrux.prefs.look.ui_scale)
-                    .unwrap_or(1);
-                if segmented(ui, &labels, &mut cur, t) {
-                    acrux.prefs.look.ui_scale = UiScale::ALL[cur];
-                    prefs_changed = true;
-                }
+                let scale = acrux.prefs.look.ui_scale;
+                row(ui, |ui| {
+                    if button(ui, Btn::Secondary, None, "-", scale.0 > UiScale::MIN, t) {
+                        acrux.prefs.look.ui_scale = scale.stepped(-1);
+                        prefs_changed = true;
+                    }
+                    let galley = CONTROL.galley(ui, &scale.label(), t.text);
+                    let (rect, _) = ui.allocate_exact_size(vec2(56.0, galley.size().y), Sense::hover());
+                    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, t.text);
+                    if button(ui, Btn::Secondary, None, "+", scale.0 < UiScale::MAX, t) {
+                        acrux.prefs.look.ui_scale = scale.stepped(1);
+                        prefs_changed = true;
+                    }
+                    if button(ui, Btn::Ghost, None, "Reset", scale != UiScale::default(), t) {
+                        acrux.prefs.look.ui_scale = UiScale::default();
+                        prefs_changed = true;
+                    }
+                });
             });
             if acrux.prefs.look.has_overrides()
                 && button(ui, Btn::Secondary, None, "Reset shape & backdrop overrides", true, t)

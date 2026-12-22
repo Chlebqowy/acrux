@@ -414,6 +414,9 @@ src/ui/mode.rs      keyboard modes and a shared guide. General > Keep mode tips 
                     for the conversation below when the body is too narrow to wrap beside them
 src/ui/fade.rs      colour fade on agent/theme switches (Orbit mobile's ω=12 spring, ~0.58 s)
 src/ui/look.rs      visual customisation preferences (`LookPrefs`, `BubblePrefs`) and resolved
+                    interface scale (`UiScale`: a whole percent, 70-200 in 5% steps, set by the
+                    Settings > Look stepper and multiplied with the window's base zoom in `ui/mod.rs`;
+                    older `s90`..`s120` values still load),
                     per-theme shape/effect profiles (`SurfaceStyle`: corner radii, border widths,
                     glass strength, warm Paper offset shadows, speech-bubble shape/style/alignment/colour).
                     Take corner radii from it (`card_radius`, `ctrl_radius`, `row_radius()`,

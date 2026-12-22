@@ -93,7 +93,13 @@ fn look_options_apply_and_reset() {
     choose!("Surface finish", SurfaceFinish, surface);
     choose!("Borders", BorderWeight, border);
     choose!("Sky backdrop", SkyStyle, sky);
-    choose!("Interface scale", UiScale, ui_scale);
+    page.click("Interface scale", "+");
+    assert_eq!(page.app.prefs.look.ui_scale, UiScale(105));
+    page.click("Interface scale", "-");
+    page.click("Interface scale", "-");
+    assert_eq!(page.app.prefs.look.ui_scale, UiScale(95));
+    page.click("Interface scale", "Reset");
+    assert_eq!(page.app.prefs.look.ui_scale, UiScale::default());
     page.click("Interface scale", "Reset shape & backdrop overrides");
     assert!(!page.app.prefs.look.has_overrides());
     choose!("Bubble shape", BubbleShape, bubble.shape);
