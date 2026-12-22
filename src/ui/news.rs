@@ -1,7 +1,9 @@
 //! What the agents' CLIs announce, as a card on the matching agent's home screen, like the line
 //! the CLI shows at start: the Claude Code letter (`letter.rs` shows it), the Codex Recap
-//! (`recap.rs` plays it) and a new Gemini model. Closing a card or using it keeps it away;
-//! `/letter` and `/recap` work regardless. Copied from Naron's `news.rs`.
+//! (`recap.rs` plays it), a newer version of the CLI itself (opens Settings → Accounts, where each
+//! agent has Update) and a new Gemini model. Closing a card or using it keeps it away (an update's
+//! id has its version, so it returns for the next one); `/letter` and `/recap` work regardless.
+//! Copied from Naron's `news.rs`.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,7 +18,8 @@ use super::icons::Icon;
 use super::letter::{LetterAct, LetterText, LetterView, Motion};
 use super::recap::{self, RecapView, Stats};
 use super::style::Tokens;
-use super::{Acrux, terminal, widgets};
+use super::menus::SettingsTab;
+use super::{Acrux, Overlay, terminal, widgets};
 use crate::orbit::acp::ModelOption;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::news::{self, Action, Homes, News};
@@ -73,6 +76,7 @@ impl NewsState {
         vec![
             news("letter:demo", BackendKind::Claude, "You've got mail", "A letter from the Claude Code team", "Open letter", letter),
             news("recap:2026", BackendKind::Codex, "Your 2026 Codex Recap", "Your year in Codex", "Watch now", Action::Recap),
+            news("update:claude:2.1.360", BackendKind::Claude, "Claude Code 2.1.360 is out", "You have 2.1.354. You can update it in Settings → Accounts.", "Open Accounts", Action::Update),
         ]
     }
 
@@ -87,9 +91,12 @@ impl NewsState {
         let look = move || {
             let version = |bin| super::menus::cli_version(bin).unwrap_or_default();
             let now = chrono::Local::now();
-            let news = Homes::find().map_or_else(Vec::new, |homes| {
+            let mut news = Homes::find().map_or_else(Vec::new, |homes| {
                 [news::letter(&homes, &version("claude"), now), news::recap(&homes, &version("codex"), now)].into_iter().flatten().collect()
             });
+            for (agent, latest) in news::latest_versions() {
+                news.extend(news::update(agent, &version(agent.short_label()), &latest));
+            }
             *lock(&shared) = Found { news, running: false, at: Some(Instant::now()) };
             ctx.request_repaint();
         };
@@ -165,6 +172,10 @@ fn run(acrux: &mut Acrux, action: &Action) {
             acrux.news.letter = Some(LetterView::new(LetterText { front: front.clone(), back: back.clone(), claim: claim.clone() }));
         }
         Action::Recap => open_recap(acrux),
+        Action::Update => {
+            acrux.menus.tab = SettingsTab::Accounts;
+            acrux.overlay = Overlay::Settings;
+        }
         Action::Model(model) => {
             let Some(state) = acrux.active_state() else { return };
             let effort = state.current_effort().to_ascii_lowercase();
@@ -248,7 +259,11 @@ pub fn show_recap(ctx: &egui::Context, acrux: &mut Acrux) {
 pub fn show_card(ui: &mut Ui, state: &AppState, t: &Tokens, clock: Fx) {
     let id = card_id(state.backend);
     let Some(Card(news)) = ui.data(|d| d.get_temp(id)) else { return };
-    let icon = if matches!(news.action, Action::Letter { .. }) { Icon::Mail } else { Icon::agent(news.agent) };
+    let icon = match news.action {
+        Action::Letter { .. } => Icon::Mail,
+        Action::Update => Icon::Refresh,
+        _ => Icon::agent(news.agent),
+    };
     let card = Callout {
         icon,
         tone: t.accent,

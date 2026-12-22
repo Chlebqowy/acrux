@@ -151,6 +151,29 @@ pub async fn fetch_models(
         .map_err(|e| scrub(e, api_key))
 }
 
+/// A `GET` of a public HTTPS address answered with JSON, with the direct APIs' client. Sends only
+/// what a browser would: no key, nothing about the user.
+pub async fn get_public_json(url: &str) -> Result<serde_json::Value, String> {
+    let work = async {
+        let parsed = parse_url(url)?;
+        if !parsed.https {
+            return Err("Only HTTPS addresses.".into());
+        }
+        let headers = [("User-Agent", "Acrux")];
+        let (status, body) = match connect(&parsed).await? {
+            Conn::Tls(stream) => execute_get(stream, &parsed, &headers).await?,
+            Conn::Plain(stream) => execute_get(stream, &parsed, &headers).await?,
+        };
+        if !(200..300).contains(&status) {
+            return Err(format!("HTTP {status}"));
+        }
+        serde_json::from_str(&body).map_err(|e| e.to_string())
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(8), work)
+        .await
+        .unwrap_or_else(|_| Err("No answer in time.".into()))
+}
+
 enum Conn {
     Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
     Plain(TcpStream),

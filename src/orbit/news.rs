@@ -1,8 +1,9 @@
 //! What Claude Code and Codex announce at start, for Acrux to announce too: the letter from the
 //! Claude Code team (`/letter`) and the yearly Codex Recap. Copied from Naron's bridge
-//! (`agy-pocket/bridge/news.mjs`). Only the CLIs' own files are read; nothing is fetched or
-//! written. The letter's words come from Claude Code's cached feature flags, so its window and
-//! text are always Anthropic's.
+//! (`agy-pocket/bridge/news.mjs`). Only the CLIs' own files are read and nothing is written; the
+//! one thing fetched is the latest version of each CLI from the public npm registry, for the update
+//! notice (`ACRUX_NO_UPDATE_CHECK=1` turns it off). The letter's words come from Claude Code's
+//! cached feature flags, so its window and text are always Anthropic's.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,8 @@ pub enum Action {
     Recap,
     /// Use this model.
     Model(&'static str),
+    /// A newer CLI: Settings → Accounts, where each agent has Update.
+    Update,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +72,90 @@ pub fn version_at_least(output: &str, min: [u32; 3]) -> bool {
             }
         })
         .is_some_and(|version| version >= min)
+}
+
+/// The npm package each CLI is published as, and its name in the card.
+fn package(agent: BackendKind) -> Option<(&'static str, &'static str)> {
+    match agent {
+        BackendKind::Claude => Some(("@anthropic-ai/claude-code", "Claude Code")),
+        BackendKind::Codex => Some(("@openai/codex", "Codex")),
+        BackendKind::Kimi => Some(("@moonshot-ai/kimi-code", "Kimi Code")),
+        _ => None,
+    }
+}
+
+/// `x.y.z` of a version string, or `None`.
+fn triplet(text: &str) -> Option<[u32; 3]> {
+    text.split(|c: char| !c.is_ascii_digit() && c != '.').find_map(|word| {
+        let mut parts = word.split('.').map(str::parse::<u32>);
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(Ok(a)), Some(Ok(b)), Some(Ok(c)), None) => Some([a, b, c]),
+            _ => None,
+        }
+    })
+}
+
+/// The notice that `agent`'s CLI has a newer version, or `None`. `installed` is `--version`'s output.
+/// The id carries the version, so closing the card keeps it away only until the next release.
+pub fn update(agent: BackendKind, installed: &str, latest: &str) -> Option<News> {
+    let (_, name) = package(agent)?;
+    let (mine, newest) = (triplet(installed)?, triplet(latest)?);
+    if mine >= newest {
+        return None;
+    }
+    let text = |v: [u32; 3]| format!("{}.{}.{}", v[0], v[1], v[2]);
+    Some(News {
+        id: format!("update:{}:{}", agent.short_label(), text(newest)),
+        agent,
+        title: format!("{name} {} is out", text(newest)),
+        body: format!("You have {}. You can update it in Settings → Accounts.", text(mine)),
+        button: "Open Accounts".into(),
+        seen: false,
+        action: Action::Update,
+    })
+}
+
+/// How long the registry's answer is kept, and how long after a failed look to wait.
+const LATEST_FRESH: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+const LATEST_RETRY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// When the registry was asked, whether every CLI answered, and the versions.
+type Looked = Option<(std::time::Instant, bool, Vec<(BackendKind, String)>)>;
+static LATEST: std::sync::Mutex<Looked> = std::sync::Mutex::new(None);
+
+/// The latest stable version of each CLI that could be read, asked of the npm registry at most every
+/// six hours (half an hour after a failure). Blocks while it asks: run it on a thread. Empty when
+/// the check is turned off.
+pub fn latest_versions() -> Vec<(BackendKind, String)> {
+    if std::env::var_os("ACRUX_NO_UPDATE_CHECK").is_some_and(|v| v == "1") {
+        return Vec::new();
+    }
+    let kept = |known: &Looked| {
+        known.as_ref().filter(|(at, ok, _)| at.elapsed() < if *ok { LATEST_FRESH } else { LATEST_RETRY }).map(|(_, _, v)| v.clone())
+    };
+    if let Some(versions) = kept(&LATEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)) {
+        return versions;
+    }
+    let agents = [BackendKind::Claude, BackendKind::Codex, BackendKind::Kimi];
+    let found = tokio::runtime::Builder::new_current_thread().enable_all().build().map_or_else(
+        |_| Vec::new(),
+        |runtime| {
+            runtime.block_on(async {
+                let url = |agent: BackendKind| format!("https://registry.npmjs.org/{}/latest", package(agent).map_or("", |(name, _)| name));
+                let get = |agent| async move { crate::orbit::direct_api::get_public_json(&url(agent)).await };
+                let (claude, codex, kimi) = tokio::join!(get(agents[0]), get(agents[1]), get(agents[2]));
+                agents.iter().zip([claude, codex, kimi]).filter_map(|(&agent, answer)| stable_version(&answer.ok()?).map(|v| (agent, v))).collect::<Vec<_>>()
+            })
+        },
+    );
+    let ok = found.len() == agents.len();
+    *LATEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((std::time::Instant::now(), ok, found.clone()));
+    found
+}
+
+/// The `version` of an npm answer, unless it is a prerelease.
+fn stable_version(answer: &Value) -> Option<String> {
+    let version = answer["version"].as_str()?;
+    (triplet(version).is_some() && !version.contains('-')).then(|| version.to_owned())
 }
 
 /// Claude Code's letter markup as plain lines: `{claude|text}` styling dropped, a fenced ornament
@@ -235,6 +322,25 @@ mod tests {
         assert!(version_at_least("codex-cli 0.180.0", RECAP_VERSION));
         assert!(!version_at_least("2.1.112 (Claude Code)", LETTER_VERSION));
         assert!(!version_at_least("Installed", LETTER_VERSION));
+    }
+
+    #[test]
+    fn a_newer_cli_is_announced_once_per_version() {
+        let news = update(BackendKind::Claude, "2.1.354 (Claude Code)", "2.1.360").unwrap();
+        assert_eq!((news.id.as_str(), news.action.clone()), ("update:claude:2.1.360", Action::Update));
+        assert!(news.body.contains("2.1.354"));
+        assert_ne!(update(BackendKind::Claude, "2.1.354", "2.2.0").unwrap().id, news.id, "the next version is a new card");
+        assert!(update(BackendKind::Claude, "2.1.360", "2.1.360").is_none());
+        assert!(update(BackendKind::Codex, "codex-cli 0.200.0", "0.199.9").is_none());
+        assert!(update(BackendKind::Codex, "not a version", "0.199.9").is_none());
+        assert!(update(BackendKind::Agy, "1.0.0", "2.0.0").is_none(), "agy has no public version feed");
+    }
+
+    #[test]
+    fn a_prerelease_is_not_the_latest() {
+        assert_eq!(stable_version(&json!({"version": "3.0.1"})).as_deref(), Some("3.0.1"));
+        assert_eq!(stable_version(&json!({"version": "0.201.0-beta.1"})), None);
+        assert_eq!(stable_version(&json!({"message": "Not found"})), None);
     }
 
     #[test]
