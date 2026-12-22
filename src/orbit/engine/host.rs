@@ -29,7 +29,7 @@ pub(crate) async fn start_remote_server(
     }
 }
 
-pub(super) async fn stop_remote_server(state: &mut AppState, remote_srv: &mut Option<RemoteServer>) {
+pub(crate) async fn stop_remote_server(state: &mut AppState, remote_srv: &mut Option<RemoteServer>) {
     if let Some(srv) = remote_srv.take() {
         srv.stop().await;
     }
@@ -44,6 +44,8 @@ pub(crate) fn forget_devices(state: &mut AppState) {
     let forgotten = crate::config_dir()
         .ok_or_else(|| "Cannot locate the bridge configuration directory".to_owned())
         .and_then(|dir| crate::orbit::remote::devices::forget_all(&dir));
+    #[cfg(target_os = "linux")]
+    let forgotten = forgotten.and_then(|()| crate::orbit::remote::sandbox::forget());
     match forgotten {
         Ok(()) => state.set_toast("Forgot every linked device"),
         Err(error) => state.error_banner = Some(error),
@@ -239,11 +241,15 @@ pub(crate) async fn handle_remote_command(
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
     match rcmd {
+        #[cfg(target_os = "linux")]
+        RemoteCommand::SandboxStopped => (),
         RemoteCommand::PairRequest { code } => {
             state.set_toast(format!("A device wants to pair. Code {code}: check it in Settings > Bridges"));
             state.remote_pair_code = Some(code);
         }
         RemoteCommand::PairEnded { linked, link } => {
+            #[cfg(target_os = "linux")]
+            crate::orbit::remote::sandbox::PAIR_RESULT.store(linked, Ordering::Relaxed);
             state.remote_pair_code = None;
             state.remote_link = Some(link);
             state.set_toast(if linked { "Device paired" } else { "Pairing ended without linking" });

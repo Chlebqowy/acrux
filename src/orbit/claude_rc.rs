@@ -22,6 +22,8 @@ pub struct Status {
 struct Host {
     status: Status,
     child: Option<Child>,
+    #[cfg(target_os = "linux")]
+    guard: Option<std::os::unix::net::UnixListener>,
     /// Bumped on every start and stop, so output of a replaced process is ignored.
     generation: u64,
 }
@@ -29,6 +31,8 @@ struct Host {
 static HOST: Mutex<Host> = Mutex::new(Host {
     status: Status { running: false, url: String::new(), log: String::new() },
     child: None,
+    #[cfg(target_os = "linux")]
+    guard: None,
     generation: 0,
 });
 
@@ -42,6 +46,10 @@ pub fn status() -> Status {
 
 /// Whether `claude` is installed (nothing to start otherwise).
 pub fn available() -> bool {
+    #[cfg(target_os = "linux")]
+    if !super::remote::sandbox::inside() {
+        return true; // Only the isolated shell can safely resolve its own PATH.
+    }
     crate::orbit::agents::find_on_path("claude").is_some()
 }
 
@@ -49,9 +57,22 @@ pub fn available() -> bool {
 /// the status changes, to redraw.
 pub fn start(cwd: &Path, wake: impl Fn() + Send + Sync + Clone + 'static) -> Result<(), String> {
     stop();
-    let bin = crate::orbit::agents::find_on_path("claude").ok_or("`claude` isn't installed (Settings → Accounts)")?;
-    let mut cmd = Command::new(bin);
-    cmd.arg("remote-control").current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let local = || -> Result<Command,String> {
+        let bin = crate::orbit::agents::find_on_path("claude").ok_or("`claude` isn't installed (Settings → Accounts)")?;
+        let mut cmd = Command::new(bin);
+        cmd.arg("remote-control").current_dir(cwd);
+        Ok(cmd)
+    };
+    #[cfg(target_os = "linux")]
+    let (mut cmd,guard) = if super::remote::sandbox::inside() {
+        (local()?,None)
+    } else {
+        let (cmd,lock) = super::remote::sandbox::claude().map_err(|e|e.to_string())?;
+        (cmd,Some(lock))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut cmd = local()?;
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -64,6 +85,8 @@ pub fn start(cwd: &Path, wake: impl Fn() + Send + Sync + Clone + 'static) -> Res
         host.generation += 1;
         host.status = Status { running: true, url: String::new(), log: "Starting `claude remote-control`…\n".to_owned() };
         host.child = Some(child);
+        #[cfg(target_os = "linux")]
+        { host.guard = guard; }
         host.generation
     };
     wake();
@@ -92,6 +115,8 @@ pub fn start(cwd: &Path, wake: impl Fn() + Send + Sync + Clone + 'static) -> Res
         let mut host = host();
         if host.generation == generation {
             let code = host.child.take().and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
+            #[cfg(target_os = "linux")]
+            { host.guard = None; }
             host.status.running = false;
             let text = code.map_or("[claude remote-control exited]".to_owned(), |c| format!("[claude remote-control exited with code {c}]"));
             host.status.log = tail(&format!("{}\n{text}\n", host.status.log));
@@ -115,6 +140,8 @@ pub fn stop() {
     if let Some(mut child) = host.child.take() {
         kill_tree(&mut child);
     }
+    #[cfg(target_os = "linux")]
+    { host.guard = None; }
     host.status = Status { running: false, url: String::new(), log: host.status.log.clone() };
 }
 

@@ -738,3 +738,30 @@ Screen access requires logind to confirm a local active unlocked X11 session on 
 target display before prompting and again before execution. Linux sharing and screen
 control bind the same per-user abstract socket in the desktop network namespace.
 Failure to acquire it blocks startup. This only coordinates cooperating processes.
+
+## Linux phone hosting
+
+On Linux, RemoteServer::start launches src/orbit/remote/sandbox instead of
+sharing the desktop tab. The desktop holds the screen interlock. The launcher
+needs /usr/bin/bwrap, /usr/bin/pasta, unprivileged user namespaces and /dev/net/tun.
+An outer PID namespace owns the network helper and inner worker, including PTYs.
+Only the bridge TCP port is forwarded. The worker has outbound network access,
+a new tab using the chosen backend, its own login state, private /tmp, /run and
+/proc, and no desktop sockets. Startup failure leaves sharing off.
+
+The separate writable home and pairing store live in isolated/{home,pairing}
+under the Acrux state directory. Pair devices again for this host. Install CLI
+tools and sign in inside the isolated terminal. Its PATH includes ~/.local/bin.
+The starting directory is /home/remote/workspace. Treat these files as untrusted
+on the desktop. Compromise can still affect isolated credentials, files, network
+services and machine resources. The worker is not a VM.
+
+The phone protocol is unchanged. The desktop receives only validated bounded
+pairing status and a connection count, and sends decisions and revocations.
+Run cargo build --locked then cargo test --locked --lib isolated_pairing -- --ignored
+for a loopback-only test with disposable storage.
+
+Claude Remote Control launched from Linux Settings runs in the same isolated
+home with no forwarded ports, holding the same interlock. A Claude session
+requested inside a phone host already runs inside that sandbox. The isolation
+applies to hosts started by Acrux, not independent processes on the computer.

@@ -34,6 +34,16 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             #[cfg(target_os = "linux")]
+            "--isolated-bridge" => {
+                return match acrux::orbit::remote::sandbox::worker(args) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("Isolated bridge failed: {error}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+            #[cfg(target_os = "linux")]
             "--screen" => {
                 use std::os::unix::process::CommandExt;
                 let error = std::process::Command::new("/usr/bin/python3")

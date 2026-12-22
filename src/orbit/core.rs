@@ -549,6 +549,13 @@ impl Core {
                 }
                 Some(rcmd) = remote_rx.recv() => {
                     if let Some(command) = rcmd.for_server(remote_srv.as_ref()) {
+                        #[cfg(target_os = "linux")]
+                        if matches!(command, crate::orbit::remote::RemoteCommand::SandboxStopped) {
+                            stop_remote_server(&mut self.state, &mut remote_srv).await;
+                            self.state.error_banner = Some("Isolated sharing stopped".into());
+                            self.changed();
+                            continue;
+                        }
                         if let crate::orbit::remote::RemoteCommand::RefreshUsage { result } = command {
                             let mut watch_rx = self.globals.limits.clone();
                             watch_rx.borrow_and_update();

@@ -142,6 +142,7 @@ pub fn show(
     section(ui, Category::Web, Icon::Phone, "Pair another device", "Let a phone or PC connect to this computer", t, |ui| {
         let shared = state.and_then(|s| s.remote_url.as_deref());
         match shared {
+            Some(url) if cfg!(target_os = "linux") => pre(ui, &format!("Isolated workspace on {url}"), t),
             Some(url) => pre(ui, &format!("Sharing this tab on {url}"), t),
             None => pre(ui, "Start sharing (Ctrl+Shift+L) to get a pairing link.", t),
         }
@@ -260,7 +261,12 @@ fn claude_rc_section(ui: &mut Ui, asked: &mut Option<Ask>, error: &mut String, t
     let rc = claude_rc::status();
     let state = if rc.running { "Running" } else { "Stopped" };
     section(ui, Category::Exec, Icon::Terminal, "Claude Remote Control", &format!("claude remote-control · {state}"), t, |ui| {
-        hint(ui, "Lets you continue a Claude Code session from the Claude app or claude.ai/code. It stops when Acrux closes.", t);
+        let help = if cfg!(target_os = "linux") {
+            "Uses the isolated workspace. Install Claude and sign in there first. Stop phone sharing and screen control before starting."
+        } else {
+            "Lets you continue a Claude Code session from the Claude app or claude.ai/code. It stops when Acrux closes."
+        };
+        hint(ui, help, t);
         row(ui, |ui| {
             if rc.running {
                 if button(ui, Btn::Danger, None, "Stop claude rc", true, t) {

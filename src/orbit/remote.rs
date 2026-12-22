@@ -19,6 +19,8 @@ use tokio::task::{JoinHandle, JoinSet};
 use std::time::Duration;
 #[cfg(target_os = "linux")]
 mod desktop_lock;
+#[cfg(target_os = "linux")]
+pub mod sandbox;
 mod analytics;
 mod auth;
 pub mod devices;
@@ -63,6 +65,8 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Commands sent from a connected `agy-pocket` mobile client to `agytui`.
 #[derive(Debug)]
 pub enum RemoteCommand {
+    #[cfg(target_os = "linux")]
+    SandboxStopped,
     ClientCountChanged(usize),
     /// A device with the invitation asks to be let in; `code` has to match on both sides.
     PairRequest { code: String },
@@ -239,9 +243,15 @@ pub struct RemoteServer {
     pub lan_url: String,
     pub port: u16,
     pub fingerprint: String,
+    client_count: Arc<AtomicUsize>,
+    local: Option<Box<ListenerState>>,
+    #[cfg(target_os = "linux")]
+    sandbox: Option<sandbox::Controller>,
+}
+
+struct ListenerState {
     broadcast_tx: broadcast::Sender<String>,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
-    client_count: Arc<AtomicUsize>,
     hosted: Hosted,
     shutdown_tx: mpsc::Sender<()>,
     listener_task: JoinHandle<()>,
@@ -255,7 +265,15 @@ impl RemoteServer {
         bins: RemoteBins,
         events: mpsc::UnboundedSender<RemoteEvent>,
     ) -> Result<Self> {
+        #[cfg(target_os = "linux")]
+        if !sandbox::inside() {
+            anyhow::ensure!(token.is_empty(), "Isolated sharing requires device pairing");
+            return sandbox::launch(port, &initial_snapshot.backend_id, events).await;
+        }
         let identity = crate::orbit::tls::server_identity().map_err(anyhow::Error::msg)?;
+        #[cfg(target_os = "linux")]
+        let devices = std::path::PathBuf::from("/pairing");
+        #[cfg(not(target_os = "linux"))]
         let devices = crate::config_dir().context("Cannot locate the bridge configuration directory")?;
         Self::start_on(([0, 0, 0, 0], port).into(), token, initial_snapshot, bins, events, identity, devices).await
     }
@@ -360,23 +378,32 @@ impl RemoteServer {
             lan_url,
             port,
             fingerprint,
-            broadcast_tx,
-            snapshot,
             client_count,
-            hosted,
-            shutdown_tx,
-            listener_task,
+            local: Some(Box::new(ListenerState { broadcast_tx, snapshot, hosted, shutdown_tx, listener_task })),
+            #[cfg(target_os = "linux")]
+            sandbox: None,
         })
     }
 
     /// The link that invites the next device.
     pub fn pairing_link(&self) -> String {
-        self.hosted.pairing.link(&self.hosted.invitations.current())
+        #[cfg(target_os = "linux")]
+        if let Some(worker) = &self.sandbox {
+            return worker.link.clone();
+        }
+        let local = self.local.as_ref().expect("local listener");
+        local.hosted.pairing.link(&local.hosted.invitations.current())
     }
 
     /// The person here compared the codes.
     pub fn decide_pairing(&self, accept: bool) {
-        self.hosted.invitations.decide(accept);
+        if let Some(local) = &self.local {
+            local.hosted.invitations.decide(accept);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(worker) = &self.sandbox {
+            worker.decide(accept);
+        }
     }
 
     pub fn client_count(&self) -> usize {
@@ -386,7 +413,8 @@ impl RemoteServer {
     /// The history is the server's own (`push_history`): a snapshot of the same conversation
     /// keeps it.
     pub async fn update_snapshot(&self, mut snap: RemoteSnapshot) {
-        let mut current = self.snapshot.lock().await;
+        let Some(local) = &self.local else { return };
+        let mut current = local.snapshot.lock().await;
         // "live" is the conversation before its agent named it.
         if current.session_id == snap.session_id || current.session_id == "live" {
             snap.history_events = std::mem::take(&mut current.history_events);
@@ -395,7 +423,8 @@ impl RemoteServer {
     }
 
     pub async fn update_queue(&self, session_id: &str, queued: Vec<String>, edit_ids: Vec<Option<String>>) {
-        let mut snap = self.snapshot.lock().await;
+        let Some(local) = &self.local else { return };
+        let mut snap = local.snapshot.lock().await;
         if snap.session_id == session_id {
             snap.queued_prompts = queued;
             snap.queue_edit_ids = edit_ids;
@@ -404,7 +433,8 @@ impl RemoteServer {
     }
 
     pub async fn push_history(&self, update: Value) {
-        let mut s = self.snapshot.lock().await;
+        let Some(local) = &self.local else { return };
+        let mut s = local.snapshot.lock().await;
         s.history_events.push(json!({
             "ts": chrono::Utc::now().timestamp_millis(),
             "update": update
@@ -416,20 +446,26 @@ impl RemoteServer {
     }
 
     pub fn broadcast_json(&self, payload: Value) {
+        let Some(local) = &self.local else { return };
         // A turn that ended or an approval that opened leaves the session unread for phones.
         let unread = flow::observe(&payload);
         for event in std::iter::once(payload).chain(unread) {
             if let Ok(text) = serde_json::to_string(&event) {
-                let _ = self.broadcast_tx.send(text);
+                let _ = local.broadcast_tx.send(text);
             }
         }
     }
 
     pub async fn stop(self) {
-        let _ = self.shutdown_tx.send(()).await;
-        let _ = self.listener_task.await;
-        self.hosted.ptys.kill_all().await;
-        self.hosted.auth.kill_all().await;
+        #[cfg(target_os = "linux")]
+        if let Some(worker) = self.sandbox {
+            worker.stop().await;
+        }
+        let Some(local) = self.local else { return };
+        let _ = local.shutdown_tx.send(()).await;
+        let _ = local.listener_task.await;
+        local.hosted.ptys.kill_all().await;
+        local.hosted.auth.kill_all().await;
     }
 }
 

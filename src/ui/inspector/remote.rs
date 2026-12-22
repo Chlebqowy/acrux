@@ -51,7 +51,12 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
                 acts.push(Act::Copy(url.clone()));
             }
         } else {
-            card::empty(ui, "Share this session to Naron on your phone.", t);
+            let text = if cfg!(target_os = "linux") {
+                "Share an isolated workspace with your phone."
+            } else {
+                "Share this session to Naron on your phone."
+            };
+            card::empty(ui, text, t);
         }
         if let Some(code) = s.and_then(|s| s.remote_pair_code.as_deref()) {
             card::empty(ui, &format!("Pairing code {code}. Same on that device?"), t);

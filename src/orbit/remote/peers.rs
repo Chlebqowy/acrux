@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use super::pair::{PairClient, PairEvent};
 
 /// What whoever holds the link can do; Orbit shows the same words.
+#[cfg(target_os = "linux")]
+pub const PAIRING_WARNING: &str = "Phones control a separate Linux workspace with its own files and agent sign-ins. Pair again for this workspace. Keep the link private. Screen control is unavailable while sharing.";
+
+#[cfg(not(target_os = "linux"))]
 pub const PAIRING_WARNING: &str = "A paired device gets full control of this computer: it can run commands, read and \
     change files and use your signed-in agents. Pair only your own devices and keep the link private.";
 
