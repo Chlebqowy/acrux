@@ -174,6 +174,31 @@ pub async fn get_public_json(url: &str) -> Result<serde_json::Value, String> {
         .unwrap_or_else(|_| Err("No answer in time.".into()))
 }
 
+/// A `GET` of an HTTPS address with extra headers answered with JSON, using the direct APIs'
+/// client. Header values must be free of control characters.
+pub(crate) async fn get_json_with_headers(url: &str, headers: &[(&str, &str)]) -> Result<Value, String> {
+    if headers.iter().any(|(_, v)| v.chars().any(char::is_control)) {
+        return Err("Invalid header value.".into());
+    }
+    let work = async {
+        let parsed = parse_url(url)?;
+        if !parsed.https {
+            return Err("Only HTTPS addresses.".into());
+        }
+        let (status, body) = match connect(&parsed).await? {
+            Conn::Tls(stream) => execute_get(stream, &parsed, headers).await?,
+            Conn::Plain(stream) => execute_get(stream, &parsed, headers).await?,
+        };
+        if !(200..300).contains(&status) {
+            return Err(format!("HTTP {status}"));
+        }
+        serde_json::from_str(&body).map_err(|e| e.to_string())
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), work)
+        .await
+        .unwrap_or_else(|_| Err("No answer in time.".into()))
+}
+
 enum Conn {
     Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
     Plain(TcpStream),

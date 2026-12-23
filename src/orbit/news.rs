@@ -28,6 +28,8 @@ pub enum Action {
     Model(&'static str),
     /// A newer CLI: Settings → Accounts, where each agent has Update.
     Update,
+    /// An Antigravity TUI NUX announcement; opens the optional link.
+    Nux(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -303,6 +305,132 @@ pub fn helium<'a>(mut models: impl Iterator<Item = &'a str>, current: &str) -> O
     })
 }
 
+/// Card locations of agy's TUI NUX cards (`showableNux` locations 10 and 12).
+fn nux_location_ok(v: &Value) -> bool {
+    match v {
+        Value::String(s) => matches!(s.as_str(), "CASCADE_NUX_LOCATION_MANAGER_BOTTOM_LEFT" | "CASCADE_NUX_LOCATION_CHAT_PANEL_BANNER"),
+        Value::Number(n) => matches!(n.as_i64(), Some(10 | 12)),
+        _ => false,
+    }
+}
+
+fn nux_text(v: &Value) -> &str {
+    v.as_str().unwrap_or_default().trim()
+}
+
+/// The NUX cards agy's TUI shows, as `nux:<uid>` news items, skipping IDs agy already dismissed
+/// (`dismissed` from `cache/nux_state.json`) and expired, wrong-client or newer-version cards.
+pub fn agy_nux_list(value: &Value, dismissed: &BTreeSet<i64>, version: &str, today: &str) -> Vec<News> {
+    let list = value["cascadeNuxes"].as_array().or_else(|| value["cascade_nuxes"].as_array());
+    let mut out = Vec::new();
+    for item in list.into_iter().flatten() {
+        let uid = item["uid"].as_i64().or_else(|| nux_text(&item["uid"]).parse::<i64>().ok());
+        let Some(uid) = uid.filter(|u| *u >= 0) else { continue };
+        if dismissed.contains(&uid) || !nux_location_ok(&item["location"]) {
+            continue;
+        }
+        let trig_ok = match &item["trigger"] {
+            Value::Null => true,
+            Value::Number(n) => n.as_i64() == Some(0),
+            Value::String(s) => s.is_empty() || s == "NUX_TRIGGER_UNSPECIFIED",
+            _ => false,
+        };
+        if !trig_ok {
+            continue;
+        }
+        let title = nux_text(&item["title"]);
+        let body = nux_text(&item["body"]);
+        if title.is_empty() && body.is_empty() {
+            continue;
+        }
+        let f = &item["filter"];
+        let wrong_list = |key: &str, want: &str| {
+            f[key].as_array().is_some_and(|a| !a.is_empty() && !a.iter().any(|v| v == want))
+        };
+        if wrong_list("clients", "NUX_CLIENT_ANTIGRAVITY") || wrong_list("subclients", "cli") {
+            continue;
+        }
+        let exp_date: String = nux_text(&f["expirationDate"]).chars().take(10).collect();
+        if exp_date.len() == 10 && exp_date.as_bytes()[4] == b'-' && exp_date.as_bytes()[7] == b'-' && today > exp_date.as_str() {
+            continue;
+        }
+        if let (Some(min_t), Some(inst_t)) = (triplet(nux_text(&f["versionFilter"]["minVersion"])), triplet(version))
+            && inst_t < min_t
+        {
+            continue;
+        }
+        let more_url = nux_text(&item["learnMoreUrl"]);
+        let raw_url = if more_url.is_empty() { nux_text(&item["learn_more_url"]) } else { more_url };
+        let url = if (raw_url.starts_with("https://") || raw_url.starts_with("http://"))
+            && !raw_url.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            Some(raw_url.chars().take(2000).collect())
+        } else {
+            None
+        };
+        let more = nux_text(&item["learnMoreButtonText"]);
+        let button = if url.is_some() {
+            if more.is_empty() { "Learn more".to_owned() } else { more.to_owned() }
+        } else {
+            "Got it".to_owned()
+        };
+        out.push(News {
+            id: format!("nux:{uid}"),
+            agent: BackendKind::Agy,
+            title: if title.is_empty() { "Antigravity".to_owned() } else { title.chars().take(200).collect() },
+            body: body.chars().take(TEXT_MAX).collect(),
+            button,
+            seen: false,
+            action: Action::Nux(url),
+        });
+    }
+    out
+}
+
+const AGY_NUX_URL: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal/cascadeNuxes?page_size=1000";
+
+/// Fetches agy's pending TUI NUX cards once, read-only, using agy's OAuth access token (never
+/// refreshed or written by us) and the headers agy itself sends. `None` when the token is missing
+/// or expired or the fetch fails (`Some([])` means fetched and nothing is pending). Blocks: run on
+/// a worker thread. Each id is shown once through `Prefs::dismissed_news`.
+pub fn agy_nuxes(version: &str) -> Option<Vec<News>> {
+    let home = crate::storage::home()?;
+    let dir = home.join(".gemini").join("antigravity-cli");
+    let cred: Value = serde_json::from_slice(&std::fs::read(dir.join("antigravity-oauth-token-unified")).ok()?).ok()?;
+    let token = nux_text(&cred["token"]["access_token"]);
+    if token.is_empty() || token.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if let Some(exp) = cred["token"]["expiry"].as_str().filter(|s| !s.is_empty())
+        && let Ok(exp) = DateTime::parse_from_rfc3339(exp)
+        && exp <= chrono::Utc::now()
+    {
+        return None;
+    }
+    let state: Value = std::fs::read(dir.join("cache").join("nux_state.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null);
+    let dismissed: BTreeSet<i64> = state["dismissed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_i64().or_else(|| nux_text(v).parse().ok()))
+        .collect();
+    let v = triplet(version).unwrap_or([1, 0, 0]);
+    let ua = format!("antigravity/cli/{}.{}.{}", v[0], v[1], v[2]);
+    let auth = format!("Bearer {token}");
+    let mut headers = vec![("Authorization", auth.as_str()), ("User-Agent", ua.as_str()), ("Accept-Encoding", "identity")];
+    let method = cred["auth_method"].as_str().unwrap_or("");
+    if method.is_empty() || method == "consumer" {
+        headers.push(("X-Aicode-Account-Track", "consumer"));
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    let value = runtime.block_on(crate::orbit::direct_api::get_json_with_headers(AGY_NUX_URL, &headers)).ok()?;
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    Some(agy_nux_list(&value, &dismissed, version, &today))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,6 +537,27 @@ mod tests {
         assert!(recap(&homes, "codex-cli 0.179.0", at("2027-12-22T12:00:00Z")).is_none());
         std::fs::write(homes.codex.join("config.toml"), "[tui]\nrecap_2026_seen = true\n").unwrap();
         assert!(recap(&homes, "codex-cli 0.179.0", now).unwrap().seen);
+    }
+
+    #[test]
+    fn agy_nux_cards_follow_agy_and_skip_dismissed() {
+        let payload = json!({"cascadeNuxes": [
+            {"uid": 73, "location": "CASCADE_NUX_LOCATION_MANAGER_BOTTOM_LEFT", "title": "Auto is now the default agent mode", "body": "Press Shift+Tab.", "filter": {"subclients": ["cli"], "expirationDate": "2026-12-31", "versionFilter": {"minVersion": "1.5.7"}}},
+            {"uid": 88, "location": 10, "title": "Helium"},
+            {"uid": 89, "location": "CASCADE_NUX_LOCATION_TOOLBAR", "title": "Toolbar"},
+            {"uid": 90, "location": 12, "trigger": 3, "title": "Triggered"},
+            {"uid": 91, "location": 12, "title": "Expired", "filter": {"expirationDate": "2026-12-20"}},
+            {"uid": 92, "location": 12, "title": "Needs newer", "filter": {"versionFilter": {"minVersion": "1.7.0"}}},
+            {"uid": 93, "location": 12, "title": "Link card", "learnMoreUrl": "https://antigravity.google/docs", "learnMoreButtonText": "Read docs"}
+        ]});
+        let dismissed = BTreeSet::from([88]);
+        let list = agy_nux_list(&payload, &dismissed, "1.6.3", "2026-12-22");
+        assert_eq!(list.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), vec!["nux:73", "nux:93"]);
+        assert_eq!(list[0].title, "Auto is now the default agent mode");
+        assert_eq!((list[0].button.as_str(), list[0].action.clone()), ("Got it", Action::Nux(None)));
+        assert_eq!(list[1].action, Action::Nux(Some("https://antigravity.google/docs".into())));
+        assert_eq!(list[1].button, "Read docs");
+        assert!(agy_nux_list(&payload, &BTreeSet::from([73, 88, 93]), "1.6.3", "2026-12-22").iter().all(|n| n.id != "nux:73"));
     }
 
     #[test]

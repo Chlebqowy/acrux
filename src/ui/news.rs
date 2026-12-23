@@ -31,6 +31,8 @@ const FRESH: Duration = Duration::from_secs(20 * 60);
 #[derive(Default)]
 struct Found {
     news: Vec<News>,
+    /// agy's pending TUI NUX cards (`Some` once agy's list was fetched; `None` before or on failure).
+    nux: Option<Vec<News>>,
     running: bool,
     at: Option<Instant>,
 }
@@ -97,7 +99,8 @@ impl NewsState {
             for (agent, latest) in news::latest_versions() {
                 news.extend(news::update(agent, &version(agent.short_label()), &latest));
             }
-            *lock(&shared) = Found { news, running: false, at: Some(Instant::now()) };
+            let nux = news::agy_nuxes(&version("agy"));
+            *lock(&shared) = Found { news, nux, running: false, at: Some(Instant::now()) };
             ctx.request_repaint();
         };
         if std::thread::Builder::new().name("acrux-news".into()).spawn(look).is_err() {
@@ -108,6 +111,10 @@ impl NewsState {
 
     fn all(&self, demo: bool) -> Vec<News> {
         if demo { Self::demo() } else { lock(&self.found).news.clone() }
+    }
+
+    fn nux(&self) -> Option<Vec<News>> {
+        lock(&self.found).nux.clone()
     }
 }
 
@@ -158,6 +165,13 @@ pub fn update(acrux: &mut Acrux) {
 /// The announcement for the focused tab's agent. A linked computer's CLIs aren't read.
 fn card(acrux: &Acrux, state: &AppState, demo: bool) -> Option<News> {
     let host = if state.remote_peer { Vec::new() } else { acrux.news.all(demo) };
+    if !demo && !state.remote_peer && state.backend == BackendKind::Agy {
+        // Once agy's own NUX list was fetched it replaces the model-list guess (and its empty
+        // list also means no Helium card: agy isn't announcing it).
+        if let Some(nux) = acrux.news.nux() {
+            return nux.into_iter().find(|n| !acrux.prefs.dismissed_news.contains(&n.id));
+        }
+    }
     let model = (state.backend == BackendKind::Agy)
         .then(|| news::helium(state.models.iter().map(|m| m.id.as_str()), state.active_model_id()))
         .flatten();
@@ -175,6 +189,11 @@ fn run(acrux: &mut Acrux, action: &Action) {
         Action::Update => {
             acrux.menus.tab = SettingsTab::Accounts;
             acrux.overlay = Overlay::Settings;
+        }
+        Action::Nux(url) => {
+            if let Some(url) = url {
+                acrux.ctx.open_url(egui::OpenUrl::new_tab(url));
+            }
         }
         Action::Model(model) => {
             let Some(state) = acrux.active_state() else { return };

@@ -498,11 +498,15 @@ src/ui/conversation/ conversation mode: mod (parts, the cursor `Reading`, foldin
                     fold, copy, select text in a read-only field), panel (skills used and files
                     changed, per turn / tool call or whole; `/changes`), touched (finds them)
 src/orbit/news.rs   what Claude Code and Codex announce, read from their own files (Naron's `bridge/news.mjs`):
-                    the team letter and the Codex Recap; also the Gemini Helium card from agy's model list,
-                    and a newer Claude Code, Codex or Kimi Code (`update:<agent>:<version>`): the only thing
-                    fetched, the `latest` version from the public npm registry (`direct_api::get_public_json`)
-                    at most every six hours, nothing about the user; `ACRUX_NO_UPDATE_CHECK=1` turns it off
-src/ui/news.rs      those as one card on the home screen (`Prefs::dismissed_news`), `/letter` and `/recap`; an
+                    the team letter and the Codex Recap; agy's TUI NUX cards (`agy_nuxes` / `agy_nux_list`,
+                    `nux:<uid>`, replacing the model-list Helium guess once fetched; read-only GET of agy's
+                    `/v1internal/cascadeNuxes` with agy's OAuth access token — never refreshed or written — and
+                    `direct_api::get_json_with_headers`, skipping agy's `cache/nux_state.json` dismissed UIDs);
+                    and a newer Claude Code, Codex or Kimi Code (`update:<agent>:<version>`): fetched from the
+                    public npm registry (`direct_api::get_public_json`) at most every six hours;
+                    `ACRUX_NO_UPDATE_CHECK=1` turns the update check off
+src/ui/news.rs      those as one card on the home screen (`Prefs::dismissed_news`, so each NUX is shown only once
+                    even though agy repeats its NUX on every TUI open), `/letter` and `/recap`; an
                     update card opens Settings → Accounts (Update) and stays away until the next version
 src/ui/letter.rs    the drawn, animated letter; identical to Naron's `android-egui/src/letter.rs`
 src/orbit/recap.rs  the year's Codex totals for the recap, counted from the Codex sessions with Codex's own
