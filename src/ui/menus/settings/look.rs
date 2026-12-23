@@ -141,6 +141,16 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
                     hint(ui, "No graphics card or driver was found, so Acrux starts with None.", t);
                 }
             });
+            field(ui, "Snow", t, |ui| {
+                let mut snow = acrux.prefs.snow;
+                if checkbox(ui, &mut snow, "Falling snow", t) {
+                    acrux.prefs.snow = snow;
+                    acrux.prefs.snow_season_offered = true;
+                    acrux.prefs.snow_offseason_offered = true;
+                    acrux.prefs.save();
+                }
+                hint(ui, "Gentle snowflakes drifting over the window. Acrux offers snow before Christmas and offers to turn it off after decorations come down (6 January).", t);
+            });
         },
     );
 

@@ -77,6 +77,10 @@ pub struct Prefs {
     /// Full, Fast, or flat surfaces. Old files only stored `fast_effects`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effects: Option<super::fx::Effects>,
+    /// Falling snow overlay; also offered seasonally (`snow.rs`).
+    pub snow: bool,
+    pub snow_season_offered: bool,
+    pub snow_offseason_offered: bool,
     /// Whether skills/tools used lists in chat messages start expanded (`true`) or collapsed (`false`).
     pub expand_tools_by_default: bool,
     /// Which sub-agents are shown when their section follows the settings.
@@ -151,6 +155,9 @@ impl Default for Prefs {
             config_branch: crate::orbit::config_host::DEFAULT_BRANCH.to_owned(),
             fast_effects: false,
             effects: None,
+            snow: false,
+            snow_season_offered: cfg!(test),
+            snow_offseason_offered: false,
             expand_tools_by_default: false,
             subagent_visibility: Default::default(),
             files_fold_default: Default::default(),

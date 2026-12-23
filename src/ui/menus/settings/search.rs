@@ -30,6 +30,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::Look, "Speech bubble", "message prompt chat user bubble shape style alignment color colour"),
     (SettingsTab::Look, "Typography & font sets", "font orbit system custom pc only iosevka ttf otf typography"),
     (SettingsTab::Look, "Effects", "fast full none flat gradient animation blur performance"),
+    (SettingsTab::Look, "Snow", "snow snowfall winter christmas"),
     (SettingsTab::ConversationUi, "Skills & tools used", "conversation chat tools collapsed expanded"),
     (SettingsTab::ConversationUi, "Sub-agents", "conversation chat subagent idle active finished collapsed"),
     (SettingsTab::ConversationUi, "File list", "conversation chat files changed only fold collapsed expanded"),

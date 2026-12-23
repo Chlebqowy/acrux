@@ -238,6 +238,10 @@ src/ui/app_tab/     app tabs (`TabKind::App`, New tab > App (P), `/new-tab app [
                     The toolbar can switch to a temporary one-leaf layout that fills Acrux's
                     client area; `FULLSCREEN_CHORD` toggles it independently of input capture.
                     X11 check: `apphost/examples/x11_keys.rs` under `xvfb-run` (needs xterm, xdotool).
+src/ui/snow.rs, src/ui/snow_modal.rs
+                    Falling snow overlay (Prefs `snow`, Settings -> Look toggle) and its seasonal
+                    popup: offered on first open 1 Dec–6 Jan (`snow_season_offered`), then one offer
+                    to turn it off after 6 Jan while enabled (`snow_offseason_offered`).
 src/ui/app_icon.rs  Settings -> Look -> App icon: the icon in any agent's colours (PNGs from
                     `cargo run --example icon`), set on the window and, on Linux, in hicolor
 src/ui/terminal/input.rs  terminal pointer selection, context menu, keyboard events and escape sequences

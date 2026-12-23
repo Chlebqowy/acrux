@@ -249,6 +249,7 @@ impl RenderPass for SkyPass {
         let ctx = ui.ctx().clone();
         self.shell.with_loaded(|acrux| app_tab::preserve_cursor(&ctx, &acrux.tabs));
         crate::ui::file_drag::ghost(&ctx);
+        self.shell.with_loaded(|acrux| crate::ui::snow_modal::overlay(&ctx, acrux));
     }
 }
 

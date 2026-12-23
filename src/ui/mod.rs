@@ -29,6 +29,8 @@ pub mod images;
 pub mod inspector;
 pub mod letter;
 pub mod look;
+pub mod snow;
+pub mod snow_modal;
 pub mod manual;
 pub mod markdown;
 pub mod menus;
