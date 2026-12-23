@@ -271,7 +271,9 @@ src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`,
                     & folder-row buttons + `T`/`Shift+T`/`Alt+T`/`F5`), and full arrow-key
                     navigation (`↑`/`↓`/`←`/`→`/Enter/Bksp/Home/End/PgUp/PgDn + E/O/C/Del/N/R)
                     (`mod.rs`, `view.rs`, `ls_colors.rs`). `view/dock.rs` is the same manager as a sidebar
-src/ui/git/         Git commit graph tab (`TabKind::Git`, `/git`, Alt+G, `+` menu -> G): copied 1:1 from
+src/ui/git/         Git commit graph tab (`TabKind::Git`, `/git`, Alt+G, `+` menu -> G) and Git keyboard mode
+                    (`Mode::Git`, `Alt+H` or `/git-mode` switches to it, opening or cycling Git tabs like
+                    Files/Editor modes; plain keys `Tab`, `↑`/`↓`, `Enter`, `C`, `Y`, `R`): copied 1:1 from
                     Orbit mobile (`agy-pocket/android-egui/src/git_chart.rs` + `core/naron-core/src/git_graph.rs`),
                     adapting `lusingander/serie`'s MIT lane-layout engine (`graph.rs`) with vector curve
                     rendering (`paint.rs`), local `src/orbit/git.rs` + `PeerLink` support (and hosted
@@ -658,7 +660,7 @@ occupy the body, preserving the draft and stop shortcuts.
 
 Mode switching: Ctrl+Shift+Space composer (also Ctrl+L), Ctrl+Shift+M conversation, Ctrl+Space
 tabs, Ctrl+B sidebar, Alt+Shift+F file sidebar, Ctrl+I inspector, Ctrl+Shift+F files, Ctrl+` terminal,
-Ctrl+Shift+E editor, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
+Ctrl+Shift+E editor, Alt+H git, Ctrl+, settings; each also a `/<name>-mode` command (`/settings`).
 
 Ctrl+. (`/fold`, every mode but a terminal) expands or collapses what is current: the
 inspector's selected tool or its cards, the sidebar's list, the conversation's part.

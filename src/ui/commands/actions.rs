@@ -71,6 +71,13 @@ pub(super) fn focus_editor(acrux: &mut Acrux) {
     acrux.mode_card = true;
 }
 
+pub(super) fn focus_git(acrux: &mut Acrux) {
+    let cycle = acrux.mode == Mode::Git;
+    go_tab(acrux, |t| t.git().is_some(), |a| a.open_git(None), cycle);
+    leave_text(acrux);
+    acrux.mode_card = true;
+}
+
 pub(super) fn rename_session(acrux: &mut Acrux) {
     acrux.overlay = Overlay::None;
     leave_text(acrux);

@@ -434,6 +434,37 @@ fn files_mode_cycles_file_tabs_without_visiting_non_file_tabs() {
 }
 
 #[test]
+fn git_mode_switches_and_cycles_git_tabs() {
+    let mut w = Window::new();
+    w.press(Key::H, Modifiers::ALT);
+    assert_eq!(w.mode(), Mode::Git);
+    let first_git = w.acrux(|a| a.focused().unwrap().id);
+    assert!(w.acrux(|a| a.tabs.iter().any(|t| t.git().is_some())));
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+
+    // Alt+G still opens a separate top-level Git tab.
+    w.press(Key::G, Modifiers::ALT);
+    assert_eq!(w.mode(), Mode::Git);
+    let second_git = w.acrux(|a| a.focused().unwrap().id);
+    assert_ne!(second_git, first_git);
+
+    // With two Git tabs open, Alt+H cycles between them without leaving Git mode.
+    w.press(Key::H, Modifiers::ALT);
+    assert_eq!(w.mode(), Mode::Git);
+    let next = w.acrux(|a| a.focused().unwrap().id);
+    assert!(next == first_git || next == second_git);
+    assert_ne!(next, second_git);
+    assert_eq!(acrux::ui::mode::guide_cards(&w.ctx).len(), 2);
+
+    // Alt+H enters Git mode from Composer too.
+    w.press(Key::Space, CTRL_SHIFT);
+    assert_eq!(w.mode(), Mode::Composer);
+    w.press(Key::H, Modifiers::ALT);
+    assert_eq!(w.mode(), Mode::Git);
+    assert_eq!(acrux::ui::commands::find("/git-mode").map(|c| c.group), Some(acrux::ui::commands::Group::Switch));
+}
+
+#[test]
 fn tool_tabs_keep_their_mode_active_unless_in_another_mode() {
     let mut w = Window::new();
     let click_body = |w: &mut Window| {

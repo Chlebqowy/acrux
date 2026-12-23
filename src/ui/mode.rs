@@ -247,7 +247,7 @@ fn clear_guide(ctx: &egui::Context) {
 }
 
 /// The switch card ("Change mode") stays visible while there is room above the queue/composer.
-/// Terminal, Files and Editor always show their mode card while active; other modes'
+/// Terminal, Files, Git and Editor always show their mode card while active; other modes'
 /// cards follow keyboard entry. Files mode stacks both in a column on the right. Narrow bodies stack the cards inside the body column instead of
 /// spilling over the sidebar, and short windows scroll the cards while leaving room for the
 /// conversation below when it cannot wrap beside them.
@@ -264,7 +264,7 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
         clear_guide(ui.ctx());
         return;
     }
-    let always = matches!(acrux.mode, Mode::Terminal | Mode::Files | Mode::Editor);
+    let always = matches!(acrux.mode, Mode::Terminal | Mode::Files | Mode::Git | Mode::Editor);
     let details = (acrux.mode_card || always)
         && !matches!(acrux.mode, Mode::Composer | Mode::Usage)
         && matches!(acrux.overlay, Overlay::None | Overlay::Tabs { .. })

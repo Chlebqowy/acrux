@@ -56,6 +56,7 @@ pub enum Run {
     ModeFiles,
     ModeTerminal,
     ModeEditor,
+    ModeGit,
     /// The sidebar's quick commands list, by keyboard.
     QuickCommands,
     Theme(i32),
@@ -239,6 +240,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(SWITCH, "Files mode (cycles tabs)", "/files-mode", "ctrl+shift+f", Run::ModeFiles),
     cmd(SWITCH, "Terminal mode (cycles tabs)", "/terminal-mode", "ctrl+shift+j", Run::ModeTerminal),
     cmd(SWITCH, "Editor mode (cycles tabs)", "/editor-mode", "ctrl+shift+e", Run::ModeEditor),
+    cmd(SWITCH, "Git mode (cycles tabs)", "/git-mode", "alt+h", Run::ModeGit),
     cmd(SWITCH, "Settings mode", "/settings", "ctrl+,", Run::Menu(menus::SETTINGS)),
     cmd(SWITCH, "Workspace picker (also Ctrl+D in a chat)", "/workspace", "ctrl+shift+o", Run::Workspace),
     cmd(GLOBAL, "Keys in the sidebar", "/keys", "f1", Run::Keys),
@@ -747,6 +749,7 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                     (Mode::Files, Run::ModeFiles) => acrux.tabs.iter().filter(|t| t.files().is_some()).count() > 1,
                     (Mode::Editor, Run::ModeEditor) => acrux.tabs.iter().filter(|t| t.editor().is_some()).count() > 1,
                     (Mode::Terminal, Run::ModeTerminal) => acrux.tabs.iter().filter(|t| t.terminal().is_some()).count() > 1,
+                    (Mode::Git, Run::ModeGit) => acrux.tabs.iter().filter(|t| t.git().is_some()).count() > 1,
                     _ => false,
                 };
                 chosen = if on_keys && c.run == Run::Keys {
@@ -769,6 +772,7 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 | Run::ModeFiles
                 | Run::ModeTerminal
                 | Run::ModeEditor
+                | Run::ModeGit
                 | Run::Leave
                 | Run::HideKeys
                 | Run::Editor
@@ -788,8 +792,8 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
     }
 }
 
-/// Selecting the mode already in use leaves it, except Files, Editor and Terminal modes cycle
-/// open tabs of their kind when more than one is open.
+/// Selecting the mode already in use leaves it, except Files, Editor, Terminal and Git modes
+/// cycle open tabs of their kind when more than one is open.
 fn toggled(mode: Mode, run: Run, can_cycle: bool) -> Run {
     match (mode, run) {
         (Mode::Composer, Run::FocusComposer) => Run::FocusConversation,
@@ -797,6 +801,7 @@ fn toggled(mode: Mode, run: Run, can_cycle: bool) -> Run {
         (Mode::Files, Run::ModeFiles)
         | (Mode::Terminal, Run::ModeTerminal)
         | (Mode::Editor, Run::ModeEditor)
+        | (Mode::Git, Run::ModeGit)
             if !can_cycle =>
         {
             Run::FocusComposer
@@ -914,6 +919,7 @@ fn run(acrux: &mut Acrux, run: Run) {
         Run::ModeFiles => actions::focus_files(acrux),
         Run::ModeTerminal => actions::focus_terminal(acrux),
         Run::ModeEditor => actions::focus_editor(acrux),
+        Run::ModeGit => actions::focus_git(acrux),
         Run::Leave => actions::leave(acrux),
         Run::FocusSidebar => {
             close_all(acrux);
@@ -1114,6 +1120,7 @@ mod tests {
         let on = key_active;
         // A terminal gives up only the mode switches.
         assert!(on(Key::Space, ctrl, Mode::Terminal));
+        assert!(on(Key::H, Modifiers::ALT, Mode::Terminal));
         assert!(on(Key::Comma, ctrl, Mode::Terminal));
         assert!(on(Key::B, ctrl, Mode::Terminal));
         for (key, mods) in [(Key::L, ctrl), (Key::B, ctrl | Modifiers::SHIFT), (Key::Tab, ctrl), (Key::Q, ctrl), (Key::F5, Modifiers::NONE)] {
