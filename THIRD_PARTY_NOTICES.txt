@@ -24,6 +24,12 @@ The editor's Diff viewer engine and row layout (src/ui/editor/diff/) are adapted
 crates/fastframe-ui-diff in github.com/crmne/fastframe: MIT License, Copyright (c) 2026
 Carmine Paolino, using the `similar` crate (Apache License 2.0) for Myers line and word diffing.
 
+serie
+-----
+The Git commit graph lane and merge-edge layout engine (src/ui/git/graph.rs) is adapted from
+src/graph/calc.rs in github.com/lusingander/serie: MIT License, Copyright (c) 2024
+Kyosuke Fujimoto.
+
 Rust crates
 -----------
 

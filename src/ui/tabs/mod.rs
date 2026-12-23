@@ -26,6 +26,8 @@ pub enum TabCmd {
     NewTerminal(super::terminal::Shell),
     /// A new file manager tab.
     NewFiles,
+    /// A new Git commit graph tab.
+    NewGit,
     /// Open or focus the token analyser.
     NewUsage,
     /// The new-tab picker's app list: a command to run or an open window to take over.
@@ -52,7 +54,7 @@ pub enum TabCmd {
     Pin,
 }
 
-pub const USAGE: &str = "/new-tab [claude|agy|codex|local|editor|terminal|files|usage|app [command]], /close-tab, /close-other-tabs, /close-tabs-right, \
+pub const USAGE: &str = "/new-tab [claude|agy|codex|local|editor|terminal|files|git|usage|app [command]], /close-tab, /close-other-tabs, /close-tabs-right, \
                          /duplicate-tab, /tab-mode, /pin-tab, /next-tab, /prev-tab, /tab <number>, /move-tab left|right, /rename-tab [name]";
 
 /// Applies `cmd` to the active tab. An open menu closes: it belonged to the tab in front.
@@ -72,6 +74,7 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
         TabCmd::NewEditor => acrux.open_editor(None, None),
         TabCmd::NewTerminal(shell) => acrux.open_terminal(None, shell),
         TabCmd::NewFiles => acrux.open_files(None),
+        TabCmd::NewGit => acrux.open_git(None),
         TabCmd::NewUsage => acrux.open_usage(&acrux.ctx.clone()),
         TabCmd::PickApp => new_tab::open(acrux, None, false, true),
         TabCmd::NewApp(source) => acrux.open_app(source),
@@ -127,6 +130,7 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
         "/new-tab" if arg.eq_ignore_ascii_case("files") || arg.eq_ignore_ascii_case("fm") => {
             Ok(TabCmd::NewFiles)
         }
+        "/new-tab" if arg.eq_ignore_ascii_case("git") => Ok(TabCmd::NewGit),
         "/new-tab" if arg.eq_ignore_ascii_case("usage") => Ok(TabCmd::NewUsage),
         "/new-tab" if arg.eq_ignore_ascii_case("app") => Ok(TabCmd::PickApp),
         "/new-tab" if arg.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("app ")) => {

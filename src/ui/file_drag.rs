@@ -67,7 +67,7 @@ impl Drop {
             TabKind::Agent(_) => Some(Drop::LinkToChat),
             TabKind::Terminal(_) => Some(Drop::InsertPath),
             TabKind::Editor(_) => Self::on_strip(file),
-            TabKind::Usage | TabKind::Files(_) | TabKind::App(_) => None,
+            TabKind::Usage | TabKind::Files(_) | TabKind::Git(_) | TabKind::App(_) => None,
         }
     }
 

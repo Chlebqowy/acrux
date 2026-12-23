@@ -73,6 +73,7 @@ pub enum Run {
     /// The focused terminal tab's next shell or agent TUI.
     TerminalKind,
     Files,
+    Git,
     /// A menu of `ui::menus` (which binds its own key).
     Menu(&'static str),
     Agent(BackendKind),
@@ -177,6 +178,7 @@ impl Group {
             Group::In(Mode::FileSidebar) => "File sidebar mode",
             Group::In(Mode::Inspector) => "Inspector mode",
             Group::In(Mode::Files) => "Files mode",
+            Group::In(Mode::Git) => "Git mode",
             Group::In(Mode::Terminal) => "Terminal mode",
             Group::In(Mode::Editor) => "Editor mode",
             Group::In(Mode::App) => "App mode",
@@ -261,6 +263,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "New hex editor tab", "/hex", "", Run::Hex),
     cmd(GLOBAL, "New terminal tab", "/terminal", "f5", Run::Terminal),
     cmd(GLOBAL, "New files tab", "/files", "alt+f", Run::Files),
+    cmd(GLOBAL, "New git graph tab", "/git", "alt+g", Run::Git),
     cmd(GLOBAL, "Show the current folder", "/pwd", "", Run::Pwd),
     cmd(GLOBAL, "Restart Acrux when idle", "/restart", "", Run::Restart(Request::WhenIdle)),
     cmd(GLOBAL, "Restart Acrux now", "/restart now", "", Run::Restart(Request::Now)),
@@ -763,7 +766,8 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 | Run::Editor
                 | Run::Hex
                 | Run::Terminal
-                | Run::Files => Some("body"),
+                | Run::Files
+                | Run::Git => Some("body"),
                 _ => None,
             };
             if let Some(focus) = focus {
@@ -963,6 +967,12 @@ fn run(acrux: &mut Acrux, run: Run) {
             acrux.sidebar.open = None;
             leave_text(acrux);
             acrux.open_files(None);
+        }
+        Run::Git => {
+            acrux.overlay = Overlay::None;
+            acrux.sidebar.open = None;
+            leave_text(acrux);
+            acrux.open_git(None);
         }
         Run::Menu(name) => menus::toggle(acrux, name),
         Run::Restart(request) => super::restart::request(acrux, request),

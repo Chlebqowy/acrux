@@ -271,6 +271,12 @@ src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`,
                     & folder-row buttons + `T`/`Shift+T`/`Alt+T`/`F5`), and full arrow-key
                     navigation (`↑`/`↓`/`←`/`→`/Enter/Bksp/Home/End/PgUp/PgDn + E/O/C/Del/N/R)
                     (`mod.rs`, `view.rs`, `ls_colors.rs`). `view/dock.rs` is the same manager as a sidebar
+src/ui/git/         Git commit graph tab (`TabKind::Git`, `/git`, Alt+G, `+` menu -> G): copied 1:1 from
+                    Orbit mobile (`agy-pocket/android-egui/src/git_chart.rs` + `core/naron-core/src/git_graph.rs`),
+                    adapting `lusingander/serie`'s MIT lane-layout engine (`graph.rs`) with vector curve
+                    rendering (`paint.rs`), local `src/orbit/git.rs` + `PeerLink` support (and hosted
+                    `git:log`/`git:commit_files`/`git:file_diff` in `orbit/remote.rs`), a top card listing
+                    files changed in the last clicked commit, and one-click opening in `editor/diff` (`EditorMode::Diff`)
 src/ui/manual.rs    AI / Manual mode (`prefs.manual_mode`): which layout, new-tab default, `work_dir`
 src/ui/file_sidebar.rs  the docked file manager (component "files"), its drawer and rail; this computer's files only
 src/ui/file_drag.rs files dragged from the sidebar or a Files tab: `Drop` is what each landing place does

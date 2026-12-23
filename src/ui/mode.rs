@@ -22,6 +22,7 @@ pub enum Mode {
     FileSidebar,
     Inspector,
     Files,
+    Git,
     Terminal,
     Editor,
     App,
@@ -40,6 +41,7 @@ impl Mode {
             Mode::FileSidebar => "File sidebar",
             Mode::Inspector => "Inspector",
             Mode::Files => "Files",
+            Mode::Git => "Git",
             Mode::Terminal => "Terminal",
             Mode::Editor => "Editor",
             Mode::App => "App",
@@ -83,6 +85,7 @@ fn current(acrux: &Acrux, ctx: &egui::Context, focus: Option<Name>) -> Mode {
         Some(t) if t.editor().is_some() => Mode::Editor,
         Some(t) if t.terminal().is_some() => Mode::Terminal,
         Some(t) if t.files().is_some() => Mode::Files,
+        Some(t) if t.git().is_some() => Mode::Git,
         Some(t) if t.app().is_some() => Mode::App,
         Some(t) if t.agent().is_some() && acrux.read_conversation => Mode::Conversation,
         Some(t) if t.agent().is_some() => Mode::Composer,
@@ -287,7 +290,7 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     let body_w = strip.width().min(viewport.width());
     let pair_avail = ((body_w - gap) / 2.0).max(140.0);
     // Files mode: one column on the right, with the file list beside it.
-    let column = acrux.mode == Mode::Files && details && body_w - pair_avail - gap >= MIN_BESIDE_COLUMN;
+    let column = matches!(acrux.mode, Mode::Files | Mode::Git) && details && body_w - pair_avail - gap >= MIN_BESIDE_COLUMN;
     let can_pair = !column && !portrait && details && pair_avail >= 240.0;
     let two_col = acrux.mode == Mode::Terminal && fit == super::fx::GuideFit::Shrink;
     let available = if can_pair || column { pair_avail } else { body_w.max(140.0) };
@@ -387,6 +390,6 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     ui.ctx().data_mut(|d| {
         d.insert_temp(Id::unique(GUIDE_RECT), area.response.rect);
         d.insert_temp(Id::unique(GUIDE_CARDS), cards);
-        d.insert_temp(Id::unique(GUIDE_ASIDE), acrux.mode == Mode::Files);
+        d.insert_temp(Id::unique(GUIDE_ASIDE), matches!(acrux.mode, Mode::Files | Mode::Git));
     });
 }

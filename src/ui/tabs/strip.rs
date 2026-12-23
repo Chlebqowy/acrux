@@ -70,6 +70,7 @@ struct Chip {
     editor: bool,
     terminal: bool,
     files: bool,
+    git: bool,
     dirty: bool,
     /// The Ctrl+number of a pinned tab.
     pin: Option<usize>,
@@ -88,6 +89,7 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
             let editor = tab.editor();
             let terminal = tab.terminal();
             let files = tab.files().is_some();
+            let git = tab.git().is_some();
             Chip {
                 id: tab.id,
                 label: tab.label(),
@@ -104,6 +106,7 @@ fn chips(acrux: &Acrux) -> Vec<Chip> {
                 editor: editor.is_some(),
                 terminal: terminal.is_some(),
                 files,
+                git,
                 dirty: editor.is_some_and(|ed| ed.is_dirty()),
                 pin: tab.pinned.then_some(index + 1),
             }
@@ -190,7 +193,7 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> (bool, f32, Rect) {
         match act {
             Act::Select(index) => {
                 run(acrux, TabCmd::Select(index));
-                focus_body = acrux.focused().is_some_and(|t| t.files().is_some());
+                focus_body = acrux.focused().is_some_and(|t| t.files().is_some() || t.git().is_some());
             }
             Act::On(index, cmd) => {
                 acrux.select(index);
@@ -275,6 +278,8 @@ fn pill(
         }
     } else if chip.files {
         paint_icon(p, Icon::Folder, dot, 13.0, chip.colour);
+    } else if chip.git {
+        paint_icon(p, Icon::Branch, dot, 13.0, chip.colour);
     } else if chip.waiting {
         p.circle_filled(dot, 4.0, t.warning);
         p.circle_stroke(dot, 6.0, Stroke::new(1.0, t.warning));

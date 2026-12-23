@@ -22,6 +22,7 @@ pub mod files;
 pub mod font_sets;
 pub mod fonts;
 pub mod fx;
+pub mod git;
 pub mod glass;
 pub mod home;
 pub mod icons;
@@ -153,6 +154,7 @@ pub enum TabKind {
     Editor(Box<editor::EditorState>),
     Terminal(Box<terminal::TerminalState>),
     Files(Box<file_manager::FileManagerState>),
+    Git(Box<git::GitState>),
     /// Another application's window (`app_tab`).
     App(Box<app_tab::AppTab>),
 }
@@ -268,7 +270,7 @@ impl Tab {
     pub fn agent(&self) -> Option<&TabHandle> {
         match &self.kind {
             TabKind::Agent(h) => Some(h),
-            TabKind::Usage | TabKind::Editor(_) | TabKind::Terminal(_) | TabKind::Files(_) | TabKind::App(_) => None,
+            TabKind::Usage | TabKind::Editor(_) | TabKind::Terminal(_) | TabKind::Files(_) | TabKind::Git(_) | TabKind::App(_) => None,
         }
     }
 
@@ -314,6 +316,20 @@ impl Tab {
         }
     }
 
+    pub fn git(&self) -> Option<&git::GitState> {
+        match &self.kind {
+            TabKind::Git(g) => Some(g),
+            _ => None,
+        }
+    }
+
+    pub fn git_mut(&mut self) -> Option<&mut git::GitState> {
+        match &mut self.kind {
+            TabKind::Git(g) => Some(g),
+            _ => None,
+        }
+    }
+
     pub fn app(&self) -> Option<&app_tab::AppTab> {
         match &self.kind {
             TabKind::App(app) => Some(app),
@@ -348,6 +364,7 @@ impl Tab {
             TabKind::Editor(ed) => ed.tab_label(),
             TabKind::Terminal(term) => term.tab_label(),
             TabKind::Files(fm) => fm.tab_label(),
+            TabKind::Git(g) => g.tab_label(),
             TabKind::App(app) => app.tab_label(),
             TabKind::Agent(h) => {
                 let s = h.state();
@@ -604,6 +621,10 @@ impl Acrux {
                     self.open_files_demo();
                     continue;
                 }
+                if name == "git" {
+                    self.push_tab(TabKind::Git(Box::new(git::GitState::demo())));
+                    continue;
+                }
                 if name == "app" {
                     self.push_tab(TabKind::App(Box::new(app_tab::AppTab::demo())));
                     continue;
@@ -652,6 +673,16 @@ impl Acrux {
                         None
                     };
                     self.open_files_in(None, dir);
+                    self.tabs.last_mut().unwrap().title = saved.title;
+                    continue;
+                }
+                if saved.kind == "git" {
+                    let dir = if std::path::Path::new(&saved.cwd).is_dir() {
+                        Some(std::path::PathBuf::from(&saved.cwd))
+                    } else {
+                        None
+                    };
+                    self.open_git_in(None, dir);
                     self.tabs.last_mut().unwrap().title = saved.title;
                     continue;
                 }
@@ -956,6 +987,7 @@ impl Acrux {
     pub(crate) fn place(&mut self) -> Option<Option<Place>> {
         let found = match self.focused() {
             Some(Tab { kind: TabKind::Files(fm), .. }) => fm.remote.clone().map(|link| (link, fm.cwd.to_string_lossy().into_owned())),
+            Some(Tab { kind: TabKind::Git(g), .. }) => g.remote.clone().map(|link| (link, g.cwd.to_string_lossy().into_owned())),
             Some(Tab { kind: TabKind::Terminal(term), .. }) => term.remote.clone().map(|link| (link, term.cwd().to_owned())),
             Some(Tab { kind: TabKind::Editor(ed), .. }) => {
                 ed.active().remote.as_ref().map(|remote| (remote.link.clone(), remote.base.clone()))
@@ -1220,6 +1252,55 @@ impl Acrux {
             unread: false,
             pinned: false,
         });
+    }
+
+    pub fn open_git(&mut self, dir: Option<std::path::PathBuf>) {
+        let Some(place) = self.place() else { return };
+        self.open_git_in(place, dir);
+    }
+
+    fn open_git_in(&mut self, place: Option<Place>, dir: Option<std::path::PathBuf>) {
+        let state = if let Some((link, base)) = place {
+            let target = dir
+                .map(|d| d.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(base);
+            git::GitState::linked(link, &target)
+        } else if self.demo.is_some() {
+            git::GitState::demo()
+        } else {
+            let start = dir
+                .filter(|p| p.is_dir())
+                .or_else(|| self.active_state().map(|s| std::path::PathBuf::from(&s.cwd)).filter(|p| p.is_dir()))
+                .or_else(|| self.focused().and_then(Tab::terminal).map(|t| std::path::PathBuf::from(t.cwd())).filter(|p| p.is_dir()))
+                .or_else(|| self.focused().and_then(Tab::files).map(|f| f.cwd.clone()))
+                .or_else(|| self.focused().and_then(Tab::git).map(|g| g.cwd.clone()))
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            git::GitState::new(start)
+        };
+        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        let id = self.take_id();
+        self.tabs.insert(at, Self::blank_tab(id, TabKind::Git(Box::new(state))));
+        self.active = at;
+        self.focus_composer = false;
+        self.save_tabs();
+    }
+
+    pub fn open_commit_diff(&mut self, diff: git::CommitDiffReady) {
+        let ed = editor::EditorState::for_commit_diff(
+            &diff.full_path,
+            diff.old_label,
+            diff.new_label,
+            diff.old_content,
+            diff.new_content,
+        );
+        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        let id = self.take_id();
+        self.tabs.insert(at, Self::blank_tab(id, TabKind::Editor(Box::new(ed))));
+        self.active = at;
+        self.focus_composer = false;
+        self.save_tabs();
     }
 
     /// A tab of another app, next to the active tab: a command it starts (in the active tab's
@@ -1763,6 +1844,12 @@ impl Acrux {
                 TabKind::Files(fm) => SavedTab {
                     kind: "files".into(),
                     cwd: fm.cwd.to_string_lossy().into_owned(),
+                    title: t.title.clone(),
+                    ..Default::default()
+                },
+                TabKind::Git(g) => SavedTab {
+                    kind: "git".into(),
+                    cwd: g.cwd.to_string_lossy().into_owned(),
                     title: t.title.clone(),
                     ..Default::default()
                 },

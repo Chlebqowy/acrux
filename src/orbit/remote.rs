@@ -1080,6 +1080,32 @@ async fn run_ws_session(
                                 let found = tokio::task::spawn_blocking(move || editor_info::baseline(&msg, &workspace)).await;
                                 reply(found.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
                             }
+                            "git:log" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let cwd = files::resolve_dir(msg["cwd"].as_str().unwrap_or_default(), &workspace);
+                                let limit = msg["limit"].as_u64().unwrap_or(250) as usize;
+                                let out = tokio::task::spawn_blocking(move || crate::orbit::git::repo_log(&cwd, limit)).await;
+                                reply(out.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
+                            }
+                            "git:commit_files" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let cwd = files::resolve_dir(msg["cwd"].as_str().unwrap_or_default(), &workspace);
+                                let hash = msg["hash"].as_str().unwrap_or_default().to_owned();
+                                let out = tokio::task::spawn_blocking(move || crate::orbit::git::commit_files(&cwd, &hash)).await;
+                                reply(out.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
+                            }
+                            "git:file_diff" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let cwd = files::resolve_dir(msg["cwd"].as_str().unwrap_or_default(), &workspace);
+                                let hash = msg["hash"].as_str().unwrap_or_default().to_owned();
+                                let path = msg["path"].as_str().unwrap_or_default().to_owned();
+                                let old_path = msg["oldPath"].as_str().map(str::to_owned);
+                                let out = tokio::task::spawn_blocking(move || {
+                                    crate::orbit::git::commit_file_diff(&cwd, &hash, &path, old_path.as_deref())
+                                })
+                                .await;
+                                reply(out.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
+                            }
                             kind if FlowAction::parse(kind).is_some() => {
                                 let Some(action) = FlowAction::parse(kind) else { continue };
                                 let session_id = msg["sessionId"].as_str().unwrap_or_default().to_owned();
