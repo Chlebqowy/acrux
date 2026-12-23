@@ -22,6 +22,8 @@ pub struct PaneRemote {
     pub base: String,
     pub(super) goto: Option<usize>,
     pending: Option<(Reply, Io)>,
+    baseline: Option<Reply>,
+    compare: Option<(Reply, String)>,
     shell: Option<(Reply, String)>,
 }
 
@@ -46,7 +48,15 @@ impl PaneRemote {
     }
 
     pub(super) fn fresh(&self) -> Self {
-        Self { link: self.link.clone(), base: self.base.clone(), goto: None, pending: None, shell: None }
+        Self {
+            link: self.link.clone(),
+            base: self.base.clone(),
+            goto: None,
+            pending: None,
+            baseline: None,
+            compare: None,
+            shell: None,
+        }
     }
 
     /// What the status bar says about the pane's file.
@@ -73,7 +83,24 @@ impl EditorPane {
         if let Some(remote) = self.remote.as_mut() {
             let reply = remote.link.request(json!({ "type": kind, "path": path, "cwd": remote.base }));
             remote.pending = Some((reply, Io::Read));
+            if self.mode != EditorMode::Hex {
+                remote.baseline = Some(remote.link.request(json!({
+                    "type": "file:baseline",
+                    "path": path,
+                    "cwd": remote.base
+                })));
+            }
         }
+    }
+
+    /// Requests another file on the linked computer to use as the Diff baseline.
+    pub(super) fn read_remote_compare(&mut self, path: &str) -> Option<Message> {
+        let remote = self.remote.as_mut()?;
+        let reply = remote
+            .link
+            .request(json!({ "type": "file:read", "path": path, "cwd": remote.base }));
+        remote.compare = Some((reply, path.to_owned()));
+        Some(Message::Info(format!("Loading {} from {}…", leaf_name(path), remote.link.name)))
     }
 
     /// Sends the buffer; returns what to say meanwhile.
@@ -99,9 +126,50 @@ impl EditorPane {
     }
 
     fn poll_remote(&mut self, completed_quits: &mut Vec<u64>) -> Option<Message> {
-        let remote = self.remote.as_mut()?;
-        let result = remote.pending.as_ref()?.0.take()?;
-        let (_, io) = remote.pending.take()?;
+        let mut compare_msg = None;
+        if let Some(remote) = self.remote.as_mut() {
+            if let Some(result) = remote.baseline.as_ref().and_then(Reply::take) {
+                remote.baseline = None;
+                if let Ok(reply) = result {
+                    self.git_baseline = reply["content"].as_str().map(|s| s.replace("\r\n", "\n"));
+                }
+            }
+            if let Some(result) = remote.compare.as_ref().and_then(|(r, _)| r.take())
+                && let Some((_, req_path)) = remote.compare.take()
+            {
+                match result.and_then(|reply| {
+                    let resolved = reply["path"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or(req_path);
+                    let text = reply["content"]
+                        .as_str()
+                        .filter(|t| !t.contains('\0'))
+                        .ok_or_else(|| "Cannot diff against a binary file.".to_owned())?;
+                    Ok((resolved, text.to_owned()))
+                }) {
+                    Ok((resolved, text)) => {
+                        let name = leaf_name(&resolved).to_owned();
+                        self.diff.apply_remote_compare(resolved, text);
+                        compare_msg = Some(Message::Info(format!("Comparing against {name}")));
+                    }
+                    Err(err) => {
+                        self.diff.compare_error = Some(err.clone());
+                        compare_msg = Some(Message::Error(err));
+                    }
+                }
+            }
+        }
+        let Some(remote) = self.remote.as_mut() else {
+            return compare_msg;
+        };
+        let Some(result) = remote.pending.as_ref().and_then(|(r, _)| r.take()) else {
+            return compare_msg;
+        };
+        let Some((_, io)) = remote.pending.take() else {
+            return compare_msg;
+        };
         let name = remote.link.name.clone();
         let goto = remote.goto.take();
         match (io, result) {
@@ -119,7 +187,7 @@ impl EditorPane {
                         self.goto_line(at);
                     }
                 }
-                None
+                None.or(compare_msg)
             }
             (Io::Write { path, data, close_pane }, Ok(reply)) => {
                 self.revision = reply["revision"].as_str().map(str::to_owned);
@@ -154,7 +222,15 @@ impl EditorState {
     /// An editor tab for the linked computer's files; `base` is where relative paths start.
     pub fn link(&mut self, link: PeerLink, base: String) {
         for pane in &mut self.panes {
-            pane.remote = Some(PaneRemote { link: link.clone(), base: base.clone(), goto: None, pending: None, shell: None });
+            pane.remote = Some(PaneRemote {
+                link: link.clone(),
+                base: base.clone(),
+                goto: None,
+                pending: None,
+                baseline: None,
+                compare: None,
+                shell: None,
+            });
         }
     }
 

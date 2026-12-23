@@ -6,6 +6,7 @@ mod brackets;
 pub mod commands;
 mod comments;
 pub mod config;
+pub mod diff;
 pub mod hex;
 pub mod highlight;
 mod history;
@@ -65,6 +66,7 @@ pub enum EditorMode {
     #[default]
     Visual,
     Preview,
+    Diff,
     Hex,
     /// The file in the terminal editor of Settings > Editor, running inside the pane.
     Terminal,
@@ -128,6 +130,7 @@ pub struct EditorPane {
     /// stalls the UI thread on subprocess I/O.
     pending_git_baseline: Option<PendingGitBaseline>,
     pub draft: String,
+    pub diff: diff::DiffState,
     pub hex: HexEditorState,
     pub term: PaneTerminal,
     pub file_error: Option<String>,
@@ -165,6 +168,7 @@ impl EditorPane {
             git_baseline: None,
             pending_git_baseline: None,
             draft: String::new(),
+            diff: diff::DiffState::default(),
             hex: HexEditorState::default(),
             term: PaneTerminal::default(),
             file_error: None,
@@ -479,6 +483,7 @@ impl EditorPane {
         self.term = PaneTerminal::default();
         self.file_error = None;
         self.unreadable = false;
+        self.diff.clear();
         self.extra_lines.clear();
         // A new file starts at its top, not wherever egui's cursor or the old scroll was.
         self.active_line = 1;
@@ -505,6 +510,7 @@ impl EditorPane {
         self.saved_content.clear();
         self.history = history::History::default();
         self.hex.clear();
+        self.diff.clear();
         self.endings = persistence::LineEndings::default();
         self.git_baseline = None;
         self.pending_git_baseline = None;
@@ -592,6 +598,27 @@ impl EditorPane {
         let base = self.git_baseline.as_deref().unwrap_or(&self.saved_content);
         compute_diff_marks(base, &self.draft)
     }
+}
+
+/// Resolves a remote path relative to `open_path`'s folder when it isn't absolute or under `~`.
+fn resolve_beside(open_path: &str, name: &str) -> String {
+    let absolute = name.starts_with(['/', '~']) || name.get(1..3) == Some(":\\");
+    match open_path.rsplit_once(['/', '\\']) {
+        Some((folder, _)) if !absolute && !folder.is_empty() => format!("{folder}/{name}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// Resolves a local path relative to `open_path`'s parent directory when `name` is relative.
+fn resolve_local_beside(open_path: Option<&str>, name: &str) -> PathBuf {
+    let candidate = Path::new(name);
+    if candidate.is_absolute() {
+        return candidate.to_path_buf();
+    }
+    if let Some(parent) = open_path.and_then(|p| Path::new(p).parent()).filter(|d| !d.as_os_str().is_empty()) {
+        return parent.join(candidate);
+    }
+    candidate.to_path_buf()
 }
 
 /// A child process that doesn't flash a console window over the app on Windows.
@@ -727,6 +754,20 @@ impl EditorState {
         ed
     }
 
+    /// Creates an editor tab opened directly in Diff mode for a commit file snapshot.
+    pub fn for_commit_diff(
+        full_path: &str,
+        old_label: String,
+        new_label: String,
+        old_content: String,
+        new_content: String,
+    ) -> Self {
+        let mut ed = Self::new();
+        ed.panes[0].load_demo(full_path, EditorMode::Diff, &new_content, Some(&old_content));
+        ed.panes[0].diff.set_commit_diff(old_label, new_label, old_content, new_content);
+        ed
+    }
+
     pub fn active(&self) -> &EditorPane {
         &self.panes[self.active_pane.min(self.panes.len().saturating_sub(1))]
     }
@@ -832,6 +873,30 @@ impl EditorState {
             | MicroAction::IndentSelection | MicroAction::OutdentSelection | MicroAction::ToggleComment
         ) {
             return Some(Message::Error("File unavailable for editing".into()));
+        }
+        if self.active().mode == EditorMode::Diff {
+            match action {
+                MicroAction::FindNext | MicroAction::FindPrevious => {
+                    self.active_mut().diff.step_hunk(action == MicroAction::FindNext);
+                    return None;
+                }
+                MicroAction::Save
+                | MicroAction::Reload
+                | MicroAction::OpenFile
+                | MicroAction::Quit
+                | MicroAction::Escape
+                | MicroAction::PreviousSplit
+                | MicroAction::NextSplit
+                | MicroAction::VSplit
+                | MicroAction::HSplit
+                | MicroAction::CommandMode
+                | MicroAction::ShellMode
+                | MicroAction::ToggleHelp
+                | MicroAction::ZoomIn
+                | MicroAction::ZoomOut
+                | MicroAction::ResetZoom => {}
+                _ => return None,
+            }
         }
         if self.active().mode == EditorMode::Preview
             && !matches!(
@@ -1056,6 +1121,53 @@ impl EditorState {
     pub fn open_bar(&mut self, input: &str) -> Option<Message> {
         self.cmd_bar = Some(CommandBar { kind: BarKind::Command, input: input.to_owned(), focus_requested: true, hist: None });
         None
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn pick_and_compare_file(&mut self) -> Option<Message> {
+        if self.active().remote.is_some() {
+            return self.open_bar("diff ");
+        }
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(dir) = self.active().open_path.as_deref().and_then(|p| Path::new(p).parent())
+            && dir.is_dir()
+        {
+            dialog = dialog.set_directory(dir);
+        }
+        let file = dialog.pick_file()?;
+        self.compare_local_path(&file)
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn pick_and_compare_file(&mut self) -> Option<Message> {
+        self.open_bar("diff ")
+    }
+
+    /// Loads `arg` (resolved relative to the open file's folder when relative) as the Diff baseline.
+    pub fn compare_file(&mut self, arg: &str) -> Option<Message> {
+        let arg = arg.trim();
+        if arg.is_empty() {
+            return None;
+        }
+        if self.active().remote.is_some() {
+            let resolved = resolve_beside(self.active().open_path.as_deref().unwrap_or(""), arg);
+            return self.active_mut().read_remote_compare(&resolved);
+        }
+        let target = resolve_local_beside(self.active().open_path.as_deref(), arg);
+        self.compare_local_path(&target)
+    }
+
+    fn compare_local_path(&mut self, path: &Path) -> Option<Message> {
+        match self.active_mut().diff.load_local_compare(path) {
+            Ok(()) => Some(Message::Info(format!(
+                "Comparing against {}",
+                leaf_name(path.to_str().unwrap_or_default())
+            ))),
+            Err(err) => {
+                self.active_mut().diff.compare_error = Some(err.clone());
+                Some(Message::Error(err))
+            }
+        }
     }
 
     #[cfg(not(target_os = "android"))]

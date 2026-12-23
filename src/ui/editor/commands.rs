@@ -11,13 +11,13 @@ use super::{EditorMode, EditorState, Message, SaveOutcome};
 
 /// Commands of the text editor, for completion and help.
 pub const TEXT_COMMANDS: &[&str] = &[
-    "save", "quit", "wq", "open", "vsplit", "hsplit", "goto", "find", "findnext", "findprevious", "replace",
+    "save", "quit", "wq", "open", "diff", "vsplit", "hsplit", "goto", "find", "findnext", "findprevious", "replace",
     "replaceall", "set", "setlocal", "toggle", "undo", "redo", "reload", "discard", "term", "run", "hex", "help",
 ];
 
 /// Commands of a hex tab.
 pub const HEX_COMMANDS: &[&str] = &[
-    "save", "quit", "wq", "open", "vsplit", "hsplit", "goto", "find", "findnext", "findprevious", "insert", "fill",
+    "save", "quit", "wq", "open", "diff", "vsplit", "hsplit", "goto", "find", "findnext", "findprevious", "insert", "fill",
     "delete", "truncate", "undo", "redo", "reload", "discard", "term", "run", "text", "help",
 ];
 
@@ -120,6 +120,24 @@ impl EditorState {
                 }
                 self.pending_open = Some((path.into(), want_hex));
                 None
+            }
+            "diff" => {
+                if self.hex_tab {
+                    return Some(Message::Error("Diff mode is only available in text tabs (use > text)".into()));
+                }
+                self.active_mut().switch_text_mode(EditorMode::Diff);
+                match arg.to_ascii_lowercase().as_str() {
+                    "" => None,
+                    "head" => {
+                        self.active_mut().diff.source = super::diff::DiffSource::Auto;
+                        None
+                    }
+                    "saved" | "disk" => {
+                        self.active_mut().diff.source = super::diff::DiffSource::Saved;
+                        None
+                    }
+                    _ => self.compare_file(arg),
+                }
             }
             _ if self.active().unreadable && matches!(cmd.as_str(), "replace" | "replaceall" | "insert" | "fill" | "delete" | "truncate") => {
                 Some(Message::Error("File unavailable for editing".into()))

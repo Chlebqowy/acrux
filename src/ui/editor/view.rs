@@ -92,10 +92,10 @@ fn keyboard(ui: &Ui, ed: &mut EditorState, base_id: Id, demo: bool) -> Option<Me
             }
         });
 
-        // Keep keyboard focus on the editor whenever Editor mode is active and no aux bar holds it.
+        // Keep keyboard focus on the editor whenever Visual/Hex mode is active and no aux bar holds it.
         if !in_aux_bar
             && !ed.active().focus_find
-            && ed.active().mode != EditorMode::Preview
+            && !matches!(ed.active().mode, EditorMode::Preview | EditorMode::Diff)
             && ui.ctx().memory(|m| m.focused().is_none())
         {
             ed.active_mut().focus_editor = true;
@@ -459,6 +459,28 @@ fn show_pane(
         let font_size = pane.font_size;
         let keys = (keyboard && is_active).then(|| std::mem::take(&mut pane.focus_editor));
         became_active = pane.hex.show(&mut inner_ui, t, inner.height(), font_size, pane.id, keys);
+    } else if pane.mode == EditorMode::Diff {
+        if pane.poll_git_baseline() {
+            inner_ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        }
+        became_active = inner_ui.rect_contains_pointer(inner)
+            && inner_ui.input(|input| input.pointer.primary_pressed());
+        let path_str = pane.open_path.clone().unwrap_or_else(|| "untitled.txt".to_owned());
+        let dirty = pane.is_dirty();
+        let font_size = pane.font_size;
+        let pane_id = pane.id;
+        super::diff::view::show_horizontal(
+            &mut inner_ui,
+            &mut pane.diff,
+            &path_str,
+            pane.git_baseline.as_deref(),
+            &pane.saved_content,
+            &pane.draft,
+            dirty,
+            font_size,
+            t,
+            pane_id,
+        );
     } else if pane.mode == EditorMode::Preview {
         let viewport = preview_viewport(inner, guide_cards);
         became_active = inner_ui.rect_contains_pointer(viewport)
@@ -1097,6 +1119,7 @@ fn show_status_bar(
 ) {
     let pane = ed.active();
     let preview = pane.mode == EditorMode::Preview;
+    let diff_mode = pane.mode == EditorMode::Diff;
     let dirty = pane.is_dirty();
     let total_lines = pane.total_lines();
     let active_line = pane.active_line;
@@ -1104,7 +1127,7 @@ fn show_status_bar(
     let filetype = pane.filetype();
     let filename = pane.display_name(ed.settings.basename);
     let full_path = pane.open_path.clone().unwrap_or_else(|| "Untitled".to_owned());
-    let bracket_info = (!preview).then(|| matching_bracket_line(&pane.draft, active_line)).flatten();
+    let bracket_info = (!preview && !diff_mode).then(|| matching_bracket_line(&pane.draft, active_line)).flatten();
     let wrap = pane.wrap;
     let font_size = pane.font_size;
     let extra_cursors = pane.extra_lines.len();
@@ -1149,9 +1172,42 @@ fn show_status_bar(
                 // Micro statusformatl pill (from user's settings.json)
                 status_pill(ui, left_fmt.trim(), t.soft[0], t.accent, Some(fade(t.ramp[1], 0.34)), true);
 
-                // Line counter or hex offset pill
+                // Line counter, preview, diff stats, or hex offset pill
                 if preview {
                     status_pill(ui, "Preview", fade(t.info, 0.16), t.info, Some(fade(t.info, 0.36)), false);
+                } else if diff_mode {
+                    status_pill(ui, "Diff", fade(t.info, 0.16), t.info, Some(fade(t.info, 0.36)), false);
+                    let src_label = super::diff::view::source_pill_label(
+                        &ed.active().diff,
+                        ed.active().git_baseline.is_some(),
+                    );
+                    status_pill(ui, &src_label, fade(t.raised, 0.72), t.text2, Some(t.border), true);
+                    if let Some(doc) = &ed.active().diff.doc {
+                        if doc.is_unchanged() {
+                            status_pill(ui, "Unchanged", fade(t.raised, 0.55), t.muted, Some(t.border), false);
+                        } else {
+                            if doc.insertions() > 0 {
+                                status_pill(
+                                    ui,
+                                    &format!("+{}", doc.insertions()),
+                                    fade(t.success, 0.14),
+                                    t.success,
+                                    Some(fade(t.success, 0.36)),
+                                    true,
+                                );
+                            }
+                            if doc.deletions() > 0 {
+                                status_pill(
+                                    ui,
+                                    &format!("-{}", doc.deletions()),
+                                    fade(t.danger, 0.14),
+                                    t.danger,
+                                    Some(fade(t.danger, 0.36)),
+                                    true,
+                                );
+                            }
+                        }
+                    }
                 } else {
                     let pos_text = if ed.active().mode == EditorMode::Hex {
                         format!("0x{:04X} / {} B", ed.active().hex.cursor, ed.active().hex.bytes.len())
@@ -1175,7 +1231,7 @@ fn show_status_bar(
                 }
 
                 // Multi-cursor pill
-                if !preview && extra_cursors > 0
+                if !preview && !diff_mode && extra_cursors > 0
                     && status_pill_button(
                         ui,
                         &format!("{} cursors", extra_cursors + 1),
@@ -1212,7 +1268,7 @@ fn show_status_bar(
                 } else {
                     (fade(t.raised, 0.55), t.muted, Some(t.border))
                 };
-                if !preview && status_pill_button(ui, "Wrap", wrap_bg, wrap_fg, wrap_bd, true, "Toggle line wrap (Alt+Z)").clicked() {
+                if !preview && !diff_mode && status_pill_button(ui, "Wrap", wrap_bg, wrap_fg, wrap_bd, true, "Toggle line wrap (Alt+Z)").clicked() {
                     toggle_wrap = true;
                 }
 

@@ -113,12 +113,12 @@ pub fn hex_filetype(path: &str) -> String {
 
 pub use super::search::{find_matches, parse_goto_line};
 
-fn syntax_set() -> &'static SyntaxSet {
+pub(super) fn syntax_set() -> &'static SyntaxSet {
     static SS: OnceLock<SyntaxSet> = OnceLock::new();
     SS.get_or_init(SyntaxSet::load_defaults_newlines)
 }
 
-fn theme_set() -> &'static ThemeSet {
+pub(super) fn theme_set() -> &'static ThemeSet {
     static TS: OnceLock<ThemeSet> = OnceLock::new();
     TS.get_or_init(ThemeSet::load_defaults)
 }

@@ -59,6 +59,8 @@ resvg = { version = "0.50.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # Conversation markdown, and code highlighting there and in the editor tab (as in agy-pocket/android-egui)
 pulldown-cmark = { version = "0.13", default-features = false }
+# Line and word diffing (Myers) for the editor's Diff mode (adapted from fastframe-ui-diff, MIT).
+similar = { version = "3.2", default-features = false, features = ["std"] }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 # Opens tool-call files in the system's default app (inspector, later the conversation)
 open = "5"
