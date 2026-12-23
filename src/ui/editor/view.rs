@@ -469,7 +469,7 @@ fn show_pane(
         let dirty = pane.is_dirty();
         let font_size = pane.font_size;
         let pane_id = pane.id;
-        super::diff::view::show_horizontal(
+        super::diff::view::show_vertical(
             &mut inner_ui,
             &mut pane.diff,
             &path_str,

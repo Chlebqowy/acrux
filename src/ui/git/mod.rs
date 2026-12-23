@@ -3,7 +3,7 @@
 //!
 //! Computes branch/merge lanes with `lusingander/serie`'s algorithm (`graph.rs`, MIT), shows the
 //! files changed in the last clicked commit in a separate card at the top, and opens any changed
-//! file directly in Acrux's side-by-side Diff viewer (`EditorMode::Diff`).
+//! file directly in Acrux's vertically tiled Diff viewer (`EditorMode::Diff`), laid out like mobile.
 
 pub mod graph;
 mod paint;

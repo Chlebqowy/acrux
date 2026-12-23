@@ -1,8 +1,8 @@
-//! Horizontally tiled diff viewer UI for Acrux (left tile = Old / baseline,
-//! right tile = New / current draft) with synchronized 2D scrolling.
+//! Vertically tiled diff viewer UI for Acrux (top tile = Old / baseline,
+//! bottom tile = New / current draft) with synchronized 2D scrolling.
 //!
 //! Ported 1:1 from Orbit mobile (`agy-pocket/android-egui/src/editor/diff/view.rs`),
-//! adapted to Acrux's [`Tokens`] and laid out side by side for desktop screens.
+//! adapted to Acrux's [`Tokens`] and multi-pane ids.
 //! Row layout, line-number gutters, word-level emphasis and clickable folded unchanged runs
 //! are adapted from `fastframe-ui-diff` (`crates/fastframe-ui-diff/src/lib.rs`,
 //! https://github.com/crmne/fastframe, MIT License, Copyright (c) 2026 Carmine Paolino).
@@ -35,10 +35,10 @@ enum Side {
     New,
 }
 
-/// Draws the horizontally tiled diff view (left = Old / baseline, right = New / working draft)
-/// inside `ui`'s available rectangle.
+/// Draws the vertically tiled diff view (top = Old / baseline, bottom = New / working draft)
+/// inside `ui`'s available rectangle, matching Orbit mobile's `show_vertical`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn show_horizontal(
+pub(crate) fn show_vertical(
     ui: &mut Ui,
     diff: &mut DiffState,
     file_path: &str,
@@ -82,11 +82,11 @@ pub(crate) fn show_horizontal(
     let gutter_w = num_col_w + marker_w;
 
     let total_rect = ui.available_rect_before_wrap();
-    let divider_w = 1.0;
-    let half_w = ((total_rect.width() - divider_w) / 2.0).floor().max(80.0);
-    let left_rect = Rect::from_min_size(total_rect.min, vec2(half_w, total_rect.height()));
-    let div_x = left_rect.right();
-    let right_rect = Rect::from_min_max(pos2(div_x + divider_w, total_rect.top()), total_rect.max);
+    let divider_h = 1.0;
+    let half_h = ((total_rect.height() - divider_h) / 2.0).floor().max(TILE_HEADER_H + row_h);
+    let top_rect = Rect::from_min_size(total_rect.min, vec2(total_rect.width(), half_h));
+    let div_y = top_rect.bottom();
+    let bottom_rect = Rect::from_min_max(pos2(total_rect.left(), div_y + divider_h), total_rect.max);
 
     let (deletions, insertions, widest_chars) = {
         let doc = diff.doc.as_ref().expect("DiffDocument initialized");
@@ -96,7 +96,7 @@ pub(crate) fn show_horizontal(
 
     // Apply pending hunk scroll jump before drawing either tile so both land on the hunk together.
     if let Some(target_row) = diff.scroll_to_row.take() {
-        let body_h = (total_rect.height() - TILE_HEADER_H).max(row_h);
+        let body_h = (half_h - TILE_HEADER_H).max(row_h);
         let target_y = ((target_row as f32) * row_h - body_h * 0.25).max(0.0);
         diff.scroll.y = target_y;
     }
@@ -104,13 +104,13 @@ pub(crate) fn show_horizontal(
     let prev_scroll = diff.scroll;
     let mut expanded_fold: Option<usize> = None;
 
-    // Left tile: Old / Baseline
-    let left_scroll = {
+    // Top tile: Old / Baseline
+    let top_scroll = {
         let doc = diff.doc.as_ref().expect("DiffDocument initialized");
         let spans = &diff.syntax.as_ref().expect("SyntaxCache").old_spans;
         show_tile(
             ui,
-            left_rect,
+            top_rect,
             ("diff-tile-old", pane_id),
             Side::Old,
             &format!("OLD · {old_label}"),
@@ -129,27 +129,27 @@ pub(crate) fn show_horizontal(
         )
     };
 
-    // Vertical divider between the horizontally tiled panes.
-    ui.painter().vline(
-        div_x + divider_w * 0.5,
-        total_rect.y_range(),
+    // Horizontal divider between the vertically tiled panes.
+    ui.painter().hline(
+        total_rect.x_range(),
+        div_y + divider_h * 0.5,
         Stroke::new(1.0, t.border_strong),
     );
 
-    // If the left tile moved this frame, feed its new offset to the right tile immediately.
-    let right_in_scroll = if (left_scroll - prev_scroll).length_sq() > 0.25 {
-        left_scroll
+    // If the top tile moved this frame, feed its new offset to the bottom tile immediately.
+    let bottom_in_scroll = if (top_scroll - prev_scroll).length_sq() > 0.25 {
+        top_scroll
     } else {
         prev_scroll
     };
 
-    // Right tile: New / Working draft
-    let right_scroll = {
+    // Bottom tile: New / Working draft
+    let bottom_scroll = {
         let doc = diff.doc.as_ref().expect("DiffDocument initialized");
         let spans = &diff.syntax.as_ref().expect("SyntaxCache").new_spans;
         show_tile(
             ui,
-            right_rect,
+            bottom_rect,
             ("diff-tile-new", pane_id),
             Side::New,
             &format!("NEW · {new_label}"),
@@ -162,17 +162,17 @@ pub(crate) fn show_horizontal(
             marker_w,
             gutter_w,
             content_text_w,
-            right_in_scroll,
+            bottom_in_scroll,
             t,
             &mut expanded_fold,
         )
     };
 
     // Synchronize whichever tile scrolled so both stay locked row-for-row and column-for-column.
-    if (left_scroll - prev_scroll).length_sq() > 0.25 {
-        diff.scroll = left_scroll;
-    } else if (right_scroll - right_in_scroll).length_sq() > 0.25 {
-        diff.scroll = right_scroll;
+    if (top_scroll - prev_scroll).length_sq() > 0.25 {
+        diff.scroll = top_scroll;
+    } else if (bottom_scroll - bottom_in_scroll).length_sq() > 0.25 {
+        diff.scroll = bottom_scroll;
         ui.ctx().request_repaint();
     }
 

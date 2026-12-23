@@ -222,8 +222,8 @@ src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [p
                     Messages show in a glass info line above the status bar (cleared by the next key), not as toasts. Hex is its own tab (`EditorState::hex_tab`,
                     `/hex [path]`, Ctrl+Shift+X, saved as kind "hex"; "Hex" in the `Vis | [View |] Diff | Hex | Term` switch
                     opens one), never a mode of a text tab. "Diff" (`EditorMode::Diff`, `diff/`, copied 1:1 from Orbit mobile
-                    and adapted from MIT `fastframe-ui-diff` + `similar`) tiles the two sides horizontally (old on left, new on
-                    right) with synced 2D scrolling, syntax colours, word-level emphasis, hunk stepping and foldable unchanged runs,
+                    and adapted from MIT `fastframe-ui-diff` + `similar`) tiles the two sides vertically like mobile (old on top, new on
+                    bottom) with synced 2D scrolling, syntax colours, word-level emphasis, hunk stepping and foldable unchanged runs,
                     comparing git `HEAD`, the saved file on disk, or another local/remote file (`Compare…` or `> diff [head|saved|path]`).
                     "Term" runs Settings > Editor's terminal editor inside
                     the pane (`terminal::view::show_window`; keys go to it, quitting it reloads the file):

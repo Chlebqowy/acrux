@@ -1,6 +1,6 @@
 //! Diff viewer mode (`EditorMode::Diff`), ported 1:1 from Orbit mobile
-//! (`agy-pocket/android-egui/src/editor/diff/mod.rs`) and tiled horizontally (side by side)
-//! for desktop.
+//! (`agy-pocket/android-egui/src/editor/diff/mod.rs`), with the two sides tiled vertically
+//! (old on top, new on bottom) like mobile.
 //!
 //! Diff engine and row layout are adapted from `fastframe-ui-diff` (MIT License) + `similar`.
 
