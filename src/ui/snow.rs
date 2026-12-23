@@ -66,7 +66,7 @@ fn hash(i: usize, salt: usize) -> f32 {
 }
 
 /// Height in points reserved along the bottom edge for snow to settle in.
-pub const GROUND_H: f32 = 20.0;
+pub const GROUND_H: f32 = 7.0;
 
 /// Envelope of a small drift: settles quickly after landing, then melts away.
 fn drift_strength(age: f32, life: f32) -> f32 {
@@ -84,7 +84,7 @@ pub fn paint(painter: &Painter, rect: Rect, t: f32, motion: bool) {
     let p = painter.with_clip_rect(rect);
     let (w, h) = (rect.width(), rect.height());
     let clock = if motion { t.max(0.0) } else { 18.0 };
-    let count = ((w * h / 28_000.0) as usize).clamp(22, 64);
+    let count = ((w * h / 22_000.0) as usize).clamp(28, 80);
     for i in 0..count {
         let r = 0.9 + 1.3 * hash(i, 1);
         let speed = 13.0 + 19.0 * hash(i, 2);
@@ -92,7 +92,7 @@ pub fn paint(painter: &Painter, rect: Rect, t: f32, motion: bool) {
         let phase = hash(i, 7) * std::f32::consts::TAU;
         let sway = (clock * (0.4 + 0.5 * hash(i, 4)) + phase).sin() * (6.0 + 10.0 * hash(i, 5));
         let x = rect.left() + (hash(i, 8) * w + sway + clock * 4.0).rem_euclid(w);
-        let alpha: f32 = 0.20 + 0.32 * hash(i, 6);
+        let alpha: f32 = 0.26 + 0.36 * hash(i, 6);
         let a = (alpha * 255.0).round() as u8;
         let pos = Pos2::new(x, rect.top() + y);
         p.circle_filled(pos, r * 2.1, Color32::from_rgba_unmultiplied(235, 245, 255, (a as f32 * 0.10) as u8));
