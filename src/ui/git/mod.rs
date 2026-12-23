@@ -18,7 +18,7 @@ use egui::{
 };
 use serde_json::{Value, json};
 
-use graph::{FileChange, Graph};
+use graph::{FileChange, Graph, RefKind};
 use crate::orbit::remote::link::Reply as RemoteReply;
 use crate::ui::PeerLink;
 use crate::ui::editor::highlight::leaf_name;
@@ -49,28 +49,43 @@ pub enum GitAction {
     Toast(String),
 }
 
+/// Which part of the Git tab holds the active row selection (selected, not widget-focused).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GitPane {
+    #[default]
+    Graph,
+    Files,
+}
+
 enum Reply {
     Log(Result<Graph, String>),
     Files { hash: String, result: Result<Vec<FileChange>, String> },
     Diff(Result<CommitDiffReady, String>),
+    Checkout(Result<String, String>),
 }
 
 pub struct GitState {
     pub cwd: PathBuf,
     pub remote: Option<PeerLink>,
     pub graph: Option<Graph>,
+    pub pane: GitPane,
     pub selected_hash: Option<String>,
+    pub selected_file: usize,
+    reveal_commit: bool,
+    reveal_file: bool,
     files_by_hash: HashMap<String, Vec<FileChange>>,
     loading: bool,
     error: String,
     files_loading: bool,
     files_error: String,
     diff_loading_path: Option<String>,
+    checking_out: bool,
     rx: Option<Receiver<Reply>>,
     tx: Option<mpsc::Sender<Reply>>,
     remote_log: Option<RemoteReply>,
     remote_files: Option<(String, RemoteReply)>,
     remote_diff: Option<RemoteReply>,
+    remote_checkout: Option<RemoteReply>,
     demo: bool,
 }
 
@@ -81,18 +96,24 @@ impl GitState {
             cwd,
             remote: None,
             graph: None,
+            pane: GitPane::Graph,
             selected_hash: None,
+            selected_file: 0,
+            reveal_commit: false,
+            reveal_file: false,
             files_by_hash: HashMap::new(),
             loading: false,
             error: String::new(),
             files_loading: false,
             files_error: String::new(),
             diff_loading_path: None,
+            checking_out: false,
             rx: Some(rx),
             tx: Some(tx),
             remote_log: None,
             remote_files: None,
             remote_diff: None,
+            remote_checkout: None,
             demo: false,
         };
         s.refresh();
@@ -104,18 +125,24 @@ impl GitState {
             cwd: PathBuf::from(cwd),
             remote: Some(link),
             graph: None,
+            pane: GitPane::Graph,
             selected_hash: None,
+            selected_file: 0,
+            reveal_commit: false,
+            reveal_file: false,
             files_by_hash: HashMap::new(),
             loading: false,
             error: String::new(),
             files_loading: false,
             files_error: String::new(),
             diff_loading_path: None,
+            checking_out: false,
             rx: None,
             tx: None,
             remote_log: None,
             remote_files: None,
             remote_diff: None,
+            remote_checkout: None,
             demo: false,
         };
         s.refresh();
@@ -129,18 +156,24 @@ impl GitState {
             cwd: PathBuf::from(&graph.root),
             remote: None,
             graph: Some(graph),
+            pane: GitPane::Graph,
             selected_hash: first,
+            selected_file: 0,
+            reveal_commit: false,
+            reveal_file: false,
             files_by_hash: demo_files.into_iter().collect(),
             loading: false,
             error: String::new(),
             files_loading: false,
             files_error: String::new(),
             diff_loading_path: None,
+            checking_out: false,
             rx: None,
             tx: None,
             remote_log: None,
             remote_files: None,
             remote_diff: None,
+            remote_checkout: None,
             demo: true,
         }
     }
@@ -242,6 +275,30 @@ impl GitState {
         }
     }
 
+    pub fn toggle_pane(&mut self) {
+        match self.pane {
+            GitPane::Graph => {
+                let len = self.selected_files_len();
+                if len > 0 {
+                    self.pane = GitPane::Files;
+                    self.selected_file = self.selected_file.min(len.saturating_sub(1));
+                    self.reveal_file = true;
+                }
+            }
+            GitPane::Files => {
+                self.pane = GitPane::Graph;
+                self.reveal_commit = true;
+            }
+        }
+    }
+
+    fn selected_files_len(&self) -> usize {
+        self.selected_hash
+            .as_deref()
+            .and_then(|h| self.files_by_hash.get(h))
+            .map_or(0, Vec::len)
+    }
+
     pub fn move_selection(&mut self, delta: isize) {
         let Some(graph) = self.graph.as_ref() else { return };
         if graph.commits.is_empty() {
@@ -255,7 +312,86 @@ impl GitState {
         let next = (cur as isize + delta).clamp(0, graph.commits.len() as isize - 1) as usize;
         let hash = graph.commits[next].hash.clone();
         self.selected_hash = Some(hash.clone());
+        self.selected_file = 0;
+        self.reveal_commit = true;
         self.request_files(&hash);
+    }
+
+    pub fn move_file_selection(&mut self, delta: isize) {
+        let len = self.selected_files_len();
+        if len == 0 {
+            return;
+        }
+        self.selected_file = (self.selected_file as isize + delta).clamp(0, len as isize - 1) as usize;
+        self.reveal_file = true;
+    }
+
+    fn selected_file_entry(&self) -> Option<(String, FileChange)> {
+        let hash = self.selected_hash.as_deref()?;
+        let files = self.files_by_hash.get(hash)?;
+        let file = files.get(self.selected_file.min(files.len().saturating_sub(1)))?;
+        Some((hash.to_owned(), file.clone()))
+    }
+
+    fn selected_checkout_target(&self) -> Option<(String, Option<String>)> {
+        let graph = self.graph.as_ref()?;
+        let hash = self.selected_hash.as_deref()?;
+        let row = graph.row_of(hash)?;
+        let local_branches: Vec<&str> = graph.refs[row]
+            .iter()
+            .filter(|r| r.kind == RefKind::Branch)
+            .map(|r| r.name.as_str())
+            .collect();
+        let branch = (local_branches.len() == 1).then(|| local_branches[0].to_owned());
+        Some((hash.to_owned(), branch))
+    }
+
+    fn copy_selected_hash(&self, ctx: &egui::Context, actions: &mut Vec<GitAction>) {
+        let Some(hash) = self.selected_hash.as_deref() else {
+            actions.push(GitAction::Toast("No commit selected".into()));
+            return;
+        };
+        ctx.copy_text(hash.to_owned());
+        let short = hash.get(..7).unwrap_or(hash);
+        actions.push(GitAction::Toast(format!("Copied {short}")));
+    }
+
+    fn request_checkout(&mut self, actions: &mut Vec<GitAction>) {
+        let Some((hash, branch)) = self.selected_checkout_target() else {
+            actions.push(GitAction::Toast("No commit selected".into()));
+            return;
+        };
+        if self.demo {
+            let label = branch.clone().unwrap_or_else(|| hash.get(..7).unwrap_or(&hash).to_owned());
+            if let Some(graph) = self.graph.as_mut() {
+                graph.head_hash = Some(hash);
+                graph.head_branch = branch;
+            }
+            actions.push(GitAction::Toast(format!("Checked out {label}")));
+            return;
+        }
+        self.checking_out = true;
+        let root_str = self
+            .graph
+            .as_ref()
+            .map(|g| g.root.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.cwd.to_string_lossy().into_owned());
+        if let Some(link) = &self.remote {
+            let req = json!({
+                "type": "git:checkout",
+                "cwd": root_str,
+                "hash": hash,
+                "branch": branch,
+            });
+            self.remote_checkout = Some(link.request(req));
+        } else if let Some(tx) = self.tx.clone() {
+            let dir = PathBuf::from(root_str);
+            std::thread::spawn(move || {
+                let v = crate::orbit::git::checkout(&dir, &hash, branch.as_deref());
+                let _ = tx.send(Reply::Checkout(parse_checkout_reply(&v)));
+            });
+        }
     }
 
     fn poll(&mut self, ctx: &egui::Context, actions: &mut Vec<GitAction>) {
@@ -280,8 +416,13 @@ impl GitState {
             self.remote_diff = None;
             replies.push(Reply::Diff(res.and_then(|v| parse_diff_reply(&v))));
         }
+        if let Some(res) = self.remote_checkout.as_ref().and_then(RemoteReply::take) {
+            self.remote_checkout = None;
+            replies.push(Reply::Checkout(res.and_then(|v| parse_checkout_reply(&v))));
+        }
         let received = !replies.is_empty();
         let mut load_first: Option<String> = None;
+        let mut do_refresh = false;
         for reply in replies {
             match reply {
                 Reply::Log(Ok(graph)) => {
@@ -298,17 +439,26 @@ impl GitState {
                     let sel = keep.or_else(|| graph.commits.first().map(|c| c.hash.clone()));
                     load_first.clone_from(&sel);
                     self.selected_hash = sel;
+                    self.selected_file = 0;
                     self.graph = Some(graph);
                 }
                 Reply::Log(Err(err)) => {
                     self.loading = false;
                     self.graph = None;
                     self.selected_hash = None;
+                    self.selected_file = 0;
+                    self.pane = GitPane::Graph;
                     self.error = err;
                 }
                 Reply::Files { hash, result: Ok(files) } => {
                     self.files_loading = false;
                     self.files_error.clear();
+                    if self.selected_hash.as_deref() == Some(hash.as_str()) {
+                        self.selected_file = self.selected_file.min(files.len().saturating_sub(1));
+                        if files.is_empty() {
+                            self.pane = GitPane::Graph;
+                        }
+                    }
                     self.files_by_hash.insert(hash, files);
                 }
                 Reply::Files { result: Err(err), .. } => {
@@ -323,12 +473,28 @@ impl GitState {
                     self.diff_loading_path = None;
                     actions.push(GitAction::Toast(err));
                 }
+                Reply::Checkout(Ok(target)) => {
+                    self.checking_out = false;
+                    actions.push(GitAction::Toast(format!("Checked out {target}")));
+                    do_refresh = true;
+                }
+                Reply::Checkout(Err(err)) => {
+                    self.checking_out = false;
+                    actions.push(GitAction::Toast(err));
+                }
             }
         }
-        if let Some(hash) = load_first {
+        if do_refresh {
+            self.refresh();
+        } else if let Some(hash) = load_first {
             self.request_files(&hash);
         }
-        if received || self.loading || self.files_loading || self.diff_loading_path.is_some() {
+        if received
+            || self.loading
+            || self.files_loading
+            || self.diff_loading_path.is_some()
+            || self.checking_out
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
     }
@@ -363,6 +529,24 @@ fn parse_diff_reply(v: &Value) -> Result<CommitDiffReady, String> {
     })
 }
 
+fn parse_checkout_reply(v: &Value) -> Result<String, String> {
+    if v["ok"].as_bool().unwrap_or(false) {
+        let target = v["target"].as_str().unwrap_or("commit");
+        let shown = if target.len() > 12 && target.bytes().all(|b| b.is_ascii_hexdigit()) {
+            &target[..7]
+        } else {
+            target
+        };
+        Ok(shown.to_owned())
+    } else {
+        Err(v["error"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Checkout failed")
+            .to_owned())
+    }
+}
+
 pub fn show(
     ui: &mut Ui,
     git: &mut GitState,
@@ -390,21 +574,47 @@ fn show_inner(
     git.poll(ui.ctx(), &mut actions);
 
     if keyboard_active {
-        let consume = |key: Key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
-        if consume(Key::ArrowDown) {
-            git.move_selection(1);
-        } else if consume(Key::ArrowUp) {
-            git.move_selection(-1);
-        } else if consume(Key::R) {
+        let consume = |mods: Modifiers, key: Key| ui.input_mut(|i| i.consume_key(mods, key));
+        if consume(Modifiers::NONE, Key::Tab) || consume(Modifiers::SHIFT, Key::Tab) {
+            git.toggle_pane();
+        } else if git.pane == GitPane::Files && consume(Modifiers::NONE, Key::Escape) {
+            git.toggle_pane();
+        } else if consume(Modifiers::NONE, Key::ArrowDown) {
+            match git.pane {
+                GitPane::Files => git.move_file_selection(1),
+                GitPane::Graph => git.move_selection(1),
+            }
+        } else if consume(Modifiers::NONE, Key::ArrowUp) {
+            match git.pane {
+                GitPane::Files => git.move_file_selection(-1),
+                GitPane::Graph => git.move_selection(-1),
+            }
+        } else if consume(Modifiers::NONE, Key::Enter) {
+            match git.pane {
+                GitPane::Files => {
+                    if let Some((hash, file)) = git.selected_file_entry() {
+                        git.request_diff(&hash, &file, &mut actions);
+                    }
+                }
+                GitPane::Graph => git.toggle_pane(),
+            }
+        } else if consume(Modifiers::NONE, Key::C) {
+            git.request_checkout(&mut actions);
+        } else if consume(Modifiers::NONE, Key::Y) {
+            git.copy_selected_hash(ui.ctx(), &mut actions);
+        } else if consume(Modifiers::NONE, Key::R) {
             git.refresh();
         }
     }
 
     let fx_clock = Fx::of(ui.ctx());
     let mut do_refresh = false;
+    let mut do_checkout = false;
+    let mut do_copy_hash = false;
     let mut clicked_commit: Option<String> = None;
-    let mut clicked_file: Option<(String, FileChange)> = None;
+    let mut clicked_file: Option<(usize, String, FileChange)> = None;
 
+    let has_selected = git.selected_hash.is_some();
     let branch_label = git
         .graph
         .as_ref()
@@ -416,7 +626,7 @@ fn show_inner(
         .map(|g| format!("{} commits", g.commits.len()))
         .unwrap_or_default();
 
-    // 0. Shared 30 pt toolbar pill row
+    // 0. Shared 30 pt toolbar pill row (horizontally scrollable like file_manager::view::toolbar)
     let vw = ui.available_width();
     let (tb_rect, _) = ui.allocate_exact_size(vec2(vw, KEY_H), Sense::hover());
     let mut tb_ui = ui.new_child(
@@ -424,29 +634,60 @@ fn show_inner(
             .max_rect(tb_rect)
             .layout(Layout::left_to_right(Align::Center)),
     );
-    tb_ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-    let _ = TuiKey::new(&branch_label, KeyLook::Agent)
-        .icon(Icon::Branch, 13.0)
-        .show(&mut tb_ui, t);
-    if TuiKey::new(
-        if git.loading { "Loading…" } else { "Refresh" },
-        KeyLook::Tone(t.info),
-    )
-    .icon(Icon::Refresh, 13.0)
-    .enabled(!git.loading)
-    .show(&mut tb_ui, t)
-    .clicked()
-    {
-        do_refresh = true;
-    }
-    if !count_label.is_empty() {
-        tb_ui.add_space(4.0);
-        tb_ui.label(
-            TextStyle::new(Family::Mono, Weight::W500, 12.0)
-                .rich(&count_label)
-                .color(t.muted),
-        );
-    }
+    tb_ui.set_clip_rect(tb_rect.intersect(ui.clip_rect()));
+    tb_ui.style_mut().always_scroll_the_only_direction = true;
+    egui::ScrollArea::horizontal()
+        .id_salt(Id::unique(("git-toolbar", tab_id)))
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(&mut tb_ui, |ui| {
+            ui.set_min_height(KEY_H);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                let _ = TuiKey::new(&branch_label, KeyLook::Agent)
+                    .icon(Icon::Branch, 13.0)
+                    .show(ui, t);
+                if TuiKey::new(
+                    if git.loading { "Loading…" } else { "Refresh" },
+                    KeyLook::Tone(t.info),
+                )
+                .icon(Icon::Refresh, 13.0)
+                .enabled(!git.loading)
+                .show(ui, t)
+                .clicked()
+                {
+                    do_refresh = true;
+                }
+                if TuiKey::new(
+                    if git.checking_out { "Checking out…" } else { "Checkout" },
+                    KeyLook::Tone(t.purple),
+                )
+                .icon(Icon::Check, 13.0)
+                .enabled(has_selected && !git.checking_out)
+                .show(ui, t)
+                .tip("Checkout selected commit or branch (C)")
+                .clicked()
+                {
+                    do_checkout = true;
+                }
+                if TuiKey::new("Copy hash", KeyLook::Tone(t.info))
+                    .icon(Icon::Copy, 13.0)
+                    .enabled(has_selected)
+                    .show(ui, t)
+                    .tip("Copy selected commit hash (Y)")
+                    .clicked()
+                {
+                    do_copy_hash = true;
+                }
+                if !count_label.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        TextStyle::new(Family::Mono, Weight::W500, 12.0)
+                            .rich(&count_label)
+                            .color(t.muted),
+                    );
+                }
+            });
+        });
 
     ui.add_space(12.0);
 
@@ -469,6 +710,10 @@ fn show_inner(
 
     let avail = ui.available_size();
     let peer_url = git.remote.as_ref().map(PeerLink::url);
+    let pane = git.pane;
+    let selected_file = git.selected_file;
+    let reveal_file = std::mem::take(&mut git.reveal_file);
+    let reveal_commit = std::mem::take(&mut git.reveal_commit);
 
     // 1. Separate top card: files changed in the last clicked commit
     if let Some(sel_hash) = git.selected_hash.as_deref()
@@ -557,21 +802,32 @@ fn show_inner(
                         .id_salt(Id::unique(("git-commit-files", tab_id)))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            for file in list {
+                            for (idx, file) in list.iter().enumerate() {
                                 let row_w = ui.available_width();
+                                let is_file_selected = pane == GitPane::Files && idx == selected_file;
                                 let (r, resp) =
                                     ui.allocate_exact_size(vec2(row_w, FILE_ROW_H), Sense::click());
                                 resp.widget_info(|| {
-                                    WidgetInfo::labeled(Role::Button, true, leaf_name(&file.path))
+                                    WidgetInfo::selected(
+                                        Role::Button,
+                                        true,
+                                        is_file_selected,
+                                        leaf_name(&file.path),
+                                    )
                                 });
+                                if is_file_selected && reveal_file {
+                                    ui.scroll_to_rect(r, None);
+                                }
                                 let loading_this =
                                     git.diff_loading_path.as_deref() == Some(file.path.as_str());
-                                if resp.hovered() || loading_this {
+                                if is_file_selected {
+                                    paint_selected_line(ui.painter(), r, t.fx.agent, fx_clock, None);
+                                } else if resp.hovered() || loading_this {
                                     ui.painter().rect_filled(r, CornerRadius::same(7), t.hover);
                                 }
                                 paint_file_row(ui, r, file, loading_this, peer_url, t);
                                 if resp.tip("Open commit diff in Diff viewer").clicked() {
-                                    clicked_file = Some((sel_hash.to_owned(), file.clone()));
+                                    clicked_file = Some((idx, sel_hash.to_owned(), file.clone()));
                                 }
                             }
                         });
@@ -609,7 +865,16 @@ fn show_inner(
                         WidgetInfo::selected(Role::Button, true, is_selected, commit.short_hash())
                     });
                     if is_selected {
-                        paint_selected_line(ui.painter(), r, t.fx.agent, fx_clock, None);
+                        if pane == GitPane::Graph {
+                            paint_selected_line(ui.painter(), r, t.fx.agent, fx_clock, None);
+                        } else {
+                            ui.painter().rect_filled(r, CornerRadius::same(6), fade(t.ramp[0], 0.10));
+                            let rail = Rect::from_min_size(r.min, vec2(2.0, r.height()));
+                            ui.painter().rect_filled(rail, CornerRadius::same(1), fade(t.ramp[0], 0.45));
+                        }
+                        if reveal_commit {
+                            ui.scroll_to_rect(r, None);
+                        }
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, CornerRadius::same(6), t.hover);
                     }
@@ -691,12 +956,22 @@ fn show_inner(
     if do_refresh {
         git.refresh();
     }
+    if do_checkout {
+        git.request_checkout(&mut actions);
+    }
+    if do_copy_hash {
+        git.copy_selected_hash(ui.ctx(), &mut actions);
+    }
     if let Some(hash) = clicked_commit {
+        git.pane = GitPane::Graph;
         git.selected_hash = Some(hash.clone());
+        git.selected_file = 0;
         git.files_error.clear();
         git.request_files(&hash);
     }
-    if let Some((hash, file)) = clicked_file {
+    if let Some((idx, hash, file)) = clicked_file {
+        git.pane = GitPane::Files;
+        git.selected_file = idx;
         git.request_diff(&hash, &file, &mut actions);
     }
     actions

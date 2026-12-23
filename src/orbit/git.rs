@@ -307,3 +307,40 @@ pub fn commit_file_diff(cwd: &Path, raw_hash: &str, raw_path: &str, raw_old_path
         "newContent": new_content,
     })
 }
+
+/// Checks out a verified local branch (if provided and valid) or a verified commit hash.
+pub fn checkout(cwd: &Path, raw_hash: &str, raw_branch: Option<&str>) -> Value {
+    let hash = raw_hash.trim();
+    if !valid_hash(hash) {
+        return json!({ "type": "git:checkout", "ok": false, "error": "Invalid commit hash" });
+    }
+    let Some(root) = repo_root(cwd) else {
+        return json!({ "type": "git:checkout", "ok": false, "error": "Not a git repository" });
+    };
+    let mut target = hash.to_owned();
+    if let Some(branch) = raw_branch.map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-') && !b.contains('\0')) {
+        let ref_name = format!("refs/heads/{branch}");
+        if run_git(&root, &["show-ref", "--verify", "--quiet", &ref_name], 16).is_some() {
+            target = branch.to_owned();
+        }
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(&root)
+        .args(["checkout", &target])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    match cmd.output() {
+        Ok(out) if out.status.success() => json!({ "type": "git:checkout", "ok": true, "target": target }),
+        Ok(out) => {
+            let msg = String::from_utf8_lossy(&out.stderr);
+            let first = msg.lines().next().unwrap_or("Checkout failed").trim();
+            json!({ "type": "git:checkout", "ok": false, "target": target, "error": first })
+        }
+        Err(err) => json!({ "type": "git:checkout", "ok": false, "target": target, "error": err.to_string() }),
+    }
+}

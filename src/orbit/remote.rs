@@ -1106,6 +1106,17 @@ async fn run_ws_session(
                                 .await;
                                 reply(out.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
                             }
+                            "git:checkout" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let cwd = files::resolve_dir(msg["cwd"].as_str().unwrap_or_default(), &workspace);
+                                let hash = msg["hash"].as_str().unwrap_or_default().to_owned();
+                                let branch = msg["branch"].as_str().map(str::to_owned);
+                                let out = tokio::task::spawn_blocking(move || {
+                                    crate::orbit::git::checkout(&cwd, &hash, branch.as_deref())
+                                })
+                                .await;
+                                reply(out.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
+                            }
                             kind if FlowAction::parse(kind).is_some() => {
                                 let Some(action) = FlowAction::parse(kind) else { continue };
                                 let session_id = msg["sessionId"].as_str().unwrap_or_default().to_owned();

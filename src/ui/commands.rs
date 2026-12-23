@@ -149,7 +149,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 14] = [
+    pub const ALL: [Group; 15] = [
         Group::Switch,
         Group::Global,
         Group::Notices,
@@ -160,6 +160,7 @@ impl Group {
         Group::In(Mode::FileSidebar),
         Group::In(Mode::Inspector),
         Group::In(Mode::Files),
+        Group::In(Mode::Git),
         Group::In(Mode::Terminal),
         Group::In(Mode::Editor),
         Group::In(Mode::App),
@@ -216,6 +217,7 @@ const SIDE: Group = Group::In(Mode::Sidebar);
 const DOCK: Group = Group::In(Mode::FileSidebar);
 const LOOK: Group = Group::In(Mode::Inspector);
 const FILES: Group = Group::In(Mode::Files);
+const GIT: Group = Group::In(Mode::Git);
 const TERM: Group = Group::In(Mode::Terminal);
 const EDIT: Group = Group::In(Mode::Editor);
 const PREFS: Group = Group::In(Mode::Settings);
@@ -425,6 +427,12 @@ pub const COMMANDS: &[Command] = &[
     info(FILES, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
     info(FILES, "Trash / refresh", "Del / R"),
     info(FILES, "Show Markdown in the inspector", "I"),
+    info(GIT, "Switch between changed files and graph", "Tab / Shift+Tab"),
+    info(GIT, "Choose a commit or file", "↑ ↓ or K J"),
+    info(GIT, "Open file diff / jump to files", "Enter"),
+    info(GIT, "Checkout selected commit or branch", "C"),
+    info(GIT, "Copy selected commit hash", "Y"),
+    info(GIT, "Refresh commit graph", "R"),
     cmd(TERM, "Next shell or agent TUI", "/terminal-next", "alt+shift+j", Run::TerminalKind),
     info(TERM, "Copy selection (or Ctrl+C) / paste", "Ctrl+Shift+C / V"),
     info(TERM, "Scroll back / forward", "Shift+PageUp / Down"),

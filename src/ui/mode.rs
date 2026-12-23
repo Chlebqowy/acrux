@@ -111,9 +111,12 @@ pub fn update(acrux: &mut Acrux, ui: &Ui, focus: Option<Name>) -> Mode {
         acrux.read_conversation = false;
     }
     vim_keys(ctx, acrux, mode);
-    // Tab is the sidebar's and inspector's own key (next part / card). egui would also take it
-    // as focus traversal and hand the keyboard to the first widget drawn, leaving the panel deaf.
-    if matches!(mode, Mode::Sidebar | Mode::FileSidebar | Mode::Inspector) && ctx.memory(|m| m.focused().is_none()) {
+    // Tab is the sidebar's, inspector's and git tab's own key (next part / card). egui would
+    // also take it as focus traversal and hand the keyboard to the first widget drawn, leaving
+    // the panel deaf (and showing focus instead of selection).
+    if matches!(mode, Mode::Sidebar | Mode::FileSidebar | Mode::Inspector | Mode::Git)
+        && ctx.memory(|m| m.focused().is_none())
+    {
         ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
     }
     mode
