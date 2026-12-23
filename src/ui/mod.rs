@@ -528,7 +528,6 @@ impl Acrux {
         } else {
             core::start_globals(rt.handle(), &config, repaint, toast_tx.clone())
         };
-        let mut config = config;
         // Screenshots pick a theme without touching the user's config.
         if let Some(mode) = std::env::var("ACRUX_THEME").ok().and_then(|v| ThemeMode::parse(&v)) {
             config.theme_mode = mode;

@@ -74,19 +74,20 @@ pub fn repair_custom_themes(prefs: &mut Prefs, legacy_mode: ThemeMode) {
         || !prefs.per_agent_colors
         || prefs.effects.is_some()
     {
-        let mut entry = CustomTheme::default();
-        entry.base = legacy_mode;
-        if legacy_mode != ThemeMode::Custom {
-            entry.name = format!("{} custom", legacy_mode.label());
+        let raw_name = if legacy_mode != ThemeMode::Custom {
+            format!("{} custom", legacy_mode.label())
         } else {
-            entry.name = "Custom".into();
-        }
-        entry.look = prefs.look.clone();
-        entry.per_agent_colors = prefs.per_agent_colors;
-        entry.effects = prefs.effects;
-        let name = entry.name.clone();
-        entry.name = unique_name(prefs, &name, None);
-        entry.id = next_id(prefs);
+            "Custom".into()
+        };
+        let entry = CustomTheme {
+            id: next_id(prefs),
+            name: unique_name(prefs, &raw_name, None),
+            base: legacy_mode,
+            look: prefs.look.clone(),
+            per_agent_colors: prefs.per_agent_colors,
+            effects: prefs.effects,
+            ..CustomTheme::default()
+        };
         prefs.active_custom_theme = Some(entry.id.clone());
         prefs.custom_themes.push(entry);
     }
@@ -271,10 +272,12 @@ mod tests {
 
     #[test]
     fn custom_theme_palette_and_names_survive_prefs_roundtrip() {
-        let mut entry = CustomTheme::default();
-        entry.id = "custom-1".into();
-        entry.name = "Mine".into();
-        entry.palette = ["#101010", "#202020", "#306090", "#f0f0f0"].map(str::to_owned);
+        let mut entry = CustomTheme {
+            id: "custom-1".into(),
+            name: "Mine".into(),
+            palette: ["#101010", "#202020", "#306090", "#f0f0f0"].map(str::to_owned),
+            ..CustomTheme::default()
+        };
         entry.schemes[0][1] = "#123456".into();
         let rendered = entry.theme();
         assert_eq!(rendered.custom_colours(), entry.palette);

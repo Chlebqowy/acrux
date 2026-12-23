@@ -675,7 +675,7 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             return Ok(());
         }
         let Some(line) = params.0.get(&Name::from_static("cmd")).and_then(|v| v.as_text()) else { return Ok(()) };
-        if let Some(rest) = line.strip_prefix("/theme ") {
+        if let Some(rest) = line.strip_prefix("/theme ").filter(|r| !r.trim().eq_ignore_ascii_case("prev")) {
             shell.with_loaded(|acrux| {
                 if let Some(mode) = ThemeMode::parse(rest) {
                     acrux.set_theme(mode);

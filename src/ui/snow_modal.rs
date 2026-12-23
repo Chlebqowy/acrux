@@ -21,6 +21,9 @@ pub fn overlay(ctx: &Context, acrux: &mut Acrux) {
         snow::paint(&layer, rect, ctx.input(|i| i.time) as f32, true);
         ctx.request_repaint();
     }
+    if acrux.demo.is_some() {
+        return;
+    }
     let in_season = snow::in_season(snow::today_ymd());
     let Some(prompt) = snow::due_prompt(
         in_season,

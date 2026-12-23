@@ -575,9 +575,10 @@ fn show_inner(
 
     if keyboard_active {
         let consume = |mods: Modifiers, key: Key| ui.input_mut(|i| i.consume_key(mods, key));
-        if consume(Modifiers::NONE, Key::Tab) || consume(Modifiers::SHIFT, Key::Tab) {
-            git.toggle_pane();
-        } else if git.pane == GitPane::Files && consume(Modifiers::NONE, Key::Escape) {
+        if consume(Modifiers::NONE, Key::Tab)
+            || consume(Modifiers::SHIFT, Key::Tab)
+            || (git.pane == GitPane::Files && consume(Modifiers::NONE, Key::Escape))
+        {
             git.toggle_pane();
         } else if consume(Modifiers::NONE, Key::ArrowDown) {
             match git.pane {
