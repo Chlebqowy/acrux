@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           acrux-ai
-Version:        1.0.2
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Desktop workspace for coding agents
 License:        MIT
@@ -82,6 +82,14 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
 %{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
 
 %changelog
+* Thu Dec 24 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.1.0-1
+- Git commit graph tab with changed files, checkout, copy hash, and Git keyboard mode (Alt+H / /git-mode)
+- Vertically tiled Diff viewer in the Editor
+- Saved custom themes that fork stock themes without changing them
+- Optional seasonal falling snow overlay in Settings > Look
+- Isolated Linux sandbox for hosting paired phones
+- Kimi K3.2 Flash default with effort levels and Antigravity NUX cards
+
 * Tue Dec 22 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.0.2-1
 - Interface scale: a 70-200% stepper in Settings > Look, replacing the four fixed sizes
 
