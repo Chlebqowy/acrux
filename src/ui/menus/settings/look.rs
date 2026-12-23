@@ -8,7 +8,7 @@ use egui::{Sense, Ui, vec2};
 use super::fonts_ui;
 use super::form::Form;
 use super::kit::{
-    boxed, button, checkbox, colour_field, colour_field_or, field, hint, pill, row, section, segmented,
+    Input, boxed, button, checkbox, colour_field, colour_field_or, field, hint, input, pill, row, section, segmented,
 };
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::{AppConfig, ThemeMode};
@@ -34,7 +34,7 @@ fn theme_summary(mode: ThemeMode) -> &'static str {
         ThemeMode::Light => "Soft frosted glass over a light pastel sky, rounded capsules.",
         ThemeMode::LightColor => "Luminous aurora glass, extra-soft corners, vivid sky glows.",
         ThemeMode::Laptop => "Warm parchment (#F3E6CA), 4 px corners, bold #b25435 borders & amber shadow (Chlebqowy/dotfiles Laptop).",
-        ThemeMode::Custom => "Your own custom-theme.toml colours and optional per-agent schemes.",
+        ThemeMode::Custom => "Your custom palette colours and optional per-agent schemes.",
     }
 }
 
@@ -48,14 +48,22 @@ fn custom_file_hint() -> String {
         },
     );
     format!(
-        "Saved with \"Save settings\" to {path}. You can also customise these colours and the agent schemes there; click Custom again to reload the file."
+        "Saved for this custom theme with \"Save settings\". The legacy {path} file only seeds new custom themes."
     )
 }
 
 pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
     let mut theme = None;
+    let mut switch_custom: Option<String> = None;
+    let mut add_custom = false;
+    let mut rename_custom = false;
     let mut prefs_changed = false;
     let mut effects = acrux.prefs.effects();
+    let start_look = (
+        acrux.prefs.look.clone(),
+        acrux.prefs.per_agent_colors,
+        acrux.prefs.effects,
+    );
 
     // 1. Theme & Colours
     section(
@@ -69,12 +77,35 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
             field(ui, "Theme", t, |ui| {
                 row(ui, |ui| {
                     for mode in ThemeMode::ALL {
-                        if pill(ui, None, mode.label(), acrux.theme.mode == mode, t) {
+                        let selected = acrux.prefs.active_custom_theme.is_none() && acrux.theme.mode == mode;
+                        if pill(ui, None, mode.label(), selected, t) && !selected {
                             theme = Some(mode);
                         }
                     }
                 });
                 hint(ui, theme_summary(acrux.theme.mode), t);
+            });
+            field(ui, "Your themes", t, |ui| {
+                row(ui, |ui| {
+                    let entries: Vec<_> = acrux.prefs.custom_themes.iter()
+                        .map(|c| (c.id.clone(), c.name.clone(), acrux.prefs.active_custom_theme.as_deref() == Some(c.id.as_str())))
+                        .collect();
+                    for (id, name, selected) in entries {
+                        if pill(ui, None, &name, selected, t) && !selected {
+                            switch_custom = Some(id);
+                        }
+                    }
+                    if pill(ui, Some(Icon::Plus), "New theme", false, t) {
+                        add_custom = true;
+                    }
+                });
+                if acrux.prefs.active_custom_theme.is_some() {
+                    let entered = input(ui, "Custom theme name", &mut form.theme_name, "Theme name", Input::Text, t).lost_focus();
+                    if entered || button(ui, Btn::Secondary, None, "Rename theme", true, t) {
+                        rename_custom = true;
+                    }
+                    hint(ui, "Custom themes store colours, shapes, surfaces, sky, scale, accent, bubble style and effects. Editing a stock theme creates a new theme instead of changing the stock one.", t);
+                }
             });
             if acrux.theme.mode == ThemeMode::Custom {
                 field(ui, "Custom colours", t, |ui| {
@@ -321,18 +352,56 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
     let (font_changed, font_prefs_changed) = fonts_ui::show(ui, acrux, t);
     prefs_changed |= font_prefs_changed;
 
-    if let Some(mode) = theme {
-        acrux.set_theme(mode);
-        // Picking Custom re-reads the file: don't let the old draft overwrite hand edits.
-        if mode == ThemeMode::Custom {
-            (form.palette, form.palette_was) = (acrux.theme.custom_colours(), acrux.theme.custom_colours());
-            (form.schemes, form.schemes_was) = (acrux.theme.schemes.clone(), acrux.theme.schemes.clone());
-        }
-    }
-    if effects != acrux.prefs.effects() {
+    let mut switched = false;
+    if theme.is_none() && switch_custom.is_none() && !add_custom && effects != acrux.prefs.effects() {
         acrux.prefs.effects = Some(effects);
         acrux.prefs.fast_effects = false;
         prefs_changed = true;
+    }
+    if let Some(mode) = theme {
+        acrux.select_stock_theme(mode);
+        form.theme_name.clear();
+        switched = true;
+        prefs_changed = true;
+    }
+    if add_custom {
+        acrux.create_custom_theme("New theme");
+        form.theme_name = acrux.theme_display_name();
+        sync_palette_form(form, &acrux.theme);
+        switched = true;
+        prefs_changed = true;
+    }
+    if let Some(id) = switch_custom
+        && acrux.select_custom_theme(&id)
+    {
+        form.theme_name = acrux.theme_display_name();
+        sync_palette_form(form, &acrux.theme);
+        switched = true;
+        prefs_changed = true;
+    }
+    if rename_custom
+        && !switched
+        && let Some(id) = acrux.prefs.active_custom_theme.clone()
+    {
+        acrux.rename_custom_theme(&id, &form.theme_name);
+        form.theme_name = acrux.theme_display_name();
+        prefs_changed = true;
+    }
+    if !switched {
+        let now_look = (
+            acrux.prefs.look.clone(),
+            acrux.prefs.per_agent_colors,
+            acrux.prefs.effects,
+        );
+        if now_look != start_look {
+            if acrux.prefs.active_custom_theme.is_some() {
+                acrux.sync_active_custom_theme();
+            } else {
+                acrux.fork_current_as_custom();
+            }
+            form.theme_name = acrux.theme_display_name();
+            prefs_changed = true;
+        }
     }
     if font_changed {
         acrux.install_fonts(&ui.ctx().clone());
@@ -340,6 +409,11 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
     if prefs_changed {
         acrux.apply_config();
     }
+}
+
+fn sync_palette_form(form: &mut Form, theme: &Theme) {
+    (form.palette, form.palette_was) = (theme.custom_colours(), theme.custom_colours());
+    (form.schemes, form.schemes_was) = (theme.schemes.clone(), theme.schemes.clone());
 }
 
 /// Orbit's "Agent colour schemes": one agent's ten colours at a time. An empty field keeps the

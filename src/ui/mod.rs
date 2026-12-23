@@ -15,6 +15,7 @@ pub mod conversation;
 pub mod dotfiles;
 pub mod editor;
 pub mod fade;
+pub mod custom_themes;
 pub mod file_drag;
 pub mod file_manager;
 pub mod file_sidebar;
@@ -507,8 +508,12 @@ impl Acrux {
     }
 
     fn with_runtime(ctx: &egui::Context, demo: Option<String>, rt: tokio::runtime::Runtime) -> Self {
-        let config = if demo.is_some() { AppConfig::default() } else { AppConfig::load() };
-        let prefs = if demo.is_some() { Prefs::demo() } else { Prefs::load() };
+        let mut config = if demo.is_some() { AppConfig::default() } else { AppConfig::load() };
+        let mut prefs = if demo.is_some() { Prefs::demo() } else { Prefs::load() };
+        custom_themes::repair_custom_themes(&mut prefs, config.theme_mode);
+        if let Some(ct) = prefs.active_custom_theme.as_deref().and_then(|id| prefs.custom_themes.iter().find(|t| t.id == id)) {
+            config.theme_mode = ct.base;
+        }
         crate::orbit::notify::set_system_enabled(prefs.notify_system);
         dotfiles::set(&prefs.dotfiles);
         // The window starts with the default one; reinstalling resets the launcher's too.
@@ -527,8 +532,11 @@ impl Acrux {
         // Screenshots pick a theme without touching the user's config.
         if let Some(mode) = std::env::var("ACRUX_THEME").ok().and_then(|v| ThemeMode::parse(&v)) {
             config.theme_mode = mode;
+            prefs.active_custom_theme = None;
         }
-        let theme = Theme::load(config.theme_mode);
+        let theme = prefs.active_custom_theme.as_deref()
+            .and_then(|id| prefs.custom_themes.iter().find(|t| t.id == id))
+            .map_or_else(|| Theme::load(config.theme_mode), |t| t.theme());
         let tokens = Tokens::build_with_look(&theme, None, 0.0, 1.0, &prefs.look);
         let manual = prefs.manual_mode;
         let mut acrux = Acrux {
@@ -1938,21 +1946,22 @@ impl Acrux {
 
     /// Reload every role, even when only a text or semantic colour changed.
     pub(crate) fn reload_theme(&mut self) {
-        self.theme = Theme::load(self.config.theme_mode);
+        self.theme = if let Some(custom) = self.active_custom_theme().cloned() {
+            self.config.theme_mode = custom.base;
+            custom.theme()
+        } else {
+            Theme::load(self.config.theme_mode)
+        };
         self.tokens_cache = None;
     }
 
-    /// Switch the colour theme, save it (Deck's `theme_mode`) and say so.
+    /// Select a stock theme; Custom is a palette base for user themes, not a stock choice.
     pub fn set_theme(&mut self, mode: ThemeMode) {
-        self.config.theme_mode = mode;
-        self.reload_theme();
-        self.apply_config();
-        self.set_toast(format!("Theme: {}", mode.label()));
-    }
-
-    /// The next (`step` 1) or previous (`step` -1) theme (Ctrl+T, the sidebar's theme button).
-    pub fn cycle_theme(&mut self, step: i32) {
-        self.set_theme(self.theme.mode.cycle(step));
+        if mode == ThemeMode::Custom {
+            self.create_custom_theme("New theme");
+        } else {
+            self.select_stock_theme(mode);
+        }
     }
 
     /// Whether the colours follow the active agent right now (the theme allows it and the
@@ -1999,6 +2008,7 @@ impl Acrux {
             if self.demo.is_none() {
                 self.config = AppConfig::load();
                 self.prefs = Prefs::load();
+                custom_themes::repair_custom_themes(&mut self.prefs, self.config.theme_mode);
             }
             crate::orbit::notify::set_system_enabled(self.prefs.notify_system);
             self.reload_theme();

@@ -118,18 +118,29 @@ impl Theme {
     }
 
     fn custom_at(path: Option<std::path::PathBuf>) -> Self {
+        let text = path.and_then(|p| fs::read_to_string(p).ok());
+        Self::custom_from_text(text.as_deref())
+    }
+
+    pub fn custom_values(colours: &[String; 4], schemes: &Schemes) -> Result<Self, String> {
+        let text = with_schemes(&with_custom_colours("", colours)?, schemes)?;
+        Ok(Self::custom_from_text(Some(&text)))
+    }
+
+    fn custom_from_text(text: Option<&str>) -> Self {
         let mut theme = Self::load_toml_theme(
             ThemeMode::Custom,
-            path.clone(),
+            None,
             "custom (~/.config/acrux-ai/custom-theme.toml)",
+            text,
         );
-        if let Some(text) = path.and_then(|p| fs::read_to_string(p).ok()) {
-            theme.schemes = schemes_in(&text);
+        if let Some(text) = text {
+            theme.schemes = schemes_in(text);
         }
         theme
     }
 
-    fn load_toml_theme(mode: ThemeMode, path_opt: Option<std::path::PathBuf>, fallback_note: &str) -> Self {
+    fn load_toml_theme(mode: ThemeMode, path_opt: Option<std::path::PathBuf>, fallback_note: &str, text_override: Option<&str>) -> Self {
         let mut palette: HashMap<String, (u8, u8, u8)> = HashMap::new();
         let mut role_overrides: HashMap<String, String> = HashMap::new();
 
@@ -158,25 +169,33 @@ impl Theme {
         }
 
         let mut source_note = fallback_note.to_string();
-        if let Some(path) = path_opt
-            && let Ok(content) = fs::read_to_string(&path)
-                && let Ok(table) = content.parse::<toml::Table>() {
-                    for (k, v) in &table {
-                        if let Some(s) = v.as_str() {
-                            if let Some(rgb) = parse_hex(s) {
-                                palette.insert(k.clone(), rgb);
-                            }
-                        } else if k == "role"
-                            && let Some(role_tbl) = v.as_table() {
-                                for (rk, rv) in role_tbl {
-                                    if let Some(target) = rv.as_str() {
-                                        role_overrides.insert(rk.clone(), target.to_string());
-                                    }
-                                }
-                            }
+        let content = text_override.map(str::to_owned).or_else(|| {
+            path_opt.as_ref().and_then(|path| fs::read_to_string(path).ok())
+        });
+        if let Some(content) = content
+            && let Ok(table) = content.parse::<toml::Table>()
+        {
+            for (k, v) in &table {
+                if let Some(s) = v.as_str() {
+                    if let Some(rgb) = parse_hex(s) {
+                        palette.insert(k.clone(), rgb);
                     }
-                    source_note = format!("{} ({})", mode.label().to_ascii_lowercase(), path.display());
+                } else if k == "role"
+                    && let Some(role_tbl) = v.as_table()
+                {
+                    for (rk, rv) in role_tbl {
+                        if let Some(target) = rv.as_str() {
+                            role_overrides.insert(rk.clone(), target.to_string());
+                        }
+                    }
                 }
+            }
+            if text_override.is_none()
+                && let Some(path) = &path_opt
+            {
+                source_note = format!("{} ({})", mode.label().to_ascii_lowercase(), path.display());
+            }
+        }
 
         let resolve = |role: &str, default_rgb: (u8, u8, u8)| -> (u8, u8, u8) {
             if let Some(override_key) = role_overrides.get(role) {

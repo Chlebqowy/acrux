@@ -27,14 +27,13 @@ pub enum ThemeMode {
 
 impl ThemeMode {
     /// Cycle order (Ctrl+T, the sidebar's theme button): darks, lights, then the user's own.
-    pub const ALL: [ThemeMode; 7] = [
+    pub const ALL: [ThemeMode; 6] = [
         Self::Dark,
         Self::BlackHole,
         Self::Slate,
         Self::Light,
         Self::LightColor,
         Self::Laptop,
-        Self::Custom,
     ];
 
     /// The next theme (`step` 1) or the previous one (`step` -1).
@@ -78,7 +77,6 @@ impl ThemeMode {
             "light" | "starlight" => Some(Self::Light),
             "lightcolor" | "light-color" | "aurora-light" | "aurora" | "daybreak" => Some(Self::LightColor),
             "slate" | "gray" | "dark-gray" => Some(Self::Slate),
-            "custom" => Some(Self::Custom),
             "laptop" | "paper" => Some(Self::Laptop),
             _ => None,
         }
@@ -444,7 +442,7 @@ mod theme_mode_tests {
             seen.push(m);
         }
         assert_eq!(seen, ThemeMode::ALL.to_vec());
-        assert_eq!(ThemeMode::Dark.cycle(-1), ThemeMode::Custom);
+        assert_eq!(ThemeMode::Dark.cycle(-1), ThemeMode::Laptop);
     }
 
     #[test]

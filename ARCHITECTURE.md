@@ -596,10 +596,17 @@ with no agents. Demo tabs ignore installed CLI status so screenshots are reprodu
 `ACRUX_THEME=<name>` picks a theme without saving it; `ACRUX_DEMO_LINKED=0` drops the demo's
 phone link (normal, unshifted colours).
 
-Themes (Deck's + Orbit mobile's): Orbit (dark), Black Hole, Slate, Starlight (light), Aurora
-Light, Custom (`custom-theme.toml`): Orbit mobile's, plus Paper (Deck's warm-paper `Laptop`).
-Nothing else (a saved `chezmoi` loads as Orbit). The choice is
-`AppConfig::theme_mode` (Deck's `config.toml`); Ctrl+T and the sidebar's sun/moon button cycle it.
+Stock themes (Deck's + Orbit mobile's): Orbit (dark), Black Hole, Slate, Starlight (light),
+Aurora Light and Paper (`Laptop`, warm paper). Custom is no longer a stock theme: Settings →
+Look → Your themes → New theme creates a named custom theme, and editing any look option on a
+stock theme forks it into a new custom theme (`ui/custom_themes.rs`, stored with stable unique
+IDs in `Prefs.custom_themes`, selected by `Prefs.active_custom_theme`). Each custom theme owns
+its `LookPrefs`, per-agent colour flag, effects, palette colours and per-agent schemes; custom
+themes can be renamed and never overwrite stock themes or each other. `ThemeMode::Custom` remains
+only as the palette base of custom themes (seeded from `custom-theme.toml`). Stock themes cycle
+through `ThemeMode::ALL`, custom themes through their saved order; Ctrl+T, the sidebar's theme
+button and `/theme <name>` (stock id/label or custom theme name) all use Acrux's custom-aware
+theme selection. `AppConfig::theme_mode` keeps the base `ThemeMode`.
 `orbit::theme::Theme::load(mode)` is loaded once into `Acrux::theme`; each frame
 `Tokens::build(&theme, world, hue, sat)` adds the agent (`for_engine` surfaces, the 4-stop ramp,
 the sky mesh from `theme_mesh`, nebula strength). `ThemeMode::agent_colors()` is false for
@@ -607,8 +614,9 @@ Paper and Custom: they ignore the agent everywhere (tiles too), except that in C
 with its own scheme (`[agent]` in `custom-theme.toml`) takes those colours, applied in
 `Tokens::build_with_look`. The agent-colours switch lives only in Settings > Look. Editor, terminal and files keep the last agent's colours
 (`Acrux::last_agent`); their code surface is tinted by it.
-Custom theme saves validate hex and replace the TOML file atomically before applying other draft
-settings. Reloading invalidates the token cache even for text-only changes. Contrast adjustments
+Custom theme colour saves validate hex and write the active `CustomTheme` entry in `prefs.toml`
+(the legacy `custom-theme.toml` writer remains for non-custom-theme callers). Reloading invalidates
+the token cache even for text-only changes. Contrast adjustments
 apply to the rendered colours and leave the stored hex values intact. A change of theme or engine (incl. the agent-colours switch) doesn't snap:
 `fade::ColorFade` eases the shown `tokens` and the per-agent tile tokens from what is on screen
 to the new ones (`Tokens::lerp`; across dark/light the sky's glows and `detail`, and the text

@@ -60,6 +60,7 @@ pub struct Form {
     // Look: the custom theme's colours, and as they were when the window opened.
     pub palette: [String; 4],
     pub palette_was: [String; 4],
+    pub theme_name: String,
     /// Each agent's own colours in the Custom theme (and as they were), and the one shown.
     pub schemes: crate::orbit::theme::Schemes,
     pub schemes_was: crate::orbit::theme::Schemes,
@@ -119,6 +120,10 @@ impl Form {
             shortcuts: prefs.shortcuts.clone(),
             palette: palette.clone(),
             palette_was: palette,
+            theme_name: prefs.active_custom_theme.as_deref()
+                .and_then(|id| prefs.custom_themes.iter().find(|t| t.id == id))
+                .map(|t| t.name.clone())
+                .unwrap_or_default(),
             schemes: Default::default(),
             schemes_was: Default::default(),
             scheme_agent: 0,

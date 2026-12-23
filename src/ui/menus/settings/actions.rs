@@ -65,7 +65,7 @@ pub fn draft(acrux: &mut Acrux, state: Option<&AppState>) -> Form {
     }
     acrux.prefs.sync_peers();
     let model = state.map_or("", |s| s.current_model.as_str());
-    let custom = Theme::load(ThemeMode::Custom);
+    let custom = if acrux.theme.mode == ThemeMode::Custom { acrux.theme.clone() } else { Theme::load(ThemeMode::Custom) };
     let mut form = Form::new(&acrux.config, &acrux.prefs, model, custom.custom_colours());
     form.schemes = custom.schemes.clone();
     form.schemes_was = custom.schemes;
@@ -74,13 +74,17 @@ pub fn draft(acrux: &mut Acrux, state: Option<&AppState>) -> Form {
 
 /// Applies and saves the draft. `false`: a settings file could not be written.
 pub fn save(acrux: &mut Acrux, form: &Form) -> bool {
-    if (form.palette != form.palette_was || form.schemes != form.schemes_was) && acrux.demo.is_none() {
-        if let Err(e) = save_custom_colours(&form.palette, &form.schemes) {
+    if form.palette != form.palette_was || form.schemes != form.schemes_was {
+        let result = if acrux.active_custom_theme().is_some() {
+            acrux.apply_saved_custom_colours(&form.palette, &form.schemes)
+        } else if acrux.demo.is_none() {
+            save_custom_colours(&form.palette, &form.schemes)
+        } else {
+            Ok(())
+        };
+        if let Err(e) = result {
             acrux.menus.form.error = e;
             return false;
-        }
-        if acrux.theme.mode == ThemeMode::Custom {
-            acrux.reload_theme();
         }
     }
     let previous = (acrux.config.clone(), acrux.prefs.clone());

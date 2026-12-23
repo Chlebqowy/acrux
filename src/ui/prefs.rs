@@ -67,6 +67,12 @@ pub struct Prefs {
     pub font_sets: Vec<super::font_sets::FontSet>,
     /// Visual customisation overrides (shapes, surfaces, borders, sky, scale, accent, speech bubble).
     pub look: super::look::LookPrefs,
+    /// Saved user themes, separate from the built-in themes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_themes: Vec<super::custom_themes::CustomTheme>,
+    /// Selected entry in `custom_themes`; `None` selects a stock theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_custom_theme: Option<String>,
     /// Dotfiles used only inside Acrux (`ui::dotfiles`); empty = the usual ones.
     pub dotfiles: String,
     /// Where the whole config is hosted (`orbit::config_host`); empty = the agent setup repo.
@@ -150,6 +156,8 @@ impl Default for Prefs {
             active_font_set: String::new(),
             font_sets: Vec::new(),
             look: super::look::LookPrefs::default(),
+            custom_themes: Vec::new(),
+            active_custom_theme: None,
             dotfiles: String::new(),
             config_repo: String::new(),
             config_branch: crate::orbit::config_host::DEFAULT_BRANCH.to_owned(),

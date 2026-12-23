@@ -22,6 +22,7 @@ const INDEX: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::General, "Dotfiles folder", "bashrc zshrc profile micro terminal editor"),
     (SettingsTab::General, "Acrux config in Git", "cloud host backup upload download branch sync repository"),
     (SettingsTab::Look, "Theme", "colour color dark light paper appearance shape"),
+    (SettingsTab::Look, "Your themes", "custom new add rename theme fork"),
     (SettingsTab::Look, "Custom colours", "color background surface accent text"),
     (SettingsTab::Look, "Agent colours", "color gold per agent"),
     (SettingsTab::Look, "App icon", "launcher window logo claude antigravity agy codex kimi local"),

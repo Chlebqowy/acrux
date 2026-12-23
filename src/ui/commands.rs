@@ -675,8 +675,19 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
             return Ok(());
         }
         let Some(line) = params.0.get(&Name::from_static("cmd")).and_then(|v| v.as_text()) else { return Ok(()) };
-        if let Some(mode) = line.strip_prefix("/theme ").and_then(ThemeMode::parse) {
-            shell.with_loaded(|acrux| acrux.set_theme(mode));
+        if let Some(rest) = line.strip_prefix("/theme ") {
+            shell.with_loaded(|acrux| {
+                if let Some(mode) = ThemeMode::parse(rest) {
+                    acrux.set_theme(mode);
+                } else if let Some(id) = acrux.prefs.custom_themes.iter()
+                    .find(|t| t.name.eq_ignore_ascii_case(rest.trim()))
+                    .map(|t| t.id.clone())
+                {
+                    acrux.select_custom_theme(&id);
+                } else {
+                    acrux.set_toast(format!("Unknown theme: {rest}"));
+                }
+            });
         } else if let Some(which) = shell_arg(line) {
             shell.with_loaded(|acrux| acrux.open_terminal(None, which));
         } else if let Some(loc) = hex_arg(line) {

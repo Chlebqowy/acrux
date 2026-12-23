@@ -62,6 +62,7 @@ fn look_options_apply_and_reset() {
     for mode in ThemeMode::ALL {
         page.click("Theme", mode.label());
         assert_eq!(page.app.theme.mode, mode);
+        assert!(page.app.prefs.active_custom_theme.is_none());
     }
     page.app.set_theme(ThemeMode::Custom);
     for (i, (kind, _)) in SCHEME_AGENTS.into_iter().enumerate() {
@@ -172,4 +173,27 @@ fn closing_and_immediately_reopening_discards_custom_edits() {
     });
     frame(vec![]);
     shell.with(&ctx, |a| assert_eq!(a.menus.form.draft.as_ref().unwrap().palette, original));
+}
+
+#[test]
+fn editing_stock_forks_and_themes_do_not_overwrite() {
+    let ctx = Context::default();
+    crate::ui::style::install_fonts(&ctx, None);
+    let mut app = Acrux::new(&ctx, Some("empty".into()));
+    let form = super::super::actions::draft(&mut app, None);
+    let mut page = Page { ctx, app, form };
+    page.click("Theme", ThemeMode::Dark.label());
+    page.click("Corners", CornerStyle::Sharp.label());
+    assert_eq!(page.app.prefs.custom_themes.len(), 1);
+    assert!(page.app.prefs.active_custom_theme.is_some());
+    assert_eq!(page.app.prefs.look.corners, CornerStyle::Sharp);
+    page.click("Theme", ThemeMode::Dark.label());
+    assert_eq!(page.app.prefs.look.corners, CornerStyle::Theme);
+    assert_eq!(page.app.prefs.custom_themes.len(), 1);
+    page.click("Corners", CornerStyle::Crisp.label());
+    assert_eq!(page.app.prefs.custom_themes.len(), 2);
+    let first_id = page.app.prefs.custom_themes[0].id.clone();
+    let second_id = page.app.prefs.custom_themes[1].id.clone();
+    assert_ne!(first_id, second_id);
+    assert_ne!(page.app.prefs.custom_themes[0].name, page.app.prefs.custom_themes[1].name);
 }
