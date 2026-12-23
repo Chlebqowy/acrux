@@ -108,6 +108,7 @@ enum PendingKind {
     SessionPrompt,
     SetMode(String),
     SetModel(String),
+    SetEffort,
 }
 
 struct SinkState {
@@ -131,6 +132,8 @@ fn emit(sink: &EventSink, ev: AcpEvent) {
 pub struct AcpClient {
     tx: mpsc::UnboundedSender<String>,
     next_id: AtomicU64,
+    /// The session and thinking level last sent (Kimi).
+    effort: Mutex<Option<(String, String)>>,
     pending: Arc<Mutex<HashMap<u64, PendingKind>>>,
     sink: EventSink,
     child: Arc<Mutex<Option<Child>>>,
@@ -315,6 +318,7 @@ impl AcpClient {
         Ok(Self {
             tx,
             next_id: AtomicU64::new(1),
+            effort: Mutex::new(None),
             pending,
             sink,
             child: Arc::new(Mutex::new(Some(child))),
@@ -515,6 +519,23 @@ impl AcpClient {
         Ok(())
     }
 
+    /// Kimi's thinking level. It stays with the session, so it is only sent when it changes.
+    pub async fn session_set_effort(&self, session_id: &str, effort: &str) -> Result<()> {
+        let chosen = (session_id.to_owned(), effort.to_owned());
+        let mut sent = self.effort.lock().await;
+        if sent.as_ref() == Some(&chosen) {
+            return Ok(());
+        }
+        self.send_request(
+            "session/set_config_option",
+            json!({ "sessionId": session_id, "configId": "thinking", "value": effort }),
+            PendingKind::SetEffort,
+        )
+        .await?;
+        *sent = Some(chosen);
+        Ok(())
+    }
+
     pub fn respond_permission(&self, rpc_id: Value, option_id: Option<&str>) -> Result<()> {
         let outcome = match option_id {
             Some(id) => json!({ "outcome": "selected", "optionId": id }),
@@ -607,6 +628,7 @@ async fn dispatch_incoming(
                 Some(PendingKind::SessionPrompt) => "session/prompt",
                 Some(PendingKind::SetMode(_)) => "session/set_mode",
                 Some(PendingKind::SetModel(_)) => "session/set_model",
+                Some(PendingKind::SetEffort) => "session/set_config_option",
                 None => "rpc",
             };
             emit(
@@ -718,7 +740,7 @@ async fn dispatch_incoming(
             Some(PendingKind::SetModel(model_id)) => {
                 let _ = events_tx.send(AcpEvent::ModelChanged(model_id));
             }
-            None => {}
+            Some(PendingKind::SetEffort) | None => {}
         }
     }
 }
@@ -806,7 +828,7 @@ fn emit_session_ready(
         }
     }
     if backend == BackendKind::Kimi {
-        let (config_models, config_current) = parse_config_models(result);
+        let (config_models, config_current) = super::kimi::config_models(result);
         if !config_models.is_empty() {
             models = config_models;
         }
@@ -822,42 +844,6 @@ fn emit_session_ready(
         models,
         current_model,
     });
-}
-
-fn parse_config_models(result: &Value) -> (Vec<ModelOption>, Option<String>) {
-    let Some(option) = result
-        .get("configOptions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|option| option.get("category").and_then(Value::as_str) == Some("model"))
-    else {
-        return (Vec::new(), None);
-    };
-    let models = option
-        .get("options")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|model| {
-            let id = model.get("value")?.as_str()?;
-            Some(ModelOption {
-                id: id.to_string(),
-                name: model.get("name").and_then(Value::as_str).unwrap_or(id).to_string(),
-                description: model
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                ..ModelOption::default()
-            })
-        })
-        .collect();
-    let current = option
-        .get("currentValue")
-        .and_then(Value::as_str)
-        .map(ToString::to_string);
-    (models, current)
 }
 
 /// The transcript event for an agent's update; its images become files the conversation shows.
@@ -913,6 +899,13 @@ fn handle_session_update(params: &Value, events_tx: &mpsc::UnboundedSender<AcpEv
         "current_mode_update" => {
             if let Some(mode_id) = update.get("currentModeId").and_then(Value::as_str) {
                 let _ = events_tx.send(AcpEvent::ModeChanged(mode_id.to_string()));
+            }
+        }
+        // Kimi's: the levels follow the model.
+        "config_option_update" => {
+            let (models, _) = super::kimi::config_models(update);
+            if !models.is_empty() {
+                let _ = events_tx.send(AcpEvent::ModelsUpdated(models));
             }
         }
         "available_commands_update" => {

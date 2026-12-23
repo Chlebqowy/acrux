@@ -121,7 +121,7 @@ fn fallback(backend: BackendKind) -> &'static [(&'static str, &'static str)] {
         BackendKind::Agy => crate::orbit::backend::AGY_MODELS,
         BackendKind::Claude => crate::orbit::backend::CLAUDE_MODELS,
         BackendKind::Codex => &[],
-        BackendKind::Kimi => crate::ui::tos::ApiProvider::Kimi.preset_models(),
+        BackendKind::Kimi => crate::orbit::acp::kimi::MODELS,
         BackendKind::Local => &[("coder", "Qwen2.5-Coder 14B"), ("gemma4:12b", "Gemma 4")],
     }
 }
@@ -239,7 +239,10 @@ pub(super) fn effort_options(state: &AppState) -> Vec<PickerOption> {
     }
     let model = models.live.iter().find(|model| model.id == state.current_model);
     let fallback = match state.backend {
-        BackendKind::Agy | BackendKind::Claude | BackendKind::Kimi => &["low", "medium", "high", "xhigh", "max"][..],
+        BackendKind::Agy | BackendKind::Claude => &["low", "medium", "high", "xhigh", "max"][..],
+        // Its models tell their levels; some have none.
+        BackendKind::Kimi if model.is_some() => &[],
+        BackendKind::Kimi => &crate::orbit::acp::kimi::EFFORTS,
         BackendKind::Codex => &["low", "medium", "high"][..],
         BackendKind::Local => &[],
     };
@@ -346,6 +349,7 @@ mod tests {
         let cfg = AppConfig::default();
         assert_eq!(agent_caption(&cfg, None, BackendKind::Agy), "Gemini Neon");
         assert_eq!(agent_caption(&cfg, None, BackendKind::Codex), "Codex default");
+        assert_eq!(agent_caption(&cfg, None, BackendKind::Kimi), "K3.2 Flash");
         assert_eq!(agent_caption(&cfg, None, BackendKind::Claude), "Sonnet");
     }
 

@@ -110,6 +110,8 @@ src/setup.rs        ★ the app: two layouts of the same parts, AI (sidebar, fil
 src/orbit/config_host.rs  Acrux's own config on a Git branch (Settings > General); tokens stripped
 src/orbit/          Orbit Deck's engine, copied: agent backends, ACP (Kimi uses `kimi acp`, with
                     its own modes in `modes.rs`: auto/manual/yolo/plan, auto-approving only in auto;
+                    `acp/kimi.rs` has its models and thinking levels: new sessions start with K3.2
+                    Flash if the account has it, unless Settings name another model;
                     `acp/pool.rs` keeps warm `agy acp --stdio` processes and recycles idle ones
                     across switches/new sessions),
                     bridge, usage, cloud sync; core.rs runs one tab on tokio and publishes AppState snapshots.

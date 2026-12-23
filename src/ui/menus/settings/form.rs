@@ -20,7 +20,7 @@ pub const MODEL_PICKS: [&[&str]; 5] = [
     crate::orbit::backend::AGY_MODEL_IDS,
     crate::orbit::backend::CLAUDE_MODEL_IDS,
     &[],
-    &["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"],
+    crate::orbit::acp::kimi::MODEL_IDS,
     &["gemma4:12b", "coder"],
 ];
 /// The smallest usage budget (Deck's).

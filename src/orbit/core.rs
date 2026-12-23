@@ -796,6 +796,11 @@ impl Core {
             return;
         }
         let got_session_ready = matches!(ev, AcpEvent::SessionReady { .. });
+        // A saved conversation keeps its model, and a rollover hands its own on.
+        let new_session = matches!(&ev, AcpEvent::SessionReady { session_id, .. }
+            if state.opening_session_id.is_none()
+                && !state.sessions.iter().any(|s| s.matches(state.backend, Some(session_id))))
+            && !matches!(state.rollover, RolloverPhase::WaitingNewSession { .. });
         let prompt_stop_reason = match &ev {
             AcpEvent::PromptFinished { stop_reason } => Some(stop_reason.clone()),
             _ => None,
@@ -1016,6 +1021,15 @@ impl Core {
                         .flatten()
                         .filter(|m| !crate::orbit::backend::is_legacy_agy_model(m))
                 });
+            let kimi = matches!(client.as_ref(), Some(AgentClient::Agy(c)) if c.backend() == BackendKind::Kimi);
+            let requested_model = if kimi {
+                let wanted = requested_model.or_else(|| state.config.default_model_for(BackendKind::Kimi));
+                new_session
+                    .then(|| crate::orbit::acp::kimi::session_model(&state.models, wanted.as_deref()))
+                    .flatten()
+            } else {
+                requested_model
+            };
             if let (Some(requested), Some(client), Some(id)) =
                 (requested_model, client.as_ref(), state.session_id.as_deref())
             {

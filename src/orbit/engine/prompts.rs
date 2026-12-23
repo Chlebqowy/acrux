@@ -264,7 +264,7 @@ pub(crate) async fn dispatch_prompt_now(
         } else {
             format!("{}\n\n{text}", prefixes.join("\n\n"))
         };
-        c.set_codex_effort(codex_effort(state)).await;
+        let _ = c.set_effort(sid, turn_effort(state)).await;
         if let Err(e) = c.session_prompt(sid, &wire_text).await {
             state.title_filter_armed = false;
             state.mark_last_user_undelivered();
@@ -322,7 +322,7 @@ pub(crate) async fn resend_unseen_messages(
         }));
     }
 
-    c.set_codex_effort(codex_effort(state)).await;
+    let _ = c.set_effort(&sid, turn_effort(state)).await;
     if let Err(e) = c.session_prompt(&sid, &combined).await {
         state.set_user_delivered(&indices, false);
         state.error_banner = Some(format!("Failed to resend: {e}"));

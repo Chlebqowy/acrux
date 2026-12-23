@@ -138,10 +138,18 @@ impl AgentClient {
     }
 
     /// Codex takes its effort with each turn; the other agents ignore this.
-    pub async fn set_codex_effort(&self, effort: Option<String>) {
-        if let Self::Codex(c) = self {
-            *c.effort.lock().await = effort;
+    /// The effort of the turns to come, for Codex and Kimi (Claude's is set at launch).
+    pub async fn set_effort(&self, session_id: &str, effort: Option<String>) -> Result<()> {
+        match self {
+            Self::Codex(c) => *c.effort.lock().await = effort,
+            Self::Agy(c) if c.backend() == BackendKind::Kimi => {
+                if let Some(effort) = effort {
+                    c.session_set_effort(session_id, &effort).await?;
+                }
+            }
+            _ => {}
         }
+        Ok(())
     }
 
     pub async fn session_prompt(&self, session_id: &str, text: &str) -> Result<()> {

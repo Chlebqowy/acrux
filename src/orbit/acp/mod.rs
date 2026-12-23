@@ -1,4 +1,5 @@
 pub mod client;
+pub mod kimi;
 pub mod pool;
 pub mod protocol;
 pub(crate) mod transcript;

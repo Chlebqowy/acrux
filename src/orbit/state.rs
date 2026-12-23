@@ -16,6 +16,7 @@ fn is_auxiliary_rpc_error(context: &str) -> bool {
     matches!(
         context,
         "JSON-RPC parse" | "rpc" | "session/list" | "session/set_mode" | "session/set_model"
+            | "session/set_config_option"
     )
 }
 

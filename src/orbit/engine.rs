@@ -767,10 +767,11 @@ pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>,
     }
 }
 
-/// The effort a Codex turn runs with: the chosen one if the model supports it, else the middle
-/// level the selector shows. A model missing from the catalog only gets the common levels.
-fn codex_effort(state: &AppState) -> Option<String> {
-    if state.backend != BackendKind::Codex {
+/// The effort a Codex or Kimi turn runs with: the chosen one if the model supports it, else the
+/// middle level the selector shows. A Codex model missing from the catalog only gets the common
+/// levels; a Kimi model without levels gets none.
+fn turn_effort(state: &AppState) -> Option<String> {
+    if !matches!(state.backend, BackendKind::Codex | BackendKind::Kimi) {
         return None;
     }
     let chosen = state.current_effort().to_ascii_lowercase();
@@ -779,7 +780,7 @@ fn codex_effort(state: &AppState) -> Option<String> {
         .map(|model| &model.efforts)
         .filter(|levels| !levels.is_empty());
     let Some(levels) = levels else {
-        return Some(match chosen.as_str() {
+        return (state.backend == BackendKind::Codex).then(|| match chosen.as_str() {
             "low" | "high" => chosen,
             _ => "medium".to_owned(),
         });
@@ -1926,21 +1927,26 @@ mod turn_tests {
     }
 
     #[test]
-    fn codex_effort_matches_selector_with_and_without_catalog() {
+    fn turn_effort_matches_selector_with_and_without_catalog() {
         let mut state = AppState::new(".".into(), AppConfig::default());
         state.backend = BackendKind::Codex;
         state.current_model = "test".into();
         state.effort_idx = state.effort_levels.iter().position(|e| *e == "XHigh").unwrap();
         state.models.clear();
-        assert_eq!(codex_effort(&state).as_deref(), Some("medium"));
+        assert_eq!(turn_effort(&state).as_deref(), Some("medium"));
         state.models.push(ModelOption {
             id: "test".into(),
             efforts: vec!["Low".into(), "High".into(), "XHigh".into()],
             ..Default::default()
         });
-        assert_eq!(codex_effort(&state).as_deref(), Some("xhigh"));
+        assert_eq!(turn_effort(&state).as_deref(), Some("xhigh"));
         state.models[0].efforts.pop();
-        assert_eq!(codex_effort(&state).as_deref(), Some("low"));
+        assert_eq!(turn_effort(&state).as_deref(), Some("low"));
+        state.backend = BackendKind::Kimi;
+        state.models[0].efforts = crate::orbit::acp::kimi::EFFORTS.map(str::to_owned).to_vec();
+        assert_eq!(turn_effort(&state).as_deref(), Some("high"));
+        state.models[0].efforts.clear();
+        assert_eq!(turn_effort(&state), None);
     }
 }
 
