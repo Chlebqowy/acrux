@@ -65,7 +65,18 @@ fn hash(i: usize, salt: usize) -> f32 {
     ((x >> 40) as f32) / (1u32 << 24) as f32
 }
 
-/// Draws soft snowflakes across `rect` using an overlay painter; `motion` freezes the fall.
+/// Height in points reserved along the bottom edge for snow to settle in.
+pub const GROUND_H: f32 = 20.0;
+
+/// Envelope of a small drift: settles quickly after landing, then melts away.
+fn drift_strength(age: f32, life: f32) -> f32 {
+    if age < 0.0 || age > life {
+        return 0.0;
+    }
+    (1.0 - (-age / 2.5).exp()) * (-age / (life * 0.30)).exp()
+}
+
+/// Draws soft snowflakes and small melting piles along the bottom of `rect`; `motion` freezes time.
 pub fn paint(painter: &Painter, rect: Rect, t: f32, motion: bool) {
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return;
@@ -73,19 +84,47 @@ pub fn paint(painter: &Painter, rect: Rect, t: f32, motion: bool) {
     let p = painter.with_clip_rect(rect);
     let (w, h) = (rect.width(), rect.height());
     let clock = if motion { t.max(0.0) } else { 18.0 };
-    let count = ((w * h / 14_000.0) as usize).clamp(45, 130);
+    let count = ((w * h / 28_000.0) as usize).clamp(22, 64);
     for i in 0..count {
-        let r = 1.1 + 2.0 * hash(i, 1);
-        let speed = 16.0 + 26.0 * hash(i, 2);
+        let r = 0.9 + 1.3 * hash(i, 1);
+        let speed = 13.0 + 19.0 * hash(i, 2);
         let y = (hash(i, 3) * (h + 16.0) + clock * speed).rem_euclid(h + 16.0) - 8.0;
         let phase = hash(i, 7) * std::f32::consts::TAU;
-        let sway = (clock * (0.5 + 0.7 * hash(i, 4)) + phase).sin() * (10.0 + 16.0 * hash(i, 5));
-        let x = rect.left() + (hash(i, 8) * w + sway + clock * 6.0).rem_euclid(w);
-        let alpha: f32 = 0.32 + 0.46 * hash(i, 6);
+        let sway = (clock * (0.4 + 0.5 * hash(i, 4)) + phase).sin() * (6.0 + 10.0 * hash(i, 5));
+        let x = rect.left() + (hash(i, 8) * w + sway + clock * 4.0).rem_euclid(w);
+        let alpha: f32 = 0.20 + 0.32 * hash(i, 6);
         let a = (alpha * 255.0).round() as u8;
         let pos = Pos2::new(x, rect.top() + y);
-        p.circle_filled(pos, r * 2.3, Color32::from_rgba_unmultiplied(235, 245, 255, (a as f32 * 0.16) as u8));
+        p.circle_filled(pos, r * 2.1, Color32::from_rgba_unmultiplied(235, 245, 255, (a as f32 * 0.10) as u8));
         p.circle_filled(pos, r, Color32::from_rgba_unmultiplied(248, 252, 255, a));
+    }
+
+    let base = Color32::from_rgba_unmultiplied(235, 245, 255, 78);
+    let thin = Color32::from_rgba_unmultiplied(240, 248, 255, 56);
+    let ground = rect.bottom();
+    p.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left(), ground - 2.0), rect.max), 0.0, thin);
+
+    let slots = ((w / 46.0) as usize).clamp(8, 48);
+    for i in 0..slots {
+        let life = 34.0 + 26.0 * hash(i, 21);
+        let cycle = (clock + hash(i, 22) * life * 2.0).rem_euclid(life * 1.6);
+        let s = drift_strength(cycle, life);
+        if s < 0.02 {
+            continue;
+        }
+        let half_w = (16.0 + 26.0 * hash(i, 23)) * (0.7 + 0.3 * s);
+        let height = (3.5 + 8.5 * hash(i, 24)) * s;
+        let cx = rect.left() + hash(i, 25) * w;
+        let steps = 12;
+        let mut pts = Vec::with_capacity(steps + 3);
+        for k in 0..=steps {
+            let u = k as f32 / steps as f32;
+            let bump = (u * std::f32::consts::PI).sin().powf(1.6);
+            pts.push(egui::pos2(cx - half_w + 2.0 * half_w * u, ground - height * bump));
+        }
+        pts.push(egui::pos2(cx + half_w, ground + 1.0));
+        pts.push(egui::pos2(cx - half_w, ground + 1.0));
+        p.add(egui::Shape::convex_polygon(pts, base, egui::Stroke::NONE));
     }
 }
 
@@ -111,5 +150,14 @@ mod tests {
         assert_eq!(due_prompt(false, true, true, false), Some(SnowPrompt::Disable));
         assert_eq!(due_prompt(false, false, true, false), None);
         assert_eq!(due_prompt(false, true, true, true), None);
+    }
+
+    #[test]
+    fn drifts_settle_and_decay() {
+        assert_eq!(drift_strength(-1.0, 40.0), 0.0);
+        assert_eq!(drift_strength(41.0, 40.0), 0.0);
+        let peak = drift_strength(3.0, 40.0);
+        assert!(peak > 0.5);
+        assert!(drift_strength(25.0, 40.0) < peak * 0.3);
     }
 }

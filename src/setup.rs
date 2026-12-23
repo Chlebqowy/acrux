@@ -579,9 +579,10 @@ pub fn layouts() -> BTreeMap<Name, Node> {
     let strip = || Node::leaf("tabs").height(Extent::Length(tabs::HEIGHT));
     let work = |body: Node| Node::column([strip(), body]).spacing(8.0).margin(Insets::all(12.0));
     let inspector = || dock("inspector").when(Condition::ALWAYS.min_width(inspector::MIN_WINDOW));
-    let main = Node::row([dock("sidebar"), dock("files"), work(Node::leaf("body")), inspector()]);
+    let ground = Insets { bottom: crate::ui::snow::GROUND_H, ..Insets::ZERO };
+    let main = Node::row([dock("sidebar"), dock("files"), work(Node::leaf("body")), inspector()]).margin(ground);
     let beside = Node::row([dock("sidebar"), Node::leaf("body")]);
-    let manual = Node::row([dock("files"), work(beside), inspector()]);
+    let manual = Node::row([dock("files"), work(beside), inspector()]).margin(ground);
     BTreeMap::from([
         (Name::from_static(manual::AI_LAYOUT), main),
         (Name::from_static(manual::MANUAL_LAYOUT), manual),
