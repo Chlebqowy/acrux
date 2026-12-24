@@ -45,6 +45,7 @@ pub struct CommitDiffReady {
 }
 
 pub enum GitAction {
+    Recover(String, String, Option<PeerLink>),
     OpenDiff(CommitDiffReady),
     Toast(String),
 }
@@ -61,7 +62,7 @@ enum Reply {
     Log(Result<Graph, String>),
     Files { hash: String, result: Result<Vec<FileChange>, String> },
     Diff(Result<CommitDiffReady, String>),
-    Checkout(Result<String, String>),
+    Action(Result<String, String>),
 }
 
 pub struct GitState {
@@ -79,13 +80,15 @@ pub struct GitState {
     files_loading: bool,
     files_error: String,
     diff_loading_path: Option<String>,
-    checking_out: bool,
+    git_busy: bool,
+    syncing: bool,
+    sync_error: Option<String>,
     rx: Option<Receiver<Reply>>,
     tx: Option<mpsc::Sender<Reply>>,
     remote_log: Option<RemoteReply>,
     remote_files: Option<(String, RemoteReply)>,
     remote_diff: Option<RemoteReply>,
-    remote_checkout: Option<RemoteReply>,
+    remote_action: Option<RemoteReply>,
     demo: bool,
 }
 
@@ -107,13 +110,15 @@ impl GitState {
             files_loading: false,
             files_error: String::new(),
             diff_loading_path: None,
-            checking_out: false,
+            git_busy: false,
+            syncing: false,
+            sync_error: None,
             rx: Some(rx),
             tx: Some(tx),
             remote_log: None,
             remote_files: None,
             remote_diff: None,
-            remote_checkout: None,
+            remote_action: None,
             demo: false,
         };
         s.refresh();
@@ -136,13 +141,15 @@ impl GitState {
             files_loading: false,
             files_error: String::new(),
             diff_loading_path: None,
-            checking_out: false,
+            git_busy: false,
+            syncing: false,
+            sync_error: None,
             rx: None,
             tx: None,
             remote_log: None,
             remote_files: None,
             remote_diff: None,
-            remote_checkout: None,
+            remote_action: None,
             demo: false,
         };
         s.refresh();
@@ -167,13 +174,15 @@ impl GitState {
             files_loading: false,
             files_error: String::new(),
             diff_loading_path: None,
-            checking_out: false,
+            git_busy: false,
+            syncing: false,
+            sync_error: None,
             rx: None,
             tx: None,
             remote_log: None,
             remote_files: None,
             remote_diff: None,
-            remote_checkout: None,
+            remote_action: None,
             demo: true,
         }
     }
@@ -370,7 +379,14 @@ impl GitState {
             actions.push(GitAction::Toast(format!("Checked out {label}")));
             return;
         }
-        self.checking_out = true;
+        self.run_git_action(Some((hash, branch)));
+    }
+
+    fn run_git_action(&mut self, checkout: Option<(String, Option<String>)>) {
+        if self.git_busy { return; }
+        self.syncing = checkout.is_none();
+        self.sync_error = None;
+        self.git_busy = true;
         let root_str = self
             .graph
             .as_ref()
@@ -378,18 +394,21 @@ impl GitState {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| self.cwd.to_string_lossy().into_owned());
         if let Some(link) = &self.remote {
-            let req = json!({
+            let req = if let Some((hash, branch)) = checkout { json!({
                 "type": "git:checkout",
                 "cwd": root_str,
                 "hash": hash,
                 "branch": branch,
-            });
-            self.remote_checkout = Some(link.request(req));
+            }) } else { json!({"type":"git:sync", "cwd":root_str}) };
+            self.remote_action = Some(link.request(req));
         } else if let Some(tx) = self.tx.clone() {
             let dir = PathBuf::from(root_str);
             std::thread::spawn(move || {
-                let v = crate::orbit::git::checkout(&dir, &hash, branch.as_deref());
-                let _ = tx.send(Reply::Checkout(parse_checkout_reply(&v)));
+                let v = match checkout {
+                    Some((hash, branch)) => crate::orbit::git::checkout(&dir, &hash, branch.as_deref()),
+                    None => crate::orbit::git::sync_origin(&dir),
+                };
+                let _ = tx.send(Reply::Action(parse_action_reply(&v)));
             });
         }
     }
@@ -416,9 +435,9 @@ impl GitState {
             self.remote_diff = None;
             replies.push(Reply::Diff(res.and_then(|v| parse_diff_reply(&v))));
         }
-        if let Some(res) = self.remote_checkout.as_ref().and_then(RemoteReply::take) {
-            self.remote_checkout = None;
-            replies.push(Reply::Checkout(res.and_then(|v| parse_checkout_reply(&v))));
+        if let Some(res) = self.remote_action.as_ref().and_then(RemoteReply::take) {
+            self.remote_action = None;
+            replies.push(Reply::Action(res.and_then(|v| parse_action_reply(&v))));
         }
         let received = !replies.is_empty();
         let mut load_first: Option<String> = None;
@@ -473,14 +492,18 @@ impl GitState {
                     self.diff_loading_path = None;
                     actions.push(GitAction::Toast(err));
                 }
-                Reply::Checkout(Ok(target)) => {
-                    self.checking_out = false;
-                    actions.push(GitAction::Toast(format!("Checked out {target}")));
+                Reply::Action(Ok(target)) => {
+                    self.git_busy = false;
+                    actions.push(GitAction::Toast(target));
                     do_refresh = true;
                 }
-                Reply::Checkout(Err(err)) => {
-                    self.checking_out = false;
-                    actions.push(GitAction::Toast(err));
+                Reply::Action(Err(err)) => {
+                    self.git_busy = false;
+                    if self.syncing {
+                        self.sync_error = Some(err);
+                    } else {
+                        actions.push(GitAction::Toast(err));
+                    }
                 }
             }
         }
@@ -493,7 +516,7 @@ impl GitState {
             || self.loading
             || self.files_loading
             || self.diff_loading_path.is_some()
-            || self.checking_out
+            || self.git_busy
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
@@ -529,7 +552,7 @@ fn parse_diff_reply(v: &Value) -> Result<CommitDiffReady, String> {
     })
 }
 
-fn parse_checkout_reply(v: &Value) -> Result<String, String> {
+fn parse_action_reply(v: &Value) -> Result<String, String> {
     if v["ok"].as_bool().unwrap_or(false) {
         let target = v["target"].as_str().unwrap_or("commit");
         let shown = if target.len() > 12 && target.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -537,7 +560,7 @@ fn parse_checkout_reply(v: &Value) -> Result<String, String> {
         } else {
             target
         };
-        Ok(shown.to_owned())
+        Ok(if v["type"] == "git:sync" { "Synced with origin".into() } else { format!("Checked out {shown}") })
     } else {
         Err(v["error"]
             .as_str()
@@ -610,6 +633,7 @@ fn show_inner(
 
     let fx_clock = Fx::of(ui.ctx());
     let mut do_refresh = false;
+    let mut sync = false;
     let mut do_checkout = false;
     let mut do_copy_hash = false;
     let mut clicked_commit: Option<String> = None;
@@ -658,12 +682,17 @@ fn show_inner(
                 {
                     do_refresh = true;
                 }
+                sync = TuiKey::new("Sync", KeyLook::Tone(t.info))
+                    .enabled(!git.demo && !git.git_busy && git.graph.is_some())
+                    .show(ui, t)
+                    .tip("Pull then push the current branch to origin (fast-forward only)")
+                    .clicked();
                 if TuiKey::new(
-                    if git.checking_out { "Checking out…" } else { "Checkout" },
+                    if git.git_busy { "Working…" } else { "Checkout" },
                     KeyLook::Tone(t.purple),
                 )
                 .icon(Icon::Check, 13.0)
-                .enabled(has_selected && !git.checking_out)
+                .enabled(has_selected && !git.git_busy)
                 .show(ui, t)
                 .tip("Checkout selected commit or branch (C)")
                 .clicked()
@@ -692,6 +721,19 @@ fn show_inner(
 
     ui.add_space(12.0);
 
+    if let Some(error) = &git.sync_error {
+        ui.label(error);
+        if TuiKey::new("Ask agent to rebase and sync", KeyLook::Agent)
+            .show(ui, t).clicked()
+            && let Some(graph) = &git.graph
+        {
+            let root = graph.root.clone();
+            let branch = graph.head_branch.as_deref().unwrap_or("(detached)");
+            let prompt = format!("Git sync failed in {root:?} on branch {branch:?} ({error}). Verify the repository and current branch first. Preserve uncommitted work. Fetch origin, rebase local commits onto the matching origin branch if needed, then retry fast-forward pull and push to that branch. Never force push. Stop and ask if the branch changed, conflicts are ambiguous, or credentials are needed.");
+            actions.push(GitAction::Recover(root, prompt, git.remote.clone()));
+            git.sync_error = None;
+        }
+    }
     if git.loading && git.graph.is_none() {
         empty_surface(ui, t, frost, fx_clock, "Loading Git commit graph…");
         return actions;
@@ -957,6 +999,7 @@ fn show_inner(
     if do_refresh {
         git.refresh();
     }
+    if sync { git.run_git_action(None); }
     if do_checkout {
         git.request_checkout(&mut actions);
     }

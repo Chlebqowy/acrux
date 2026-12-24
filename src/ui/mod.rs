@@ -735,7 +735,7 @@ impl Acrux {
                     workspace: peer.default_workspace.trim().to_owned(),
                     fingerprint: peer.fingerprint.clone(),
                 });
-            core::StartupPeer { url, credentials }
+            core::StartupPeer { url, credentials, prompt: None }
         });
         let cwd_exists = std::path::Path::new(&saved.cwd).is_dir();
         let cwd = if cwd_exists || peer.is_some() { saved.cwd } else { default_cwd.to_owned() };
@@ -1434,6 +1434,28 @@ impl Acrux {
     }
 
     /// New agent tab next to the active one: same engine and folder unless given.
+    pub(crate) fn recover_sync(&mut self, cwd: String, prompt: String, link: Option<crate::orbit::remote::link::PeerLink>) {
+        let peer = link.map(|link| {
+            let (token, fingerprint) = link.credentials();
+            core::StartupPeer {
+                prompt: Some(prompt.clone()),
+                url: link.url().to_owned(),
+                credentials: Some(core::PeerCredentials {
+                    token: token.to_owned(),
+                    workspace: cwd.clone(),
+                    fingerprint: fingerprint.map(str::to_owned),
+                }),
+            }
+        });
+        let spec = TabSpec { backend: self.terminal_agent(), cwd, resume: ResumeMode::Fresh, demo: None };
+        let startup = core::TabStartup { queued: if peer.is_none() { vec![prompt] } else { vec![] }, peer, ..Default::default() };
+        let index = self.open_agent_tab(spec, None, None, startup);
+        self.select(index);
+        self.overlay = Overlay::None;
+        self.focus_composer = true;
+        self.save_tabs();
+    }
+
     pub fn new_tab(&mut self, backend: Option<BackendKind>) {
         let (b, cwd) = match self.active_state() {
             Some(s) => (s.backend, s.cwd.clone()),

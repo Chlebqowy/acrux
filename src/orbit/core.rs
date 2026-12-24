@@ -205,6 +205,7 @@ pub(crate) enum RestoredWork {
 }
 
 pub(crate) struct StartupPeer {
+    pub prompt: Option<String>,
     pub url: String,
     pub credentials: Option<PeerCredentials>,
 }
@@ -402,13 +403,19 @@ impl Core {
         let mut agents_rx = bins.agents.subscribe();
         let mut last_auto_sync: Option<Instant> = None;
 
-        if let Some(StartupPeer { url, credentials }) = startup_peer {
+        if let Some(StartupPeer { url, credentials, prompt }) = startup_peer {
             if let Some(peer) = credentials {
-                if let ResumeMode::ResumeId(id) = initial_resume {
-                    self.restoring_peer_session = Some((self.state.backend, id));
+                if let ResumeMode::ResumeId(id) = &initial_resume {
+                    self.restoring_peer_session = Some((self.state.backend, id.clone()));
                 }
                 connect_peer(&url, &peer.token, &peer.workspace, peer.fingerprint.as_deref(),
                     &mut self.state, &mut client, &acp_tx, &bins).await;
+                if let Some(prompt) = prompt
+                    && let Some(AgentClient::RemotePhone(peer)) = client.as_ref()
+                {
+                    self.state.peer_pending_prompt = Some(prompt);
+                    new_peer_session(peer, &mut self.state);
+                }
                 self.state.peer_url = url;
             } else {
                 self.state.connection = ConnectionState::Error;

@@ -53,6 +53,26 @@ fn run_git(dir: &Path, args: &[&str], limit: usize) -> Option<Vec<u8>> {
     Some(data)
 }
 
+pub fn sync_origin(dir: &Path) -> Value {
+    let fail = |error: &str| json!({"type":"git:sync", "ok":false, "error":error});
+    let head = run_git(dir, &["symbolic-ref", "--quiet", "HEAD"], 4096)
+        .and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+    let branch = head.trim();
+    if !branch.starts_with("refs/heads/") {
+        return fail("Check out a branch before syncing");
+    }
+    let Some(remote) = run_git(dir, &["ls-remote", "--heads", "origin", branch], 4096) else {
+        return fail("Cannot reach origin");
+    };
+    if !remote.is_empty() && run_git(dir, &["pull", "--ff-only", "--no-rebase", "origin", branch], MAX_LOG_BYTES).is_none() {
+        return fail("Fast-forward pull failed. Check local changes and branch history.");
+    }
+    if run_git(dir, &["push", "origin", &format!("{branch}:{branch}")], MAX_LOG_BYTES).is_none() {
+        return fail("Push to origin failed. Check permissions and remote changes.");
+    }
+    json!({"type":"git:sync", "ok":true})
+}
+
 fn valid_hash(hash: &str) -> bool {
     (4..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }

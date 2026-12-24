@@ -574,6 +574,7 @@ impl Component for Body {
                         for act in actions {
                             match act {
                                 crate::ui::git::GitAction::OpenDiff(diff) => acrux.open_commit_diff(diff),
+                                crate::ui::git::GitAction::Recover(root, prompt, link) => acrux.recover_sync(root, prompt, link),
                                 crate::ui::git::GitAction::Toast(msg) => acrux.set_toast(msg),
                             }
                         }
