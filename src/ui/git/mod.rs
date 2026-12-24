@@ -596,6 +596,8 @@ fn show_inner(
     let mut actions = Vec::new();
     git.poll(ui.ctx(), &mut actions);
 
+    let can_sync = !git.demo && !git.loading && !git.git_busy && git.graph.is_some();
+    let mut sync = false;
     if keyboard_active {
         let consume = |mods: Modifiers, key: Key| ui.input_mut(|i| i.consume_key(mods, key));
         if consume(Modifiers::NONE, Key::Tab)
@@ -622,6 +624,8 @@ fn show_inner(
                 }
                 GitPane::Graph => git.toggle_pane(),
             }
+        } else if can_sync && consume(Modifiers::NONE, Key::S) {
+            sync = true;
         } else if consume(Modifiers::NONE, Key::C) {
             git.request_checkout(&mut actions);
         } else if consume(Modifiers::NONE, Key::Y) {
@@ -633,7 +637,6 @@ fn show_inner(
 
     let fx_clock = Fx::of(ui.ctx());
     let mut do_refresh = false;
-    let mut sync = false;
     let mut do_checkout = false;
     let mut do_copy_hash = false;
     let mut clicked_commit: Option<String> = None;
@@ -682,13 +685,14 @@ fn show_inner(
                 {
                     do_refresh = true;
                 }
-                sync = TuiKey::new("Sync", KeyLook::Tone(t.info))
-                    .enabled(!git.demo && !git.git_busy && git.graph.is_some())
+                let syncing = git.git_busy && git.syncing;
+                sync |= TuiKey::new(if syncing { "Syncing…" } else { "Sync" }, KeyLook::Tone(t.info))
+                    .enabled(can_sync)
                     .show(ui, t)
-                    .tip("Pull then push the current branch to origin (fast-forward only)")
+                    .tip("Pull then push the current branch to origin (fast-forward only, S)")
                     .clicked();
                 if TuiKey::new(
-                    if git.git_busy { "Working…" } else { "Checkout" },
+                    if git.git_busy && !syncing { "Checking out…" } else { "Checkout" },
                     KeyLook::Tone(t.purple),
                 )
                 .icon(Icon::Check, 13.0)
@@ -999,7 +1003,9 @@ fn show_inner(
     if do_refresh {
         git.refresh();
     }
-    if sync { git.run_git_action(None); }
+    if sync && can_sync {
+        git.run_git_action(None);
+    }
     if do_checkout {
         git.request_checkout(&mut actions);
     }

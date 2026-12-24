@@ -432,6 +432,7 @@ pub const COMMANDS: &[Command] = &[
     info(GIT, "Switch between changed files and graph", "Tab / Shift+Tab"),
     info(GIT, "Choose a commit or file", "↑ ↓ or K J"),
     info(GIT, "Open file diff / jump to files", "Enter"),
+    info(GIT, "Sync current branch with origin", "S"),
     info(GIT, "Checkout selected commit or branch", "C"),
     info(GIT, "Copy selected commit hash", "Y"),
     info(GIT, "Refresh commit graph", "R"),
