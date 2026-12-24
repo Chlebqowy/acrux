@@ -440,7 +440,7 @@ src/ui/look.rs      visual customisation preferences (`LookPrefs`, `BubblePrefs`
                     glass strength, warm Paper offset shadows, speech-bubble shape/style/alignment/colour).
                     Take corner radii from it (`card_radius`, `ctrl_radius`, `row_radius()`,
                     `tile_radius()`, `pill_radius(h)`), never as literals
-src/ui/font_sets.rs built-in portable font sets (Orbit, Geometric, Mono, System) plus PC-only curated
+src/ui/font_sets.rs built-in portable font sets (Orbit, Geometric, Mono, Alpine, System) plus PC-only curated
                     sets (Laptop Iosevka, Editorial, Classic Code) and user custom font sets (`FontMode`,
                     `FontSet`), separate from colour themes, with a pure-Rust OS font scanner (`name` + `OS/2`)
                     and `.ttf`/`.otf` file picker

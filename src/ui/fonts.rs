@@ -214,6 +214,22 @@ const GROTESK_500: &[u8] = include_bytes!("../../assets/fonts/SpaceGrotesk-Mediu
 const GROTESK_700: &[u8] = include_bytes!("../../assets/fonts/SpaceGrotesk-Bold.ttf");
 const MONO_400: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 const MONO_700: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf");
+/// The Alpine set ([`super::font_sets::FontMode::Alpine`]) as `(weight, bytes)`: Barlow (body),
+/// Chakra Petch (headings), Geist Mono (code).
+pub(super) const ALPINE: [[(u16, &[u8]); 2]; 3] = [
+    [
+        (400, include_bytes!("../../assets/fonts/Barlow-Regular.ttf")),
+        (600, include_bytes!("../../assets/fonts/Barlow-SemiBold.ttf")),
+    ],
+    [
+        (600, include_bytes!("../../assets/fonts/ChakraPetch-SemiBold.ttf")),
+        (700, include_bytes!("../../assets/fonts/ChakraPetch-Bold.ttf")),
+    ],
+    [
+        (400, include_bytes!("../../assets/fonts/GeistMono-Regular.ttf")),
+        (700, include_bytes!("../../assets/fonts/GeistMono-Bold.ttf")),
+    ],
+];
 /// Nerd Font symbols (v3.4.0): prompt capsules and icons in the terminal, as in Orbit.
 const NERD_SYMBOLS: &[u8] = include_bytes!("../../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
 /// Caveat Medium, Latin and Cyrillic: the handwriting of `letter.rs`.

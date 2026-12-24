@@ -1,6 +1,6 @@
 //! Built-in and custom font sets, completely separate from colour themes.
 //!
-//! Portable font sets (`Orbit`, `Geometric`, `Mono`, `System`) work on every platform using
+//! Portable font sets (`Orbit`, `Geometric`, `Mono`, `Alpine`, `System`) work on every platform using
 //! bundled faces or the OS UI font. Curated PC sets (`Laptop (Iosevka)`, `Editorial`,
 //! `Classic Code`) and user-defined custom [`FontSet`]s are **PC only**: they read fonts
 //! installed on the local computer or `.ttf`/`.otf` files and are not available on Android.
@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use super::fonts::Family;
+use super::fonts::{self, Family};
 
 /// Whether local PC font sets are supported on this platform (desktop only; never Android).
 pub const SUPPORTED: bool = !cfg!(target_os = "android");
@@ -29,6 +29,8 @@ pub enum FontMode {
     Geometric,
     /// Bundled monospace set: JetBrains Mono across body, headings, and code.
     Mono,
+    /// Bundled Alpine set: Barlow (body), Chakra Petch (headings), Geist Mono (code).
+    Alpine,
     /// Operating system UI font for body and headings, JetBrains Mono for code.
     System,
     /// Curated PC set (**PC only**): Iosevka across body, headings, and code (dotfiles Laptop).
@@ -43,7 +45,7 @@ pub enum FontMode {
 
 impl FontMode {
     /// Sets that work everywhere (bundled or OS UI font).
-    pub const PORTABLE: [Self; 4] = [Self::Orbit, Self::Geometric, Self::Mono, Self::System];
+    pub const PORTABLE: [Self; 5] = [Self::Orbit, Self::Geometric, Self::Mono, Self::Alpine, Self::System];
     /// Built-in curated sets that read local PC fonts (**PC only**).
     pub const PC_CURATED: [Self; 3] = [Self::LaptopIosevka, Self::Editorial, Self::ClassicCode];
 
@@ -56,6 +58,7 @@ impl FontMode {
             Self::Orbit => "Orbit",
             Self::Geometric => "Geometric",
             Self::Mono => "Mono",
+            Self::Alpine => "Alpine",
             Self::System => "System",
             Self::LaptopIosevka => "Laptop (Iosevka)",
             Self::Editorial => "Editorial",
@@ -70,6 +73,7 @@ impl FontMode {
             Self::Orbit => "Body: Inter · Headings: Space Grotesk · Code: JetBrains Mono",
             Self::Geometric => "Body: Space Grotesk · Headings: Space Grotesk · Code: JetBrains Mono",
             Self::Mono => "Body: JetBrains Mono · Headings: JetBrains Mono · Code: JetBrains Mono",
+            Self::Alpine => "Body: Barlow · Headings: Chakra Petch · Code: Geist Mono",
             Self::System => "Body & Headings: OS UI font · Code: JetBrains Mono",
             Self::LaptopIosevka => "PC only · Iosevka Nerd Font / Iosevka across body, headings & code",
             Self::Editorial => "PC only · Humanist body · Serif headings (Georgia / Noto Serif) · Classic mono",
@@ -202,6 +206,13 @@ pub fn load_mode(mode: FontMode, custom: Option<&FontSet>, system_ui_font: Optio
             },
             missing: Vec::new(),
         },
+        FontMode::Alpine => {
+            let [sans, display, mono] = fonts::ALPINE.map(|faces| faces.map(|(w, bytes)| (w, bytes.to_vec())).into());
+            LoadReport {
+                loaded: LoadedFontSet { sans, display, mono, ..LoadedFontSet::default() },
+                missing: Vec::new(),
+            }
+        }
         FontMode::System => {
             let mut report = LoadReport::default();
             if let Some(bytes) = system_ui_font {
@@ -645,6 +656,13 @@ mod tests {
         let mono = load_mode(FontMode::Mono, None, None);
         assert!(mono.missing.is_empty());
         assert_eq!(mono.loaded.bundled_map, [Family::Mono, Family::Mono, Family::Mono]);
+
+        let alpine = load_mode(FontMode::Alpine, None, None);
+        assert!(alpine.missing.is_empty());
+        for faces in [&alpine.loaded.sans, &alpine.loaded.display, &alpine.loaded.mono] {
+            assert_eq!(faces.len(), 2);
+            assert!(faces.iter().all(|(_, bytes)| is_valid_font_bytes(bytes)));
+        }
     }
 
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
