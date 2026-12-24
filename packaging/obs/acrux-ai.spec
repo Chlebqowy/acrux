@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           acrux-ai
-Version:        1.1.0
+Version:        1.1.1
 Release:        1%{?dist}
 Summary:        Desktop workspace for coding agents
 License:        MIT
@@ -82,6 +82,10 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
 %{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
 
 %changelog
+* Thu Dec 24 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.1.1-1
+- Paint falling snow in the background behind UI elements
+- Remove extra bottom snow padding outside the chat composer and AI disclaimer
+
 * Thu Dec 24 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.1.0-1
 - Git commit graph tab with changed files, checkout, copy hash, and Git keyboard mode (Alt+H / /git-mode)
 - Vertically tiled Diff viewer in the Editor
