@@ -311,7 +311,7 @@ impl StreamRate {
             self.chars += text.chars().count();
         }
         self.last = Some(now);
-        (self.time >= Self::ENOUGH).then(|| self.chars as f32 / 4.0 / self.time.as_secs_f32())
+        (self.time >= Self::ENOUGH).then_some(self.chars as f32 / 4.0 / self.time.as_secs_f32())
     }
 }
 

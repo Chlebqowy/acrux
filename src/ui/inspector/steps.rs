@@ -24,7 +24,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
         title: "Plan",
         meta: if plan.is_empty() { String::new() } else { format!("{done}/{} done", plan.len()) },
         meta_ink: Ink::Muted,
-        progress: (!plan.is_empty()).then(|| done as f32 / plan.len() as f32),
+        progress: (!plan.is_empty()).then_some(done as f32 / plan.len() as f32),
     };
     card::card(ui, v, acts, head, |ui, _| {
         if plan.is_empty() {
