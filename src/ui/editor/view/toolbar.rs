@@ -70,8 +70,6 @@ fn toolbar<R>(ui: &mut Ui, id: Id, width: f32, right_w: f32, left: impl FnOnce(&
 }
 
 enum Action {
-    Open,
-    Close,
     SwitchKind,
     Command,
     Compare,
@@ -94,7 +92,6 @@ pub(super) fn show(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, base_id: Id, d
     let can_redo = ed.active().can_redo();
     let find_open = ed.active().find_open;
     let wrap = ed.active().wrap;
-    let font_size = ed.active().font_size;
     let has_path = ed.active().open_path.is_some();
     let file_name = ed.active().display_name(ed.settings.basename);
     let full_path = ed.active().open_path.clone().unwrap_or_else(|| "Untitled".to_owned());
@@ -112,12 +109,6 @@ pub(super) fn show(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, base_id: Id, d
         bar_w,
         save_w,
         |ui| {
-            if TuiKey::new("Open", KeyLook::Tone(t.info)).icon(Icon::Folder, 13.0).show(ui, t).tip("Open file (Ctrl+O)").clicked() {
-                action = Some(Action::Open);
-            }
-            if TuiKey::new("Close", KeyLook::Tone(t.muted)).icon(Icon::Close, 12.0).show(ui, t).tip("Close pane / tab (Ctrl+Q)").clicked() {
-                action = Some(Action::Close);
-            }
             if !ed.hex_tab && has_path {
                 match mode_switch(ui, t, ed.active().mode, can_preview) {
                     Some(EditorMode::Hex) => action = Some(Action::SwitchKind),
@@ -260,19 +251,6 @@ pub(super) fn show(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, base_id: Id, d
             if !preview && !hex && TuiKey::new("Wrap", toggle(wrap)).show(ui, t).tip("Toggle line wrap (Alt+Z)").clicked() {
                 ed.active_mut().wrap = !wrap;
             }
-            let can_zoom = !preview || diff_mode;
-            if can_zoom && TuiKey::new("A−", KeyLook::Tone(t.info)).show(ui, t).tip("Zoom out (Alt+Shift+-)").clicked() {
-                ed.active_mut().zoom_by(-1.0);
-            }
-            if can_zoom && (font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
-                let pct = format!("{}%", ((font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
-                if TuiKey::new(&pct, KeyLook::Agent).show(ui, t).tip("Reset zoom (Alt+Shift+0)").clicked() {
-                    ed.active_mut().reset_zoom();
-                }
-            }
-            if can_zoom && TuiKey::new("A+", KeyLook::Tone(t.info)).show(ui, t).tip("Zoom in (Alt+Shift+=)").clicked() {
-                ed.active_mut().zoom_by(1.0);
-            }
             if !in_term
                 && TuiKey::new("Reload", KeyLook::Tone(t.warning)).enabled(has_path).show(ui, t).tip("Reload from disk (Ctrl+R)").clicked()
             {
@@ -287,8 +265,6 @@ pub(super) fn show(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, base_id: Id, d
 
     let ctx = ui.ctx();
     match action.or(save.then_some(Action::Save))? {
-        Action::Open => ed.pick_and_open_file(),
-        Action::Close => ed.close_active_pane().map(Message::Error),
         Action::SwitchKind => {
             let line = if ed.hex_tab { "text" } else { "hex" };
             ed.run_bar_command(BarKind::Command, line, ctx, demo)

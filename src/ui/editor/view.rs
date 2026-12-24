@@ -16,7 +16,7 @@ use super::highlight::{
     DiffMark, HighlightOpts, layout_editor_galley, matching_bracket_line,
     parse_goto_line,
 };
-use super::{BarKind, DEFAULT_FONT_SIZE, EditorMode, EditorPane, EditorState, is_previewable};
+use super::{BarKind, EditorMode, EditorPane, EditorState, is_previewable};
 use crate::ui::fonts::{self, TextStyle, Weight};
 use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line};
 use crate::ui::fx::{self, BoxShadow, Ease, Fx};
@@ -1129,7 +1129,6 @@ fn show_status_bar(
     let full_path = pane.open_path.clone().unwrap_or_else(|| "Untitled".to_owned());
     let bracket_info = (!preview && !diff_mode).then(|| matching_bracket_line(&pane.draft, active_line)).flatten();
     let wrap = pane.wrap;
-    let font_size = pane.font_size;
     let extra_cursors = pane.extra_lines.len();
     let pane_count = ed.panes.len();
     let active_pane = ed.active_pane;
@@ -1152,7 +1151,6 @@ fn show_status_bar(
     );
 
     let mut toggle_wrap = false;
-    let mut reset_zoom = false;
     let mut clear_cursors = false;
     let mut cycle_split = false;
 
@@ -1272,24 +1270,6 @@ fn show_status_bar(
                     toggle_wrap = true;
                 }
 
-                // Interactive Zoom pill when zoomed
-                if !preview && (font_size - DEFAULT_FONT_SIZE).abs() > 0.25 {
-                    let pct = format!("{}%", ((font_size / DEFAULT_FONT_SIZE) * 100.0).round() as i32);
-                    if status_pill_button(
-                        ui,
-                        &pct,
-                        t.soft[0],
-                        t.accent,
-                        Some(fade(t.ramp[0], 0.42)),
-                        true,
-                        "Reset editor zoom to 100% (Ctrl+0)",
-                    )
-                    .clicked()
-                    {
-                        reset_zoom = true;
-                    }
-                }
-
                 // Micro statusformatr pill + modified state
                 let (st_col, st_bg, st_bd) = if dirty {
                     (t.ramp[0], fade(t.ramp[0], 0.14), Some(fade(t.ramp[0], 0.36)))
@@ -1313,9 +1293,6 @@ fn show_status_bar(
 
     if toggle_wrap {
         ed.active_mut().wrap = !wrap;
-    }
-    if reset_zoom {
-        ed.active_mut().reset_zoom();
     }
     if clear_cursors {
         ed.active_mut().clear_extra_cursors();
