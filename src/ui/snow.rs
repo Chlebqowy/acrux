@@ -76,6 +76,12 @@ fn drift_strength(age: f32, life: f32) -> f32 {
     (1.0 - (-age / 2.5).exp()) * (-age / (life * 0.30)).exp()
 }
 
+/// Height of a drift (0 to 1) at `u` (0 to 1) of its width. `sin(PI)` is just below zero in `f32`,
+/// and a power of a negative number is NaN.
+fn drift_bump(u: f32) -> f32 {
+    (u * std::f32::consts::PI).sin().max(0.0).powf(1.6)
+}
+
 /// Draws soft snowflakes and small melting piles along the bottom of `rect`; `motion` freezes time.
 pub fn paint(painter: &Painter, rect: Rect, t: f32, motion: bool) {
     if rect.width() < 2.0 || rect.height() < 2.0 {
@@ -119,8 +125,7 @@ pub fn paint(painter: &Painter, rect: Rect, t: f32, motion: bool) {
         let mut pts = Vec::with_capacity(steps + 3);
         for k in 0..=steps {
             let u = k as f32 / steps as f32;
-            let bump = (u * std::f32::consts::PI).sin().powf(1.6);
-            pts.push(egui::pos2(cx - half_w + 2.0 * half_w * u, ground - height * bump));
+            pts.push(egui::pos2(cx - half_w + 2.0 * half_w * u, ground - height * drift_bump(u)));
         }
         pts.push(egui::pos2(cx + half_w, ground + 1.0));
         pts.push(egui::pos2(cx - half_w, ground + 1.0));
@@ -150,6 +155,14 @@ mod tests {
         assert_eq!(due_prompt(false, true, true, false), Some(SnowPrompt::Disable));
         assert_eq!(due_prompt(false, false, true, false), None);
         assert_eq!(due_prompt(false, true, true, true), None);
+    }
+
+    #[test]
+    fn drifts_have_a_height_across_their_whole_width() {
+        for k in 0..=12 {
+            let bump = drift_bump(k as f32 / 12.0);
+            assert!((0.0..=1.0).contains(&bump), "{k}: {bump}");
+        }
     }
 
     #[test]
