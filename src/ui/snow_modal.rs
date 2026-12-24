@@ -15,12 +15,6 @@ const MODAL_W: f32 = 380.0;
 const MODAL_PAD: f32 = 16.0;
 
 pub fn overlay(ctx: &Context, acrux: &mut Acrux) {
-    if acrux.prefs.snow {
-        let rect = ctx.content_rect();
-        let layer = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("acrux-snow")));
-        snow::paint(&layer, rect, ctx.input(|i| i.time) as f32, true);
-        ctx.request_repaint();
-    }
     if acrux.demo.is_some() {
         return;
     }

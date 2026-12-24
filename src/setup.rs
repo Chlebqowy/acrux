@@ -208,16 +208,26 @@ impl RenderPass for SkyPass {
             .map(|item| item.inner)
             .unwrap_or(rect);
         let ctx = ui.ctx().clone();
-        let (pal, background, acrux_clock, acrux_busy, effects) = self.shell.with(&ctx, |acrux| {
+        let (pal, background, acrux_clock, acrux_busy, effects, snow) = self.shell.with(&ctx, |acrux| {
             acrux.begin_frame(&ctx);
             let effects = acrux.prefs.effects();
             let busy = if effects == fx::Effects::Full { acrux.busy } else { 0.0 };
-            (acrux.tokens.sky, acrux.tokens.bg, acrux.sky_clock, busy, effects)
+            (acrux.tokens.sky, acrux.tokens.bg, acrux.sky_clock, busy, effects, acrux.prefs.snow)
         });
+        let paint_snow = |painter: &egui::Painter| {
+            if snow {
+                let t = self.clock.map_or_else(|| ctx.input(|i| i.time) as f32, |c| c as f32);
+                crate::ui::snow::paint(painter, rect, t, self.clock.is_none());
+                if self.clock.is_none() {
+                    ctx.request_repaint();
+                }
+            }
+        };
         if effects == fx::Effects::None {
             if !crate::window::clear_to(&ctx, background) {
                 ui.painter().rect_filled(rect, 0.0, background);
             }
+            paint_snow(ui.painter());
             self.shell.with(&ctx, |acrux| acrux.frost = None);
             return;
         }
@@ -241,6 +251,7 @@ impl RenderPass for SkyPass {
             sky::paint(ui.painter(), rect, stage, &pal, clock, busy);
             want_frost.then(|| sky::frost(&ctx, rect, stage, &pal, clock, busy))
         };
+        paint_snow(ui.painter());
         let frost = frost_tex.map(|texture| fx::Frost { texture, screen: rect, tint: None });
         self.shell.with(&ctx, |acrux| acrux.frost = frost);
     }
@@ -326,7 +337,11 @@ impl Component for Body {
                         let focus = std::mem::take(&mut acrux.focus_composer);
                         // The conversation above, the usage notice + composer at the bottom.
                         let area = ui.max_rect();
-                        let composer_layout = composer::layout(ui, area, &acrux.tabs[index].draft, &acrux.tabs[index].images, &state);
+                        let mut composer_area = area;
+                        if acrux.prefs.snow {
+                            composer_area.max.y -= crate::ui::snow::GROUND_H;
+                        }
+                        let composer_layout = composer::layout(ui, composer_area, &acrux.tabs[index].draft, &acrux.tabs[index].images, &state);
                         let composer_w = composer_layout.rect.width();
                         let notice_h = acrux.usage_notice.space(ui, &state, composer_w);
                         let room = composer_layout.conversation_bottom() - area.top();
@@ -579,10 +594,9 @@ pub fn layouts() -> BTreeMap<Name, Node> {
     let strip = || Node::leaf("tabs").height(Extent::Length(tabs::HEIGHT));
     let work = |body: Node| Node::column([strip(), body]).spacing(8.0).margin(Insets::all(12.0));
     let inspector = || dock("inspector").when(Condition::ALWAYS.min_width(inspector::MIN_WINDOW));
-    let ground = Insets { bottom: crate::ui::snow::GROUND_H, ..Insets::ZERO };
-    let main = Node::row([dock("sidebar"), dock("files"), work(Node::leaf("body")), inspector()]).margin(ground);
+    let main = Node::row([dock("sidebar"), dock("files"), work(Node::leaf("body")), inspector()]);
     let beside = Node::row([dock("sidebar"), Node::leaf("body")]);
-    let manual = Node::row([dock("files"), work(beside), inspector()]).margin(ground);
+    let manual = Node::row([dock("files"), work(beside), inspector()]);
     BTreeMap::from([
         (Name::from_static(manual::AI_LAYOUT), main),
         (Name::from_static(manual::MANUAL_LAYOUT), manual),

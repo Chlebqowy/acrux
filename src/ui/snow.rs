@@ -81,7 +81,7 @@ pub fn paint(painter: &Painter, rect: Rect, t: f32, motion: bool) {
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return;
     }
-    let p = painter.with_clip_rect(rect);
+    let p = painter.with_clip_rect(painter.clip_rect().intersect(rect));
     let (w, h) = (rect.width(), rect.height());
     let clock = if motion { t.max(0.0) } else { 18.0 };
     let count = ((w * h / 22_000.0) as usize).clamp(28, 80);
