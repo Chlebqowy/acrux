@@ -139,7 +139,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, form: &mut Form, t: &Tokens) {
                         }
                     }
                 });
-                hint(ui, "The window and launcher icon in any agent's colours (Acrux is the default).", t);
+                hint(ui, "The window and launcher icon in any agent's colours, or flat to match Nord icon themes (Acrux is the default).", t);
             });
             field(ui, "Quick accent override", t, |ui| {
                 row(ui, |ui| {

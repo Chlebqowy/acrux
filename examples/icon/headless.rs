@@ -36,6 +36,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         save_256(render(tokens)?, &dir.join(format!("acrux-ai-{name}.png")))?;
     }
 
+    save_256(render_svg(&std::fs::read_to_string(dir.join("acrux-ai-nord.svg"))?)?, &dir.join("acrux-ai-nord.png"))?;
+
     let frames = ICO_SIZES
         .iter()
         .map(|&size| {
@@ -63,6 +65,20 @@ fn render(tokens: Tokens) -> Result<DynamicImage, Box<dyn std::error::Error>> {
     let mut full = harness.render()?;
     round_corners(&mut full, CORNER);
     Ok(DynamicImage::ImageRgba8(full))
+}
+
+/// A square SVG at `RENDER` px.
+fn render_svg(svg: &str) -> Result<DynamicImage, Box<dyn std::error::Error>> {
+    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default())?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(RENDER as u32, RENDER as u32).ok_or("empty pixmap")?;
+    let scale = RENDER / tree.size().width();
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    let pixels = pixmap.pixels().iter().flat_map(|p| {
+        let c = p.demultiply();
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    });
+    let img = RgbaImage::from_raw(RENDER as u32, RENDER as u32, pixels.collect()).ok_or("wrong pixel count")?;
+    Ok(DynamicImage::ImageRgba8(img))
 }
 
 fn save_256(img: DynamicImage, out: &Path) -> Result<(), Box<dyn std::error::Error>> {

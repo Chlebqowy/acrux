@@ -1,4 +1,4 @@
-//! The app icon in any agent's colours (Naron's "App icon" setting). The window icon changes at
+//! The app icon in any agent's colours (Naron's "App icon" setting) or in flat Nord colours. The window icon changes at
 //! once; on Linux the launcher's icon (the user's hicolor theme) is replaced too.
 
 use std::path::{Path, PathBuf};
@@ -17,15 +17,16 @@ pub enum AppIcon {
     Codex,
     Kimi,
     Local,
+    Nord,
 }
 
 impl AppIcon {
-    pub const ALL: [AppIcon; 6] = [Self::Default, Self::Claude, Self::Agy, Self::Codex, Self::Kimi, Self::Local];
+    pub const ALL: [AppIcon; 7] = [Self::Default, Self::Claude, Self::Agy, Self::Codex, Self::Kimi, Self::Local, Self::Nord];
 
     /// The agent whose colours it has.
     pub fn backend(self) -> Option<BackendKind> {
         match self {
-            Self::Default => None,
+            Self::Default | Self::Nord => None,
             Self::Claude => Some(BackendKind::Claude),
             Self::Agy => Some(BackendKind::Agy),
             Self::Codex => Some(BackendKind::Codex),
@@ -35,7 +36,10 @@ impl AppIcon {
     }
 
     pub fn label(self) -> &'static str {
-        self.backend().map_or("Acrux", BackendKind::label)
+        match self {
+            Self::Nord => "Nord",
+            _ => self.backend().map_or("Acrux", BackendKind::label),
+        }
     }
 
     /// Rendered by `cargo run --example icon`.
@@ -47,6 +51,7 @@ impl AppIcon {
             Self::Codex => include_bytes!("../../assets/icon/acrux-ai-codex.png"),
             Self::Kimi => include_bytes!("../../assets/icon/acrux-ai-kimi.png"),
             Self::Local => include_bytes!("../../assets/icon/acrux-ai-local.png"),
+            Self::Nord => include_bytes!("../../assets/icon/acrux-ai-nord.png"),
         }
     }
 

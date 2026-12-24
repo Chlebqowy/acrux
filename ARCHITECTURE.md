@@ -246,7 +246,7 @@ src/ui/snow.rs, src/ui/snow_modal.rs
                     Falling snow overlay (Prefs `snow`, Settings -> Look toggle) and its seasonal
                     popup: offered on first open 1 Dec–6 Jan (`snow_season_offered`), then one offer
                     to turn it off after 6 Jan while enabled (`snow_offseason_offered`).
-src/ui/app_icon.rs  Settings -> Look -> App icon: the icon in any agent's colours (PNGs from
+src/ui/app_icon.rs  Settings -> Look -> App icon: the icon in any agent's colours or flat Nord ones (PNGs from
                     `cargo run --example icon`), set on the window and, on Linux, in hicolor
 src/ui/terminal/input.rs  terminal pointer selection, context menu, keyboard events and escape sequences
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
@@ -545,7 +545,7 @@ docs/design/        renderers.md (CSS-pseudocode spec of the inspector + tool ca
 examples/screenshot.rs  headless PNG + .txt report for visual checks (dev-deps only)
 examples/profile.rs     headless CPU/wgpu frame & startup profiler (dev-deps only); `--fill` reports overdraw and
                     what keeps frames coming, `--cpu` loops for a sampling profiler
-examples/icon.rs    renders the app icon: sky::paint + the Acrux mark, rounded, to assets/icon/
+examples/icon.rs    renders the app icon: sky::paint + the Acrux mark, rounded, to assets/icon/; the Nord one from its .svg
 assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.exe, via build.rs)
 build.rs            Windows only: embeds the .ico and "Acrux AI" product name (winresource)
 tests/app.rs        headless end-to-end tests (egui::Context::run_ui)

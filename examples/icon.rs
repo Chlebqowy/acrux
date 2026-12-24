@@ -5,6 +5,8 @@
 //! cargo run --example icon     # writes assets/icon/acrux-ai{,-<engine>}.png (256 px) and acrux-ai.ico
 //! ```
 //!
+//! `acrux-ai-nord.png` is drawn from `acrux-ai-nord.svg` instead.
+//!
 //! The window icon (`APP_ICON_PNG`) and the .exe icon (`build.rs`) use these files, so rerun
 //! this after changing the sky, the mark or the default colours, and commit the results.
 
