@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           acrux-ai
-Version:        1.1.1
+Version:        1.1.2
 Release:        1%{?dist}
 Summary:        Desktop workspace for coding agents
 License:        MIT
@@ -82,6 +82,13 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
 %{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
 
 %changelog
+* Thu Dec 24 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.1.2-1
+- Alpine font set (Barlow, Chakra Petch, Geist Mono), bundled
+- Flat Nord app icon in Settings > Look
+- Diff compares any two local or linked files or Git snapshots
+- Sync the current branch and rebase with an agent from the Git viewer
+- Fix falling snow drifts
+
 * Thu Dec 24 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.1.1-1
 - Paint falling snow in the background behind UI elements
 - Remove extra bottom snow padding outside the chat composer and AI disclaimer
