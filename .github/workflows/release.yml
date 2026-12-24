@@ -35,11 +35,12 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libfontconfig1-dev fish
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libfontconfig1-dev fish bubblewrap passt
           rustup toolchain install stable --profile minimal --component clippy
       - name: Run the complete offline fixtures and lint all targets
         run: |
           export XDG_CONFIG_HOME="$RUNNER_TEMP/config" XDG_STATE_HOME="$RUNNER_TEMP/state" XDG_DATA_HOME="$RUNNER_TEMP/data"
+          cargo +stable build --locked --bin acrux-ai
           cargo +stable test --workspace --locked --no-fail-fast -- --include-ignored
           cargo +stable test --workspace --locked --examples -- --include-ignored
           cargo +stable clippy --workspace --locked --all-targets -- -D warnings
