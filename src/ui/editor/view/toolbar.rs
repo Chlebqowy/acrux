@@ -140,7 +140,10 @@ pub(super) fn show(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, base_id: Id, d
                         .tip("Compare against git HEAD")
                         .clicked()
                 {
-                    ed.active_mut().diff.source = super::super::diff::DiffSource::Auto;
+                    let diff = &mut ed.active_mut().diff;
+                    diff.picker_open = false;
+                    diff.pair_reply = None;
+                    diff.source = super::super::diff::DiffSource::Auto;
                 }
                 let saved_active = ed.active().diff.source == super::super::diff::DiffSource::Saved
                     || (!has_head && ed.active().diff.source == super::super::diff::DiffSource::Auto);
@@ -149,9 +152,12 @@ pub(super) fn show(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, base_id: Id, d
                     .tip("Compare against last saved file on disk")
                     .clicked()
                 {
-                    ed.active_mut().diff.source = super::super::diff::DiffSource::Saved;
+                    let diff = &mut ed.active_mut().diff;
+                    diff.picker_open = false;
+                    diff.pair_reply = None;
+                    diff.source = super::super::diff::DiffSource::Saved;
                 }
-                let cmp_active = matches!(ed.active().diff.source, super::super::diff::DiffSource::File(_));
+                let cmp_active = ed.active().diff.picker_open || matches!(ed.active().diff.source, super::super::diff::DiffSource::File(_));
                 let cmp_label = match &ed.active().diff.source {
                     super::super::diff::DiffSource::File(p) => format!("vs {}", super::super::highlight::leaf_name(p)),
                     _ => "Compare…".into(),
@@ -159,7 +165,7 @@ pub(super) fn show(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, base_id: Id, d
                 if TuiKey::new(&cmp_label, toggle(cmp_active))
                     .max_width(150.0)
                     .show(ui, t)
-                    .tip("Compare against another file (> diff <path>)")
+                    .tip("Choose both files or Git revisions")
                     .clicked()
                 {
                     action = Some(Action::Compare);
@@ -273,7 +279,12 @@ pub(super) fn show(ui: &mut Ui, ed: &mut EditorState, t: &Tokens, base_id: Id, d
             ed.open_bar("");
             None
         }
-        Action::Compare => ed.pick_and_compare_file(),
+        Action::Compare => {
+            let diff = &mut ed.active_mut().diff;
+            diff.picker_open = !diff.picker_open;
+            diff.pair_reply = None;
+            None
+        }
         Action::Mode(EditorMode::Terminal) => {
             let preferred = ed.term_editor.clone();
             ed.active_mut().open_term(&preferred, demo, ctx).err().map(Message::Error)

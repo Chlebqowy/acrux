@@ -257,6 +257,9 @@ pub fn guide(ui: &Ui, acrux: &Acrux) {
     // The Settings sheet has its own keyboard hints in the footer. Its controls need the
     // foreground, especially at the minimum window size.
     if matches!(acrux.mode, Mode::App | Mode::Usage | Mode::Settings)
+        || acrux.focused().and_then(|tab| tab.editor()).is_some_and(|ed| {
+            ed.active().mode == super::editor::EditorMode::Diff && ed.active().diff.picker_open
+        })
         || acrux.sidebar.drawer
         || acrux.file_sidebar.drawer
         || acrux.active_state().is_some_and(|s| s.pending_permission.is_some())

@@ -36,6 +36,7 @@ const FOOTER_PAD: egui::Vec2 = vec2(2.0, 4.0);
 const RADIUS_PILL: f32 = 999.0;
 
 mod toolbar;
+mod compare;
 
 fn keyboard(ui: &Ui, ed: &mut EditorState, base_id: Id, demo: bool) -> Option<Message> {
     let mut toast = None;
@@ -53,6 +54,7 @@ fn keyboard(ui: &Ui, ed: &mut EditorState, base_id: Id, demo: bool) -> Option<Me
         ed.active_mut().zoom_scale(zoom_delta);
     }
 
+    if ed.active().mode == EditorMode::Diff && ed.active().diff.picker_open { return None; }
     // Collect matching micro actions from key presses (unless typing in find/command bar,
     // where only Escape is intercepted).
     let in_aux_bar = ed.cmd_bar.is_some() || ed.active().mode != EditorMode::Preview && ed.active().find_open && ui.ctx().memory(|m| {
@@ -137,6 +139,7 @@ pub fn show(
     let mut toast = toolbar::show(ui, ed, t, base_id, demo, &guide_cards).or(feedback);
     ui.add_space(GAP);
 
+    if ed.active().mode == EditorMode::Diff { compare::show(ui,ed.active_mut(),t,base_id); }
     // 2. Find & Go-to-line bar (.ve-findbar)
     if ed.active().mode == EditorMode::Visual && ed.active().find_open {
         show_find_bar(ui, ed.active_mut(), t, base_id.with("find-input"));

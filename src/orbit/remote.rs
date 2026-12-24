@@ -1080,6 +1080,13 @@ async fn run_ws_session(
                                 let found = tokio::task::spawn_blocking(move || editor_info::baseline(&msg, &workspace)).await;
                                 reply(found.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
                             }
+                            "file:compare" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let cwd = files::resolve_dir(msg["cwd"].as_str().unwrap_or_default(), &workspace);
+                                let input = msg.clone();
+                                let out = tokio::task::spawn_blocking(move || crate::orbit::git::compare_files(&input, &cwd)).await;
+                                reply(out.unwrap_or_else(|e| Err(e.to_string())).unwrap_or_else(|e| json!({"type":"bridge:error","message":e})));
+                            }
                             "git:log" => {
                                 let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
                                 let cwd = files::resolve_dir(msg["cwd"].as_str().unwrap_or_default(), &workspace);

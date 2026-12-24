@@ -89,7 +89,6 @@ impl Reply {
         Self(Arc::new(Mutex::new(rx)))
     }
 
-    #[cfg(test)]
     pub(crate) fn from_receiver(rx: std_mpsc::Receiver<Result<Value, String>>) -> Self {
         Self(Arc::new(Mutex::new(rx)))
     }

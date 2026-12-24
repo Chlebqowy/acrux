@@ -4,6 +4,9 @@
 //! Uses `git` directly (never a shell) with `GIT_TERMINAL_PROMPT=0` and the same 2 MiB / UTF-8
 //! safety limits as `orbit/remote/editor_info.rs` and Naron's `bridge/server.mjs`.
 
+mod compare;
+pub use compare::compare_files;
+
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};

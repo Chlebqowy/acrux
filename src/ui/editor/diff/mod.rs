@@ -7,6 +7,7 @@
 pub mod document;
 pub(super) mod view;
 
+mod pair;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
@@ -48,6 +49,11 @@ struct SyntaxCache {
 /// Persistent state of a pane's Diff viewer mode.
 #[derive(Debug, Default)]
 pub struct DiffState {
+    pub picker_open: bool,
+    pub pair_reply: Option<crate::orbit::remote::link::Reply>,
+    pub paths: [String; 2],
+    pub revisions: [String; 2],
+    pending_pair: Option<([String; 2], String)>,
     pub source: DiffSource,
     /// Another file's loaded text when `source == DiffSource::File(..)`.
     pub compare_path: Option<String>,

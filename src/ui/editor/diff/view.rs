@@ -602,6 +602,6 @@ pub(crate) fn source_pill_label(diff: &DiffState, has_git_baseline: bool) -> Str
         DiffSource::Auto => if has_git_baseline { "vs HEAD" } else { "vs Saved" }.into(),
         DiffSource::Saved => "vs Saved".into(),
         DiffSource::File(path) => format!("vs {}", leaf_name(path)),
-        DiffSource::Commit { new_label, .. } => format!("Commit {new_label}"),
+        DiffSource::Commit { old_label, new_label } => format!("{old_label} → {new_label}"),
     }
 }

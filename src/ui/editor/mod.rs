@@ -1123,26 +1123,6 @@ impl EditorState {
         None
     }
 
-    #[cfg(not(target_os = "android"))]
-    pub fn pick_and_compare_file(&mut self) -> Option<Message> {
-        if self.active().remote.is_some() {
-            return self.open_bar("diff ");
-        }
-        let mut dialog = rfd::FileDialog::new();
-        if let Some(dir) = self.active().open_path.as_deref().and_then(|p| Path::new(p).parent())
-            && dir.is_dir()
-        {
-            dialog = dialog.set_directory(dir);
-        }
-        let file = dialog.pick_file()?;
-        self.compare_local_path(&file)
-    }
-
-    #[cfg(target_os = "android")]
-    pub fn pick_and_compare_file(&mut self) -> Option<Message> {
-        self.open_bar("diff ")
-    }
-
     /// Loads `arg` (resolved relative to the open file's folder when relative) as the Diff baseline.
     pub fn compare_file(&mut self, arg: &str) -> Option<Message> {
         let arg = arg.trim();
