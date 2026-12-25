@@ -568,6 +568,7 @@ fn has_argument(line: &str) -> bool {
         || hex_arg(line).is_some()
         || rename_arg(line).is_some()
         || rc_arg(line).is_some()
+        || task_arg(line).is_some()
         || image_arg(line).is_some()
         || files_arg(line).is_some()
         || shell_arg(line).is_some()
@@ -598,6 +599,11 @@ fn rename_arg(line: &str) -> Option<&str> {
 /// `/rc <link>`.
 fn rc_arg(line: &str) -> Option<&str> {
     line.strip_prefix("/rc ").map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// `/task <name>`: a command of the project's own list.
+fn task_arg(line: &str) -> Option<&str> {
+    line.strip_prefix("/task ").map(str::trim).filter(|s| !s.is_empty())
 }
 
 /// `/image <path>`.
@@ -713,6 +719,8 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                     acrux.set_toast(problem);
                 }
             });
+        } else if let Some(name) = task_arg(line) {
+            shell.with_loaded(|acrux| super::tasks::start_named(acrux, name));
         } else if let Some(path) = image_arg(line) {
             shell.with_loaded(|acrux| acrux.attach_image(Some(path)));
         } else if let Some(dir) = files_arg(line) {

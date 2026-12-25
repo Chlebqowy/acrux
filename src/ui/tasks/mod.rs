@@ -1,6 +1,8 @@
 //! The project's commands: build, run, test, profile, debug (the inspector's Build card, keys and
 //! `/task <name>`). [`detect`] finds the project around the folder in use; each command runs in a
-//! terminal tab, as a program with arguments (no shell), and is reused for the next run.
+//! terminal tab, as a program with arguments (no shell), and is reused for the next run. The
+//! project's own list, `.agents/tasks.json`, which its agents keep up to date, comes first; its
+//! commands are shell lines. Naron reads the same file (`bridge/shell-tools.mjs`).
 
 mod detect;
 
@@ -11,7 +13,7 @@ use apphost::Launch;
 use super::terminal::{self, TerminalState, TerminalStatus};
 use super::{Acrux, Tab};
 
-pub use detect::{Project, Task};
+pub use detect::{FILE, Project, Task, find, shown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -20,9 +22,12 @@ pub enum Slot {
     Test,
     Debug,
     Profile,
+    /// Another command of the project's own list (`.agents/tasks.json`), by its name.
+    Named(&'static str),
 }
 
 impl Slot {
+    /// The ones every project may have.
     pub const ALL: [Slot; 5] = [Slot::Build, Slot::Run, Slot::Test, Slot::Debug, Slot::Profile];
 
     pub fn label(self) -> &'static str {
@@ -32,7 +37,24 @@ impl Slot {
             Slot::Test => "Test",
             Slot::Debug => "Debug",
             Slot::Profile => "Profile",
+            Slot::Named(name) => name,
         }
+    }
+
+    /// The command called `name` in a task list or after `/task`.
+    pub fn named(name: &str) -> Self {
+        // Few and short (`detect::own`), so keeping each name once for good is fine.
+        static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+        if let Some(slot) = Self::ALL.into_iter().find(|slot| slot.label().eq_ignore_ascii_case(name)) {
+            return slot;
+        }
+        let mut names = NAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let known = names.iter().copied().find(|known| *known == name);
+        Self::Named(known.unwrap_or_else(|| {
+            let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+            names.push(name);
+            name
+        }))
     }
 
     /// Its key, as shown.
@@ -98,6 +120,30 @@ pub fn refresh(acrux: &mut Acrux, now: bool) {
     acrux.tasks.project = project;
     acrux.tasks.from = dir;
     acrux.tasks.checked = acrux.now;
+}
+
+/// `/task <name>`: one of the project's commands by name.
+pub fn start_named(acrux: &mut Acrux, name: &str) {
+    refresh(acrux, true);
+    let slot = acrux.tasks.project.as_ref().and_then(|p| p.slots().into_iter().find(|slot| slot.label().eq_ignore_ascii_case(name)));
+    match slot {
+        Some(slot) => start(acrux, slot),
+        None => acrux.set_toast(format!("This project has no {name} command")),
+    }
+}
+
+/// Puts the request to write the project's list into the agent's composer, to look over and send.
+pub fn ask_agent(acrux: &mut Acrux) {
+    let Some(tab) = acrux.focused_mut().filter(|tab| tab.draft_is_empty()) else {
+        acrux.set_toast("Go to a chat with an empty message first");
+        return;
+    };
+    tab.draft = format!(
+        "Find out how this project is built, run and tested, and write the commands to {} in the project folder: a JSON object of name to one-line shell command, such as {{\"build\": \"…\", \"run\": \"…\", \"test\": \"…\"}}. Check that build and test work, and keep the file up to date from now on.",
+        detect::FILE
+    );
+    acrux.tool_focused = None;
+    acrux.focus_composer = true;
 }
 
 /// Runs `slot` in its tab, or goes to it while it still runs.

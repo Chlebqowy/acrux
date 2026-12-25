@@ -44,6 +44,7 @@ mod pty;
 mod setup;
 mod skills_list;
 mod sync;
+mod tasks_list;
 mod transport;
 mod unhandled;
 use auth::AuthManager;
@@ -670,14 +671,13 @@ async fn run_ws_session(
             "sessions": [session_json(&s)],
             "pendingPermissions": s.pending_permissions,
             // Session flow (`remote/flow.rs`); the PC's Autoresume is its own and a phone can't set it.
-            "features": flow::FEATURES,
+            "features": flow::FEATURES.iter().copied().chain(["images", "tasks"]).collect::<Vec<_>>(),
             "flowPaused": s.paused,
             "flowAutoresume": flow::autoresume(),
             // Prompts sent during a turn queue (and can be edited) here; shells are keyed by
             // `shellId` in `remote/pty.rs`, so a phone may open as many as it likes.
             "promptQueue": true,
-            "multipleShells": cfg!(not(target_os = "android")),
-            "features": ["images"]
+            "multipleShells": cfg!(not(target_os = "android"))
         });
         // Lets the phone offer Bash beside another default shell (`server.mjs` sends '' on Windows).
         #[cfg(all(not(windows), not(target_os = "android")))]
@@ -1153,6 +1153,10 @@ async fn run_ws_session(
                             "skills:list" => {
                                 let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
                                 reply(skills_list::reply(&msg, &workspace));
+                            }
+                            "tasks:list" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                reply(tasks_list::reply(&msg, &workspace));
                             }
                             "image:read" | "image:upload" => {
                                 let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());

@@ -7,7 +7,8 @@ use super::super::tip::Tip;
 use super::card::{self, Head, put};
 use super::{Act, Row, Section, View};
 use crate::ui::icons::{Icon, paint_icon};
-use crate::ui::tasks::{Outcome, Slot, Task};
+use crate::ui::style::Tokens;
+use crate::ui::tasks::{FILE, Outcome, Slot, Task, shown};
 use crate::ui::typography::{Ink, META, TEXT};
 use crate::ui::widgets::{self, Btn};
 
@@ -21,12 +22,13 @@ fn icon(slot: Slot) -> Icon {
         Slot::Test => Icon::Check,
         Slot::Debug => Icon::Search,
         Slot::Profile => Icon::Chart,
+        Slot::Named(_) => Icon::Terminal,
     }
 }
 
 pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
     let tasks = v.tasks;
-    let running = Slot::ALL.into_iter().any(|slot| tasks.running(slot));
+    let running = tasks.history().iter().any(|run| run.outcome == Outcome::Running);
     let head = Head {
         section: Section::Build,
         icon: Icon::Wrench,
@@ -38,15 +40,15 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
     card::card(ui, v, acts, head, |ui, acts| {
         let t = v.t;
         let Some(project) = &tasks.project else {
-            card::empty(ui, "No project here. Open a folder with a Cargo.toml, package.json, go.mod, Makefile or similar.", t);
+            card::empty(ui, "No project here. Open a folder with a Cargo.toml, package.json, go.mod, Makefile or similar, or have the agent list its commands.", t);
+            ask(ui, "Ask the agent to set it up", t, acts);
             return;
         };
         let (line, resp) = card::row(ui, 18.0, Sense::hover());
         put(ui.painter(), TEXT.galley_ellipsized(ui, &project.name, t.ink(Ink::Secondary), line.width()), line.left(), line.center().y);
         resp.tip(project.dir.to_string_lossy());
 
-        let offered: Vec<Slot> = Slot::ALL.into_iter().filter(|slot| project.task(*slot).is_some()).collect();
-        for pair in offered.chunks(2) {
+        for pair in project.slots().chunks(2) {
             let (row, _) = card::row(ui, BUTTON_H, Sense::hover());
             let width = (row.width() - GAP) / 2.0;
             for (i, slot) in pair.iter().copied().enumerate() {
@@ -59,7 +61,7 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
                 match task {
                     Task::Ready(launch) => {
                         let keys = slot.keys().map(|k| format!(" ({k})")).unwrap_or_default();
-                        if button.tip(format!("{}{keys}", launch.line())).clicked() {
+                        if button.tip(format!("{}{keys}", shown(launch))).clicked() {
                             acts.push(Act::Task(slot));
                         }
                     }
@@ -77,6 +79,14 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             if changed {
                 acts.push(Act::SetRelease(release));
             }
+        }
+        if let Some(problem) = &project.problem {
+            let g = META.galley_wrapped(ui, problem, t.ink(Ink::Warning), ui.available_width());
+            let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+            ui.painter().galley(r.min, g, t.muted);
+        }
+        if project.problem.is_some() {
+            ask(ui, "Ask the agent to fix it", t, acts);
         }
         // The last run of each, newest first; a click goes to its tab.
         for run in tasks.history() {
@@ -99,4 +109,13 @@ pub fn card(ui: &mut Ui, v: &View<'_>, acts: &mut Vec<Act>) {
             }
         }
     });
+}
+
+/// Hands the project's list to its agent, which writes and keeps it.
+fn ask(ui: &mut Ui, label: &str, t: &Tokens, acts: &mut Vec<Act>) {
+    let (row, _) = card::row(ui, BUTTON_H, Sense::hover());
+    let button = widgets::button(ui, row, Btn::Secondary, t.surface.ctrl_radius, Some((Icon::Wrench, 14.0)), label, true, t);
+    if button.tip(format!("Writes the request for {FILE} into the message, for you to send")).clicked() {
+        acts.push(Act::AskTasks);
+    }
 }

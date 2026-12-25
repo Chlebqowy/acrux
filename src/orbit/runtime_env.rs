@@ -51,8 +51,12 @@ Acrux intercepts the following commands before they reach the agent:
 - **Agent & model**: `/backend`, `/model`, `/mode`, `/auto`, `/manual`, `/accept-edits`, `/effort`, `/skills`
 - **Approval modes**: `auto` (auto-approve tool calls), `manual` (interactive Allow/Deny cards), `accept-edits`, `plan`
 - **Tabs & tools**: `/editor [path]`, `/files [path]`, `/terminal`, `/usage`, `/changes`, `/settings`
-- **Project**: `/task build|run|test|debug|profile` runs the project's command in a tab, `/layout ai|manual` switches what the window is built around
+- **Project**: `/task build|run|test|debug|profile` runs the project's command in a tab (`/task <name>` for any other one it lists), `/layout ai|manual` switches what the window is built around
 - **App & sync**: `/theme`, `/cloud`, `/sync`, `/keys`, `/reconnect`
+
+## Build & test without the agent
+
+The user builds and tests with one click, without you: the inspector's Build card and `/task <name>` run the commands in `.agents/tasks.json` in the project folder, over those Acrux detects from Cargo, npm, Gradle, Make and the like. The file is a JSON object of name to one-line shell command, run in the project folder: `{"build": "…", "run": "…", "test": "…", "lint": "…"}`; `null` hides a detected one. When your work adds or changes how the project is built, run or tested, or a detected command is wrong, update that file yourself. Naron, the phone app, reads the same file.
 
 ## Chat, Files & Rich Preview
 
@@ -133,7 +137,7 @@ pub fn runtime_note() -> String {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| CAPABILITIES_FILENAME.to_owned());
     format!(
-        "[Acrux runtime] You are running inside Acrux (desktop agent UI). Acrux intercepts these client commands: /cd <path>, /rename <title>, /new, /resume, /clear, /halt, /theme, /backend, /model, /mode, /auto, /manual, /accept-edits, /effort, /skills, /editor, /files, /terminal, /usage, /changes, /cloud, /sync, /settings, /reconnect. Show images in chat with ![alt](/absolute/path). For full Acrux capabilities (Linux --screen, file links, Markdown preview, editor/terminal integration, environment), read {path_str}."
+        "[Acrux runtime] You are running inside Acrux (desktop agent UI). Acrux intercepts these client commands: /cd <path>, /rename <title>, /new, /resume, /clear, /halt, /theme, /backend, /model, /mode, /auto, /manual, /accept-edits, /effort, /skills, /editor, /files, /terminal, /usage, /changes, /cloud, /sync, /settings, /reconnect. Show images in chat with ![alt](/absolute/path). For full Acrux capabilities (Linux --screen, file links, Markdown preview, editor/terminal integration, environment), read {path_str}. The user builds and tests with one click, without you: Acrux runs the commands in tasks.json in the project's .agents folder, a JSON object of name to one-line shell command run in the project folder ({{\"build\": \"…\", \"test\": \"…\"}}; null hides a detected one), over those it detects from Cargo, npm, Gradle, Make and the like. When your work adds or changes how the project is built, run or tested, or the detected command is wrong, update that file yourself."
     )
 }
 

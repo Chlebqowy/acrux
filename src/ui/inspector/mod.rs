@@ -172,7 +172,7 @@ fn rows(section: Section, open: bool, f: &Facts<'_>) -> Vec<Row> {
         Section::Document => rows.extend((0..f.document.offers.len()).map(Row::OfferedDocument)),
         Section::Build => {
             if let Some(project) = &f.tasks.project {
-                rows.extend(Slot::ALL.into_iter().filter(|slot| project.ready(*slot)).map(Row::Task));
+                rows.extend(project.slots().into_iter().filter(|slot| project.ready(*slot)).map(Row::Task));
                 if project.has_release {
                     rows.push(Row::Release);
                 }
@@ -245,6 +245,8 @@ pub enum Act {
     Task(Slot),
     /// Go to the tab a task runs in.
     ShowTask(Slot),
+    /// Write the request for the project's own task list.
+    AskTasks,
     SetRelease(bool),
 }
 
@@ -603,6 +605,7 @@ fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) -> std::result
         }
         Act::Task(slot) => super::tasks::start(acrux, slot),
         Act::ShowTask(slot) => super::tasks::show(acrux, slot),
+        Act::AskTasks => super::tasks::ask_agent(acrux),
         Act::SetRelease(release) => {
             acrux.tasks.release = release;
             super::tasks::refresh(acrux, true);

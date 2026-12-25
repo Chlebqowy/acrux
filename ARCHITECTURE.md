@@ -163,7 +163,7 @@ src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.r
                     A peer tab's `/skills` menu and changes card ask the host with `skills:list` (`remote/peer_skills.rs`: loading state, a message when it doesn't answer) instead of scanning this disk; `acp:permission_resolved` removes a card answered elsewhere and `acp:phase` becomes the local status (`AppState::launching`).
                     Session flow (`flow` in the hello's `features`; host `remote/flow.rs` + `engine/flow.rs`, peer `remote/peer_flow.rs`): `flow:pause|unpause|resend|rollover` run the PC's own `/pause`, `/unpause`, `/resend` and `/rollover` on the conversation the server shares (same checks and scope) and answer `flow:result`; a rollover answers when its handoff turn starts and again with `newSessionId` when the fresh conversation exists. `flow:options` never changes the PC user's Autoresume (a UI preference): it is answered with `flow:state` carrying the PC's value, and the hello's `flowAutoresume` reports it. Unread marks are kept for phones in memory (a finished turn or an opened approval sets one; `session:seen` or a prompt clears it; `session:unread`, each session's `unread`), not the tab's own unread dot, and are forgotten on restart. A peer tab on a host with the flow sends these messages for the four commands and follows `flow:state`/`flow:result`; without the feature they keep acting on this computer.
                     The local Files/Editor/Terminal tabs carry an optional link (`*/remote.rs`) and open on the focused tab's computer (`Acrux::place`). Their paths are never touched locally, and those tabs aren't restored.
-                    Further hosted messages: `skills_list.rs` (`skills:list`), `editor_info.rs` (`editor:config`, `file:baseline`), `config_repo.rs` (`config_host:push|pull`: `naron-settings.json` on a branch of its own, never `main`/`master`; the phone strips its secrets, as for the bridge), `analytics.rs` (`usage:analytics` with `agents`, on `telemetry::data`), `phase.rs` (`acp:phase`) and `unhandled.rs` (`termux:appearance_status` answers `supported:false`, other unsupported messages a `bridge:error` naming the type). The hello advertises `promptQueue` and `multipleShells`; Kimi is hosted like the other agents (`backend=kimi` on `/ws/tui`, `setup:install_kimi`, its version in `bridge:versions`) and an unknown `backend` is refused rather than starting agy. `fs:dirs` carries `lsColors` and per-file `link`/`exec`.
+                    Further hosted messages: `skills_list.rs` (`skills:list`), `tasks_list.rs` (`tasks:list`, feature `tasks`), `editor_info.rs` (`editor:config`, `file:baseline`), `config_repo.rs` (`config_host:push|pull`: `naron-settings.json` on a branch of its own, never `main`/`master`; the phone strips its secrets, as for the bridge), `analytics.rs` (`usage:analytics` with `agents`, on `telemetry::data`), `phase.rs` (`acp:phase`) and `unhandled.rs` (`termux:appearance_status` answers `supported:false`, other unsupported messages a `bridge:error` naming the type). The hello advertises `promptQueue` and `multipleShells`; Kimi is hosted like the other agents (`backend=kimi` on `/ws/tui`, `setup:install_kimi`, its version in `bridge:versions`) and an unknown `backend` is refused rather than starting agy. `fs:dirs` carries `lsColors` and per-file `link`/`exec`.
                     `remote/` holds the hosted side of `agy-pocket/bridge/server.mjs`, one file per
                     area: files (messages and `GET /api/file`), diagnostics, pty (`/ws/tui` persistent PTYs and `cmd:exec`), auth
                     (`auth:*`, re-exporting `orbit::auth`), sync (`cloud:*`, `sync:*` on `orbit::{cloud,sync}`),
@@ -286,7 +286,9 @@ src/ui/file_drag.rs files dragged from the sidebar or a Files tab: `Drop` is wha
                     (chat: link or attach, editor/tab strip: open, terminal: quoted path, inspector: pin). Nothing on disk moves
 src/ui/tasks/       build, run, test, debug, profile: `detect.rs` finds the project above the folder in use and
                     its commands (Cargo, Node, Go, Gradle, .NET, Zig, CMake, Python, just, Make), `mod.rs` runs them in
-                    reused terminal tabs, as argument lists without a shell, and keeps the results
+                    reused terminal tabs, as argument lists without a shell, and keeps the results. A project's own
+                    `.agents/tasks.json` (name to one-line shell command, `null` hides one; its agent keeps it, see
+                    the runtime note) wins and may add named ones (`Slot::Named`, `/task <name>`). Naron reads the same file
                     In Files mode the guide cards stack in a right-hand column and the whole tab moves
                     aside (`mode::files_area`; below the cards if too narrow) instead of notching its surface.
 src/ui/restart.rs   restart in place (`/restart`, `/restart now|cancel`): waits for running turns, approvals and
@@ -682,7 +684,7 @@ window is built around. AI: the AI sidebar, with the file sidebar an extra that 
 Manual: the file sidebar on the left, agents as one kind of tab, and the AI sidebar only beside an
 agent tab; the inspector leads with Document and Build and its AI cards start folded. Each mode
 remembers whether the file sidebar shows. Alt+Shift+C / R / T build, run and test;
-`/task profile|debug` the rest.
+`/task profile|debug` the rest, and `/task <name>` any other the project lists.
 
 Ctrl+Shift+B, Alt+Shift+B and Ctrl+Shift+I toggle the sidebar, file sidebar and inspector. In Sidebar mode N starts a
 session, S syncs the cloud and C saves to it. Tab and Shift+Tab traverse parts, Ctrl+arrows /

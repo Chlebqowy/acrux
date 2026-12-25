@@ -22,12 +22,29 @@ pub struct Project {
     /// The tool that builds it.
     pub kind: &'static str,
     pub has_release: bool,
+    /// What is wrong with the project's own list, for the user.
+    pub problem: Option<String>,
     tasks: [Option<Task>; 5],
+    /// The other commands of its own list, by name.
+    named: Vec<(Slot, Task)>,
 }
+
+/// The commands a project (usually its agent) lists itself, over the detected ones: a JSON object
+/// of name to one-line shell command run in the project folder; `null` hides a detected one.
+pub const FILE: &str = ".agents/tasks.json";
+const MAX_NAMED: usize = 25;
 
 impl Project {
     pub fn task(&self, slot: Slot) -> Option<&Task> {
-        self.tasks[index(slot)].as_ref()
+        match index(slot) {
+            Some(i) => self.tasks[i].as_ref(),
+            None => self.named.iter().find(|(s, _)| *s == slot).map(|(_, task)| task),
+        }
+    }
+
+    /// Every command it has, the usual ones first.
+    pub fn slots(&self) -> Vec<Slot> {
+        Slot::ALL.into_iter().filter(|slot| self.task(*slot).is_some()).chain(self.named.iter().map(|(slot, _)| *slot)).collect()
     }
 
     pub fn ready(&self, slot: Slot) -> bool {
@@ -36,7 +53,9 @@ impl Project {
 
     /// Sets `slot` unless an earlier tool did.
     fn offer(&mut self, slot: Slot, task: Task) {
-        self.tasks[index(slot)].get_or_insert(task);
+        if let Some(i) = index(slot) {
+            self.tasks[i].get_or_insert(task);
+        }
     }
 
     fn command(&mut self, slot: Slot, program: &str, args: &[&str]) {
@@ -45,8 +64,55 @@ impl Project {
     }
 }
 
-fn index(slot: Slot) -> usize {
-    Slot::ALL.iter().position(|s| *s == slot).unwrap_or(0)
+fn index(slot: Slot) -> Option<usize> {
+    Slot::ALL.iter().position(|s| *s == slot)
+}
+
+/// Lays the project's own list over what was detected. Naron checks it the same way.
+fn own(p: &mut Project) {
+    let Some(text) = text(p, FILE) else { return };
+    let listed = match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text) {
+        Ok(listed) => listed,
+        Err(e) => {
+            p.problem = Some(format!("{FILE}: {e}"));
+            return;
+        }
+    };
+    for (name, command) in listed {
+        let good_name = name.len() <= 40
+            && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || " _.:+-".contains(c));
+        let line = command.as_str().map(str::trim).filter(|line| !line.is_empty() && line.len() <= 2000 && !line.contains(char::is_control));
+        let task = match line {
+            _ if good_name && command.is_null() => None,
+            Some(line) if good_name => Some(shell(&p.dir, line)),
+            _ => {
+                let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+                p.problem = Some(format!("{FILE}: \"{name}\" is not a one-line command"));
+                continue;
+            }
+        };
+        let slot = Slot::ALL.into_iter().find(|slot| slot.label().eq_ignore_ascii_case(&name));
+        match (slot.and_then(index), task) {
+            (Some(i), task) => p.tasks[i] = task,
+            (None, Some(task)) if p.named.len() < MAX_NAMED => p.named.push((Slot::named(&name), task)),
+            _ => {}
+        }
+    }
+}
+
+/// `line` for the system's shell, in `dir`.
+fn shell(dir: &Path, line: &str) -> Task {
+    let (program, flag) = if cfg!(windows) { ("cmd.exe", "/C") } else { ("sh", "-c") };
+    Task::Ready(Launch { program: program.into(), args: vec![flag.into(), line.into()], cwd: Some(dir.to_path_buf()) })
+}
+
+/// What `launch` runs, as shown: the line itself for the project's own commands.
+pub fn shown(launch: &Launch) -> String {
+    match launch.args.as_slice() {
+        [flag, line] if matches!((launch.program.as_str(), flag.as_str()), ("sh", "-c") | ("cmd.exe", "/C")) => line.clone(),
+        _ => launch.line(),
+    }
 }
 
 /// `program args` in `dir`, if the program is there.
@@ -75,7 +141,7 @@ pub fn find(dir: &Path, release: bool) -> Option<Project> {
 
 fn project(dir: &Path, release: bool) -> Option<Project> {
     let name = dir.file_name()?.to_string_lossy().into_owned();
-    let mut p = Project { name, dir: dir.to_path_buf(), kind: "", has_release: false, tasks: Default::default() };
+    let mut p = Project { name, dir: dir.to_path_buf(), kind: "", has_release: false, problem: None, tasks: Default::default(), named: Vec::new() };
     type Tool = (&'static str, fn(&mut Project, bool) -> Option<()>);
     const TOOLS: [Tool; 10] = [
         ("Cargo", cargo),
@@ -94,6 +160,12 @@ fn project(dir: &Path, release: bool) -> Option<Project> {
         tool(&mut p, release);
         if p.kind.is_empty() && p.tasks.iter().flatten().count() > before {
             p.kind = kind;
+        }
+    }
+    if has(&p, FILE) {
+        own(&mut p);
+        if p.kind.is_empty() {
+            p.kind = "Tasks";
         }
     }
     (!p.kind.is_empty()).then_some(p)
@@ -326,7 +398,7 @@ pub fn demo(release: bool) -> Project {
         Some(Task::Ready(Launch { program: "cargo".into(), args, cwd: Some(dir.clone()) }))
     };
     let tasks = [ready("build"), ready("run"), ready("test"), ready("run"), Some(Task::Missing("Install samply (cargo install samply) or perf to profile".into()))];
-    Project { name: "acrux".into(), dir: dir.clone(), kind: "Cargo", has_release: true, tasks }
+    Project { name: "acrux".into(), dir: dir.clone(), kind: "Cargo", has_release: true, problem: None, tasks, named: vec![(Slot::named("lint"), shell(&dir, "cargo clippy --all-targets")), (Slot::named("format"), shell(&dir, "cargo fmt"))] }
 }
 
 #[cfg(test)]
@@ -397,6 +469,35 @@ mod tests {
     fn makefile_and_just_targets() {
         assert_eq!(targets("a := b\nbuild: x\n\trun:\n# test:\nserve port='1': build\n@quiet:\n"), ["build", "serve", "port='1'", "quiet"]);
         assert_eq!(targets("x = y\n"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_projects_own_list_wins_over_what_is_detected() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), &[
+            ("Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n"),
+            ("src/main.rs", "fn main() {}"),
+            (FILE, r#"{"test": "cargo test --workspace && echo ok", "Run": null, "lint": "cargo clippy", "bad\u0007name": "x", "two": "a\nb"}"#),
+        ]);
+        let p = project(root.path(), false).unwrap();
+        let line = |slot| match p.task(slot) {
+            Some(Task::Ready(launch)) => shown(launch),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(p.kind, "Cargo");
+        assert_eq!(line(Slot::Test), "cargo test --workspace && echo ok");
+        assert_eq!(line(Slot::named("lint")), "cargo clippy");
+        assert!(p.task(Slot::Run).is_none(), "null hides it");
+        assert_eq!(p.slots().last(), Some(&Slot::named("lint")));
+        assert!(p.problem.unwrap().contains("is not a one-line command"));
+
+        // The list alone makes a project; a broken one says so and changes nothing.
+        let bare = tempfile::tempdir().unwrap();
+        write(bare.path(), &[(FILE, r#"{"build": "true"}"#), ("deep/er/x", "")]);
+        assert_eq!(find(&bare.path().join("deep/er"), false).unwrap().slots(), [Slot::Build]);
+        write(root.path(), &[(FILE, "[1]")]);
+        let p = project(root.path(), false).unwrap();
+        assert!(p.problem.is_some() && p.task(Slot::Run).is_some());
     }
 
     #[test]
