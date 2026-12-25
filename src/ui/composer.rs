@@ -22,7 +22,9 @@ use super::typography::INPUT;
 use super::widgets::DISABLED;
 use super::attachments::{self, Attachments};
 use super::tui_key::{KEY_H, KeyLook, TuiKey};
+use super::voice::{self, panel as voice_panel};
 use super::Tab;
+use crate::voice::{hear, speak};
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
 use crate::orbit::core::Cmd;
@@ -60,6 +62,14 @@ pub fn width(area: f32) -> f32 {
 /// The image button left of the field: mobile's icon pill, as wide as [`TuiKey`] draws it.
 const ATTACH_W: f32 = 24.0 + ATTACH_ICON;
 const ATTACH_ICON: f32 = 13.0;
+
+/// The microphone in the field's end while a turn runs.
+const MIC_W: f32 = 30.0;
+
+/// What the voice controls add to the focus order (`Tab::shutdown`).
+pub(super) fn voice_ids(field: Id) -> impl Iterator<Item = Id> {
+    ["mic", "cancel", "keep", "language"].into_iter().map(move |key| field.with(key))
+}
 
 /// Whether there is something to send, and it is ready.
 fn has_message(draft: &str, images: &Attachments) -> bool {
@@ -101,7 +111,8 @@ pub fn layout(ui: &Ui, area: Rect, draft: &str, images: &Attachments, state: &Ap
     let attach = attachments::unsupported(state).is_none();
     let width = width(area.width());
     let buttons_width = if queueing { 2.0 } else { 1.0 } * (CONTROL_H + S2);
-    let attach_width = if attach { ATTACH_W + S2 } else { 0.0 };
+    let keys = usize::from(attach) + usize::from(speak::supported());
+    let attach_width = keys as f32 * (ATTACH_W + S2) + if state.turn_active && hear::supported() { MIC_W } else { 0.0 };
     let text_width = width - 2.0 * (S2 + FIELD_INSET) - buttons_width - attach_width;
     let images_height = images.height(S2);
     let height = field_height(ui, visible_draft, text_width) + 2.0 * S2 + images_height;
@@ -245,10 +256,13 @@ fn agent_short(backend: BackendKind) -> &'static str {
 
 /// Draws the composer at the bottom of `area` and returns what the user asked for. `focus`
 /// takes the keyboard.
-pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &Tokens, look: &Look, focus: bool) -> Vec<Cmd> {
+#[allow(clippy::too_many_arguments)]
+pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &Tokens, look: &Look, voice: &voice::View, focus: bool) -> Vec<Cmd> {
     let mut cmds = Vec::new();
     let mut submit = false;
-    keys(ui, tab, s, &mut cmds, &mut submit);
+    if voice.dictation.is_none() {
+        keys(ui, tab, s, &mut cmds, &mut submit);
+    }
 
     let connected = matches!(s.connection, ConnectionState::Connected | ConnectionState::Demo);
     // Typing stays possible while a turn runs, even if the connection dropped.
@@ -261,6 +275,18 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     let line = alpha(t.fx.agent[1], 0.45);
     let env = Env { t: &t.fx, frost: look.frost, busy: s.turn_active, launching: s.launching(), fx: Fx::at(look.clock, Fx::mode(ui.ctx())) };
     fx::composer(ui.painter(), rect, &env, focused.then_some(line));
+
+    if let Some(dictation) = &voice.dictation {
+        let mut run = voice_panel::show(ui, t, id, rect.shrink(S2), CONTROL_H, dictation);
+        if take_key(ui, Key::Escape, plain) {
+            run = Some("/dictate cancel");
+        } else if take_key(ui, Key::Enter, plain) && !dictation.finishing() {
+            run = Some("/dictate send");
+        }
+        cmds.extend(run.map(|line| Cmd::Submit(line.to_owned())));
+        disclaimer(ui, layout, t, id);
+        return cmds;
+    }
 
     let inner = tab.images.show(ui, t, rect.shrink(S2), S2, s.remote_peer.then_some(s.peer_url.as_str()));
     let send_rect = Rect::from_min_size(pos2(inner.right() - CONTROL_H, inner.bottom() - CONTROL_H), Vec2::splat(CONTROL_H));
@@ -278,8 +304,36 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
         }
         left = button.right() + S2;
     }
+    if speak::supported() {
+        let middle = inner.bottom() - CONTROL_H / 2.0;
+        let button = Rect::from_min_size(pos2(left, middle - KEY_H / 2.0), vec2(ATTACH_W, KEY_H));
+        if voice.speaking {
+            voice_panel::speaking_glow(ui, t, button);
+        }
+        let speaker = speaker_button(ui, t, button, id, voice);
+        super::remember_focus(ui.ctx(), tab.id, speaker.id);
+        if speaker.clicked() {
+            cmds.push(Cmd::Submit(if voice.speaking && !voice.read_aloud { "/tts off" } else { "/tts" }.to_owned()));
+        }
+        left = button.right() + S2;
+    }
     let text_rect = Rect::from_min_max(pos2(left, inner.top()), pos2(stop_rect.left() - S2, inner.bottom()));
-    let field = input_surface(ui, t, look.theme, text_rect, focused.then_some(line));
+    let mut field = input_surface(ui, t, look.theme, text_rect, focused.then_some(line));
+    let can_dictate = connected && hear::supported();
+    if s.turn_active && hear::supported() {
+        // Send's place is taken by Stop.
+        field.max.x -= MIC_W;
+        let button = Rect::from_center_size(pos2(field.right() + MIC_W / 2.0 + FIELD_INSET / 2.0, inner.bottom() - CONTROL_H / 2.0), Vec2::splat(MIC_W));
+        let mic = ui.interact(button, id.with("mic"), if can_dictate { Sense::click() } else { Sense::hover() });
+        mic.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can_dictate, "Dictate a message"));
+        paint_icon(ui.painter(), Icon::Mic, button.center(), 16.0, if mic.hovered() { t.text } else { t.muted });
+        if mic.tip("Dictate a message (Alt+D)").clicked() {
+            cmds.push(Cmd::Submit("/dictate".to_owned()));
+        }
+    }
+    if voice.speaking && tab.draft.is_empty() {
+        voice_panel::speaking_wave(ui, t, field);
+    }
     let placeholder = if connected {
         let hint = format!("Message {}", agent_short(s.backend));
         if INPUT.galley(ui, &hint, t.muted).size().x > field.width() { "Message".to_owned() } else { hint }
@@ -300,14 +354,18 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
     let command = tab.draft.trim_start().starts_with(['/', '!']);
     let mut send = false;
     if s.turn_active {
-        let button = send_button(ui, t, stop_rect, id.with("stop"), "Stop generation", true, true);
+        let button = send_button(ui, t, stop_rect, id.with("stop"), "Stop generation", Icon::Stop, true);
         if button.tip("Cancel current turn").clicked() {
             restore_queued_to_draft(tab, s);
             cmds.push(Cmd::Halt);
         }
         if queueing {
-            let button = send_button(ui, t, send_rect, id.with("send"), "Queue message", false, connected);
+            let button = send_button(ui, t, send_rect, id.with("send"), "Queue message", Icon::Send, connected);
             send = button.tip("Send when the agent can take it").clicked();
+        }
+    } else if can_dictate && tab.draft.trim().is_empty() && tab.images.is_empty() {
+        if send_button(ui, t, send_rect, id.with("mic"), "Dictate a message", Icon::Mic, true).tip("Dictate a message (Alt+D)").clicked() {
+            cmds.push(Cmd::Submit("/dictate".to_owned()));
         }
     } else {
         let enabled = connected && (command || has_message(&tab.draft, &tab.images));
@@ -316,7 +374,7 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
             (true, false) => "Waiting for the images",
             (true, true) => "Send prompt (Enter)",
         };
-        send = send_button(ui, t, send_rect, id.with("send"), "Send prompt", false, enabled).tip(tip).clicked();
+        send = send_button(ui, t, send_rect, id.with("send"), "Send prompt", Icon::Send, enabled).tip(tip).clicked();
     }
 
     if (send || submit) && connected && (command || has_message(&tab.draft, &tab.images)) {
@@ -327,7 +385,13 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
         take_focus(ui, id);
     }
 
-    // Subtle AI accuracy reminder under the composer (1:1 from Orbit mobile `composer.rs`).
+    disclaimer(ui, layout, t, id);
+    cmds
+}
+
+/// Subtle AI accuracy reminder under the composer (1:1 from Orbit mobile `composer.rs`).
+fn disclaimer(ui: &mut Ui, layout: &Layout, t: &Tokens, id: Id) {
+    let rect = layout.rect;
     let disc = disclaimer_galley(ui, rect.width(), t.muted, layout.compact);
     if layout.compact {
         let notice = Rect::from_min_size(pos2(rect.left(), layout.disclaimer_top), vec2(rect.width(), disc.size().y));
@@ -338,7 +402,18 @@ pub fn composer(ui: &mut Ui, layout: &Layout, tab: &mut Tab, s: &AppState, t: &T
         disc,
         t.muted,
     );
-    cmds
+}
+
+/// Naron's loudspeaker beside the image button: lit while replies are read aloud.
+fn speaker_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, voice: &voice::View) -> egui::Response {
+    let on = voice.read_aloud || voice.speaking;
+    let label = if voice.speaking { "Stop reading aloud" } else if voice.read_aloud { "Replies are read aloud" } else { "Replies stay silent" };
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt(id.with("speaker")));
+    let tone = if on { t.fx.agent[1] } else { t.muted };
+    let key = TuiKey::new("", KeyLook::Tone(tone)).icon(if on { Icon::Speaker } else { Icon::SpeakerOff }, ATTACH_ICON);
+    let resp = key.show(&mut child, t);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp.tip(format!("{label} (Alt+R)"))
 }
 
 /// Mobile's "Attach images" pill.
@@ -415,9 +490,10 @@ fn input_surface(ui: &Ui, t: &Tokens, theme: ThemeMode, area: Rect, focus_line: 
     area.shrink2(vec2(FIELD_INSET, 1.0))
 }
 
-/// Mobile's `send_button` (`.btn-primary.btn-icon.btn-send`, or `.btn-danger…` to stop):
+/// Mobile's `send_button` (`.btn-primary.btn-icon.btn-send`, or `.btn-danger…` for [`Icon::Stop`]):
 /// a 44 px circle; pressed scales to .96 over 180 ms, hover brightens, disabled .42.
-fn send_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, label: &str, stop: bool, enabled: bool) -> egui::Response {
+pub(super) fn send_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, label: &str, icon: Icon, enabled: bool) -> egui::Response {
+    let stop = icon == Icon::Stop;
     let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let pressed = enabled && resp.is_pointer_button_down_on();
@@ -456,7 +532,7 @@ fn send_button(ui: &mut Ui, t: &Tokens, rect: Rect, id: Id, label: &str, stop: b
             if enabled && t.surface.glass_strength > 0.05 {
                 fx::inset_highlight(&painter, rect, r, 1.0, Color32::from_white_alpha(51));
             }
-            paint_icon(&painter, Icon::Send, rect.center(), 18.0, t.on_fill);
+            paint_icon(&painter, icon, rect.center(), 18.0, t.on_fill);
         }
     });
     resp
@@ -476,9 +552,10 @@ mod tests {
             let draft_width = INPUT.galley(ui, draft, Color32::WHITE).size().x;
             let images = Attachments::default();
             let layout = |ui: &Ui, area, draft: &str, state: &AppState| layout(ui, area, draft, &images, state);
+            let keys = 1.0 + f32::from(u8::from(speak::supported()));
             let area = Rect::from_min_size(
                 egui::Pos2::ZERO,
-                vec2(draft_width + ATTACH_W + S2 + 4.0 + 2.0 * (S2 + FIELD_INSET) + 1.5 * (CONTROL_H + S2), 480.0),
+                vec2(draft_width + keys * (ATTACH_W + S2) + 4.0 + 2.0 * (S2 + FIELD_INSET) + 1.5 * (CONTROL_H + S2), 480.0),
             );
             let idle = layout(ui, area, draft, &state);
             assert!(!idle.queueing);

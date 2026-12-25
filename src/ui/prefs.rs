@@ -25,6 +25,10 @@ pub struct Prefs {
     pub notify_system: bool,
     /// Reopen the tabs (and their sessions) from last time.
     pub restore_tabs: bool,
+    /// Replies are read aloud (the loudspeaker in the composer).
+    pub read_aloud: bool,
+    /// The speech model and the spoken language.
+    pub speech: crate::voice::Config,
     /// Continue interrupted turns when reopening the saved sessions.
     pub autoresume: bool,
     /// Written by a restart in place, so the new copy restores the tabs even with
@@ -135,6 +139,8 @@ impl Default for Prefs {
             notify_timeout_secs: 10,
             notify_system: true,
             restore_tabs: true,
+            read_aloud: false,
+            speech: Default::default(),
             autoresume: false,
             restarting: false,
             manual_mode: false,

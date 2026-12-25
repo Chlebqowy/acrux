@@ -60,6 +60,7 @@ pub mod tos;
 mod tui_key;
 pub mod typography;
 pub mod usage;
+pub mod voice;
 pub mod widgets;
 
 use std::cell::RefCell;
@@ -235,7 +236,7 @@ impl Tab {
             }
             if self.agent().is_some() {
                 let prompt = composer::field_id(self);
-                for id in [prompt, prompt.with("send"), prompt.with("stop")] {
+                for id in [prompt, prompt.with("send"), prompt.with("stop")].into_iter().chain(composer::voice_ids(prompt)) {
                     mem.ignore_focus(id);
                 }
             }
@@ -482,6 +483,7 @@ pub struct Acrux {
     pub document: inspector::Document,
     /// The current project and what was run in it.
     pub tasks: tasks::Tasks,
+    pub voice: voice::Voice,
     /// Conversation mode's cursor.
     pub reading: conversation::Reading,
     pub menus: menus::MenuState,
@@ -592,6 +594,7 @@ impl Acrux {
             file_sidebar: Default::default(),
             document: Default::default(),
             tasks: Default::default(),
+            voice: Default::default(),
             inspector: inspector::InspectorState { closed: inspector::closed_in(manual), ..Default::default() },
             reading: conversation::Reading::default(),
             menus: menus::MenuState::default(),
@@ -2016,6 +2019,7 @@ impl Acrux {
         self.now = now;
         self.poll_background_editors();
         tasks::poll(self);
+        voice::poll(self, ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.block_close(|_, _| true) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }

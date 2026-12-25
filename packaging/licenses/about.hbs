@@ -30,6 +30,16 @@ The Git commit graph lane and merge-edge layout engine (src/ui/git/graph.rs) is 
 src/graph/calc.rs in github.com/lusingander/serie: MIT License, Copyright (c) 2024
 Kyosuke Fujimoto.
 
+Speech files
+------------
+Not part of Acrux: it downloads these the first time dictation or reading aloud is used, and runs
+Piper as a program of its own.
+Whisper models (OpenAI, converted by whisper.cpp): MIT.
+Piper (github.com/rhasspy/piper): MIT; its archive contains espeak-ng, GPL-3.0-or-later.
+Piper voices (huggingface.co/rhasspy/piper-voices): English on LJ Speech, public domain; German on
+Thorsten-Voice, Spanish and Polish on the OHF voice datasets, CC0; French on the SIWIS French Speech
+Synthesis Database (datashare.is.ed.ac.uk/handle/10283/2353), CC BY 4.0.
+
 Rust crates
 -----------
 {{#each licenses}}

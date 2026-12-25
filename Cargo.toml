@@ -82,10 +82,16 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit"] 
 winit = "0.30"
 rfd = "0.18"
 portable-pty = "0.9"
+# Speech (`voice/`): microphone and loudspeaker, and whisper.cpp to turn sound into text offline.
+cpal = { version = "0.18", optional = true }
+whisper-rs = { version = "0.16", optional = true }
 # Desktop notifications when an agent finishes or waits (Windows toasts, freedesktop / libnotify)
 notify-rust = "4"
 
 [features]
+default = ["dictation"]
+# Dictation and reading aloud. Needs cmake, a C++ compiler and libclang to build, and ALSA on Linux.
+dictation = ["dep:cpal", "dep:whisper-rs"]
 # Only for building and testing on Android itself (Termux), where winit needs an activity
 # backend: `cargo test --features native-activity`.
 native-activity = ["eframe/android-native-activity"]

@@ -100,6 +100,9 @@ icons! {
     External => "external", 16;
     /// Picture frame (attach and show images).
     Image => "image", 16;
+    Mic => "mic", 18;
+    Speaker => "speaker", 18;
+    SpeakerOff => "speaker-off", 18;
     /// Envelope (the letter).
     Mail => "mail", 16;
     /// Acrux: a panel with a side column (show / hide the sidebar).

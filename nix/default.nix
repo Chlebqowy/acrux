@@ -13,6 +13,7 @@ let
     vulkan-loader
     wayland
     fontconfig
+    alsa-lib
     xorg.libX11
     xorg.libXcursor
     xorg.libXi
@@ -27,7 +28,9 @@ pkgs.rustPlatform.buildRustPackage {
     filter = path: type: !(builtins.elem (baseNameOf path) [ "target" "screenshots" ".git" ]);
   };
   cargoLock.lockFile = root + "/Cargo.lock";
-  nativeBuildInputs = with pkgs; [ pkg-config makeWrapper copyDesktopItems ];
+  nativeBuildInputs = with pkgs; [ pkg-config makeWrapper copyDesktopItems cmake rustPlatform.bindgenHook ];
+  # cmake is for whisper.cpp inside a crate, not for this folder.
+  dontUseCmakeConfigure = true;
   buildInputs = runtimeLibs;
   # The tests need a config folder and fonts that the sandbox doesn't have.
   doCheck = false;

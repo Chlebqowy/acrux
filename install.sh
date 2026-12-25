@@ -121,30 +121,30 @@ install_linux_deps() {
     case $1 in
         arch)
             as_root pacman -S --needed --noconfirm base-devel pkgconf curl git libxkbcommon libxkbcommon-x11 \
-                wayland libx11 libxcursor libxi libxrandr fontconfig libglvnd mesa vulkan-icd-loader xdg-desktop-portal ;;
+                wayland alsa-lib cmake clang libx11 libxcursor libxi libxrandr fontconfig libglvnd mesa vulkan-icd-loader xdg-desktop-portal ;;
         debian)
             as_root apt-get update
             as_root apt-get install -y build-essential pkg-config curl git libxkbcommon-dev libxkbcommon-x11-0 \
-                libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libfontconfig1-dev libgl1 libegl1 \
+                libwayland-dev libasound2-dev cmake libclang-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libfontconfig1-dev libgl1 libegl1 \
                 libvulkan1 mesa-vulkan-drivers xdg-desktop-portal ;;
         fedora)
             as_root dnf install -y gcc gcc-c++ make pkgconf-pkg-config curl git libxkbcommon-devel libxkbcommon-x11 \
-                wayland-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel fontconfig-devel mesa-libGL \
+                wayland-devel alsa-lib-devel cmake clang-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel fontconfig-devel mesa-libGL \
                 mesa-libEGL vulkan-loader mesa-vulkan-drivers xdg-desktop-portal ;;
         suse)
             as_root zypper --non-interactive install gcc gcc-c++ make pkgconf-pkg-config curl git libxkbcommon-devel \
-                libxkbcommon-x11-0 wayland-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel \
+                libxkbcommon-x11-0 wayland-devel alsa-devel cmake clang-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel \
                 fontconfig-devel Mesa-libGL1 Mesa-libEGL1 libvulkan1 xdg-desktop-portal ;;
         void)
             as_root xbps-install -Sy base-devel pkg-config curl git libxkbcommon-devel libxkbcommon-x11 \
-                wayland-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel fontconfig-devel libglvnd \
+                wayland-devel alsa-lib-devel cmake clang-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel fontconfig-devel libglvnd \
                 mesa-dri vulkan-loader xdg-desktop-portal ;;
         alpine)
-            as_root apk add build-base pkgconf curl git libxkbcommon-dev libxkbcommon-x11 wayland-dev libx11-dev \
+            as_root apk add build-base pkgconf curl git libxkbcommon-dev libxkbcommon-x11 wayland-dev alsa-lib-dev cmake clang-dev linux-headers libx11-dev \
                 libxcursor-dev libxi-dev libxrandr-dev fontconfig-dev mesa-gl mesa-egl mesa-dri-gallium \
                 vulkan-loader xdg-desktop-portal ;;
         gentoo)
-            as_root emerge --noreplace dev-vcs/git virtual/pkgconfig x11-libs/libxkbcommon dev-libs/wayland \
+            as_root emerge --noreplace dev-vcs/git virtual/pkgconfig x11-libs/libxkbcommon dev-libs/wayland media-libs/alsa-lib dev-build/cmake llvm-core/clang \
                 x11-libs/libX11 x11-libs/libXcursor x11-libs/libXi x11-libs/libXrandr media-libs/fontconfig \
                 media-libs/mesa media-libs/vulkan-loader sys-apps/xdg-desktop-portal ;;
     esac

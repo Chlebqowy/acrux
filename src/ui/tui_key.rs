@@ -87,7 +87,7 @@ impl<'a> TuiKey<'a> {
         let press = fx::tween(&ctx, resp.id.with("press"), if pressed { 1.0 } else { 0.0 }, 0.18, Ease::STANDARD);
         // `:active { transform: scale(0.96) }`
         let r = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.04 * press));
-        let radius = 16.0_f32.min(r.height() / 2.0);
+        let radius = t.surface.pill_radius(r.height());
         let o = if self.enabled { 1.0 } else { 0.42 };
         let p = ui.painter();
         let fg = match self.look {

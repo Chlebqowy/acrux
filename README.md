@@ -214,9 +214,9 @@ development packages eframe needs:
 
 ```sh
 # Debian / Ubuntu
-sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
+sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libasound2-dev cmake libclang-dev
 # Fedora
-sudo dnf install clang clang-devel clang-tools-extra libxkbcommon-devel pkg-config openssl-devel libxcb-devel gtk3-devel atk fontconfig-devel
+sudo dnf install cmake alsa-lib-devel clang clang-devel clang-tools-extra libxkbcommon-devel pkg-config openssl-devel libxcb-devel gtk3-devel atk fontconfig-devel
 ```
 
 On NixOS, run inside a shell that puts the window-system and graphics libraries on the

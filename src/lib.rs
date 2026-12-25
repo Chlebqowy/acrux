@@ -37,6 +37,7 @@ pub mod telemetry;
 pub mod theme;
 mod filename_colors;
 pub mod ui;
+pub mod voice;
 pub mod window;
 
 /// The name Acrux AI uses outside the app: binary, app id and config folder.
@@ -48,9 +49,9 @@ pub const APP_TITLE: &str = "Acrux AI";
 /// Compatibility of the PC link (Acrux and Orbit's phone side), shown as `P1`. The same number
 /// as `PEER_COMPAT` in Orbit's `android-egui/src/version.rs`.
 ///
-/// **Changing it?** A change that breaks the link raises it here **and** in Orbit
+/// **Changing it?** A change that breaks the link or adds a feature to it raises it here **and** in Orbit
 /// (`agy-pocket` repo), in the same piece of work. Never change one side only.
-pub const PEER_COMPAT: u32 = 4;
+pub const PEER_COMPAT: u32 = 5;
 
 /// The window/taskbar icon: the app's sky behind the Acrux mark (`cargo run --example icon`).
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon/acrux-ai.png");
@@ -58,6 +59,11 @@ pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon/acrux-ai.png");
 /// Per-user Acrux settings. Migrates the old settings folder on first use.
 pub fn config_dir() -> Option<std::path::PathBuf> {
     storage::config_dir()
+}
+
+/// Where the downloaded speech files are kept (`voice::assets`).
+pub fn voice_dir() -> Option<std::path::PathBuf> {
+    Some(dirs::data_local_dir()?.join(APP_ID).join("voice"))
 }
 
 /// Per-user logs and state that survive restarts.

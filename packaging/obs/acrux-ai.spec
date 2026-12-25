@@ -31,6 +31,9 @@ BuildRequires:  pkgconfig(xcursor)
 BuildRequires:  pkgconfig(xi)
 BuildRequires:  pkgconfig(xrandr)
 BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(alsa)
+BuildRequires:  cmake
+BuildRequires:  clang-devel
 
 # winit and wgpu load these at runtime. Resolve providers in the target distro.
 Requires:       libxkbcommon.so.0()(64bit), libwayland-client.so.0()(64bit)
@@ -53,6 +56,9 @@ replace-with = "vendored-sources"
 
 [source.vendored-sources]
 directory = "vendor"
+
+[env]
+GGML_NATIVE = "OFF"
 EOF
 
 %build

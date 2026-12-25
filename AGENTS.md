@@ -43,7 +43,8 @@ General rules (shared with agy-pocket):
 * Test on the real machine. Use a VM (`orbit-linux`) only before a release or when the real
   platform isn't available.
 * Support x86_64 and aarch64.
-* **PC link compatibility (`P`)**: when a change breaks the link between Acrux and Orbit, raise
+* **PC link compatibility (`P`)**: when a change breaks the link between Acrux and Orbit or adds a
+  feature to it, raise
   `PEER_COMPAT` in `src/lib.rs` **and** `PEER_COMPAT` in Orbit's
   `android-egui/src/version.rs` (`agy-pocket` repo) to the same number, and commit and push
   both. Never change one side only.

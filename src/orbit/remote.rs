@@ -43,6 +43,7 @@ mod phase;
 mod pty;
 mod setup;
 mod skills_list;
+mod speech;
 mod sync;
 mod tasks_list;
 mod transport;
@@ -671,7 +672,7 @@ async fn run_ws_session(
             "sessions": [session_json(&s)],
             "pendingPermissions": s.pending_permissions,
             // Session flow (`remote/flow.rs`); the PC's Autoresume is its own and a phone can't set it.
-            "features": flow::FEATURES.iter().copied().chain(["images", "tasks"]).collect::<Vec<_>>(),
+            "features": flow::FEATURES.iter().copied().chain(["images", "tasks"]).chain(speech::features()).collect::<Vec<_>>(),
             "flowPaused": s.paused,
             "flowAutoresume": flow::autoresume(),
             // Prompts sent during a turn queue (and can be edited) here; shells are keyed by
@@ -755,11 +756,21 @@ async fn run_ws_session(
         }
     };
 
+    let mut speech = speech::Speech::new({
+        let tx = direct_tx.clone();
+        move |event| {
+            let _ = tx.send(event.to_string());
+        }
+    });
+
     let read = async {
         while let Ok(Some(frame)) = read_ws_frame(&mut reader).await {
             match frame {
                 WsFrame::Text(txt) => {
                     if let Ok(msg) = serde_json::from_str::<Value>(&txt) {
+                        if speech.handle(&msg) {
+                            continue;
+                        }
                         let req_id = msg.get("reqId").cloned();
                         let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
                         let reply = |mut payload: Value| {

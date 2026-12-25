@@ -261,6 +261,7 @@ impl RenderPass for SkyPass {
         self.shell.with_loaded(|acrux| app_tab::preserve_cursor(&ctx, &acrux.tabs));
         crate::ui::file_drag::ghost(&ctx);
         self.shell.with_loaded(|acrux| crate::ui::snow_modal::overlay(&ctx, acrux));
+        self.shell.with_loaded(|acrux| crate::ui::voice::settings::overlay(&ctx, acrux));
     }
 }
 
@@ -390,12 +391,13 @@ impl Component for Body {
                         if !scroll_notice && !full_prompt {
                             acrux.usage_notice.draw(ui, area, composer_top, composer_w, &state, &t, &look);
                         }
+                        let voice = acrux.voice_view(acrux.tabs[index].id);
                         if let Some(tab) = acrux.tabs.get_mut(index) {
                             if full_prompt {
                                 composer::stop_keys(ui, tab, &state, &mut cmds);
                                 acrux.focus_composer = focus;
                             } else {
-                                cmds.extend(composer::composer(ui, &composer_layout, tab, &state, &t, &look, focus));
+                                cmds.extend(composer::composer(ui, &composer_layout, tab, &state, &t, &look, &voice, focus));
                             }
                         }
                         let top = if full_prompt { area.bottom() } else { composer_top - notice_space };

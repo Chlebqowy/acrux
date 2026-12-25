@@ -15,7 +15,7 @@ use super::mode::Mode;
 use super::tabs::{self, TabCmd};
 use super::notices::Do;
 use super::tasks::Slot;
-use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, file_sidebar, home, manual, menus};
+use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, file_sidebar, home, manual, menus, voice};
 use crate::orbit::acp::SlashCommandInfo;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -114,6 +114,8 @@ pub enum Run {
     LastTab,
     /// Send a home screen suggestion.
     Suggest(usize),
+    /// Dictation and reading aloud.
+    Voice(super::voice::Do),
     /// Images for the composer's draft.
     AttachImage,
     RemoveImage,
@@ -305,6 +307,13 @@ pub const COMMANDS: &[Command] = &[
     cmd(CHAT, "Kimi", "/backend kimi", "alt+9", Run::Agent(BackendKind::Kimi)),
     cmd(CHAT, "Attach images (or /image <path>)", "/image", "alt+p", Run::AttachImage),
     cmd(CHAT, "Remove the last attached image", "/image remove", "alt+shift+p", Run::RemoveImage),
+    cmd(CHAT, "Dictate a message, or stop and keep the text", "/dictate", "alt+d", Run::Voice(voice::Do::Dictate)),
+    cmd(CHAT, "Send what was dictated", "/dictate send", "", Run::Voice(voice::Do::Send)),
+    cmd(CHAT, "Drop what was dictated", "/dictate cancel", "", Run::Voice(voice::Do::Cancel)),
+    cmd(CHAT, "Read replies aloud, or stop", "/tts", "alt+r", Run::Voice(voice::Do::ReadAloud)),
+    cmd(CHAT, "Keep replies silent", "/tts off", "", Run::Voice(voice::Do::Quiet)),
+    cmd(CHAT, "Read the last reply aloud", "/speak", "", Run::Voice(voice::Do::SpeakLast)),
+    cmd(CHAT, "Speech model and language", "/speech", "", Run::Voice(voice::Do::Settings)),
     cmd(CHAT, "Check for agents again", "/check-agents", "shift+f5", Run::CheckAgents),
     cmd(CHAT, "Skills", "/skills", "ctrl+shift+s", Run::Skills),
     cmd(CHAT, "Model", "/model", "ctrl+m", Run::Menu(menus::MODEL)),
@@ -1053,6 +1062,7 @@ fn run(acrux: &mut Acrux, run: Run) {
                 acrux.send(Cmd::Submit(prompt.to_owned()));
             }
         }
+        Run::Voice(what) => acrux.voice(what),
         Run::AttachImage => acrux.attach_image(None),
         Run::RemoveImage => {
             if !acrux.focused_mut().is_some_and(|tab| tab.images.remove_last()) {

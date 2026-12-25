@@ -1,0 +1,4 @@
+# whisper.cpp (dictation) for any processor of the last decade, not only the one it is built on.
+# `voice::hear::supported` checks for what it then needs.
+[env]
+GGML_NATIVE = "OFF"

@@ -63,6 +63,9 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
         });
         config_changed |= checkbox(ui, &mut acrux.config.persist_agent_mode, "Remember the last agent mode", t);
     });
+    section(ui, Category::Web, Icon::Mic, "Speech", "Dictation and reading aloud, on this computer", t, |ui| {
+        crate::ui::voice::settings::form(ui, acrux, t);
+    });
     let prefs = &mut acrux.prefs;
     section(ui, Category::Web, Icon::Copy, "Selection", "How text behaves", t, |ui| {
         if checkbox(ui, &mut prefs.copy_on_select, "Copy on select, like a terminal", t) {

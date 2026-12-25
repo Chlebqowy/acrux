@@ -509,7 +509,7 @@ fn link_peer(state: &mut AppState) {
     state.limits = Default::default();
     for message in [
         json!({ "type": "usage:limits", "limits": { "claude": { "pct5h": 0.37, "pct7d": 0.64, "exact": true } } }),
-        json!({ "type": "bridge:versions", "versionInfo": { "bridgeVersion": "0.9.4", "bridgeCompat": 4,
+        json!({ "type": "bridge:versions", "versionInfo": { "bridgeVersion": "0.9.4", "bridgeCompat": crate::PEER_COMPAT,
             "agents": { "agy": { "version": "1.4.2" }, "claude": { "version": "2.1.80" } } } }),
         json!({ "type": "session:usage", "sessionId": "peer-weather",
             "usage": { "inputTokens": 18200, "outputTokens": 4100, "contextTokens": 41000, "tokensPerSec": 57.3 } }),
