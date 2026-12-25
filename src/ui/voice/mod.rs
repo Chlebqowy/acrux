@@ -47,6 +47,11 @@ pub enum Then {
 /// The last look at the sound can take this long with a big model.
 const FINISH_WAIT: Duration = Duration::from_secs(90);
 
+/// Someone who was silent this long has finished (seconds).
+const PAUSE: f64 = 1.5;
+/// Finished too when no new words come for this long, in a room that is never silent.
+const STALE: f64 = 4.0;
+
 /// One stretch of listening.
 #[derive(Debug, Clone)]
 pub struct Dictation {
@@ -62,12 +67,20 @@ pub struct Dictation {
     pub notice: String,
     /// The language listened for: its short code, and its name.
     pub language: (String, String),
+    /// The effects clock when `heard` last changed.
+    changed: f64,
     finishing: Option<Instant>,
 }
 
 impl Dictation {
     pub fn finishing(&self) -> bool {
         self.finishing.is_some()
+    }
+
+    /// The speaker is done, as far as can be heard.
+    fn over(&self, now: f64) -> bool {
+        let same = now - self.changed;
+        !self.finishing() && !self.heard.trim().is_empty() && (same > STALE || (same > 0.6 && self.wave.quiet(now).is_some_and(|s| s > PAUSE)))
     }
 
     fn new(tab: u64, since: f64, language: &str) -> Self {
@@ -80,6 +93,7 @@ impl Dictation {
             then: Then::Insert,
             notice: String::new(),
             language: label(language),
+            changed: since,
             finishing: None,
         }
     }
@@ -415,6 +429,8 @@ pub fn poll(acrux: &mut Acrux, ctx: &Context) {
             acrux.end_dictation(None);
         } else if d.finishing.is_some_and(|since| since.elapsed() > FINISH_WAIT) {
             acrux.finish_dictation(Some("Speech recognition took too long"));
+        } else if acrux.prefs.speech_auto_send && acrux.demo.is_none() && d.over(now) {
+            acrux.end_dictation(Some(Then::Send));
         }
     }
     read_aloud(acrux);
@@ -429,12 +445,21 @@ fn take_heard(acrux: &mut Acrux, heard: Heard, now: f64) {
         }
         Heard::Notice(text) => d.notice = text,
         Heard::Level(level) => d.wave.push(now, level),
-        Heard::Partial(text) => d.heard = text,
+        Heard::Partial(text) => {
+            if d.heard != text {
+                d.changed = now;
+            }
+            d.heard = text;
+        }
         Heard::Final(text) => {
             d.heard = text;
             acrux.finish_dictation(Some("Didn’t hear anything"));
         }
-        Heard::Failed(why) => acrux.finish_dictation(Some(&why)),
+        Heard::Failed(why) => {
+            // Half a message is for the user to look at.
+            d.then = Then::Insert;
+            acrux.finish_dictation(Some(&why));
+        }
     }
 }
 
@@ -516,6 +541,19 @@ mod tests {
         let mut reader = Reader::default();
         assert!(reader.read(1, "", &[]).0.is_empty());
         assert_eq!(reader.read(1, "new", &[user(), reply("Hello there. ", true)]).0, ["Hello there."]);
+    }
+
+    #[test]
+    fn a_pause_after_words_ends_the_message() {
+        let mut d = Dictation::new(1, 0.0, "");
+        for i in 0..40 {
+            d.wave.push(f64::from(i) * 0.05, if i % 8 < 4 { 0.7 } else { 0.1 });
+        }
+        assert!(!d.over(9.0), "nothing was understood");
+        (d.heard, d.changed) = ("hello".into(), 2.0);
+        assert!(!d.over(2.8) && d.over(3.6));
+        d.finishing = Some(Instant::now());
+        assert!(!d.over(9.0));
     }
 
     #[test]

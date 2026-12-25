@@ -8,7 +8,7 @@ use egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, pos2};
 use std::collections::VecDeque;
 
 /// Seconds the voice takes from the middle to an edge.
-const TRAVEL: f32 = 0.9;
+const TRAVEL: f32 = 0.42;
 /// Seconds a spark lives.
 const SPARK: f32 = 1.3;
 /// Seconds between the moments that may throw sparks.
@@ -16,22 +16,47 @@ const SPARK_STEP: f64 = 0.04;
 /// Threads in each colour's sheet of silk.
 const THREADS: usize = 7;
 
-/// The loudness of the last moments.
+/// Drawn this much behind the microphone, so there is always a next level to glide to.
+const LAG: f64 = 0.04;
+/// The voice counts as speech above this.
+const SPEECH: f32 = 0.3;
+
+/// The loudness of the last moments, measured against the room and the speaker.
 #[derive(Debug, Clone, Default)]
 pub struct Wave {
     /// (time, level), oldest first.
     levels: VecDeque<(f64, f32)>,
+    /// The room's own noise and the loudest voice lately, as the microphone reports them.
+    room: Option<(f32, f32)>,
+    /// When someone last spoke.
+    spoke: Option<f64>,
 }
 
 impl Wave {
     pub fn push(&mut self, time: f64, level: f32) {
         let level = level.clamp(0.0, 1.0);
-        // Recognisers report in jumps: rise at once, fall softly.
-        let last = self.levels.back().map_or(0.0, |&(_, l)| l);
-        self.levels.push_back((time, if level > last { level } else { last + (level - last) * 0.35 }));
+        let (before, last) = self.levels.back().copied().unwrap_or((time - 0.05, 0.0));
+        let passed = (time - before).clamp(0.0, 0.5) as f32;
+        let ease = |seconds: f32| 1.0 - (-passed / seconds).exp();
+        // Quiet and loud microphones and voices all fill the same height.
+        let (mut floor, mut peak) = self.room.unwrap_or((level, level));
+        floor += (level - floor) * ease(if level < floor { 0.08 } else { 6.0 });
+        peak += (level - peak) * ease(if level > peak { 0.03 } else { 5.0 });
+        self.room = Some((floor, peak));
+        let level = ((level - floor - 0.03) / (peak - floor - 0.03).max(0.2)).clamp(0.0, 1.0).powf(0.8);
+        if level > SPEECH {
+            self.spoke = Some(time);
+        }
+        // Rises at once and falls within a syllable.
+        self.levels.push_back((time, if level > last { level } else { last + (level - last) * ease(0.07) }));
         while self.levels.front().is_some_and(|&(t, _)| time - t > f64::from(SPARK) + 0.2) {
             self.levels.pop_front();
         }
+    }
+
+    /// Seconds since someone last spoke, once someone has.
+    pub fn quiet(&self, time: f64) -> Option<f64> {
+        self.spoke.map(|at| time - at)
     }
 
     /// The level at `time`, 0 when nothing was heard for a moment.
@@ -40,7 +65,7 @@ impl Wave {
         let Some(&(t0, l0)) = next.checked_sub(1).and_then(|i| self.levels.get(i)) else { return 0.0 };
         match self.levels.get(next) {
             Some(&(t1, l1)) if t1 > t0 => l0 + (l1 - l0) * ((time - t0) / (t1 - t0)) as f32,
-            _ => l0 * (1.0 - ((time - t0) as f32 / 0.6).clamp(0.0, 1.0)),
+            _ => l0 * (1.0 - ((time - t0) as f32 / 0.3).clamp(0.0, 1.0)),
         }
     }
 
@@ -49,7 +74,7 @@ impl Wave {
         let level = |t: f64| (0.45 + 0.3 * (t * 7.3).sin() + 0.2 * (t * 12.7 + 1.0).sin()).clamp(0.05, 1.0) as f32;
         let steps = 24;
         let levels = (0..=steps).rev().map(|i| time - f64::from(TRAVEL) * f64::from(i) / f64::from(steps)).map(|t| (t, level(t)));
-        Self { levels: levels.collect() }
+        Self { levels: levels.collect(), ..Self::default() }
     }
 }
 
@@ -102,6 +127,7 @@ pub fn paint(painter: &Painter, rect: Rect, centre: Pos2, wave: &Wave, time: f64
         return;
     }
     let mut mesh = Mesh::default();
+    let time = time - LAG;
     let now = wave.at(time);
     let room = (centre.y - rect.top()).min(rect.bottom() - centre.y).max(1.0);
     let reach = |side: f32| if side < 0.0 { centre.x - rect.left() } else { rect.right() - centre.x }.max(1.0);
@@ -119,7 +145,8 @@ pub fn paint(painter: &Painter, rect: Rect, centre: Pos2, wave: &Wave, time: f64
             let x = rect.left() + rect.width() * step as f32 / steps as f32;
             let side = (x - centre.x) / reach(x - centre.x);
             let far = side.abs().min(1.0);
-            let level = wave.at(time - f64::from(far * TRAVEL));
+            // All of it answers at once; the detail then runs outwards.
+            let level = wave.at(time - f64::from(far * TRAVEL)).max(0.55 * now);
             (x, side, level, (1.0 - far * far).max(0.0).powf(1.1))
         })
         .collect();
@@ -135,11 +162,11 @@ pub fn paint(painter: &Painter, rect: Rect, centre: Pos2, wave: &Wave, time: f64
                 let away = (x - centre.x).hypot(18.0);
                 let fold = (away / (30.0 + 11.0 * k) - run + k * 2.1).sin();
                 let twist = ((x - centre.x) / (64.0 + 17.0 * k) + turn + k * 1.9 + height * 0.55).cos();
-                let amp = room * envelope * (0.13 + 0.80 * level);
+                let amp = room * envelope * (0.07 + 0.90 * level);
                 let y = centre.y + amp * (0.52 * fold + 0.48 * height * twist);
                 // Threads catch the light where the sheet turns towards you.
                 let shine = 0.35 + 0.65 * (1.0 - twist.abs());
-                let amount = envelope * (0.26 + 0.60 * level) * shine * (1.0 - 0.45 * edge);
+                let amount = envelope * (0.20 + 0.72 * level) * shine * (1.0 - 0.45 * edge);
                 let c = light(mix(colour, other, 0.5 + 0.5 * side), amount, look);
                 let half = 0.9 + 0.7 * level;
                 let base = mesh.vertices.len() as u32;
@@ -198,13 +225,26 @@ mod tests {
         let mut w = Wave::default();
         assert_eq!(w.at(1.0), 0.0);
         w.push(1.0, 0.2);
-        w.push(1.1, 0.9);
-        assert!((w.at(1.05) - 0.55).abs() < 0.01);
-        w.push(1.2, 0.0);
-        assert!(w.at(1.2) > 0.5, "falls softly");
+        assert_eq!((w.at(1.0), w.quiet(1.0)), (0.0, None), "the room itself is silence");
+        w.push(1.05, 0.9);
+        assert!(w.at(1.05) > 0.9 && (0.4..0.6).contains(&w.at(1.025)));
+        w.push(1.1, 0.2);
+        assert!((0.2..0.8).contains(&w.at(1.1)), "falls softly");
+        assert!((w.quiet(1.55).unwrap() - 0.45).abs() < 0.06);
         assert_eq!(w.at(2.5), 0.0, "silence");
         w.push(9.0, 0.5);
         assert_eq!(w.levels.len(), 1, "old levels go");
+        // A quiet microphone moves the wave as much as a loud one, and steady noise doesn't.
+        let mut quiet = Wave::default();
+        for i in 0..200 {
+            quiet.push(f64::from(i) * 0.05, if i % 8 < 4 { 0.32 } else { 0.1 });
+        }
+        assert!(quiet.at(193.0 * 0.05 + 0.1) > 0.7);
+        let mut fan = Wave::default();
+        for i in 0..200 {
+            fan.push(f64::from(i) * 0.05, if i % 2 == 0 { 0.52 } else { 0.5 });
+        }
+        assert!(fan.at(9.95) < 0.1 && fan.quiet(9.95).is_none());
         assert!(Wave::speaking(5.0).at(4.7) > 0.0);
         assert!((0..100).map(random).all(|r| (0.0..1.0).contains(&r)));
     }

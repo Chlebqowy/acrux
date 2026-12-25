@@ -50,6 +50,15 @@ pub fn form(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) {
         });
         kit::hint(ui, "Every model knows all of these. Choosing one is more reliable than Automatic for short messages.", t);
     }
+    if hear::supported() {
+        kit::field(ui, "When you stop talking", t, |ui| {
+            let mut cur = usize::from(!acrux.prefs.speech_auto_send);
+            if kit::segmented(ui, &["Send", "Let me check it"], &mut cur, t) {
+                acrux.prefs.speech_auto_send = cur == 0;
+                changed = true;
+            }
+        });
+    }
     if speak::supported() {
         let mut on = acrux.prefs.read_aloud;
         if kit::checkbox(ui, &mut on, "Read replies aloud (Alt+R)", t) {

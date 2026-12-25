@@ -27,6 +27,8 @@ pub struct Prefs {
     pub restore_tabs: bool,
     /// Replies are read aloud (the loudspeaker in the composer).
     pub read_aloud: bool,
+    /// A dictated message is sent when the speaker stops.
+    pub speech_auto_send: bool,
     /// The speech model and the spoken language.
     pub speech: crate::voice::Config,
     /// Continue interrupted turns when reopening the saved sessions.
@@ -140,6 +142,7 @@ impl Default for Prefs {
             notify_system: true,
             restore_tabs: true,
             read_aloud: false,
+            speech_auto_send: true,
             speech: Default::default(),
             autoresume: false,
             restarting: false,

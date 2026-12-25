@@ -91,8 +91,8 @@ where
 {
     let (channels, rate) = (usize::from(config.channels()).max(1), config.sample_rate());
     let (session, on, failed) = (session.clone(), on.clone(), on.clone());
-    // Handed on every 50 ms, whatever the device's own buffer is.
-    let step = rate as usize / 20;
+    // Handed on every 25 ms, whatever the device's own buffer is.
+    let step = rate as usize / 40;
     let mut waiting: Vec<f32> = Vec::with_capacity(step * 2);
     device.build_input_stream(
         config.into(),
