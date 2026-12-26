@@ -247,8 +247,9 @@ impl DirectClient {
                             && reply.role == "assistant"
                         {
                             let (_, clean) = crate::orbit::title::strip_leading_tag(&reply.text);
+                            let clean = crate::orbit::companion::strip(clean);
                             if clean.len() != reply.text.len() {
-                                reply.text = clean.to_owned();
+                                reply.text = clean.into_owned();
                             }
                         }
                     }

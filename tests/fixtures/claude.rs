@@ -42,11 +42,13 @@ fn main() {
         turns += 1;
         match turns {
             1 => assert!(line.contains("Reply with only the word pineapple.")),
-            2 => assert!(line.contains("Which word did you just reply with?")),
+            // The companion asked for a comment with this one.
+            2 => assert!(line.contains("Which word did you just reply with?") && line.contains("<pet-comment>")),
             _ => panic!("unexpected extra turn"),
         }
         println!(r#"{{"type":"system","subtype":"init","session_id":"acrux-fixture","model":"claude-opus-5-5"}}"#);
-        let assistant = format!(r#"{{"type":"assistant","session_id":"acrux-fixture","message":{{"id":"m{turns}","model":"claude-opus-5-5","content":[{{"type":"text","text":"pineapple"}}],"usage":{{"input_tokens":1200,"output_tokens":3}}}}}}"#);
+        let comment = if turns == 2 { r"\n\n<pet-comment>Fruity!</pet-comment>" } else { "" };
+        let assistant = format!(r#"{{"type":"assistant","session_id":"acrux-fixture","message":{{"id":"m{turns}","model":"claude-opus-5-5","content":[{{"type":"text","text":"pineapple{comment}"}}],"usage":{{"input_tokens":1200,"output_tokens":3}}}}}}"#);
         writeln!(log, "{line}\n{assistant}").unwrap();
         println!("{assistant}");
         println!(r#"{{"type":"result","subtype":"success","total_cost_usd":0.0{turns},"modelUsage":{{"claude-opus-5-5":{{"contextWindow":200000}}}}}}"#);

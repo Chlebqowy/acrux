@@ -283,6 +283,7 @@ pub(crate) fn spawn_tab_with_settings(
         watch: crate::orbit::notify::Watch::default(),
         usage: UsageWatch::default(),
         title_filter: None,
+        comment_filter: Default::default(),
     };
     rt.spawn(core.run(spec.resume, startup.peer, rx));
     TabHandle { tx, snapshot, alive }
@@ -301,6 +302,7 @@ struct Core {
     watch: crate::orbit::notify::Watch,
     usage: UsageWatch,
     title_filter: Option<super::title::TitleFilter>,
+    comment_filter: super::companion::CommentFilter,
 }
 
 /// Follows the agent's transcript of the open conversation for exact token counts.
@@ -354,6 +356,17 @@ impl UsageWatch {
             }
         });
     }
+}
+
+/// Reply text a filter held back and then let go: saved, mirrored and shown like any other chunk.
+async fn show_held_text(state: &mut AppState, text: String, remote_srv: &Option<RemoteServer>) {
+    if text.is_empty() {
+        return;
+    }
+    let ev = AcpEvent::AgentMessageChunk(text);
+    super::session_journal::record(state, &ev);
+    mirror_event_to_remote(&ev, state, remote_srv).await;
+    state.handle_acp_event(ev);
 }
 
 impl Core {
@@ -737,22 +750,37 @@ impl Core {
             }
             *chunk = filtered.text;
         }
+        let whole_messages = matches!(client, Some(AgentClient::Codex(_)) | Some(AgentClient::Agy(_)));
+        let held = match &ev {
+            AcpEvent::AgentMessageChunk(_) if whole_messages => self.comment_filter.new_message(),
+            AcpEvent::ToolCall(_) | AcpEvent::UserMessageChunk(_) => self.comment_filter.new_message(),
+            _ => String::new(),
+        };
+        show_held_text(state, held, remote_srv).await;
+        if let AcpEvent::AgentMessageChunk(chunk) = &mut ev {
+            let (text, comment) = self.comment_filter.push(chunk);
+            // A replayed history has nothing new to say.
+            if let Some(comment) = comment.filter(|_| state.turn_active) {
+                state.companion_comment = Some((comment, Instant::now()));
+                self.dirty = true;
+            }
+            if text.is_empty() {
+                return;
+            }
+            *chunk = text;
+        }
         // Only the CLI emits whole Codex messages. Direct API and peer updates are deltas.
-        if matches!(client, Some(AgentClient::Codex(_)) | Some(AgentClient::Agy(_)))
+        if whole_messages
             && let AcpEvent::AgentMessageChunk(text) = &mut ev
         {
             super::message_breaks::live(state, text);
         }
         if matches!(ev, AcpEvent::PromptFinished { .. } | AcpEvent::RpcError { .. } | AcpEvent::Disconnected(_))
-            && let Some(mut filter) = self.title_filter.take()
         {
-            let tail = filter.finish();
-            if !tail.is_empty() {
-                let tail_ev = AcpEvent::AgentMessageChunk(tail);
-                super::session_journal::record(state, &tail_ev);
-                mirror_event_to_remote(&tail_ev, state, remote_srv).await;
-                state.handle_acp_event(tail_ev);
-            }
+            let title_tail = self.title_filter.take().map(|mut filter| filter.finish()).unwrap_or_default();
+            let (mut tail, _) = self.comment_filter.push(&title_tail);
+            tail.push_str(&self.comment_filter.new_message());
+            show_held_text(state, tail, remote_srv).await;
         }
         if !self.demo {
             let entry = match &ev {
@@ -1176,6 +1204,7 @@ impl Core {
             }
             Cmd::NewSession { cwd, model, mode } => {
                 self.title_filter = None;
+                self.comment_filter = Default::default();
                 super::session_journal::reset(state);
                 state.cwd = cwd.clone();
                 state.reset_conversation();
@@ -1193,6 +1222,7 @@ impl Core {
             }
             Cmd::LoadSession { session, cwd } => {
                 self.title_filter = None;
+                self.comment_filter = Default::default();
                 super::session_journal::reset(state);
                 state.cwd = cwd.clone();
                 state.reset_conversation();

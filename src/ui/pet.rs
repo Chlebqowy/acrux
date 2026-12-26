@@ -25,6 +25,9 @@ pub struct Pet {
     /// Where the user put it in the conversation, 0..1 of the room it has; unset = the corner.
     #[serde(default)]
     place: Option<[f32; 2]>,
+    /// The user agreed to comments, which use a little of the agent's allowance.
+    #[serde(default)]
+    comments: bool,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Species {
@@ -53,6 +56,17 @@ const QUIRKS: [&str; 6] = [
     "Loves deleting code",
     "Fears merge conflicts",
 ];
+const TRAITS: [(&str, &str); 8] = [
+    ("Sleepy", "Energetic"),
+    ("Reserved", "Curious"),
+    ("Shy", "Bold"),
+    ("Serious", "Playful"),
+    ("Restless", "Patient"),
+    ("Sceptical", "Optimistic"),
+    ("Quiet", "Talkative"),
+    ("Independent", "Cuddly"),
+];
+const COMMENTS_HINT: &str = "Uses extra agent usage: every few minutes, one of your messages also asks your current agent for a one-line comment. No separate requests.";
 impl Pet {
     fn roll(bytes: [u8; 11]) -> Self {
         let name = ["Pip", "Vesper", "Nova", "Io", "Mira", "Sol"][bytes[8] as usize % 6].into();
@@ -65,21 +79,30 @@ impl Pet {
             quirks: [a, b],
             species,
             place: None,
+            comments: false,
         }
     }
+    /// Its character for the agent that writes its comments: only what stands out.
+    fn character(&self) -> String {
+        let parts: Vec<String> = TRAITS
+            .into_iter()
+            .zip(self.scores)
+            .filter_map(|((lo, hi), v)| {
+                let (word, strength) = if v < 50 { (lo, 100 - v.min(100)) } else { (hi, v) };
+                let much = match strength {
+                    85.. => "very ",
+                    65.. => "",
+                    _ => return None,
+                };
+                Some(format!("{much}{}", word.to_lowercase()))
+            })
+            .collect();
+        let nature = if parts.is_empty() { "even-tempered".into() } else { parts.join(", ") };
+        format!("{nature}. Quirks: {}.", self.habits().to_lowercase().replace(". ", ", "))
+    }
     fn personality(&self) -> String {
-        let traits = [
-            ("Sleepy", "Energetic"),
-            ("Reserved", "Curious"),
-            ("Shy", "Bold"),
-            ("Serious", "Playful"),
-            ("Restless", "Patient"),
-            ("Sceptical", "Optimistic"),
-            ("Quiet", "Talkative"),
-            ("Independent", "Cuddly"),
-        ];
         let mut parts = Vec::new();
-        for ((lo, hi), v) in traits.into_iter().zip(self.scores) {
+        for ((lo, hi), v) in TRAITS.into_iter().zip(self.scores) {
             let v = v.min(100);
             parts.push(if v < 50 { format!("{lo} {}", 100 - v) } else { format!("{hi} {v}") });
         }
@@ -163,8 +186,14 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                         kit::input(ui, "pet-name", &mut b.name, "Name", kit::Input::Text, &t);
                         b.name = b.name.chars().take(24).collect();
                         kit::hint(ui, live.feeling(), &t);
+                        if let Some(said) = live.last_said() {
+                            kit::hint(ui, &format!("“{said}”"), &t);
+                        }
                         kit::hint(ui, &b.personality(), &t);
                         kit::hint(ui, &b.habits(), &t);
+
+                        kit::checkbox(ui, &mut b.comments, "Comment on my work", &t);
+                        kit::hint(ui, COMMENTS_HINT, &t);
 
                         ui.horizontal(|ui| {
                             done = kit::button(ui, Btn::Primary, None, "Done", true, &t);
@@ -184,6 +213,8 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
         if b.name.trim().is_empty() {
             b.name = "Pip".into();
         }
+        // The next request carries the name and choice made here.
+        live.withdraw();
         acrux.menus.pet_open = false;
         acrux.prefs.save();
     }

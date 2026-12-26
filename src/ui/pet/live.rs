@@ -1,9 +1,11 @@
 //! What the spirit is feeling and doing right now. Local only: it watches the tabs' state and the
 //! pointer, and never talks to an agent.
 use super::Pet;
+use crate::orbit::companion;
 use crate::orbit::state::{StreamItem, TURN_CANCELLED};
 use crate::ui::{Tab, fx::Fx};
 use egui::{Context, Rect, Vec2, vec2};
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Mood {
@@ -41,6 +43,8 @@ struct TabWork {
     failed: bool,
     /// Stopped by the user or replaced by a new conversation: nothing to celebrate.
     stopped: bool,
+    /// When its agent last wrote a comment.
+    said_at: Option<Instant>,
 }
 
 /// One frame's drawing input.
@@ -61,6 +65,18 @@ pub(super) struct Pose {
     pub spirits: f32,
 }
 
+/// A comment on its way to the screen.
+#[derive(Debug)]
+struct Bubble {
+    text: String,
+    heard: f64,
+    /// Its time runs from when there was room to show it.
+    shown: Option<f64>,
+}
+
+/// A comment nobody could see for this long is old news.
+const STALE_SECS: f64 = 120.;
+
 #[derive(Debug, Default)]
 pub(crate) struct Live {
     started: bool,
@@ -78,6 +94,11 @@ pub(crate) struct Live {
     pub(super) stage: Option<Rect>,
     /// Since when its chosen spot has been free of text.
     pub(super) clear_since: Option<f64>,
+    bubble: Option<Bubble>,
+    said: Option<String>,
+    /// A comment was asked for and no prompt has carried the request yet.
+    asking: bool,
+    ask_after: f64,
 }
 
 fn unit(score: u8) -> f32 {
@@ -88,11 +109,20 @@ impl Live {
     /// Once per frame, whether or not the spirit is on screen.
     pub(crate) fn observe(&mut self, ctx: &Context, pet: &Pet, tabs: &[Tab], focused: usize) {
         let fx = Fx::of(ctx);
-        let work = tabs
+        let mut comment = None;
+        let work: Vec<_> = tabs
             .iter()
             .filter_map(|tab| {
                 let s = tab.state()?;
+                let said_at = s.companion_comment.as_ref().map(|(_, at)| *at);
+                let known = self.tabs.iter().find(|old| old.id == tab.id);
+                if let Some((text, at)) = &s.companion_comment
+                    && known.is_some_and(|old| old.said_at != Some(*at))
+                {
+                    comment = Some(text.clone());
+                }
                 Some(TabWork {
+                    said_at,
                     id: tab.id,
                     working: s.turn_active,
                     waiting: s.pending_permission.is_some(),
@@ -107,6 +137,10 @@ impl Live {
         let draft = tabs.get(focused).map_or((0, 0), |tab| (tab.id, tab.draft.len()));
         let input = ctx.input(|i| !i.events.is_empty());
         self.step(pet, fx, work, draft, input);
+        if let Some(text) = comment.filter(|_| pet.comments) {
+            self.hear(text);
+        }
+        self.ask(pet);
         // Fast mode has no frame loop to end a reaction.
         if !fx.full()
             && let Some((_, start, len)) = self.reaction
@@ -210,6 +244,63 @@ impl Live {
         }
     }
 
+    /// Asks for a comment with the next prompt, then leaves the agent alone for a while.
+    fn ask(&mut self, pet: &Pet) {
+        if self.asking && !companion::is_waiting() {
+            self.asking = false;
+            self.ask_after = self.time + cooldown(pet);
+        }
+        if !pet.comments {
+            self.withdraw();
+        } else if !self.asking && self.time >= self.ask_after {
+            let character = format!("{} {}.", pet.character(), self.feeling());
+            companion::offer(companion::build_instruction(&pet.name, &character));
+            self.asking = true;
+        }
+    }
+
+    /// Takes back a request no prompt has carried, so that the next one is written afresh.
+    pub(super) fn withdraw(&mut self) {
+        if self.asking && companion::take().is_some() {
+            self.asking = false;
+        }
+    }
+
+    pub(super) fn hear(&mut self, text: String) {
+        self.said = Some(text.clone());
+        self.bubble = Some(Bubble { text, heard: self.time, shown: None });
+        self.last_input = self.time;
+    }
+
+    pub(super) fn last_said(&self) -> Option<&str> {
+        self.said.as_deref()
+    }
+
+    pub(super) fn hush(&mut self) {
+        self.bubble = None;
+    }
+
+    /// The comment to show now, how visible it is, and the seconds it has left. Call only when
+    /// there is room for it.
+    pub(super) fn speech(&mut self, fx: Fx) -> Option<(String, f32, f64)> {
+        let bubble = self.bubble.as_mut()?;
+        let shown = match bubble.shown {
+            Some(at) => at,
+            None if fx.time - bubble.heard > STALE_SECS => {
+                self.bubble = None;
+                return None;
+            }
+            None => *bubble.shown.insert(fx.time),
+        };
+        let left = shown + 5. + bubble.text.chars().count() as f64 * 0.07 - fx.time;
+        if left <= 0. {
+            self.bubble = None;
+            return None;
+        }
+        let fade = if fx.full() { (left.min(fx.time - shown) / 0.25).clamp(0., 1.) } else { 1. };
+        Some((bubble.text.clone(), fade as f32, left))
+    }
+
     fn react(&mut self, mood: Mood, secs: f64) {
         self.reaction = Some((mood, self.time, secs));
     }
@@ -257,6 +348,11 @@ impl Live {
     }
 }
 
+/// Seconds between requests: 4 minutes for a chatterbox, 14 for a quiet one.
+fn cooldown(pet: &Pet) -> f64 {
+    60. * (14. - 10. * f64::from(unit(pet.scores[6])))
+}
+
 /// Which antic, if any, plays at `now`. A pure function of the clock, so it needs no timers.
 fn antic(now: f64, pet: &Pet) -> Option<(Antic, f32)> {
     let every = 34. - 20. * f64::from(unit(pet.scores[0]));
@@ -281,7 +377,7 @@ mod tests {
     use crate::ui::fx::Effects;
 
     fn work(working: bool, waiting: bool, failed: bool) -> Vec<TabWork> {
-        vec![TabWork { id: 1, working, waiting, failed, stopped: false }]
+        vec![TabWork { id: 1, working, waiting, failed, ..Default::default() }]
     }
     fn pet() -> Pet {
         Pet { quirks: [0, 2], ..Pet::roll([128; 11]) }
@@ -318,6 +414,41 @@ mod tests {
         assert_eq!(step(&mut l, 2., work(false, false, false), (2, 10), true), Mood::Typing);
         assert_eq!(step(&mut l, 400., work(false, false, false), (2, 10), false), Mood::Asleep);
         assert_eq!(step(&mut l, 401., work(false, false, false), (2, 10), true), Mood::Idle);
+    }
+
+    /// The only test that uses the process-wide request.
+    #[test]
+    fn it_asks_only_when_allowed_and_then_waits() {
+        let mut l = Live::default();
+        let mut pet = pet();
+        l.ask(&pet);
+        assert!(!companion::is_waiting());
+        pet.comments = true;
+        l.ask(&pet);
+        assert!(companion::take().unwrap().contains(&pet.name));
+        l.ask(&pet);
+        l.time = cooldown(&pet) - 1.;
+        l.ask(&pet);
+        assert!(!companion::is_waiting());
+        l.time += 2.;
+        l.ask(&pet);
+        assert!(companion::is_waiting());
+        pet.comments = false;
+        l.ask(&pet);
+        assert!(!companion::is_waiting());
+    }
+
+    #[test]
+    fn a_comment_shows_for_a_while_unless_it_is_stale() {
+        let at = |time| Fx::at(time, Effects::Full);
+        let mut l = Live::default();
+        l.hear("Neat.".into());
+        assert_eq!(l.speech(at(60.)).unwrap().0, "Neat.");
+        assert_eq!(l.speech(at(62.)).unwrap().1, 1.);
+        assert!(l.speech(at(70.)).is_none());
+        assert_eq!(l.last_said(), Some("Neat."));
+        l.hear("Late.".into());
+        assert!(l.speech(at(500.)).is_none());
     }
 
     #[test]

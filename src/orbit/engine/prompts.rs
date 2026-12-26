@@ -208,6 +208,7 @@ pub(crate) async fn dispatch_prompt_now(
         let (runtime, instructions) = overlay.as_ref()
             .map(|(enabled, text)| (*enabled, text.trim()))
             .unwrap_or((state.config.runtime_note, state.config.custom_instructions.trim()));
+        let from_phone = state.title_override.is_some();
         let (auto_title, custom_prompt) = state.title_override.take().unwrap_or_else(|| {
             let prompt = state.config.title_prompt.trim();
             (
@@ -256,6 +257,15 @@ pub(crate) async fn dispatch_prompt_now(
                 custom_prompt.as_deref().unwrap_or(""),
             ));
         }
+        // The companion's comment belongs to messages written here. A `/command` must stay first,
+        // the local coder answers in JSON, and a rollover's own prompts are not a conversation.
+        let comment = (!from_phone
+            && !state.runs_local_coder()
+            && matches!(state.rollover, RolloverPhase::Idle)
+            && !text.trim_start().starts_with(['/', '!']))
+        .then(crate::orbit::companion::take)
+        .flatten();
+        prefixes.extend(comment.clone());
         if first && !instructions.is_empty() {
             prefixes.push(instructions.to_owned());
         }
@@ -267,6 +277,9 @@ pub(crate) async fn dispatch_prompt_now(
         let _ = c.set_effort(sid, turn_effort(state)).await;
         if let Err(e) = c.session_prompt(sid, &wire_text).await {
             state.title_filter_armed = false;
+            if let Some(comment) = comment {
+                crate::orbit::companion::offer(comment);
+            }
             state.mark_last_user_undelivered();
             state.error_banner = Some(format!("Failed to send prompt: {e}"));
             state.turn_active = false;

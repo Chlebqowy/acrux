@@ -167,8 +167,9 @@ fn parse_claude_row(
                         out.push(AcpEvent::SubagentMessage { parent_id: pid, text: text.clone() });
                     } else {
                         let (_, clean) = crate::orbit::title::strip_leading_tag(text);
+                        let clean = crate::orbit::companion::strip(clean);
                         if !clean.is_empty() {
-                            out.push(AcpEvent::AgentMessageChunk(clean.to_owned()));
+                            out.push(AcpEvent::AgentMessageChunk(clean.into_owned()));
                         }
                     }
                 }
@@ -193,8 +194,9 @@ fn parse_claude_row(
                                         });
                                     } else {
                                         let (_, clean) = crate::orbit::title::strip_leading_tag(t);
+                                        let clean = crate::orbit::companion::strip(clean);
                                         if !clean.is_empty() {
-                                            out.push(AcpEvent::AgentMessageChunk(clean.to_owned()));
+                                            out.push(AcpEvent::AgentMessageChunk(clean.into_owned()));
                                         }
                                     }
                                 }
@@ -361,8 +363,9 @@ fn parse_codex_row(row: &Value, out: &mut Vec<AcpEvent>) {
                 }
                 Some("assistant") => {
                     let (_, clean) = crate::orbit::title::strip_leading_tag(&text);
+                    let clean = crate::orbit::companion::strip(clean);
                     if !clean.is_empty() {
-                        let mut message = clean.to_owned();
+                        let mut message = clean.into_owned();
                         if let Some(AcpEvent::AgentMessageChunk(previous)) = out.last() {
                             super::message_breaks::separate(previous, &mut message);
                         }
@@ -786,6 +789,33 @@ mod tests {
         assert!(super::codex_output_failed("Exit code: 2\nWall time: 0.1 seconds"));
         assert!(!super::codex_output_failed("Exit code: 0\nOutput:\nProcess exited with code 1"));
         assert!(!super::codex_output_failed("Output:\nExit code: 2"));
+    }
+
+    #[test]
+    fn a_companion_comment_and_its_request_stay_out_of_reopened_conversations() {
+        use crate::orbit::companion::build_instruction;
+        let ask = serde_json::json!(format!("{}\n\nFix it", build_instruction("Pip", "shy.")));
+        let reply = serde_json::json!("Fixed.\n\n<pet-comment>Phew!</pet-comment>");
+        let claude = format!(
+            r#"{{"type":"user","message":{{"role":"user","content":{ask}}}}}
+{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":{reply}}}]}}}}"#
+        );
+        let codex = format!(
+            r#"{{"type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":{ask}}}]}}}}
+{{"type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":{reply}}}]}}}}"#
+        );
+        for (backend, log) in [(BackendKind::Claude, claude), (BackendKind::Codex, codex)] {
+            let mut state = AppState::new(".".into(), AppConfig::default());
+            state.backend = backend;
+            apply(&mut state, load_from_reader(backend, log.as_bytes()));
+            let texts: Vec<_> = state.items.iter().filter_map(|item| match item {
+                StreamItem::User { text, .. } => Some(text.trim()),
+                StreamItem::Assistant { markdown, .. } => Some(markdown.trim()),
+                _ => None,
+            }).collect();
+            assert_eq!(texts, ["Fix it", "Fixed."], "{backend:?}");
+            assert!(state.companion_comment.is_none());
+        }
     }
 
     #[test]

@@ -451,7 +451,7 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
         && let Some(pet) = acrux.prefs.pet.as_mut()
     {
         let stage = Rect::from_min_max(area.min, egui::pos2(area.right(), composer_top));
-        let out = super::pet::chat::show(ui, pet, &mut acrux.menus.spirit, &t, stage);
+        let out = super::pet::chat::show(ui, pet, &mut acrux.menus.spirit, &t, &env, stage);
         if out.moved {
             acrux.prefs.save();
         }

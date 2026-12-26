@@ -361,6 +361,8 @@ pub struct AppState {
     pub manual_title_set: bool,
     /// Armed when the active turn injected a `[Title]` instruction so `Core` filters its reply.
     pub title_filter_armed: bool,
+    /// The `/pet` companion's latest comment, taken out of a reply, and when it came.
+    pub companion_comment: Option<(String, Instant)>,
     pub overlay_override: Option<(bool, String)>,
     /// Optional per-prompt `(auto_title, title_prompt)` override sent by a linked phone.
     pub title_override: Option<(bool, Option<String>)>,
@@ -558,6 +560,7 @@ impl AppState {
             provisional_title: false,
             manual_title_set: false,
             title_filter_armed: false,
+            companion_comment: None,
             overlay_override: None,
             title_override: None,
             turn_changed_files: std::collections::BTreeMap::new(),

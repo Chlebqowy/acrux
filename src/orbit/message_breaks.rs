@@ -103,12 +103,13 @@ fn restore_codex(reader: impl BufRead, events: &mut [Saved]) {
         let Some(content) = item["content"].as_array() else { continue };
         let message: String = content.iter().filter_map(|part| part["text"].as_str()).collect();
         let (_, body) = super::title::strip_leading_tag(&message);
+        let body = super::companion::strip(body);
         if body.is_empty() {
             continue;
         }
         let turn = turns.entry(id.to_owned()).or_default();
         turn.boundaries.push(turn.text.len());
-        turn.text.push_str(body);
+        turn.text.push_str(&body);
     }
 
     for saved in events.split_mut(|(event, _)| matches!(event, AcpEvent::UserMessageChunk(_))) {

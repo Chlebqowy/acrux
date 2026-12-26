@@ -403,6 +403,8 @@ src/orbit/session_journal.rs  batches live transcript updates per tab, persists 
                     conversation through the peer's session list and history messages.
                     Queued edits use runtime IDs in the desktop transcript and on PC links.
                     The engine changes the text in place and publishes the updated queue.
+src/orbit/companion.rs  the /pet companion's comments: the instruction one prompt carries (`offer`/`take`, process-wide)
+                    and `CommentFilter`, which takes `<pet-comment>…</pet-comment>` lines out of replies
 src/orbit/title.rs  model-generated conversation titles (copied 1:1 from `agy-pocket/core/naron-core/src/title.rs`):
                     controlled by Settings > Agents > Conversation titles (`AppConfig::auto_title`, on by default,
                     and customisable `title_prompt`). Prepends a wire-only `[Title]` instruction on the first turn
@@ -802,5 +804,6 @@ requested inside a phone host already runs inside that sandbox. The isolation
 applies to hosts started by Acrux, not independent processes on the computer.
 The global /pet command opens ui/pet.rs. Prefs stores one randomly rolled star spirit across tabs. Species biases new rolls toward curiosity and optimism for star spirits. Existing scores are retained.
 The profile and chat share the vector renderer in src/ui/pet/paint.rs. It uses the effects clock for idle motion and holds a still pose in Fast mode, where moods still change its expression.
-src/ui/pet/live.rs decides its mood once per frame from every agent tab (working, waiting for an answer, finished, failed), typing, petting and input silence. This is local and session-only, and sends nothing to an agent. Turns the user stopped are neutral. Its two motion clocks are integrated so that mood changes don't make it jump.
+src/ui/pet/live.rs decides its mood once per frame from every agent tab (working, waiting for an answer, finished, failed), typing, petting and input silence. This is local and session-only. Turns the user stopped are neutral. Its two motion clocks are integrated so that mood changes don't make it jump.
 src/ui/pet/chat.rs places it in the conversation. It can be dragged; `Pet::place` keeps the spot as a fraction of the free area. It moves to the corner when transcript text, controls or guide cards reach its spot, and hides when the corner is taken too, or while menus or approvals are open. A click opens the profile, which has the Pet button.
+Comments are off until the user ticks "Comment on my work" (`Pet::comments`), because they use the agent's allowance. `Live::ask` offers an instruction every 4 to 14 minutes (by chattiness); the next prompt written on this computer carries it, except commands, the local coder and rollovers. There are no separate requests. `Core` filters every reply before it is saved, mirrored or shown and puts the comment in `AppState::companion_comment`; `history.rs`, `direct_chat.rs` and `message_breaks.rs` apply the same filter to stored replies. The instruction starts with `[Acrux runtime]`, so whatever strips runtime notes strips it too. The speech bubble's time starts when there is room to show it.

@@ -7,6 +7,7 @@ mod test_profile;
 use std::time::{Duration, Instant};
 
 use acrux::orbit::backend::{BackendKind, ResumeMode};
+use acrux::orbit::companion;
 use acrux::orbit::config::AppConfig;
 use acrux::orbit::core::{self, Cmd, TabSpec};
 use acrux::orbit::state::StreamItem;
@@ -439,6 +440,9 @@ fn a_prompt_gets_a_reply_from_claude() {
             "Which word did you just reply with? Reply with only that word.".to_owned()
         };
         let before = tab.state().items.len();
+        if turn == 1 {
+            companion::offer(companion::build_instruction("Pip", "playful."));
+        }
         tab.send(Cmd::Submit(prompt.clone()));
         wait("turn start", &|s| s.turn_count as usize > turn);
         wait("reply", &|s| !s.turn_active);
@@ -453,6 +457,12 @@ fn a_prompt_gets_a_reply_from_claude() {
         println!("turn {turn}: {reply:?} (error: {:?})", state.error_banner);
         assert!(state.error_banner.is_none(), "{:?}", state.error_banner);
         assert_eq!(reply.as_deref().map(str::trim), Some("pineapple"));
+        // Its comment reaches the companion and never the conversation; the request is used up.
+        assert!(!companion::is_waiting());
+        let comment = state.companion_comment.as_ref().map(|(text, _)| text.as_str());
+        if !live {
+            assert_eq!(comment, (turn == 1).then_some("Fruity!"));
+        }
         // The transcript's counts replace the estimates shortly after the turn.
         wait("usage", &|s| s.usage_exact && s.turn_count as usize == turn + 1);
         let state = tab.state();

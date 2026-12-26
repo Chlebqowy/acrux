@@ -11,6 +11,7 @@ pub mod checkpoint;
 pub mod claude_models_api;
 pub mod claude_rc;
 pub mod cloud;
+pub mod companion;
 pub mod config;
 pub mod core;
 pub mod credit;
