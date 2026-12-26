@@ -13,16 +13,19 @@ use acrux::orbit::config::AppConfig;
 use acrux::orbit::core::{self, Cmd, TabSpec};
 use acrux::orbit::state::{AppState, StreamItem};
 
-const TURNS: [(&str, Option<(&str, &str)>); 4] = [
+/// A companion's name, character and language.
+type Companion = (&'static str, &'static str, &'static str);
+
+const TURNS: [(&str, Option<Companion>); 4] = [
     (
         "In one or two sentences, what is wrong here? `fn avg(v: &[f32]) -> f32 { v.iter().sum::<f32>() / v.len() as f32 }`",
-        Some(("Vesper", "very sceptical, serious, quiet. Quirks: distrusts regexes, naps during compilation. Feeling content.")),
+        Some(("Vesper", "very sceptical, serious, quiet. Quirks: distrusts regexes, naps during compilation. Feeling content.", "")),
     ),
     (
         "Read notes.txt in this folder and tell me in one sentence what it says.",
-        Some(("Nova", "very playful, curious, energetic. Quirks: loves deleting code, celebrates green builds. Feeling cheerful.")),
+        Some(("Nova", "very playful, curious, energetic. Quirks: loves deleting code, celebrates green builds. Feeling cheerful.", "Pig Latin")),
     ),
-    ("Odpowiedz jednym zdaniem: czym różni się Vec od tablicy w Rust?", Some(("Pip", "very cuddly, shy. Quirks: fears merge conflicts. Feeling a little down."))),
+    ("Odpowiedz jednym zdaniem: czym różni się Vec od tablicy w Rust?", Some(("Pip", "very cuddly, shy. Quirks: fears merge conflicts. Feeling a little down.", ""))),
     ("Thanks! Reply with just: done", None),
 ];
 
@@ -65,8 +68,8 @@ fn a_signed_in_agent_writes_comments() {
     for (turn, (prompt, pet)) in TURNS.into_iter().enumerate() {
         let before = tab.state().items.len();
         let last = tab.state().companion_comment.as_ref().map(|(_, at)| *at);
-        if let Some((name, character)) = pet {
-            companion::offer(companion::build_instruction(name, character));
+        if let Some((name, character, language)) = pet {
+            companion::offer(companion::build_instruction(name, character, language));
         }
         tab.send(Cmd::Submit(prompt.into()));
         wait("start", &|s| s.turn_count as usize > turn);

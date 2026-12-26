@@ -5,6 +5,7 @@
 use egui::{Color32, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
 
 use super::super::super::tip::Tip;
+use crate::ui::flags::{self, Flag};
 use crate::ui::fx;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::{fade, gradient_rect, text_left};
@@ -122,7 +123,16 @@ pub fn button(ui: &mut Ui, kind: Btn, icon: Option<Icon>, text: &str, enabled: b
 
 /// `.peer-pill-btn` / `.settings-tab`: the fill gradient when selected, else outlined.
 pub fn pill(ui: &mut Ui, icon: Option<Icon>, text: &str, selected: bool, t: &Tokens) -> bool {
-    let lead = icon.map_or(0.0, |_| 18.0);
+    pill_with(ui, icon, None, text, selected, t)
+}
+
+/// [`pill`] with a flag in front of the text.
+pub fn flag_pill(ui: &mut Ui, flag: Option<Flag>, text: &str, selected: bool, t: &Tokens) -> bool {
+    pill_with(ui, None, flag, text, selected, t)
+}
+
+fn pill_with(ui: &mut Ui, icon: Option<Icon>, flag: Option<Flag>, text: &str, selected: bool, t: &Tokens) -> bool {
+    let lead = if flag.is_some() { 20.0 } else { icon.map_or(0.0, |_| 18.0) };
     let w = 24.0 + lead + CONTROL.galley(ui, text, t.text).size().x;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, PILL_H), Sense::click());
     let name = if icon == Some(Icon::Plus) { format!("+ {text}") } else { text.to_owned() };
@@ -131,8 +141,11 @@ pub fn pill(ui: &mut Ui, icon: Option<Icon>, text: &str, selected: bool, t: &Tok
     let mut x = rect.left() + 12.0;
     if let Some(icon) = icon {
         paint_icon(ui.painter(), icon, pos2(x + 6.0, rect.center().y), 12.0, fg);
-        x += lead;
     }
+    if let Some(flag) = flag {
+        flags::paint(ui.painter(), flag, pos2(x + 7.0, rect.center().y), 16.0);
+    }
+    x += lead;
     text_left(ui.painter(), CONTROL.galley(ui, text, fg), x, rect.center().y, fg);
     resp.clicked()
 }

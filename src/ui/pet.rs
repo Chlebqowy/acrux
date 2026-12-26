@@ -5,6 +5,7 @@ mod paint;
 use egui::{Context, Id, Rect, Sense, UiBuilder, vec2};
 
 use crate::ui::Acrux;
+use crate::ui::flags::Flag;
 use crate::ui::fx::{self, Env, Floating, Fx};
 use crate::ui::icons::Icon;
 use crate::ui::menus::settings::kit;
@@ -28,6 +29,9 @@ pub struct Pet {
     /// The user agreed to comments, which use a little of the agent's allowance.
     #[serde(default)]
     comments: bool,
+    /// What it comments in, in the user's words; blank = the conversation's language.
+    #[serde(default)]
+    language: String,
     /// Kept out of the conversation; `/pet` still opens the profile.
     #[serde(default)]
     hidden: bool,
@@ -69,6 +73,23 @@ const TRAITS: [(&str, &str); 8] = [
     ("Quiet", "Talkative"),
     ("Independent", "Cuddly"),
 ];
+/// Quick picks: flag, label, and what goes into the text field.
+const LANGUAGES: [(Option<Flag>, &str, &str); 14] = [
+    (None, "Same as chat", ""),
+    (Some(Flag::UnitedStates), "English (US)", "American English"),
+    (Some(Flag::UnitedKingdom), "English (UK)", "British English"),
+    (Some(Flag::Poland), "Polski", "Polish"),
+    (Some(Flag::Germany), "Deutsch", "German"),
+    (Some(Flag::France), "Français", "French"),
+    (Some(Flag::Italy), "Italiano", "Italian"),
+    (Some(Flag::Spain), "Español (España)", "European Spanish"),
+    (Some(Flag::Mexico), "Español (México)", "Mexican Spanish"),
+    (Some(Flag::Portugal), "Português (Portugal)", "European Portuguese"),
+    (Some(Flag::Brazil), "Português (Brasil)", "Brazilian Portuguese"),
+    (Some(Flag::China), "简体中文", "Simplified Chinese"),
+    (Some(Flag::Taiwan), "繁體中文", "Traditional Chinese"),
+    (Some(Flag::Pig), "Pig Latin", "Pig Latin"),
+];
 const COMMENTS_HINT: &str = "Uses extra agent usage: every few minutes, one of your messages also asks your current agent for a one-line comment. No separate requests.";
 impl Pet {
     fn roll(bytes: [u8; 11]) -> Self {
@@ -83,6 +104,7 @@ impl Pet {
             species,
             place: None,
             comments: false,
+            language: String::new(),
             hidden: false,
         }
     }
@@ -206,6 +228,27 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                         if shown {
                             kit::checkbox(ui, &mut b.comments, "Comment on my work", &t);
                             kit::hint(ui, COMMENTS_HINT, &t);
+                            if b.comments {
+                                kit::field(ui, "Comment language", &t, |ui| {
+                                    kit::row(ui, |ui| {
+                                        for (flag, label, value) in LANGUAGES {
+                                            let chosen = b.language.trim() == value;
+                                            if kit::flag_pill(ui, flag, label, chosen, &t) {
+                                                b.language = value.into();
+                                            }
+                                        }
+                                    });
+                                    kit::input(
+                                        ui,
+                                        "pet-language",
+                                        &mut b.language,
+                                        "Or type any other",
+                                        kit::Input::Text,
+                                        &t,
+                                    )
+                                });
+                                b.language = b.language.chars().take(40).collect();
+                            }
                         }
                     },
                 );

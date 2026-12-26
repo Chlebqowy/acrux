@@ -28,7 +28,8 @@ paint::path_tail(ui, path, PATH, t.ink(Ink::Muted), width);     // keeps the pat
 | **Space Grotesk** | `Display` | 500, 700 | Names of things you look for first: brand, panel/card titles, section labels, big figures |
 | **JetBrains Mono** | `Mono` | 400, 700 | What a machine reads back: code, tool titles and I/O, paths, slash commands, URLs |
 
-Fallbacks, in order: Noto Emoji, then Windows' Segoe UI Symbol (arrows, shapes, spinners).
+Fallbacks, in order: Noto Emoji, then Windows' Segoe UI Symbol (arrows, shapes, spinners), then the
+font set's Extended characters face, then the bundled Noto Sans SC.
 Weights resolve like CSS font matching: Inter 500 → 400 and 700 → 600; Space Grotesk 600 →
 700. So `W700` on `Sans` renders as Inter SemiBold; ask for the weight the design means anyway.
 

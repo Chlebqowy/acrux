@@ -126,14 +126,19 @@ impl Icon {
 
 /// Rasterises `icon` to a `px` x `px` white mask (premultiplied RGBA).
 pub fn rasterize(icon: Icon, px: u32) -> egui::ColorImage {
+    rasterize_svg(icon.svg(), px)
+}
+
+/// Rasterises a bundled square SVG to `px` x `px` (premultiplied RGBA).
+pub(super) fn rasterize_svg(svg: &str, px: u32) -> egui::ColorImage {
     let px = px.max(1);
     let mut pixmap = resvg::tiny_skia::Pixmap::new(px, px).expect("non-zero pixmap");
-    match resvg::usvg::Tree::from_str(icon.svg(), &resvg::usvg::Options::default()) {
+    match resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()) {
         Ok(tree) => {
             let s = px as f32 / tree.size().width();
             resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(s, s), &mut pixmap.as_mut());
         }
-        Err(e) => eprintln!("icon {}: {e}", icon.web_name()),
+        Err(e) => eprintln!("bundled SVG: {e}"),
     }
     egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pixmap.data())
 }

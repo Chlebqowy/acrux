@@ -95,7 +95,7 @@ impl FontMode {
 
 /// A named user-defined typography set overriding Body (`sans`), Headings (`display`), and/or
 /// Code (`mono`). Each field accepts an installed PC font family name or a `.ttf`/`.otf` path;
-/// empty keeps the bundled default.
+/// empty keeps the bundled default. `extended` covers characters those three lack.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSet {
@@ -103,6 +103,9 @@ pub struct FontSet {
     pub sans: String,
     pub display: String,
     pub mono: String,
+    /// For characters the other three don't include; empty = bundled Noto Sans SC.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub extended: String,
 }
 
 impl FontSet {
@@ -112,7 +115,7 @@ impl FontSet {
         display: impl Into<String>,
         mono: impl Into<String>,
     ) -> Self {
-        Self { name: name.into(), sans: sans.into(), display: display.into(), mono: mono.into() }
+        Self { name: name.into(), sans: sans.into(), display: display.into(), mono: mono.into(), extended: String::new() }
     }
 }
 
@@ -123,6 +126,8 @@ pub struct LoadedFontSet {
     pub sans: Vec<(u16, Vec<u8>)>,
     pub display: Vec<(u16, Vec<u8>)>,
     pub mono: Vec<(u16, Vec<u8>)>,
+    /// Behind every role, for characters it lacks; empty = the bundled face.
+    pub extended: Vec<(u16, Vec<u8>)>,
     /// Which bundled family backs `[Sans, Display, Mono]` when no custom bytes override it.
     pub bundled_map: [Family; 3],
 }
@@ -133,6 +138,7 @@ impl Default for LoadedFontSet {
             sans: Vec::new(),
             display: Vec::new(),
             mono: Vec::new(),
+            extended: Vec::new(),
             bundled_map: [Family::Sans, Family::Display, Family::Mono],
         }
     }
@@ -244,6 +250,7 @@ pub fn load_mode(mode: FontMode, custom: Option<&FontSet>, system_ui_font: Optio
                         display: faces.clone(),
                         mono: faces,
                         bundled_map: [Family::Mono, Family::Mono, Family::Mono],
+                        ..LoadedFontSet::default()
                     },
                     missing: Vec::new(),
                 }
@@ -331,6 +338,15 @@ pub fn load_set(set: &FontSet) -> LoadReport {
             report.missing.push(format!("Code: {mono_spec}"));
         } else {
             report.loaded.mono = faces;
+        }
+    }
+    let extended_spec = set.extended.trim();
+    if !extended_spec.is_empty() {
+        let faces = resolve_spec(extended_spec);
+        if faces.is_empty() {
+            report.missing.push(format!("Extended characters: {extended_spec}"));
+        } else {
+            report.loaded.extended = faces;
         }
     }
     report

@@ -255,7 +255,7 @@ impl Live {
             self.withdraw();
         } else if !self.asking && self.time >= self.ask_after {
             let character = format!("{} {}.", pet.character(), self.feeling());
-            companion::offer(companion::build_instruction(&pet.name, &character));
+            companion::offer(companion::build_instruction(&pet.name, &character, &pet.language));
             self.asking = true;
         }
     }

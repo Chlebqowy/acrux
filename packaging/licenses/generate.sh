@@ -8,7 +8,7 @@ trap 'rm -f "$crates"' EXIT
 cargo about generate --locked --fail -o "$crates" packaging/licenses/about.hbs
 {
     cat "$crates"
-    for file in assets/fonts/*_OFL.txt assets/fonts/NERD_FONTS_LICENSE.txt; do
+    for file in assets/fonts/*_OFL.txt assets/fonts/NERD_FONTS_LICENSE.txt assets/flags/TWEMOJI_LICENSE.txt; do
         printf '\n================================================================================\n%s\n\n' "${file##*/}"
         cat "$file"
     done

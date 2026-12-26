@@ -441,7 +441,7 @@ fn a_prompt_gets_a_reply_from_claude() {
         };
         let before = tab.state().items.len();
         if turn == 1 {
-            companion::offer(companion::build_instruction("Pip", "playful."));
+            companion::offer(companion::build_instruction("Pip", "playful.", ""));
         }
         tab.send(Cmd::Submit(prompt.clone()));
         wait("turn start", &|s| s.turn_count as usize > turn);

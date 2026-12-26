@@ -234,6 +234,8 @@ pub(super) const ALPINE: [[(u16, &[u8]); 2]; 3] = [
 const NERD_SYMBOLS: &[u8] = include_bytes!("../../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
 /// Caveat Medium, Latin and Cyrillic: the handwriting of `letter.rs`.
 const CAVEAT_500: &[u8] = include_bytes!("../../assets/fonts/Caveat-Medium.ttf");
+/// Last in every family: characters the other faces don't include, unless the font set names another.
+const NOTO_SANS_SC: &[u8] = include_bytes!("../../assets/fonts/NotoSansSC-Regular.otf");
 const NOTO_EMOJI: &[u8] = include_bytes!("../../assets/fonts/NotoEmoji.ttf");
 
 /// Builds the font definitions. `system`: the computer's UI font ([`crate::ui::system::font`]),
@@ -280,12 +282,18 @@ pub fn definitions_with_custom(custom: super::font_sets::LoadedFontSet) -> FontD
             .map(|(i, (w, bytes))| (w, add(&format!("custom-{prefix}-{i}-{w}"), FontData::from_owned(bytes))))
             .collect()
     };
+    let mut extended: Vec<(u16, String)> = register_custom("extended", custom.extended);
     let bundled_map = custom.bundled_map;
     let custom_faces: [Vec<(u16, String)>; 3] = [
         register_custom("sans", custom.sans),
         register_custom("display", custom.display),
         register_custom("mono", custom.mono),
     ];
+    // A chosen face may lack some characters too, so the bundled one stays behind it.
+    let bundled_extended = add("noto-sans-sc-400", FontData::from_static(NOTO_SANS_SC));
+    if extended.is_empty() {
+        extended.push((400, bundled_extended.clone()));
+    }
     let family_idx = |f: Family| match f {
         Family::Sans => 0,
         Family::Display => 1,
@@ -316,6 +324,12 @@ pub fn definitions_with_custom(custom: super::font_sets::LoadedFontSet) -> FontD
             }
             list.push("noto_emoji".to_owned());
             list.extend(symbols.clone());
+            let weights: Vec<u16> = extended.iter().map(|(w, _)| *w).collect();
+            let ew = css_match(&weights, weight.css());
+            list.extend(extended.iter().filter(|(w, _)| *w == ew).map(|(_, k)| k.clone()));
+            if !list.contains(&bundled_extended) {
+                list.push(bundled_extended.clone());
+            }
             defs.families.insert(FontFamily::Name(family_name(family, weight).into()), list);
         }
     }
@@ -362,5 +376,32 @@ mod tests {
                 assert!(defs.font_data.contains_key(&list[0]), "{family:?} {weight:?}");
             }
         }
+    }
+
+    /// Comments and chats in these languages must not turn into boxes in any role.
+    #[test]
+    fn every_role_shows_extended_characters() {
+        let ctx = egui::Context::default();
+        install(&ctx, None);
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        for family in [Family::Sans, Family::Display, Family::Mono] {
+            for weight in Weight::ALL {
+                let font = egui::FontId::new(14.0, FontFamily::Name(family_name(family, weight).into()));
+                for text in ["简体中文解析器", "繁體中文請這個陣列", "日本語ですカタカナ", "Zażółć gęślą jaźń ñ ã ß"] {
+                    assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, text)), "{family:?} {weight:?}: {text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chosen_extended_face_goes_before_the_bundled_one() {
+        let custom = super::super::font_sets::LoadedFontSet {
+            extended: vec![(400, INTER_400.to_vec())],
+            ..Default::default()
+        };
+        let defs = definitions_with_custom(custom);
+        let list = &defs.families[&FontFamily::Proportional];
+        assert_eq!(list[list.len() - 2..], ["custom-extended-0-400", "noto-sans-sc-400"]);
     }
 }

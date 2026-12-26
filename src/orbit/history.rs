@@ -794,7 +794,7 @@ mod tests {
     #[test]
     fn a_companion_comment_and_its_request_stay_out_of_reopened_conversations() {
         use crate::orbit::companion::build_instruction;
-        let ask = serde_json::json!(format!("{}\n\nFix it", build_instruction("Pip", "shy.")));
+        let ask = serde_json::json!(format!("{}\n\nFix it", build_instruction("Pip", "shy.", "")));
         let reply = serde_json::json!("Fixed.\n\n<pet-comment>Phew!</pet-comment>");
         let claude = format!(
             r#"{{"type":"user","message":{{"role":"user","content":{ask}}}}}

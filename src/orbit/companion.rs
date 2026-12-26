@@ -35,11 +35,19 @@ pub fn is_waiting() -> bool {
 
 /// The wire instruction. The `[Acrux runtime]` prefix and the single paragraph are what
 /// [`super::title::strip_injected_instruction`] removes from histories.
-pub fn build_instruction(name: &str, character: &str) -> String {
+/// `language` is whatever the user typed ("Polish", "pirate English"); blank follows the
+/// conversation.
+pub fn build_instruction(name: &str, character: &str, language: &str) -> String {
+    let language = one_line(language).replace(['<', '>'], "");
+    let language = if language.is_empty() {
+        "the user's language".to_owned()
+    } else {
+        format!("this language, whatever the conversation uses: {language}")
+    };
     let name = one_line(name).replace(['<', '>'], "");
     let character = one_line(character);
     format!(
-        "[Acrux runtime] {name}, the user's small star companion in Acrux, may say something this time. Once your entire reply is finished, add one last line of its own: {OPEN_TAG}...{CLOSE_TAG} with one short sentence (at most 100 characters, plain text) in {name}'s voice and the user's language, specific to what you just worked on. Acrux shows it in a speech bubble outside the chat. Don't mention it, don't let it change your work or reply, never put secrets or private data in it, and leave it out if the reply has to follow an exact format. Let the character below show in the tone, without naming its traits, quirks or mood. {name}'s character: {character}"
+        "[Acrux runtime] {name}, the user's small star companion in Acrux, may say something this time. Once your entire reply is finished, add one last line of its own: {OPEN_TAG}...{CLOSE_TAG} with one short sentence (at most 100 characters, plain text) in {name}'s voice, specific to what you just worked on, written in {language}. Acrux shows it in a speech bubble outside the chat. Don't mention it, don't let it change your work or reply, never put secrets or private data in it, and leave it out if the reply has to follow an exact format. Let the character below show in the tone, without naming its traits, quirks or mood. {name}'s character: {character}"
     )
 }
 
@@ -189,7 +197,8 @@ mod tests {
 
     #[test]
     fn the_instruction_disappears_from_histories() {
-        let wire = format!("{}\n\nHello", build_instruction("P\n\nip<", "Curious.\n\nShy."));
+        let wire = format!("{}\n\nHello", build_instruction("P\n\nip<", "Curious.\n\nShy.", " Pol\n\nish "));
+        assert!(wire.contains(": Pol ish."));
         assert_eq!(super::super::title::strip_injected_instruction(&wire), "Hello");
     }
 }

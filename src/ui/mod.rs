@@ -21,6 +21,7 @@ pub mod file_manager;
 pub mod file_sidebar;
 pub mod files;
 pub mod font_sets;
+pub mod flags;
 pub mod fonts;
 pub mod fx;
 pub mod git;

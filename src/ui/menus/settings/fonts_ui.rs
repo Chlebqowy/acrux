@@ -21,16 +21,18 @@ enum Slot {
     Sans,
     Display,
     Mono,
+    Extended,
 }
 
 impl Slot {
-    const ALL: [Self; 3] = [Self::Sans, Self::Display, Self::Mono];
+    const ALL: [Self; 4] = [Self::Sans, Self::Display, Self::Mono, Self::Extended];
 
     fn label(self) -> &'static str {
         match self {
             Self::Sans => "Body",
             Self::Display => "Headings",
             Self::Mono => "Code",
+            Self::Extended => "Extended characters",
         }
     }
 }
@@ -216,8 +218,10 @@ fn custom_set_editor(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> (bool, bool)
         let (fc1, pc1) = font_slot_row(ui, "Body (UI & chat)", &mut set.sans, "Bundled Inter (or font name / .ttf path)", t);
         let (fc2, pc2) = font_slot_row(ui, "Headings (titles)", &mut set.display, "Follows Body (or Space Grotesk)", t);
         let (fc3, pc3) = font_slot_row(ui, "Code (mono & paths)", &mut set.mono, "Bundled JetBrains Mono", t);
-        font_changed |= fc1 || fc2 || fc3;
-        prefs_changed |= pc1 || pc2 || pc3;
+        let (fc4, pc4) = font_slot_row(ui, "Extended characters", &mut set.extended, "Bundled Noto Sans SC", t);
+        hint(ui, "Used for characters the fonts above don't include.", t);
+        font_changed |= fc1 || fc2 || fc3 || fc4;
+        prefs_changed |= pc1 || pc2 || pc3 || pc4;
 
         ui.add_space(4.0);
         row(ui, |ui| {
@@ -268,6 +272,7 @@ fn custom_set_editor(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> (bool, bool)
                     Slot::Sans => &mut set.sans,
                     Slot::Display => &mut set.display,
                     Slot::Mono => &mut set.mono,
+                    Slot::Extended => &mut set.extended,
                 };
                 row(ui, |ui| {
                     for fam in shown {
