@@ -3,8 +3,11 @@ use super::{Fx, Pet};
 use crate::ui::style::Tokens;
 use egui::{Pos2, Rect, Shape, Stroke, Ui, vec2};
 
+const SCALE: f32 = 2.;
+pub(super) const SIZE: f32 = 80. * SCALE;
+
 pub(crate) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect) {
-    if area.width() < 80. || area.height() < 80. || !ui.is_rect_visible(area) {
+    if area.width() < SIZE || area.height() < SIZE || !ui.is_rect_visible(area) {
         return;
     }
     let fx = Fx::of(ui.ctx());
@@ -12,31 +15,32 @@ pub(crate) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect) {
     let [energy, curiosity, confidence, playfulness, ..] =
         pet.scores.map(|n| n.min(100) as f32 / 100.);
     let phase = time * (1. + energy * 1.8);
-    let center = area.right_bottom() - vec2(40., 40.);
+    let center = area.center();
+    let offset = |x, y| vec2(x, y) * SCALE;
     let c =
-        center + vec2((phase * 0.55).sin() * playfulness * 3., phase.sin() * (2. + energy * 2.));
+        center + offset((phase * 0.55).sin() * playfulness * 3., phase.sin() * (2. + energy * 2.));
     let p = ui.painter_at(area);
     if ui.input(|i| i.focused && i.viewport().minimized != Some(true)) {
         fx.animate(ui.ctx());
     }
     for i in 0..10 {
-        p.circle_filled(c, 19. + i as f32 * 1.6, t.accent.gamma_multiply(0.035));
+        p.circle_filled(c, (19. + i as f32 * 1.6) * SCALE, t.accent.gamma_multiply(0.035));
     }
     for i in 0..5 {
         let theta = phase * 0.4 + i as f32 * 2.51;
-        let q = c + vec2(theta.cos() * 27., theta.sin() * 24.);
+        let q = c + offset(theta.cos() * 27., theta.sin() * 24.);
         let r = 1.8 + theta.sin();
-        p.line_segment([q - vec2(r, 0.), q + vec2(r, 0.)], Stroke::new(1., t.accent));
-        p.line_segment([q - vec2(0., r), q + vec2(0., r)], Stroke::new(1., t.accent));
+        p.line_segment([q - offset(r, 0.), q + offset(r, 0.)], Stroke::new(SCALE, t.accent));
+        p.line_segment([q - offset(0., r), q + offset(0., r)], Stroke::new(SCALE, t.accent));
     }
     // A triangle fan preserves the concave valleys between the five points.
     let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(c - vec2(0., 5.), t.text);
+    mesh.colored_vertex(c - offset(0., 5.), t.text);
     for i in 0..=80u32 {
         let tilt = 0.15 * playfulness * (phase * 0.7).sin();
         let angle = i as f32 * std::f32::consts::TAU / 80.;
         let r = 18. + 5.5 * (angle * 5.).cos();
-        mesh.colored_vertex(c + vec2((angle + tilt).sin(), -(angle + tilt).cos()) * r, t.accent);
+        mesh.colored_vertex(c + offset((angle + tilt).sin(), -(angle + tilt).cos()) * r, t.accent);
         if i > 0 {
             mesh.add_triangle(0, i, i + 1);
         }
@@ -44,33 +48,36 @@ pub(crate) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect) {
     p.add(Shape::mesh(mesh));
 
     // Brief glances and a soft blink instead of tracking the pointer.
-    let look = vec2((time * (0.6 + curiosity)).sin().powi(5) * 2., (phase * 0.5).sin() * 0.7);
+    let look = offset((time * (0.6 + curiosity)).sin().powi(5) * 2., (phase * 0.5).sin() * 0.7);
     let interval = 5.5 - 1.6 * energy;
     let openness = ((time % interval - interval + 0.3).abs() * 9.).min(1.);
     let h = 0.55 + openness * (2.2 + confidence);
     for side in [-1., 1.] {
-        let eye: Pos2 = c + look + vec2(side * 5.7, 1.);
-        p.add(Shape::ellipse_filled(eye, vec2(2., h), t.bg));
+        let eye: Pos2 = c + look + offset(side * 5.7, 1.);
+        p.add(Shape::ellipse_filled(eye, offset(2., h), t.bg));
         if h > 2. {
-            p.circle_filled(eye - vec2(0.55, 1.), 0.78, t.text);
+            p.circle_filled(eye - offset(0.55, 1.), 0.78 * SCALE, t.text);
         }
         p.add(Shape::ellipse_filled(
-            c + vec2(side * 9., 4.),
-            vec2(2., 1.),
+            c + offset(side * 9., 4.),
+            offset(2., 1.),
             t.text.gamma_multiply(0.45),
         ));
     }
-    let mouth = c + look * 0.5 + vec2(0., 4.);
+    let mouth = c + look * 0.5 + offset(0., 4.);
     p.add(Shape::line(
-        vec![mouth - vec2(1.7, 0.), mouth + vec2(0., 1.1), mouth + vec2(1.7, 0.)],
-        Stroke::new(1.2, t.bg),
+        vec![mouth - offset(1.7, 0.), mouth + offset(0., 1.1), mouth + offset(1.7, 0.)],
+        Stroke::new(1.2 * SCALE, t.bg),
     ));
 }
 
 /// Yield the corner to transcript content without changing scroll position or wrapping.
 pub(crate) fn in_chat(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect) {
-    let slot = Rect::from_center_size(area.right_bottom() - vec2(40., 40.), vec2(80., 80.));
-    let footprint = slot.shrink(10.);
+    let slot = Rect::from_center_size(
+        area.right_bottom() - egui::Vec2::splat(SIZE / 2.),
+        egui::Vec2::splat(SIZE),
+    );
+    let footprint = slot.shrink(10. * SCALE);
     if !area.contains_rect(slot)
         || crate::ui::mode::guide_cards(ui.ctx()).iter().any(|g| g.intersects(footprint))
     {

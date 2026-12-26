@@ -138,13 +138,18 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                             "One companion across all tabs",
                             &t,
                         );
-                        let (portrait, _) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 80.), Sense::hover());
+                        let (portrait, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), paint::SIZE),
+                            Sense::hover(),
+                        );
                         paint::draw(
                             ui,
                             b,
                             &t,
-                            Rect::from_center_size(portrait.center(), vec2(80., 80.)),
+                            Rect::from_center_size(
+                                portrait.center(),
+                                egui::Vec2::splat(paint::SIZE),
+                            ),
                         );
                         kit::input(ui, "pet-name", &mut b.name, "Name", kit::Input::Text, &t);
                         b.name = b.name.chars().take(24).collect();
