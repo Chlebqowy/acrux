@@ -1,4 +1,5 @@
 //! Global star spirit. Profile uses the Orbit seasonal modal layout via snow_modal.
+pub(crate) mod paint;
 use egui::{Context, Id, Rect, Sense, UiBuilder, vec2};
 
 use crate::ui::Acrux;
@@ -136,6 +137,14 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                             "Star spirit",
                             "One companion across all tabs",
                             &t,
+                        );
+                        let (portrait, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 80.), Sense::hover());
+                        paint::draw(
+                            ui,
+                            b,
+                            &t,
+                            Rect::from_center_size(portrait.center(), vec2(80., 80.)),
                         );
                         kit::input(ui, "pet-name", &mut b.name, "Name", kit::Input::Text, &t);
                         b.name = b.name.chars().take(24).collect();

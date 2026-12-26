@@ -801,3 +801,4 @@ home with no forwarded ports, holding the same interlock. A Claude session
 requested inside a phone host already runs inside that sandbox. The isolation
 applies to hosts started by Acrux, not independent processes on the computer.
 The global /pet command opens ui/pet.rs. Prefs stores one randomly rolled star spirit across tabs. Species biases new rolls toward curiosity and optimism for star spirits. Existing scores are retained.
+The profile and chat share the vector renderer in src/ui/pet/paint.rs. It uses the effects clock for idle motion, holds a still pose in Fast mode, and skips the chat corner when menus, approvals, guide cards or transcript text and controls occupy it.
