@@ -800,3 +800,4 @@ Claude Remote Control launched from Linux Settings runs in the same isolated
 home with no forwarded ports, holding the same interlock. A Claude session
 requested inside a phone host already runs inside that sandbox. The isolation
 applies to hosts started by Acrux, not independent processes on the computer.
+The global /buddy command opens ui/buddy.rs. Prefs stores one randomly rolled star spirit across tabs.

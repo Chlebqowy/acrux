@@ -1,0 +1,144 @@
+//! Global star spirit. Profile uses the Orbit seasonal modal layout via snow_modal.
+use egui::{Context, Id, Rect, Sense, UiBuilder, vec2};
+
+use crate::ui::Acrux;
+use crate::ui::fx::{self, Env, Floating, Fx};
+use crate::ui::icons::Icon;
+use crate::ui::menus::settings::kit;
+
+use crate::ui::tool::{Category, tone};
+use crate::ui::widgets::Btn;
+
+const MODAL_W: f32 = 380.0;
+const MODAL_PAD: f32 = 16.0;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Buddy {
+    name: String,
+    scores: [u8; 8],
+    quirks: [u8; 2],
+    visible: bool,
+}
+const QUIRKS: [&str; 6] = [
+    "Chases terminal cursors",
+    "Celebrates green builds",
+    "Distrusts regexes",
+    "Naps during compilation",
+    "Loves deleting code",
+    "Fears merge conflicts",
+];
+impl Buddy {
+    fn roll(mut bytes: [u8; 11]) -> Self {
+        let name = ["Pip", "Vesper", "Nova", "Io", "Mira", "Sol"][bytes[8] as usize % 6].into();
+        let a = bytes[9] % 6;
+        let b = (a + 1 + bytes[10] % 5) % 6;
+        for n in &mut bytes[..8] {
+            *n = (*n as u16 * 100 / 255) as u8;
+        }
+        Self { name, scores: bytes[..8].try_into().unwrap(), quirks: [a, b], visible: true }
+    }
+    fn personality(&self) -> String {
+        let traits = [
+            ("Sleepy", "Energetic"),
+            ("Reserved", "Curious"),
+            ("Shy", "Bold"),
+            ("Serious", "Playful"),
+            ("Restless", "Patient"),
+            ("Sceptical", "Optimistic"),
+            ("Quiet", "Talkative"),
+            ("Independent", "Cuddly"),
+        ];
+        let mut parts = Vec::new();
+        for ((lo, hi), v) in traits.into_iter().zip(self.scores) {
+            let v = v.min(100);
+            parts.push(if v < 50 { format!("{lo} {}", 100 - v) } else { format!("{hi} {v}") });
+        }
+        parts.join(" · ")
+    }
+    fn habits(&self) -> String {
+        self.quirks.map(|i| QUIRKS[i as usize % 6]).join(". ")
+    }
+}
+pub(super) fn open(a: &mut Acrux) {
+    if a.prefs.buddy.is_none() {
+        let mut seed = [0; 11];
+        if getrandom::fill(&mut seed).is_err() {
+            return;
+        }
+        a.prefs.buddy = Some(Buddy::roll(seed));
+        a.prefs.save();
+    }
+    a.menus.buddy_open = true;
+}
+pub fn profile(ctx: &Context, acrux: &mut Acrux) {
+    if !acrux.menus.buddy_open {
+        return;
+    }
+    let Some(b) = acrux.prefs.buddy.as_mut() else { return };
+    let t = acrux.tokens.clone();
+    let env = Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::of(ctx) };
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 28.0).min(MODAL_W);
+    let h_mem = Id::unique("acrux-buddy-modal-height");
+    let prev_h: Option<f32> = ctx.data(|d| d.get_temp(h_mem));
+
+    let mut done = false;
+    let modal = egui::Modal::new(Id::unique("acrux-buddy-season-modal"))
+        .backdrop_color(t.fx.scrim)
+        .frame(egui::Frame::NONE)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            let top_left = ui.cursor().min;
+            if let Some(h) = prev_h {
+                let rect = Rect::from_min_size(top_left, vec2(width, h));
+                fx::floating(ui.painter(), rect, Floating::WorkspacePopover, &env);
+            }
+            let inner = Rect::from_min_size(
+                top_left + vec2(MODAL_PAD, MODAL_PAD),
+                vec2(width - MODAL_PAD * 2.0, 10_000.0),
+            );
+            let body_ui = ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+                ui.set_width(inner.width());
+                ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+
+                egui::ScrollArea::vertical().max_height((screen.height() - 80.).max(60.)).show(
+                    ui,
+                    |ui| {
+                        kit::section_head(
+                            ui,
+                            tone(Category::Web, &t).0,
+                            Icon::Spark,
+                            "Star spirit",
+                            "One companion across all tabs",
+                            &t,
+                        );
+                        kit::input(ui, "buddy-name", &mut b.name, "Name", kit::Input::Text, &t);
+                        b.name = b.name.chars().take(24).collect();
+                        kit::hint(ui, &b.personality(), &t);
+                        kit::hint(ui, &b.habits(), &t);
+                        kit::checkbox(ui, &mut b.visible, "Show buddy", &t);
+                        done = kit::button(ui, Btn::Primary, None, "Done", true, &t);
+                    },
+                );
+            });
+            let total_h = body_ui.response.rect.height() + MODAL_PAD * 2.0;
+            ctx.data_mut(|d| d.insert_temp(h_mem, total_h));
+            ui.allocate_exact_size(vec2(width, total_h), Sense::hover());
+        });
+
+    if done || modal.should_close() {
+        if b.name.trim().is_empty() {
+            b.name = "Pip".into();
+        }
+        acrux.menus.buddy_open = false;
+        acrux.prefs.save();
+    }
+}
+#[test]
+fn random_profile_roundtrip() {
+    for byte in 0..=255 {
+        let b = Buddy::roll([byte; 11]);
+        assert_ne!(b.quirks[0], b.quirks[1]);
+        assert_eq!(b, toml::from_str(&toml::to_string(&b).unwrap()).unwrap());
+    }
+}
