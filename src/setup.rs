@@ -261,7 +261,7 @@ impl RenderPass for SkyPass {
         self.shell.with_loaded(|acrux| app_tab::preserve_cursor(&ctx, &acrux.tabs));
         crate::ui::file_drag::ghost(&ctx);
         self.shell.with_loaded(|acrux| crate::ui::snow_modal::overlay(&ctx, acrux));
-        self.shell.with_loaded(|acrux| crate::ui::buddy::profile(&ctx, acrux));
+        self.shell.with_loaded(|acrux| crate::ui::pet::profile(&ctx, acrux));
         self.shell.with_loaded(|acrux| crate::ui::voice::settings::overlay(&ctx, acrux));
     }
 }

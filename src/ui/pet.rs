@@ -13,11 +13,31 @@ const MODAL_W: f32 = 380.0;
 const MODAL_PAD: f32 = 16.0;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Buddy {
+pub struct Pet {
     name: String,
     scores: [u8; 8],
     quirks: [u8; 2],
-    visible: bool,
+    #[serde(default)]
+    species: Species,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Species {
+    #[default]
+    StarSpirit,
+}
+impl Species {
+    fn scores(self, seed: [u8; 8]) -> [u8; 8] {
+        let mut scores = seed.map(|n| (u32::from(n) * 100 / 255) as u8);
+        // Curve the distribution without ruling out either extreme.
+        let affinities = match self {
+            Self::StarSpirit => [1, 5],
+        }; // curiosity, optimism
+        for index in affinities {
+            let x = u32::from(seed[index]);
+            scores[index] = ((x * 100 + x * (255 - x) * 75 / 255) / 255) as u8;
+        }
+        scores
+    }
 }
 const QUIRKS: [&str; 6] = [
     "Chases terminal cursors",
@@ -27,15 +47,18 @@ const QUIRKS: [&str; 6] = [
     "Loves deleting code",
     "Fears merge conflicts",
 ];
-impl Buddy {
-    fn roll(mut bytes: [u8; 11]) -> Self {
+impl Pet {
+    fn roll(bytes: [u8; 11]) -> Self {
         let name = ["Pip", "Vesper", "Nova", "Io", "Mira", "Sol"][bytes[8] as usize % 6].into();
         let a = bytes[9] % 6;
         let b = (a + 1 + bytes[10] % 5) % 6;
-        for n in &mut bytes[..8] {
-            *n = (*n as u16 * 100 / 255) as u8;
+        let species = Species::StarSpirit;
+        Self {
+            name,
+            scores: species.scores(bytes[..8].try_into().unwrap()),
+            quirks: [a, b],
+            species,
         }
-        Self { name, scores: bytes[..8].try_into().unwrap(), quirks: [a, b], visible: true }
     }
     fn personality(&self) -> String {
         let traits = [
@@ -60,30 +83,30 @@ impl Buddy {
     }
 }
 pub(super) fn open(a: &mut Acrux) {
-    if a.prefs.buddy.is_none() {
+    if a.prefs.pet.is_none() {
         let mut seed = [0; 11];
         if getrandom::fill(&mut seed).is_err() {
             return;
         }
-        a.prefs.buddy = Some(Buddy::roll(seed));
+        a.prefs.pet = Some(Pet::roll(seed));
         a.prefs.save();
     }
-    a.menus.buddy_open = true;
+    a.menus.pet_open = true;
 }
 pub fn profile(ctx: &Context, acrux: &mut Acrux) {
-    if !acrux.menus.buddy_open {
+    if !acrux.menus.pet_open {
         return;
     }
-    let Some(b) = acrux.prefs.buddy.as_mut() else { return };
+    let Some(b) = acrux.prefs.pet.as_mut() else { return };
     let t = acrux.tokens.clone();
     let env = Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::of(ctx) };
     let screen = ctx.content_rect();
     let width = (screen.width() - 28.0).min(MODAL_W);
-    let h_mem = Id::unique("acrux-buddy-modal-height");
+    let h_mem = Id::unique("acrux-pet-modal-height");
     let prev_h: Option<f32> = ctx.data(|d| d.get_temp(h_mem));
 
     let mut done = false;
-    let modal = egui::Modal::new(Id::unique("acrux-buddy-season-modal"))
+    let modal = egui::Modal::new(Id::unique("acrux-pet-modal"))
         .backdrop_color(t.fx.scrim)
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
@@ -97,7 +120,9 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                 top_left + vec2(MODAL_PAD, MODAL_PAD),
                 vec2(width - MODAL_PAD * 2.0, 10_000.0),
             );
-            let body_ui = ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+            let mut body_ui = ui.new_child(UiBuilder::new().max_rect(inner));
+            {
+                let ui = &mut body_ui;
                 ui.set_width(inner.width());
                 ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
 
@@ -112,16 +137,16 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                             "One companion across all tabs",
                             &t,
                         );
-                        kit::input(ui, "buddy-name", &mut b.name, "Name", kit::Input::Text, &t);
+                        kit::input(ui, "pet-name", &mut b.name, "Name", kit::Input::Text, &t);
                         b.name = b.name.chars().take(24).collect();
                         kit::hint(ui, &b.personality(), &t);
                         kit::hint(ui, &b.habits(), &t);
-                        kit::checkbox(ui, &mut b.visible, "Show buddy", &t);
+
                         done = kit::button(ui, Btn::Primary, None, "Done", true, &t);
                     },
                 );
-            });
-            let total_h = body_ui.response.rect.height() + MODAL_PAD * 2.0;
+            }
+            let total_h = body_ui.min_rect().height() + MODAL_PAD * 2.0;
             ctx.data_mut(|d| d.insert_temp(h_mem, total_h));
             ui.allocate_exact_size(vec2(width, total_h), Sense::hover());
         });
@@ -130,15 +155,23 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
         if b.name.trim().is_empty() {
             b.name = "Pip".into();
         }
-        acrux.menus.buddy_open = false;
+        acrux.menus.pet_open = false;
         acrux.prefs.save();
     }
 }
 #[test]
 fn random_profile_roundtrip() {
     for byte in 0..=255 {
-        let b = Buddy::roll([byte; 11]);
+        let b = Pet::roll([byte; 11]);
         assert_ne!(b.quirks[0], b.quirks[1]);
         assert_eq!(b, toml::from_str(&toml::to_string(&b).unwrap()).unwrap());
     }
+}
+
+#[test]
+fn affinity_preserves_range_and_other_traits() {
+    let scores = |n| Species::StarSpirit.scores([n; 8]);
+    assert_eq!(scores(0), [0; 8]);
+    assert_eq!(scores(255), [100; 8]);
+    assert_eq!(scores(128), [50, 68, 50, 50, 50, 68, 50, 50]);
 }

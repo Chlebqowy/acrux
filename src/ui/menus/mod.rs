@@ -52,7 +52,7 @@ pub(super) const MENU_MAX_W: f32 = 480.0;
 /// What the menus remember between frames. Which modal is open is `Acrux::overlay`.
 #[derive(Debug, Default)]
 pub struct MenuState {
-    pub(super) buddy_open: bool,
+    pub(super) pet_open: bool,
     pub tab: SettingsTab,
     /// Keyboard row of the slash menu, and the draft it belongs to.
     slash_index: usize,

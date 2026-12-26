@@ -8,7 +8,8 @@ pub use crate::orbit::remote::peers::Peer;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    pub buddy: Option<super::buddy::Buddy>,
+    #[serde(alias = "buddy")]
+    pub pet: Option<super::pet::Pet>,
     /// Set by [`Prefs::demo`]; never stored.
     #[serde(skip)]
     pub ephemeral: bool,
@@ -135,7 +136,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             ephemeral: false,
-            buddy: None,
+            pet: None,
             per_agent_colors: true,
             app_icon: Default::default(),
             copy_on_select: true,

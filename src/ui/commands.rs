@@ -60,7 +60,7 @@ pub enum Run {
     /// The sidebar's quick commands list, by keyboard.
     QuickCommands,
     Theme(i32),
-    Buddy,
+    Pet,
     /// Grows the sidebar's session list by this share (negative: the command list).
     Split(f32),
     Usage,
@@ -260,7 +260,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Test the project", "/task test", "alt+shift+t", Run::Task(Slot::Test)),
     cmd(GLOBAL, "Profile the project", "/task profile", "", Run::Task(Slot::Profile)),
     cmd(GLOBAL, "Debug the project", "/task debug", "", Run::Task(Slot::Debug)),
-    cmd(GLOBAL, "Star spirit", "/buddy", "", Run::Buddy),
+    cmd(GLOBAL, "Star spirit", "/pet", "", Run::Pet),
     cmd(GLOBAL, "Next theme", "/theme", "ctrl+t", Run::Theme(1)),
     cmd(GLOBAL, "Previous theme", "/theme prev", "ctrl+shift+t", Run::Theme(-1)),
     cmd(GLOBAL, "Usage", "/usage", "f3", Run::Usage),
@@ -991,7 +991,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             leave_text(acrux);
             inspector::focus(acrux);
         }
-        Run::Buddy => super::buddy::open(acrux),
+        Run::Pet => super::pet::open(acrux),
         Run::Theme(step) => acrux.cycle_theme(step),
         Run::Split(by) => {
             let split = (acrux.prefs.sidebar_split + by).clamp(0.15, 0.85);
