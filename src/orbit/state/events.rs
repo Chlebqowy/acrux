@@ -1,6 +1,9 @@
 //! Apply worker events to the tab, including peer history and permission state.
 use super::*;
 
+/// The note a turn the user stopped leaves as the last item.
+pub(crate) const TURN_CANCELLED: &str = "Turn cancelled.";
+
 impl AppState {
     pub fn handle_acp_event(&mut self, ev: AcpEvent) {
         match ev {
@@ -246,7 +249,7 @@ impl AppState {
                 }
                 if stop_reason == "cancelled" {
                     self.items.push(StreamItem::SystemNote {
-                        text: "Turn cancelled.".to_string(),
+                        text: TURN_CANCELLED.to_string(),
                         is_error: false,
                     });
                 }

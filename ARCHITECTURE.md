@@ -801,4 +801,6 @@ home with no forwarded ports, holding the same interlock. A Claude session
 requested inside a phone host already runs inside that sandbox. The isolation
 applies to hosts started by Acrux, not independent processes on the computer.
 The global /pet command opens ui/pet.rs. Prefs stores one randomly rolled star spirit across tabs. Species biases new rolls toward curiosity and optimism for star spirits. Existing scores are retained.
-The profile and chat share the vector renderer in src/ui/pet/paint.rs. It uses the effects clock for idle motion, holds a still pose in Fast mode, and skips the chat corner when menus, approvals, guide cards or transcript text and controls occupy it.
+The profile and chat share the vector renderer in src/ui/pet/paint.rs. It uses the effects clock for idle motion and holds a still pose in Fast mode, where moods still change its expression.
+src/ui/pet/live.rs decides its mood once per frame from every agent tab (working, waiting for an answer, finished, failed), typing, petting and input silence. This is local and session-only, and sends nothing to an agent. Turns the user stopped are neutral. Its two motion clocks are integrated so that mood changes don't make it jump.
+src/ui/pet/chat.rs places it in the conversation. It can be dragged; `Pet::place` keeps the spot as a fraction of the free area. It moves to the corner when transcript text, controls or guide cards reach its spot, and hides when the corner is taken too, or while menus or approvals are open. A click opens the profile, which has the Pet button.

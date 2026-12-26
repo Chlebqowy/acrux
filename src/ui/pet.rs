@@ -1,5 +1,7 @@
 //! Global star spirit. Profile uses the Orbit seasonal modal layout via snow_modal.
-pub(crate) mod paint;
+pub(crate) mod chat;
+pub(crate) mod live;
+mod paint;
 use egui::{Context, Id, Rect, Sense, UiBuilder, vec2};
 
 use crate::ui::Acrux;
@@ -20,6 +22,9 @@ pub struct Pet {
     quirks: [u8; 2],
     #[serde(default)]
     species: Species,
+    /// Where the user put it in the conversation, 0..1 of the room it has; unset = the corner.
+    #[serde(default)]
+    place: Option<[f32; 2]>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Species {
@@ -59,6 +64,7 @@ impl Pet {
             scores: species.scores(bytes[..8].try_into().unwrap()),
             quirks: [a, b],
             species,
+            place: None,
         }
     }
     fn personality(&self) -> String {
@@ -99,6 +105,7 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
         return;
     }
     let Some(b) = acrux.prefs.pet.as_mut() else { return };
+    let live = &mut acrux.menus.spirit;
     let t = acrux.tokens.clone();
     let env = Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::of(ctx) };
     let screen = ctx.content_rect();
@@ -142,6 +149,7 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                             vec2(ui.available_width(), paint::SIZE),
                             Sense::hover(),
                         );
+                        let pointer = ui.input(|i| i.pointer.hover_pos());
                         paint::draw(
                             ui,
                             b,
@@ -150,13 +158,20 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                                 portrait.center(),
                                 egui::Vec2::splat(paint::SIZE),
                             ),
+                            &live.pose(b, portrait.center(), pointer),
                         );
                         kit::input(ui, "pet-name", &mut b.name, "Name", kit::Input::Text, &t);
                         b.name = b.name.chars().take(24).collect();
+                        kit::hint(ui, live.feeling(), &t);
                         kit::hint(ui, &b.personality(), &t);
                         kit::hint(ui, &b.habits(), &t);
 
-                        done = kit::button(ui, Btn::Primary, None, "Done", true, &t);
+                        ui.horizontal(|ui| {
+                            done = kit::button(ui, Btn::Primary, None, "Done", true, &t);
+                            if kit::button(ui, Btn::Ghost, None, "Pet", true, &t) {
+                                live.pet(b);
+                            }
+                        });
                     },
                 );
             }

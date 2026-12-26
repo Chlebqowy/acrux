@@ -53,6 +53,7 @@ pub(super) const MENU_MAX_W: f32 = 480.0;
 #[derive(Debug, Default)]
 pub struct MenuState {
     pub(super) pet_open: bool,
+    pub(super) spirit: super::pet::live::Live,
     pub tab: SettingsTab,
     /// Keyboard row of the slash menu, and the draft it belongs to.
     slash_index: usize,
@@ -442,12 +443,21 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
         acrux.menus.last_list = requested;
     }
     let p = presence(&ctx, egui::Id::unique("acrux-menu-presence"), open, Motion::Float);
+    if let Some(pet) = acrux.prefs.pet.as_ref() {
+        acrux.menus.spirit.observe(&ctx, pet, &acrux.tabs, acrux.focused_index());
+    }
     if !p.mounted && !acrux.menus.pet_open && acrux.overlay == Overlay::None
         && state.pending_permission.is_none() && composer_top < area.bottom()
-        && let Some(pet) = acrux.prefs.pet.as_ref()
+        && let Some(pet) = acrux.prefs.pet.as_mut()
     {
         let stage = Rect::from_min_max(area.min, egui::pos2(area.right(), composer_top));
-        super::pet::paint::in_chat(ui, pet, &t, stage);
+        let out = super::pet::chat::show(ui, pet, &mut acrux.menus.spirit, &t, stage);
+        if out.moved {
+            acrux.prefs.save();
+        }
+        if out.clicked {
+            super::pet::open(acrux);
+        }
     }
     if p.mounted
         && let Some(menu) = acrux.menus.last_list.clone()
