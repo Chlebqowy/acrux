@@ -250,7 +250,8 @@ impl Live {
             self.asking = false;
             self.ask_after = self.time + cooldown(pet);
         }
-        if !pet.comments {
+        // Hidden, nobody would see a comment.
+        if !pet.comments || pet.hidden {
             self.withdraw();
         } else if !self.asking && self.time >= self.ask_after {
             let character = format!("{} {}.", pet.character(), self.feeling());
@@ -433,7 +434,10 @@ mod tests {
         l.time += 2.;
         l.ask(&pet);
         assert!(companion::is_waiting());
-        pet.comments = false;
+        pet.hidden = true;
+        l.ask(&pet);
+        assert!(!companion::is_waiting());
+        (pet.hidden, pet.comments) = (false, false);
         l.ask(&pet);
         assert!(!companion::is_waiting());
     }

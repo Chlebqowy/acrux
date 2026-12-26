@@ -75,26 +75,41 @@ pub(super) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect, pose: &Pose) {
         c + offset(q.x * cos - q.y * sin, q.x * sin + q.y * cos)
     };
 
+    // A lit body with a dark face in every theme: light themes have dark text and accents.
+    let (light, ink) =
+        if luminance(t.text) > luminance(t.bg) { (t.text, t.bg) } else { (t.bg, t.text) };
+    let day = light == t.bg;
+    let rim = if day { vivid(t.accent) } else { t.accent };
+
     let glow = 0.035 * (1. + 0.35 * pose.spirits - 0.4 * pose.droop);
     for i in 0..10 {
-        p.circle_filled(c, (19. + i as f32 * 1.6) * SCALE, t.accent.gamma_multiply(glow));
+        p.circle_filled(c, (19. + i as f32 * 1.6) * SCALE, rim.gamma_multiply(glow));
     }
     for i in 0..5 {
         let theta = orbit * 0.4 + i as f32 * 2.51;
-        spark(&p, c + offset(theta.cos() * 27., theta.sin() * 24.), 1.8 + theta.sin(), t.accent);
+        spark(&p, c + offset(theta.cos() * 27., theta.sin() * 24.), 1.8 + theta.sin(), rim);
     }
     // A triangle fan preserves the concave valleys between the five points.
     let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(at(0., -5.), t.text);
+    mesh.colored_vertex(at(0., -5.), light);
     for i in 0..=80u32 {
         let angle = i as f32 * TAU / 80.;
         let r = 18. + 5.5 * (angle * 5.).cos();
-        mesh.colored_vertex(at(angle.sin() * r, -angle.cos() * r), t.accent);
+        mesh.colored_vertex(at(angle.sin() * r, -angle.cos() * r), rim);
         if i > 0 {
             mesh.add_triangle(0, i, i + 1);
         }
     }
     p.add(Shape::mesh(mesh));
+    if day {
+        // A bright body needs an edge on a bright sky.
+        let edge = (0..80).map(|i| {
+            let angle = i as f32 * TAU / 80.;
+            let r = 18. + 5.5 * (angle * 5.).cos();
+            at(angle.sin() * r, -angle.cos() * r)
+        });
+        p.add(Shape::closed_line(edge.collect(), Stroke::new(0.6 * SCALE, t.accent)));
+    }
 
     // Glances around unless something has its attention.
     let look = pose.look.map_or_else(
@@ -107,7 +122,7 @@ pub(super) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect, pose: &Pose) {
     let sneezing = matches!(pose.antic, Some((Antic::Sneeze, x)) if x > 0.2 && x < 0.7);
     let wide = if matches!(mood, Mood::Waiting | Mood::Held) { 0.8 } else { 0. };
     let h = 0.55 + blink * (2.2 + confidence + wide) * (1. - 0.45 * pose.droop);
-    let line = Stroke::new(1.2 * SCALE, t.bg);
+    let line = Stroke::new(1.2 * SCALE, ink);
     for side in [-1., 1.] {
         let (x, y) = (look.x + side * 5.7, look.y + 1.);
         match mood {
@@ -117,9 +132,9 @@ pub(super) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect, pose: &Pose) {
             _ if sneezing => curve(&p, &at, (x, y), 2.2, -0.6, line),
             _ => {
                 let eye = at(x, y);
-                p.add(Shape::ellipse_filled(eye, offset(2., h), t.bg));
+                p.add(Shape::ellipse_filled(eye, offset(2., h), ink));
                 if h > 2. {
-                    p.circle_filled(eye - offset(0.55, 1.), 0.78 * SCALE, t.text);
+                    p.circle_filled(eye - offset(0.55, 1.), 0.78 * SCALE, light);
                 }
             }
         }
@@ -127,13 +142,13 @@ pub(super) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect, pose: &Pose) {
         p.add(Shape::ellipse_filled(
             at(side * 9., 4.),
             offset(2., 1.),
-            t.text.gamma_multiply(blush),
+            light.gamma_multiply(blush),
         ));
     }
     let (mx, my) = (look.x * 0.5, look.y * 0.5 + 4.);
     match mood {
         Mood::Held => {
-            p.circle_filled(at(mx, my + 1.), 1.3 * SCALE, t.bg);
+            p.circle_filled(at(mx, my + 1.), 1.3 * SCALE, ink);
         }
         Mood::Sad => curve(&p, &at, (mx, my + 1.2), 1.7, -1.1, line),
         Mood::Happy | Mood::Petted => curve(&p, &at, (mx, my), 2.2, 1.8, line),
@@ -145,7 +160,7 @@ pub(super) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect, pose: &Pose) {
             for i in 0..3 {
                 let x = if fx.full() { (progress * 2. + i as f32 / 3.).fract() } else { 0.5 };
                 let q = c + offset((i as f32 - 1.) * 13. + (x * 6.).sin() * 2., -18. - x * 14.);
-                heart(&p, q, 2.6 * SCALE, t.accent.gamma_multiply((x * PI).sin()));
+                heart(&p, q, 2.6 * SCALE, rim.gamma_multiply((x * PI).sin()));
             }
         }
         Mood::Asleep => {
@@ -156,7 +171,7 @@ pub(super) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect, pose: &Pose) {
                     Align2::CENTER_CENTER,
                     "z",
                     FontId::proportional((5. + x * 3.) * SCALE),
-                    t.accent.gamma_multiply((x * PI).sin()),
+                    rim.gamma_multiply((x * PI).sin()),
                 );
             }
         }
@@ -169,9 +184,21 @@ pub(super) fn draw(ui: &Ui, pet: &Pet, t: &Tokens, area: Rect, pose: &Pose) {
         for i in 0..6 {
             let (dy, dx) = (0.5 + (i as f32 - 2.5) * 0.28).sin_cos();
             let q = c + look * SCALE + offset(dx, dy) * (10. + x * 24.);
-            spark(&p, q, 1.6, t.accent.gamma_multiply(1. - x));
+            spark(&p, q, 1.6, rim.gamma_multiply(1. - x));
         }
     }
+}
+
+/// The same hue at full brightness: light themes darken their accent for text.
+fn vivid(c: Color32) -> Color32 {
+    let mut hsva = egui::ecolor::Hsva::from(c);
+    hsva.v = 1.;
+    hsva.s = hsva.s.min(0.8);
+    hsva.into()
+}
+
+fn luminance(c: Color32) -> f32 {
+    0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b())
 }
 
 fn smooth(x: f32) -> f32 {

@@ -28,6 +28,9 @@ pub struct Pet {
     /// The user agreed to comments, which use a little of the agent's allowance.
     #[serde(default)]
     comments: bool,
+    /// Kept out of the conversation; `/pet` still opens the profile.
+    #[serde(default)]
+    hidden: bool,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Species {
@@ -80,6 +83,7 @@ impl Pet {
             species,
             place: None,
             comments: false,
+            hidden: false,
         }
     }
     /// Its character for the agent that writes its comments: only what stands out.
@@ -157,7 +161,7 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                 ui.set_width(inner.width());
                 ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
 
-                egui::ScrollArea::vertical().max_height((screen.height() - 80.).max(60.)).show(
+                egui::ScrollArea::vertical().max_height((screen.height() - 120.).max(60.)).show(
                     ui,
                     |ui| {
                         kit::section_head(
@@ -168,10 +172,14 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                             "One companion across all tabs",
                             &t,
                         );
-                        let (portrait, _) = ui.allocate_exact_size(
+                        let (portrait, image) = ui.allocate_exact_size(
                             vec2(ui.available_width(), paint::SIZE),
                             Sense::hover(),
                         );
+                        image.widget_info(|| {
+                            let label = format!("{}, a star spirit", b.name);
+                            egui::WidgetInfo::labeled(egui::Role::Image, true, label)
+                        });
                         let pointer = ui.input(|i| i.pointer.hover_pos());
                         paint::draw(
                             ui,
@@ -192,17 +200,21 @@ pub fn profile(ctx: &Context, acrux: &mut Acrux) {
                         kit::hint(ui, &b.personality(), &t);
                         kit::hint(ui, &b.habits(), &t);
 
-                        kit::checkbox(ui, &mut b.comments, "Comment on my work", &t);
-                        kit::hint(ui, COMMENTS_HINT, &t);
-
-                        ui.horizontal(|ui| {
-                            done = kit::button(ui, Btn::Primary, None, "Done", true, &t);
-                            if kit::button(ui, Btn::Ghost, None, "Pet", true, &t) {
-                                live.pet(b);
-                            }
-                        });
+                        let mut shown = !b.hidden;
+                        kit::checkbox(ui, &mut shown, "Show in conversations", &t);
+                        b.hidden = !shown;
+                        if shown {
+                            kit::checkbox(ui, &mut b.comments, "Comment on my work", &t);
+                            kit::hint(ui, COMMENTS_HINT, &t);
+                        }
                     },
                 );
+                ui.horizontal(|ui| {
+                    done = kit::button(ui, Btn::Primary, None, "Done", true, &t);
+                    if kit::button(ui, Btn::Ghost, None, "Pet", true, &t) {
+                        live.pet(b);
+                    }
+                });
             }
             let total_h = body_ui.min_rect().height() + MODAL_PAD * 2.0;
             ctx.data_mut(|d| d.insert_temp(h_mem, total_h));

@@ -752,7 +752,8 @@ impl Core {
         }
         let whole_messages = matches!(client, Some(AgentClient::Codex(_)) | Some(AgentClient::Agy(_)));
         let held = match &ev {
-            AcpEvent::AgentMessageChunk(_) if whole_messages => self.comment_filter.new_message(),
+            // Codex sends whole messages; Agy also streams pieces of one.
+            AcpEvent::AgentMessageChunk(_) if matches!(client, Some(AgentClient::Codex(_))) => self.comment_filter.new_message(),
             AcpEvent::ToolCall(_) | AcpEvent::UserMessageChunk(_) => self.comment_filter.new_message(),
             _ => String::new(),
         };

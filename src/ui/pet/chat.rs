@@ -31,7 +31,7 @@ pub(crate) fn show(
 ) -> Outcome {
     let mut out = Outcome::default();
     let range = area.shrink(SIZE / 2.);
-    if range.is_negative() {
+    if pet.hidden || range.is_negative() {
         live.held = false;
         return out;
     }

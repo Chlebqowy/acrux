@@ -40,6 +40,13 @@ fn mode_menu_switches_the_mode_and_a_prompt_is_answered() {
     run(vec![press(Key::O, Modifiers { ctrl: true, command: true, ..Modifiers::NONE })]);
     run(vec![press(Key::ArrowDown, Modifiers::NONE)]);
     run(vec![press(Key::Enter, Modifiers::NONE)]);
+    // A busy computer can take longer than the frames above to publish the change.
+    for _ in 0..50 {
+        if state().current_mode != before {
+            break;
+        }
+        run(Vec::new());
+    }
     assert_ne!(state().current_mode, before);
 }
 
