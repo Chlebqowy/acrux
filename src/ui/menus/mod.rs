@@ -398,6 +398,7 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) {
 /// Draws the menus. `area` is the body (conversation and composer); `composer_top` is where the
 /// composer's space begins (mobile hangs its menus there). Returns commands for the focused tab.
 pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Vec<Cmd> {
+    super::buddy::paint::draw(ui, acrux, area, composer_top);
     let ctx = ui.ctx().clone();
     let Some(state) = acrux.active_state() else { return Vec::new() };
     let t = acrux.tokens.clone();

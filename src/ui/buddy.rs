@@ -1,4 +1,5 @@
 //! Global star spirit. Profile uses the Orbit seasonal modal layout via snow_modal.
+pub(crate) mod paint;
 use egui::{Context, Id, Rect, Sense, UiBuilder, vec2};
 
 use crate::ui::Acrux;
