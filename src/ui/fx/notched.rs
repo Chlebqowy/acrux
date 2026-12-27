@@ -8,7 +8,8 @@ use egui::layers::{LayerId, ShapeIdx};
 use egui::{Color32, Context, Mesh, Painter, Pos2, Rect, Shape, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
-use super::{Frost, Fx, feather, strip, work_surface};
+use super::{Frost, Fx, feather, strip, work_surface_in};
+use crate::ui::style::Tokens;
 use crate::ui::style::alpha;
 
 #[cfg(test)]
@@ -317,15 +318,15 @@ impl NotchedSurface {
     }
 
     /// Paints the frosted work surface and 1 px custom border following the notched polygon
-    /// (or delegates to [`work_surface`] when unnotched).
-    pub fn paint(&self, painter: &Painter, surface: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
+    /// (or delegates to [`super::work_surface`]'s when unnotched).
+    fn paint(&self, painter: &Painter, surface: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
         if self.verts.is_empty() {
-            work_surface(painter, surface, colour, border, frost, fx);
+            work_surface_in(painter, surface, colour, border, frost, fx);
             return;
         }
         if self.verts.len() == 4 {
             let rect = Rect::from_points(&self.verts);
-            work_surface(painter, rect, colour, border, frost, fx);
+            work_surface_in(painter, rect, colour, border, frost, fx);
             return;
         }
 
@@ -397,12 +398,13 @@ pub fn toolbar_width(area: Rect, top: f32, height: f32, min_w: f32, guide_cards:
 
 /// Paints a work surface adjusted around `cutouts` (each padded by `margin`) according to `fit`,
 /// returning the computed [`NotchedSurface`] so the caller can lay out and clip its content.
+/// `active` marks the pane in use among several with the accent border.
 #[allow(clippy::too_many_arguments)]
 pub fn work_surface_fit(
     painter: &Painter,
     surface: Rect,
-    colour: Color32,
-    border: Color32,
+    t: &Tokens,
+    active: bool,
     frost: Option<Frost>,
     fx: Fx,
     cutouts: &[Rect],
@@ -410,7 +412,8 @@ pub fn work_surface_fit(
     fit: GuideFit,
 ) -> NotchedSurface {
     let notched = NotchedSurface::compute_fit(surface, cutouts, margin, fit);
-    notched.paint(painter, surface, colour, border, frost, fx);
+    let border = if active { t.line } else { t.fx.border };
+    notched.paint(painter, surface, t.work.background, border, frost, fx);
     notched
 }
 
@@ -420,14 +423,14 @@ pub fn work_surface_fit(
 pub fn work_surface_notched(
     painter: &Painter,
     surface: Rect,
-    colour: Color32,
-    border: Color32,
+    t: &Tokens,
+    active: bool,
     frost: Option<Frost>,
     fx: Fx,
     cutouts: &[Rect],
     margin: f32,
 ) -> NotchedSurface {
-    work_surface_fit(painter, surface, colour, border, frost, fx, cutouts, margin, GuideFit::Morph)
+    work_surface_fit(painter, surface, t, active, frost, fx, cutouts, margin, GuideFit::Morph)
 }
 
 /// Clips all shapes painted in `layer_id` from `start_idx` onwards to the disjoint union of

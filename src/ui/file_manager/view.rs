@@ -352,8 +352,8 @@ pub fn show(
     let notched = fx::work_surface_fit(
         ui.painter(),
         surface,
-        t.work.background,
-        t.fx.border,
+        t,
+        false,
         frost,
         fx_now,
         &guide_cards,

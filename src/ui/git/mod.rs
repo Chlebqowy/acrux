@@ -41,7 +41,7 @@ use crate::ui::tui_key::{KeyLook, TuiKey};
 const MAX_COMMITS: usize = 250;
 const ROW_H: f32 = 30.0;
 const FILE_ROW_H: f32 = 28.0;
-const GAP: f32 = 10.0;
+const GAP: f32 = 8.0;
 
 pub struct CommitDiffReady {
     pub full_path: String,
@@ -179,13 +179,16 @@ impl GitState {
         s
     }
 
-    /// `ACRUX_DEMO_TABS=git-issues`, `git-prs`, `git-issue` and `git-pr` show the other modes.
+    /// `ACRUX_DEMO_TABS=git-issues`, `git-prs`, `git-issue`, `git-pr` and `git-none` (empty) show the other modes.
     pub fn demo(name: &str) -> Self {
         let mut forge = Forge::default();
         forge.load_demo(matches!(name, "git-issue" | "git-pr"));
+        if name == "git-none" {
+            forge.load_empty_demo();
+        }
         forge.view = match name {
             "git-issues" | "git-issue" => View::Issues,
-            "git-prs" | "git-pr" => View::Pulls,
+            "git-prs" | "git-pr" | "git-none" => View::Pulls,
             _ => View::Chart,
         };
         let (graph, demo_files) = Graph::demo();
@@ -856,7 +859,7 @@ fn show_chart(ui: &mut Ui, git: &mut GitState, forge: &mut Forge, missing: Optio
         };
         let card_h = (44.0 + body_h).min(max_panel_h);
         let (card_rect, _) = ui.allocate_exact_size(vec2(avail.x, card_h), Sense::hover());
-        fx::work_surface(ui.painter(), card_rect, t.code, t.border, frost, fx_clock);
+        fx::work_surface(ui.painter(), card_rect, t, frost, fx_clock);
         ui.scope_builder(UiBuilder::new().max_rect(card_rect.shrink2(vec2(10.0, 6.0))), |ui| {
             ui.horizontal(|ui| {
                 let hash_g = TextStyle::new(Family::Mono, Weight::W600, 12.0)
@@ -967,7 +970,7 @@ fn show_chart(ui: &mut Ui, git: &mut GitState, forge: &mut Forge, missing: Optio
     let graph_avail = ui.available_size();
     let (surf_rect, _) =
         ui.allocate_exact_size(vec2(graph_avail.x, graph_avail.y.max(80.0)), Sense::hover());
-    fx::work_surface(ui.painter(), surf_rect, t.code, t.border, frost, fx_clock);
+    fx::work_surface(ui.painter(), surf_rect, t, frost, fx_clock);
 
     let lane_cols = (graph.max_pos_x + 1).clamp(1, 10);
     let graph_col_w = (lane_cols as f32 * paint::LANE_W + 8.0).min(surf_rect.width() * 0.42);
@@ -1108,7 +1111,7 @@ fn show_chart(ui: &mut Ui, git: &mut GitState, forge: &mut Forge, missing: Optio
 pub(crate) fn empty_surface(ui: &mut Ui, t: &Tokens, frost: Option<fx::Frost>, fx_clock: Fx, message: &str) {
     let avail = ui.available_size();
     let (r, _) = ui.allocate_exact_size(vec2(avail.x, avail.y.max(120.0)), Sense::hover());
-    fx::work_surface(ui.painter(), r, t.code, t.border, frost, fx_clock);
+    fx::work_surface(ui.painter(), r, t, frost, fx_clock);
     let g = TextStyle::new(Family::Sans, Weight::W500, 13.0).galley(ui, message, t.muted);
     ui.painter().galley(r.center() - g.size() * 0.5, g, t.muted);
 }

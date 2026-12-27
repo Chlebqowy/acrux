@@ -86,7 +86,7 @@ pub fn show(ui: &mut Ui, app: &mut AppTab, t: &Tokens, frost: Option<fx::Frost>,
     // 2. `.tui-window`: the app's window sits inside it, clear of the mode guide.
     let top = area.top() + KEY_H + GAP;
     let win = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), area.bottom().max(top)));
-    fx::work_surface(ui.painter(), win, t.work.background, t.fx.border, frost, Fx::of(ui.ctx()));
+    fx::work_surface(ui.painter(), win, t, frost, Fx::of(ui.ctx()));
     let host = crate::ui::mode::clear_of(win.shrink(1.0 + 8.0), crate::ui::mode::guide_rect(ui.ctx()));
     let ctx = ui.ctx().clone();
     let parent = crate::window::parent(&ctx);

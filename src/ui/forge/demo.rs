@@ -22,6 +22,15 @@ const OLD: &str = "use crate::audio::Frame;\n\n/// How loud a frame is, from 0 t
 const NEW: &str = "use crate::audio::Frame;\n\n/// How loud a frame is, from 0 to 1.\nfn level(frame: &Frame, peak: f32) -> f32 {\n    let sum: f32 = frame.samples.iter().map(|s| s * s).sum();\n    let loud = (sum / frame.samples.len() as f32).sqrt();\n    loud / peak\n}\n\nfn bars(level: f32, count: usize) -> Vec<f32> {\n    (0..count).map(|i| level * (i as f32 * 0.7).sin().abs()).collect()\n}\n";
 
 impl Forge {
+    /// A repository without open issues or requests.
+    pub fn load_empty_demo(&mut self) {
+        self.load_demo(false);
+        for list in &mut self.lists {
+            list.items.clear();
+            list.filter = Filter::Open;
+        }
+    }
+
     /// Fills everything in; `open` shows an issue or a request instead of the lists.
     pub fn load_demo(&mut self, open: bool) {
         self.demo = true;

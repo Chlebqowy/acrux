@@ -2418,9 +2418,14 @@ pub fn sheet_header(painter: &Painter, rect: Rect, env: &Env<'_>) {
 }
 
 /// Frosted work area with a contrast-preserving wash over the backdrop texture.
-/// Acrux: `colour` is the work area's surface (mobile's `work_area_colors`), `border` the
-/// theme border. The wash alphas match Orbit's `fx::work_surface`; change both together.
-pub fn work_surface(painter: &Painter, rect: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
+/// The one background of every tool tab (Files, Terminal, Editor, Git, apps). It picks its own
+/// colours, so that no tab can end up with another background: don't add a colour parameter.
+/// The wash alphas match Orbit's `fx::work_surface`; change both together.
+pub fn work_surface(painter: &Painter, rect: Rect, t: &crate::ui::style::Tokens, frost: Option<Frost>, fx: Fx) {
+    work_surface_in(painter, rect, t.work.background, t.fx.border, frost, fx);
+}
+
+fn work_surface_in(painter: &Painter, rect: Rect, colour: Color32, border: Color32, frost: Option<Frost>, fx: Fx) {
     let shape = surface_style(painter);
     let use_glass = shape.glass_strength > 0.05;
     let surface = if use_glass {

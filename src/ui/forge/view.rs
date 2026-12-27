@@ -121,7 +121,7 @@ fn list(ui: &mut Ui, forge: &mut Forge, kind: Kind, repo: &Repo, kit: &Kit) {
     let area = ui.available_rect_before_wrap();
     kit.surface(ui, area);
     let (mut search, mut open, mut more) = (false, None, false);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink(8.0)), |ui| {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink(10.0)), |ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         if !repo.signed_in {
             let how = if repo.cli_installed { "Run" } else { "Install it and run" };
@@ -141,7 +141,8 @@ fn list(ui: &mut Ui, forge: &mut Forge, kind: Kind, repo: &Repo, kit: &Kit) {
                 () if !list.search.trim().is_empty() => format!("No {} match “{}”.", what(repo, kind), list.search.trim()),
                 () => format!("No {state}{}.", what(repo, kind)),
             };
-            kit.text(ui, Type::Body, &text, kit.muted());
+            // In the middle of what is left of the card, like the tab's other empty messages.
+            kit.centred(ui, &text);
             return;
         }
         let at = shown.iter().position(|i| *i == list.selected).unwrap_or(0);

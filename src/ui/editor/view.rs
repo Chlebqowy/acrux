@@ -428,14 +428,13 @@ fn show_pane(
         }
     }
 
-    let border = if multi_pane && is_active { t.line } else { t.fx.border };
     let fx_now = Fx::of(ui.ctx());
     let fit = crate::ui::mode::guide_fit(ui.ctx());
     let notched = fx::work_surface_fit(
         ui.painter(),
         surface,
-        t.work.background,
-        border,
+        t,
+        multi_pane && is_active,
         frost,
         fx_now,
         guide_cards,

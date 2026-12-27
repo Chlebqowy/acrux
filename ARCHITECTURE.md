@@ -209,7 +209,7 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
 src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [path]`, F4, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`), with local
                     file I/O, `syntect` live syntax highlighting, `fx::selected_line` orbital line
-                    aura, `fx::work_surface_notched` custom border routing around the floating mode
+                    aura, `fx::work_surface_fit` custom border routing around the floating mode
                     guide popups, `fx::composer` floating glass bottom status bar, diff gutter, splits
                     (`vsplit`/`hsplit`), multi-cursors, command (`>`) and shell (`$`) bars, and
                     micro `settings.json` + `bindings.json` support (`config.rs`, `highlight.rs`,
@@ -267,7 +267,7 @@ src/ui/terminal/input.rs  terminal pointer selection, context menu, keyboard eve
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
                     ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
-                    `fx::work_surface_notched` custom border routing around the floating mode guide
+                    `fx::work_surface_fit` custom border routing around the floating mode guide
                     popups, backed by `portable-pty` + `vt100`; handles `OSC 7777;acrux-edit;<path>` (or `meissa-edit`)
                     (opens files in the visual editor from shell tabs) and `OSC 133` foreground
                     command shimmer (`133;C`..`133;A|D`); shells = `pty::Shell` (Windows: PowerShell,

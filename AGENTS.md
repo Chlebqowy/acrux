@@ -19,6 +19,16 @@ its look has one source app to copy from:
 * **Acrux keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop (nebula,
   mesh, decor blobs). Panels use Orbit's own surface effects (glass, ribbons, sheen, flowing
   edge; `src/ui/glass.rs`) over Acrux's sky.
+* **Every tool tab looks like Files, Terminal and Editor.** This has gone wrong repeatedly, so check
+  it for every new or changed tab, mode or page:
+  * Background: only `fx::work_surface` / `work_surface_fit`. They pick the colour and border
+    themselves; never add a colour parameter back, and never paint a tab's surface with `t.code`,
+    `fx::glass` or a plain rectangle. `t.code` is for fields and code blocks *inside* a surface.
+  * Layout: the 30 pt pill toolbar (`tui_key::toolbar`), a gap of `terminal::view::GAP`, then the surface
+    with 10 pt inside. Selected rows use `paint_selected_line`. Empty and loading messages sit in
+    the middle of the free space.
+  * Before committing, take a screenshot of it **and of the Files tab** at the same size and theme,
+    and compare the two. Fix any difference in background, border, gap or padding.
 * **Copy code 1:1 freely** from the mobile app — prefer direct 1:1 copying over rewriting or
   reinterpreting; don't share a crate. Note in the commit message what was copied from where.
 * **Commit with every feature.** Commit (and push) immediately after finishing each feature,

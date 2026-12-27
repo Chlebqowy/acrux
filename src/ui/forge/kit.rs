@@ -140,7 +140,7 @@ impl Kit<'_> {
     }
 
     pub fn gap(&self, ui: &mut Ui) {
-        ui.add_space(12.0);
+        ui.add_space(crate::ui::terminal::view::GAP);
     }
 
     pub fn card(&self, ui: &mut Ui, tint: Option<Color32>, add: impl FnOnce(&mut Ui)) {
@@ -148,7 +148,7 @@ impl Kit<'_> {
     }
 
     pub fn surface(&self, ui: &Ui, rect: Rect) {
-        fx::work_surface(ui.painter(), rect, self.t.code, self.t.border, self.frost, self.fx);
+        fx::work_surface(ui.painter(), rect, self.t, self.frost, self.fx);
     }
 
     pub fn empty(&self, ui: &mut Ui, text: &str) {
@@ -174,6 +174,12 @@ impl Kit<'_> {
 
     pub fn text(&self, ui: &mut Ui, kind: Type, text: &str, colour: Color32) {
         ui.add(egui::Label::new(kind.style().rich(text).color(colour)).wrap());
+    }
+
+    /// A message in the middle of the space that is left.
+    pub fn centred(&self, ui: &mut Ui, text: &str) {
+        let text = Type::Body.style().rich(text).color(self.t.muted);
+        ui.centered_and_justified(|ui| ui.add(egui::Label::new(text).wrap()));
     }
 
     pub fn inline(&self, ui: &mut Ui, kind: Type, text: &str, colour: Color32) {

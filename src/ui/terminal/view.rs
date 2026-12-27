@@ -200,8 +200,8 @@ pub(crate) fn show_window(
     let notched = fx::work_surface_fit(
         ui.painter(),
         win,
-        t.work.background,
-        t.fx.border,
+        t,
+        false,
         frost,
         fx_now,
         guide_cards,
