@@ -15,7 +15,7 @@ use super::mode::Mode;
 use super::tabs::{self, TabCmd};
 use super::notices::Do;
 use super::tasks::Slot;
-use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, file_sidebar, home, manual, menus, voice};
+use super::{Acrux, Overlay, Shell, Tab, cloud, conversation, file_sidebar, home, manual, menus, voice, windows};
 use crate::orbit::acp::SlashCommandInfo;
 use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
@@ -267,6 +267,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "Open the letter from the Claude Code team", "/letter", "", Run::Letter),
     cmd(GLOBAL, "Watch your Codex Recap", "/recap", "", Run::Recap),
     cmd(GLOBAL, "New tab", "/new-tab", "ctrl+shift+n", Run::Tab),
+    cmd(GLOBAL, "New window", "/new-window", "alt+shift+w", Run::Tab),
     cmd(GLOBAL, "New editor tab", "/editor", "f4", Run::Editor),
     cmd(GLOBAL, "New hex editor tab", "/hex", "", Run::Hex),
     cmd(GLOBAL, "New terminal tab", "/terminal", "f5", Run::Terminal),
@@ -377,6 +378,7 @@ pub const COMMANDS: &[Command] = &[
     info(TABS, "Rename the focused tab", "R"),
     info(TABS, "Duplicate the focused tab", "D"),
     info(TABS, "Close the others / those to the right", "O / E"),
+    info(TABS, "Move it to a new window", "W"),
     info(TABS, "Choose a new tab type", "N"),
     info(TABS, "New: current agent, bash, files", "A B F"),
     info(TABS, "Leave tab mode", "Esc"),
@@ -385,6 +387,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(TABS, "Move tab right", "/move-tab right", "", Run::Tab),
     cmd(TABS, "Rename tab", "/rename-tab", "", Run::Tab),
     cmd(TABS, "Duplicate tab", "/duplicate-tab", "", Run::Tab),
+    cmd(TABS, "Move tab to a new window", "/move-to-window", "", Run::Tab),
     cmd(TABS, "Close other tabs", "/close-other-tabs", "", Run::Tab),
     cmd(TABS, "Close tabs to the right", "/close-tabs-right", "", Run::Tab),
     info(SIDE, "Agents, folder, model, mode, effort, sessions, cloud, commands", "1 … 8"),
@@ -707,7 +710,11 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 }
             });
         } else if let Some(which) = shell_arg(line) {
-            shell.with_loaded(|acrux| acrux.open_terminal(None, which));
+            shell.with_loaded(|acrux| {
+                if !windows::instead(acrux, &TabCmd::NewTerminal(which)) {
+                    acrux.open_terminal(None, which);
+                }
+            });
         } else if let Some(loc) = hex_arg(line) {
             shell.with_loaded(|acrux| {
                 let path = acrux.locate(loc);
@@ -997,23 +1004,28 @@ fn run(acrux: &mut Acrux, run: Run) {
             let split = (acrux.prefs.sidebar_split + by).clamp(0.15, 0.85);
             sidebar::apply(acrux, sidebar::Act::SetSplit(split), &ctx);
         }
+        Run::Usage if windows::instead(acrux, &TabCmd::NewUsage) => {}
         Run::Usage => acrux.open_usage(&ctx),
         Run::Letter => super::news::open_letter(acrux),
         Run::Recap => super::news::open_recap(acrux),
+        Run::Editor if windows::instead(acrux, &TabCmd::NewEditor) => {}
         Run::Editor => acrux.open_editor(None, None),
         Run::Hex => acrux.open_editor_as(None, None, true),
         Run::Pwd => {
             let cwd = acrux.focused_cwd();
             acrux.set_toast(if cwd.is_empty() { "(default workspace)".to_owned() } else { cwd });
         }
+        Run::Terminal if windows::instead(acrux, &TabCmd::NewTerminal(terminal::Shell::Default)) => {}
         Run::Terminal => acrux.open_terminal(None, terminal::Shell::Default),
         Run::TerminalKind => acrux.cycle_terminal(),
+        Run::Files if windows::instead(acrux, &TabCmd::NewFiles) => {}
         Run::Files => {
             acrux.overlay = Overlay::None;
             acrux.sidebar.open = None;
             leave_text(acrux);
             acrux.open_files(None);
         }
+        Run::Git if windows::instead(acrux, &TabCmd::NewGit) => {}
         Run::Git => {
             acrux.overlay = Overlay::None;
             acrux.sidebar.open = None;

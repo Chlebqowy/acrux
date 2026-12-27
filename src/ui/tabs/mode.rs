@@ -90,6 +90,10 @@ pub fn keys(ui: &Ui, acrux: &mut Acrux) -> bool {
                 run(acrux, TabCmd::Select(cursor));
                 done = true;
             }
+            Key::W => {
+                crate::ui::windows::move_tab(acrux, cursor, None);
+                stay(acrux, cursor.min(acrux.tabs.len().saturating_sub(1)));
+            }
             Key::P => {
                 let at = acrux.toggle_pin(cursor);
                 stay(acrux, at);

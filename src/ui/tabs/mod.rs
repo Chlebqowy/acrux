@@ -10,7 +10,7 @@ mod strip;
 
 pub use strip::{HEIGHT, TabStrip};
 
-use super::{Acrux, Overlay};
+use super::{Acrux, Overlay, windows};
 use crate::orbit::backend::BackendKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,10 +52,15 @@ pub enum TabCmd {
     Mode,
     /// Pin or unpin the active tab.
     Pin,
+    /// A new window with the tab this command would open.
+    NewWindow(Box<TabCmd>),
+    /// Move the active tab to that window; `None`: to a new one.
+    ToWindow(Option<u32>),
 }
 
 pub const USAGE: &str = "/new-tab [claude|agy|codex|local|editor|terminal|files|git|usage|app [command]], /close-tab, /close-other-tabs, /close-tabs-right, \
-                         /duplicate-tab, /tab-mode, /pin-tab, /next-tab, /prev-tab, /tab <number>, /move-tab left|right, /rename-tab [name]";
+                         /duplicate-tab, /tab-mode, /pin-tab, /next-tab, /prev-tab, /tab <number>, /move-tab left|right, /rename-tab [name], \
+                         /new-window [claude|agy|codex|local|editor|terminal|files|git|usage], /move-to-window [number]";
 
 /// Applies `cmd` to the active tab. An open menu closes: it belonged to the tab in front.
 pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
@@ -67,7 +72,14 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
     acrux.overlay = Overlay::None;
     acrux.focus_composer = true;
     acrux.read_conversation = false;
+    if windows::instead(acrux, &cmd) {
+        return;
+    }
     match cmd {
+        TabCmd::NewWindow(tab) => {
+            windows::open(acrux, &tab);
+        }
+        TabCmd::ToWindow(window) => windows::move_tab(acrux, active, window),
         TabCmd::New(None) => acrux.new_default_tab(),
         TabCmd::New(backend) => acrux.new_tab(backend),
         TabCmd::NewAgent => acrux.new_tab(None),
@@ -143,6 +155,12 @@ pub fn parse(line: &str) -> Option<Result<TabCmd, String>> {
             Some(kind) => Ok(TabCmd::New(Some(kind))),
             None => usage("/new-tab [claude|agy|codex|local|editor|terminal|files|usage|app [command]]"),
         },
+        "/new-window" => match parse(format!("/new-tab {arg}").trim_end()) {
+            Some(Ok(tab)) if !matches!(tab, TabCmd::PickApp | TabCmd::NewApp(_)) => Ok(TabCmd::NewWindow(Box::new(tab))),
+            _ => usage("/new-window [claude|agy|codex|local|editor|terminal|files|git|usage]"),
+        },
+        "/move-to-window" if arg.is_empty() => Ok(TabCmd::ToWindow(None)),
+        "/move-to-window" => arg.parse().map(|id| TabCmd::ToWindow(Some(id))).or_else(|_| usage("/move-to-window [number]")),
         "/close-tab" | "/close" => bare(TabCmd::Close),
         "/close-other-tabs" => bare(TabCmd::CloseOthers),
         "/close-tabs-right" => bare(TabCmd::CloseRight),
@@ -180,6 +198,11 @@ mod tests {
         assert_eq!(ok("/move-tab left"), TabCmd::Move(-1));
         assert_eq!(ok("/rename-tab fix the build"), TabCmd::Rename(Some("fix the build".to_owned())));
         assert_eq!(ok("/rename-tab"), TabCmd::Rename(None));
+        assert_eq!(ok("/new-window"), TabCmd::NewWindow(Box::new(TabCmd::New(None))));
+        assert_eq!(ok("/new-window files"), TabCmd::NewWindow(Box::new(TabCmd::NewFiles)));
+        assert_eq!(ok("/move-to-window"), TabCmd::ToWindow(None));
+        assert_eq!(ok("/move-to-window 2"), TabCmd::ToWindow(Some(2)));
+        assert!(parse("/new-window app").unwrap().is_err());
         assert!(parse("/tab 0").unwrap().is_err());
         assert!(parse("/close-tab now").unwrap().is_err());
         // The engine's own commands are left to it.

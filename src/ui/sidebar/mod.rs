@@ -143,6 +143,7 @@ pub enum Act {
     NewSession,
     OpenSession(crate::orbit::acp::SessionSummary),
     OpenSessionInTab { session: crate::orbit::acp::SessionSummary, background: bool },
+    OpenSessionInWindow(crate::orbit::acp::SessionSummary),
     Command(usize),
     Open(Option<Section>),
     /// Mouse picked a row: keyboard selection follows it.
@@ -824,6 +825,7 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         Act::NewSession => acrux.new_session(),
         Act::OpenSession(session) => acrux.open_session(&session),
         Act::OpenSessionInTab { session, background } => acrux.open_session_in_tab(&session, background),
+        Act::OpenSessionInWindow(session) => crate::ui::windows::open_session(acrux, &session),
         Act::Command(index) => acrux.send(Cmd::Sidebar(SidebarSection::Commands, index)),
         Act::Open(section) => {
             acrux.sidebar.open = section;

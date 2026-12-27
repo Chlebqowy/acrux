@@ -1,9 +1,20 @@
 //! Acrux's own preferences and the open tabs, in `~/.config/acrux-ai/prefs.toml`. Agent settings stay
 //! in Orbit Deck's `config.toml` format next to it (`orbit::config::AppConfig`).
+//!
+//! Several windows (`crate::windows`) share the file: each writes only what it changed and takes in
+//! the rest ([`Prefs::sync`]). Its tabs and panels are saved in the window's own file.
 
 use serde::{Deserialize, Serialize};
 
 pub use crate::orbit::remote::peers::Peer;
+
+/// What only a window's own file holds.
+const SESSION: [&str; 4] = ["tabs", "parked_sessions", "active", "restarting"];
+/// What each window sets for itself. `prefs.toml` has the last choice, for new windows.
+const PANELS: [&str; 12] = [
+    "manual_mode", "show_sidebar", "show_inspector", "show_files_ai", "show_files_manual", "sidebar_width",
+    "inspector_width", "files_width", "files_dir", "inspector_doc", "sidebar_split", "cloud_split",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -111,6 +122,11 @@ pub struct Prefs {
     /// `peers` as last read or written, to tell Meissa's changes from this app's.
     #[serde(skip)]
     peers_seen: Vec<Peer>,
+    /// These settings as last read or written, to tell other windows' changes from this one's.
+    #[serde(skip)]
+    seen: toml::Table,
+    /// New tabs open in a window of their own.
+    pub tabs_as_windows: bool,
     /// Recently opened files shown in the file manager toolbar.
     pub recent_files: Vec<String>,
     /// Commands app tabs started, newest first (the app picker offers them again).
@@ -185,6 +201,8 @@ impl Default for Prefs {
             shortcuts: Default::default(),
             peers: Vec::new(),
             peers_seen: Vec::new(),
+            seen: toml::Table::new(),
+            tabs_as_windows: false,
             recent_files: Vec::new(),
             recent_apps: Vec::new(),
             run_on_x11: false,
@@ -289,8 +307,92 @@ impl Prefs {
 
     pub fn load() -> Self {
         let mut prefs = Self::stored().unwrap_or_default();
+        if let Some(path) = crate::windows::own_file() {
+            let window = std::fs::read_to_string(path).ok().and_then(|text| text.parse().ok());
+            // Tabs an older version left in `prefs.toml` go to the first window only.
+            if window.is_some() || !crate::windows::first() {
+                prefs = prefs.in_window(&window.unwrap_or_default());
+            }
+        }
         prefs.peers_seen.clone_from(&prefs.peers);
+        prefs.seen = prefs.table();
         prefs
+    }
+
+    fn table(&self) -> toml::Table {
+        toml::Table::try_from(self).unwrap_or_default()
+    }
+
+    /// The shared settings with a window's own tabs and panels.
+    fn in_window(self, window: &toml::Table) -> Self {
+        let mut table = self.table();
+        for key in SESSION {
+            table.remove(key);
+        }
+        for key in SESSION.into_iter().chain(PANELS) {
+            if let Some(value) = window.get(key) {
+                table.insert(key.to_owned(), value.clone());
+            }
+        }
+        table.try_into().unwrap_or(self)
+    }
+
+    /// What this window's file holds.
+    fn window_table(&self) -> toml::Table {
+        let mut table = self.table();
+        table.retain(|key, _| SESSION.contains(&key) || PANELS.contains(&key));
+        crate::windows::describe(&mut table);
+        table
+    }
+
+    /// Joins this window's changes since `seen` with the stored settings: what `prefs.toml` should
+    /// hold, and what this window goes on with.
+    fn joined(&self, stored: &toml::Table, own_file: bool) -> (toml::Table, toml::Table) {
+        let mine = self.table();
+        let (mut shared, mut own) = (stored.clone(), mine.clone());
+        let put = |table: &mut toml::Table, key: &str, value: Option<&toml::Value>| match value {
+            Some(value) => {
+                table.insert(key.to_owned(), value.clone());
+            }
+            None => {
+                table.remove(key);
+            }
+        };
+        let keys: std::collections::BTreeSet<&String> = mine.keys().chain(stored.keys()).chain(self.seen.keys()).collect();
+        for key in keys {
+            let session = SESSION.contains(&key.as_str());
+            if session && own_file {
+                shared.remove(key);
+            } else if mine.get(key) != self.seen.get(key) {
+                put(&mut shared, key, mine.get(key));
+            } else if !session && !PANELS.contains(&key.as_str()) {
+                put(&mut own, key, stored.get(key));
+            }
+        }
+        (shared, own)
+    }
+
+    /// Takes in what other windows (and Meissa) saved since this one last looked, keeping this
+    /// one's changes. Returns what `prefs.toml` should hold now, if that differs from the file.
+    pub(crate) fn sync(&mut self) -> Option<Self> {
+        if self.ephemeral {
+            return None;
+        }
+        self.sync_peers();
+        let Some(stored) = Self::stored() else {
+            // Missing, or broken: then writing reports it.
+            let (shared, _) = self.joined(&toml::Table::new(), crate::windows::claimed());
+            return shared.try_into().ok();
+        };
+        let stored = stored.table();
+        let (mut shared, own) = self.joined(&stored, crate::windows::claimed());
+        let Ok(own) = own.try_into::<Self>() else { return Some(self.clone()) };
+        let (peers, peers_seen) = (std::mem::take(&mut self.peers), std::mem::take(&mut self.peers_seen));
+        *self = Self { peers, peers_seen, ..own };
+        self.seen = self.table();
+        put_peers(&mut shared, &self.seen);
+        let shared: Self = shared.try_into().ok()?;
+        (shared.table() != stored).then_some(shared)
     }
 
     fn stored() -> Option<Self> {
@@ -326,21 +428,29 @@ impl Prefs {
         if self.ephemeral {
             return;
         }
-        self.sync_peers();
-        if let Err(error) = self.write() { eprintln!("{error}"); }
+        let shared = self.sync();
+        if let Err(error) = self.write(shared.as_ref()) { eprintln!("{error}"); }
     }
 
     pub(crate) fn save_checked(&mut self) -> Result<(), String> {
         if self.ephemeral { return Ok(()); }
-        self.sync_peers();
-        self.write()?;
+        let shared = self.sync();
+        self.write(shared.as_ref())?;
         Self::flush()
     }
 
-    fn write(&self) -> Result<(), String> {
-        if self.ephemeral { return Ok(()); }
+    /// Writes this window's file, and `shared` to `prefs.toml`.
+    fn write(&self, shared: Option<&Self>) -> Result<(), String> {
+        // First, so that tabs moving out of `prefs.toml` are never in neither file.
+        if let Some(path) = crate::windows::own_file() {
+            Self::queue(path, toml::to_string_pretty(&self.window_table()).map_err(|e| e.to_string())?)?;
+        }
+        let Some(shared) = shared else { return Ok(()) };
         let path = Self::path().ok_or("No config folder")?;
-        let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
+        Self::queue(path, toml::to_string_pretty(shared).map_err(|e| e.to_string())?)
+    }
+
+    fn queue(path: std::path::PathBuf, text: String) -> Result<(), String> {
         if let Some(tx) = prefs_writer() {
             tx.send(SaveMsg::Write { path, text }).map_err(|_| "Preferences writer stopped".into())
         } else {
@@ -358,7 +468,7 @@ impl Prefs {
             Err(e) => return Err(format!("Could not read prefs.toml: {e}")),
         };
         f(&mut prefs);
-        prefs.write()?;
+        Self::queue(path, toml::to_string_pretty(&prefs).map_err(|e| e.to_string())?)?;
         Self::flush()
     }
 
@@ -402,6 +512,33 @@ mod tests {
     }
 
     #[test]
+    fn windows_keep_each_others_settings_and_their_own_tabs() {
+        let stored = Prefs { sidebar_width: 280.0, ..Default::default() };
+        let mut a = stored.clone();
+        a.seen = a.table();
+        let mut b = a.clone();
+        let join = |window: &mut Prefs, file: &toml::Table| {
+            let (shared, own) = window.joined(file, true);
+            *window = own.try_into().unwrap();
+            window.seen = window.table();
+            shared.try_into::<Prefs>().unwrap().table()
+        };
+        a.snow = true;
+        a.show_sidebar = false;
+        a.tabs = vec![SavedTab { kind: "usage".into(), ..Default::default() }];
+        let file = join(&mut a, &stored.table());
+        b.copy_on_select = false;
+        let file = join(&mut b, &file);
+        // B took in A's setting, not its panels or tabs, and A gets B's.
+        assert!(b.snow && b.show_sidebar && b.tabs.is_empty());
+        join(&mut a, &file);
+        assert!(a.snow && !a.copy_on_select && !a.show_sidebar && a.tabs.len() == 1);
+        // A new window starts with the last panels and no tabs.
+        let new: Prefs = file.try_into().unwrap();
+        assert!(new.snow && !new.show_sidebar && new.tabs.is_empty());
+    }
+
+    #[test]
     fn startup_preferences_preserve_parked_conversations_and_load_older_files() {
         let legacy: Prefs = toml::from_str("restore_tabs = true\nactive = 0").unwrap();
         assert!(legacy.restore_tabs);
@@ -428,6 +565,12 @@ mod tests {
     }
 }
 
+fn put_peers(shared: &mut toml::Table, own: &toml::Table) {
+    if let Some(peers) = own.get("peers") {
+        shared.insert("peers".to_owned(), peers.clone());
+    }
+}
+
 enum SaveMsg {
     Write { path: std::path::PathBuf, text: String },
     Flush(std::sync::mpsc::SyncSender<Result<(), String>>),
@@ -442,22 +585,30 @@ fn prefs_writer() -> Option<&'static std::sync::mpsc::Sender<SaveMsg>> {
             .spawn(move || {
                 let mut last = Ok(());
                 while let Ok(msg) = rx.recv() {
-                    let mut latest: Option<(std::path::PathBuf, String)> = None;
+                    let mut latest: Vec<(std::path::PathBuf, String)> = Vec::new();
+                    let mut queue = |path, text| {
+                        latest.retain(|(queued, _)| *queued != path);
+                        latest.push((path, text));
+                    };
                     let mut flushers = Vec::new();
                     match msg {
-                        SaveMsg::Write { path, text } => latest = Some((path, text)),
+                        SaveMsg::Write { path, text } => queue(path, text),
                         SaveMsg::Flush(done) => flushers.push(done),
                     }
                     // Coalesce bursty writes (e.g. dragging sidebar split or opening tabs).
                     while let Ok(next) = rx.try_recv() {
                         match next {
-                            SaveMsg::Write { path, text } => latest = Some((path, text)),
+                            SaveMsg::Write { path, text } => queue(path, text),
                             SaveMsg::Flush(done) => flushers.push(done),
                         }
                     }
-                    if let Some((path, text)) = latest {
-                        last = crate::file_io::write_settings::<Prefs>(&path, &text);
-                        if let Err(error) = &last { eprintln!("{error}"); }
+                    if !latest.is_empty() {
+                        last = Ok(());
+                    }
+                    for (path, text) in latest {
+                        let saved = crate::file_io::write_settings::<Prefs>(&path, &text);
+                        if let Err(error) = &saved { eprintln!("{error}"); }
+                        last = last.and(saved);
                     }
                     for done in flushers {
                         let _ = done.send(last.clone());

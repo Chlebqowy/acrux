@@ -304,6 +304,10 @@ src/ui/restart.rs   restart in place (`/restart`, `/restart now|cancel`): waits 
                     turns (`SavedTab::cut_off`). Agents and PTYs are children of the app, so none outlive it.
                     `src/restart.rs` relaunches after the window closes and holds the `--restart` request
                     file, which install.sh / install.ps1 write after replacing the program
+src/windows.rs      ★ several windows: each is a process that holds a numbered slot (OS file lock) in
+                    `<state>/windows` (`N.lock`, `N.toml` = its tabs and panels, `N.inbox/` = messages). See "Windows"
+src/ui/windows.rs   what the app does with them: titles, `/new-window` (Alt+Shift+W), `/move-to-window` (W in Tab
+                    mode, a tab's menu), one conversation in one window, settings another window changed
 src/ui/cloud.rs     cloud conversations (mobile's Cloud section): the list, save / sync / init / open as
                     background jobs; one or more private Git repos (`orbit/cloud.rs`, `AppConfig::locations`,
                     folders and JSON schema — including `locationId`, `locationName`, and per-message
@@ -636,6 +640,25 @@ apply to the rendered colours and leave the stored hex values intact. A change o
 to the new ones (`Tokens::lerp`; across dark/light the sky's glows and `detail`, and the text
 colours, dip to zero at the midpoint where their style swaps, so text never passes grey-on-grey). Text painted in accent/ramp colours goes through `readable` (4.5:1 on every
 panel); `ramp_ink` is the ramp for gradient text.
+
+## Windows
+
+A window is a process (`main` calls `windows::claim` before the settings are read; demos, tests and
+Meissa claim nothing and behave as if alone). Starting Acrux while it runs opens a fresh window. The first
+one to start brings back last time's: those that never closed, and those closed within 10 s of the
+last. A window closed while another stays open is gone for good.
+
+* **Settings:** `prefs.toml` is shared. `Prefs::save` writes only what this window changed since it last
+  looked (`Prefs::joined`), and `ui::windows::watch` notices other windows' changes to it and
+  `config.toml` within half a second. Tabs (`prefs::SESSION`) are only in the window's file; panel
+  layout (`prefs::PANELS`) is there too, with the last choice in `prefs.toml` for new windows. A new
+  per-window preference belongs in one of those lists.
+* **Tabs:** agents and shells are children of their window, so a tab moves as a `SavedTab`: the agent
+  exits, then the other window resumes the conversation. Busy tabs, app tabs and tabs on a linked
+  computer stay.
+* **Conversations:** opening one that another window has open shows it there instead.
+* **"New tabs open in: a new window"** (`Prefs::tabs_as_windows`) sends every new-tab command to a new
+  window and closes a window with its last tab.
 
 ## Colours (chezmoi)
 

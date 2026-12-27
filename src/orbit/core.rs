@@ -112,6 +112,8 @@ pub enum Cmd {
     ForgetDevices,
     /// Settings changed in the UI (shared config file).
     Config(Box<AppConfig>),
+    /// Settings another window saved: like `Config`, but this session keeps its effort.
+    SyncConfig(Box<AppConfig>),
     /// Settings "Use" on a bridge: drive the agent on another machine. Not a composer command, so
     /// the token never lands in the prompt history.
     DisconnectPeer,
@@ -1324,6 +1326,7 @@ impl Core {
                 }
             }
             Cmd::ForgetDevices => forget_devices(state),
+            Cmd::SyncConfig(cfg) => state.config = *cfg,
             Cmd::Config(cfg) => {
                 let model = state.current_model.clone();
                 let before = state.config.effort_for_model(&model);

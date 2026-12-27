@@ -228,6 +228,11 @@ Terminal=false
 Categories=Development;
 Keywords=ai;agent;claude;codex;antigravity;ollama;
 StartupWMClass=$APP
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec="$bin_dir/$APP"
 EOF
     fi
     run "$bin_dir/$APP" --restart

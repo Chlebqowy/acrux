@@ -110,6 +110,10 @@ impl LocalRuntimeManager {
     }
 
     async fn stop_local_services(&self) {
+        // Another window still talks to them.
+        if crate::windows::others().iter().any(|w| w.uses(crate::orbit::backend::BackendKind::Local)) {
+            return;
+        }
         // A hung external helper must not block app exit indefinitely.
         let mut stop = coder_command();
         stop.arg("stop")

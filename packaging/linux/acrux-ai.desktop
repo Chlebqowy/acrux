@@ -8,3 +8,8 @@ Terminal=false
 Categories=Development;
 Keywords=ai;agent;claude;codex;antigravity;ollama;
 StartupWMClass=acrux-ai
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/acrux-ai
