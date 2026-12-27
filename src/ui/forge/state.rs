@@ -292,6 +292,7 @@ impl Forge {
     }
 
     /// Whether something waits to be taken with [`Self::take_acts`].
+    #[allow(dead_code)] // Naron takes them every frame anyway.
     pub fn has_acts(&self) -> bool {
         !self.acts.is_empty()
     }
