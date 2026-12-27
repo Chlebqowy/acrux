@@ -90,7 +90,8 @@ jobs:
           rustup toolchain install stable --profile minimal --target $env:RUST_TARGET
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # whisper.cpp doesn't build for ARM with MSVC: no speech there.
-          $features = if ($env:RUST_TARGET -like 'aarch64*') { @('--no-default-features') } else { @() }
+          # @() around the whole `if`: a one-item array would unroll to a string and splat as letters.
+          $features = @(if ($env:RUST_TARGET -like 'aarch64*') { '--no-default-features' })
           cargo +stable build --release --locked --target $env:RUST_TARGET -p acrux-ai --bins @features
       - name: Build setup executable
         shell: pwsh
