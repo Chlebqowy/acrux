@@ -294,16 +294,11 @@ impl Acrux {
 
     /// Shows a mode of the Git tab for the current folder, and one item of it if `number` names one.
     pub(crate) fn open_forge(&mut self, to: View, number: &str) {
-        let here = |t: &crate::ui::Tab| t.git().map(|g| (g.remote.as_ref().map(|l| l.url().to_owned()), g.cwd.clone()));
         if self.focused().and_then(|t| t.git()).is_none() {
-            let (link, cwd) = match self.place() {
-                None => return,
-                Some(Some((link, cwd))) => (Some(link.url().to_owned()), cwd),
-                Some(None) => (None, self.focused_cwd()),
-            };
-            match self.tabs.iter().position(|t| here(t) == Some((link.clone(), cwd.clone().into()))) {
+            let Some(folder) = self.git_folder() else { return };
+            match self.git_tab_in(&folder) {
                 Some(index) => self.select(index),
-                None => self.open_git(None),
+                None => self.open_git(),
             }
         }
         let Some(git) = self.focused_mut().and_then(|t| t.git_mut()) else { return };

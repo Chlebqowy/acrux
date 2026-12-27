@@ -73,7 +73,13 @@ pub(super) fn focus_editor(acrux: &mut Acrux) {
 
 pub(super) fn focus_git(acrux: &mut Acrux) {
     let cycle = acrux.mode == Mode::Git;
-    go_tab(acrux, |t| t.git().is_some(), |a| a.open_git(None), cycle);
+    // From another tab, the Git tab on the same folder comes before the others.
+    if acrux.focused().is_some_and(|t| t.git().is_none())
+        && let Some(index) = acrux.git_folder().and_then(|folder| acrux.git_tab_in(&folder))
+    {
+        acrux.select(index);
+    }
+    go_tab(acrux, |t| t.git().is_some(), Acrux::open_git, cycle);
     leave_text(acrux);
     acrux.mode_card = true;
 }
@@ -88,8 +94,8 @@ pub(super) fn rename_session(acrux: &mut Acrux) {
 }
 
 pub(super) fn workspace(acrux: &mut Acrux) {
-    // The picker belongs to an agent tab: from a tool tab or the usage view, go to one.
-    if acrux.active_state().is_none() {
+    // The picker belongs to an agent or Git tab: from another tool tab or the usage view, go to one.
+    if acrux.active_state().is_none() && acrux.focused().is_none_or(|t| t.git().is_none()) {
         agent_tab(acrux);
     }
     menus::open_workspace(acrux);

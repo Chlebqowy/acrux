@@ -8,6 +8,7 @@
 pub mod graph;
 mod paint;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -35,7 +36,7 @@ use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::fade;
 use crate::ui::style::Tokens;
 use crate::ui::tip::Tip;
-use crate::ui::tui_key::{self, KeyLook, TuiKey};
+use crate::ui::tui_key::{KeyLook, TuiKey};
 
 const MAX_COMMITS: usize = 250;
 const ROW_H: f32 = 30.0;
@@ -56,6 +57,8 @@ pub enum GitAction {
     Toast(String),
     /// What the Issues and Pull requests modes ask of the app.
     Forge(Act),
+    /// Choose the folder of the tab.
+    PickFolder,
 }
 
 /// Which part of the Git tab holds the active row selection (selected, not widget-focused).
@@ -216,6 +219,26 @@ impl GitState {
             forge: GitForge::with(forge),
             asked: 0,
         }
+    }
+
+    /// Gives the tab another folder on the same computer. The mode stays.
+    pub fn assign(&mut self, cwd: &str) {
+        if self.demo || self.cwd == std::path::Path::new(cwd) {
+            return;
+        }
+        self.cwd = PathBuf::from(cwd);
+        self.chart(self.cwd.clone());
+    }
+
+    fn chart(&mut self, dir: PathBuf) {
+        self.charted = dir;
+        self.graph = None;
+        self.pane = GitPane::Graph;
+        self.selected_hash = None;
+        self.selected_file = 0;
+        self.sync_error = None;
+        self.files_error.clear();
+        self.refresh();
     }
 
     pub fn tab_label(&self) -> String {
@@ -454,11 +477,7 @@ impl GitState {
     fn follow_repo(&mut self) -> Result<(), &'static str> {
         let dir = self.forge.forge.chart_dir()?.map_or_else(|| self.cwd.clone(), PathBuf::from);
         if dir != self.charted && !self.demo {
-            self.charted = dir;
-            self.graph = None;
-            self.selected_hash = None;
-            self.sync_error = None;
-            self.refresh();
+            self.chart(dir);
         }
         Ok(())
     }
@@ -646,7 +665,8 @@ pub fn show(
     // Beside the rest of the tab while it draws; what it asks for is done in the next frame.
     let mut forge = std::mem::take(&mut git.forge.forge);
     let peer = git.remote.clone();
-    let kit = Kit { t, fx: Fx::of(ui.ctx()), frost, peer: peer.as_ref().map(PeerLink::url), tab: tab_id, now: Kit::time(forge.demo) };
+    let pick_folder = Cell::new(false);
+    let kit = Kit { t, fx: Fx::of(ui.ctx()), frost, peer: peer.as_ref().map(PeerLink::url), tab: tab_id, now: Kit::time(forge.demo), folder: &cwd, pick_folder: &pick_folder };
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         if forge.view == View::Chart {
             show_chart(ui, git, &mut forge, missing, &kit, keyboard, &mut actions);
@@ -654,6 +674,9 @@ pub fn show(
             forge_view::show(ui, &mut forge, &kit);
         }
     });
+    if pick_folder.get() {
+        actions.push(GitAction::PickFolder);
+    }
     if forge.has_acts() {
         ui.ctx().request_repaint();
     }
@@ -721,7 +744,7 @@ fn show_chart(ui: &mut Ui, git: &mut GitState, forge: &mut Forge, missing: Optio
         .unwrap_or_default();
 
     // 0. Shared 30 pt toolbar pill row
-    tui_key::toolbar(ui, ("git-toolbar", tab_id), |ui| {
+    kit.toolbar(ui, "git-toolbar", |ui| {
         forge_view::mode_switch(ui, forge, kit);
         forge_view::repo_key(ui, forge, kit);
         let _ = TuiKey::new(&branch_label, KeyLook::Agent)
@@ -1167,5 +1190,62 @@ pub(crate) fn paint_file_row(
             dir_g,
             t.muted,
         );
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+    use crate::ui::{Acrux, Tab, TabKind, editor, file_manager};
+
+    fn app(tabs: Vec<TabKind>) -> Acrux {
+        let mut app = Acrux::new(&egui::Context::default(), Some("empty".into()));
+        app.tabs = tabs.into_iter().enumerate().map(|(i, kind)| Acrux::blank_tab(1000 + i as u64, kind)).collect();
+        app.active = 0;
+        app
+    }
+
+    fn files(dir: &str) -> TabKind {
+        let mut fm = file_manager::FileManagerState::demo();
+        fm.cwd = dir.into();
+        TabKind::Files(Box::new(fm))
+    }
+
+    fn git(dir: &std::path::Path) -> TabKind {
+        TabKind::Git(Box::new(GitState::new(dir.into())))
+    }
+
+    #[test]
+    fn a_new_git_tab_takes_the_folder_of_the_tab_before() {
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let mut app = app(vec![files("/"), files(&dir), TabKind::Editor(Box::new(editor::EditorState::demo())), TabKind::Usage]);
+        assert_eq!(app.git_folder().unwrap().1, "/");
+        // A tab without a folder of its own: the last one that had one, not the first or the app's.
+        app.last_folder_tab = Some(1001);
+        for index in [2, 3] {
+            app.active = index;
+            assert_eq!(app.git_folder().unwrap().1, dir);
+        }
+        // That tab is closed: the workspace used last.
+        app.tabs.drain(..2);
+        app.active = 0;
+        app.config.recent_workspaces = vec!["/no/such/folder".into(), "/".into()];
+        assert_eq!(app.git_folder().unwrap().1, "/");
+    }
+
+    #[test]
+    fn the_git_tab_on_the_folder_is_found_and_can_be_given_another() {
+        let dir = std::env::temp_dir();
+        let mut app = app(vec![files("/"), git(&dir), git("/".as_ref())]);
+        let folder = app.git_folder().unwrap();
+        assert_eq!(app.git_tab_in(&folder), Some(2));
+        app.active = 1;
+        let tab = app.focused_mut().and_then(Tab::git_mut).unwrap();
+        tab.forge.forge.view = View::Issues;
+        tab.selected_hash = Some("old".into());
+        tab.assign("/");
+        assert_eq!((tab.cwd.to_str(), tab.charted.to_str()), (Some("/"), Some("/")));
+        assert!(tab.selected_hash.is_none() && tab.forge.forge.view == View::Issues);
+        assert_eq!(app.focused_cwd(), "/");
     }
 }

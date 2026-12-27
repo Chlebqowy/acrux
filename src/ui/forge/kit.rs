@@ -1,6 +1,7 @@
 //! The Issues and Pull requests modes in Acrux's look: a thin layer over the widgets the rest of the
 //! app uses. Naron has the same methods over its own.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use egui::{Color32, Galley, Key, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
@@ -64,6 +65,10 @@ pub(crate) struct Kit<'a> {
     pub peer: Option<&'a str>,
     pub tab: u64,
     pub now: i64,
+    /// The tab's folder, first in every mode's toolbar.
+    pub folder: &'a str,
+    /// Its key was pressed.
+    pub pick_folder: &'a Cell<bool>,
 }
 
 #[allow(clippy::misnamed_getters)] // The colour names of both apps.
@@ -124,7 +129,14 @@ impl Kit<'_> {
     }
 
     pub fn toolbar(&self, ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
-        tui_key::toolbar(ui, (id, self.tab), add);
+        tui_key::toolbar(ui, (id, self.tab), |ui| {
+            let name = self.folder.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(self.folder);
+            let tip = format!("{}\nChoose the folder of this tab (Ctrl+Shift+O)", self.folder);
+            if self.key(ui, &format!("Folder: {name}"), Hue::Other, None, true, &tip) {
+                self.pick_folder.set(true);
+            }
+            add(ui);
+        });
     }
 
     pub fn gap(&self, ui: &mut Ui) {

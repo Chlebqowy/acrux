@@ -37,7 +37,7 @@ pub(super) use settings::kit::checkbox;
 pub use settings::{Report, SettingsTab, join_remote_control, open_remote_control, sign_in};
 pub use skills::toggle as toggle_skills;
 pub(crate) use settings::cli_version;
-pub(super) use workspace::open as open_workspace;
+pub(crate) use workspace::open as open_workspace;
 
 /// Custom action names (keymap).
 pub const SETTINGS: &str = "menu-settings";
@@ -496,6 +496,15 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
     workspace::show(ui, acrux, &state.workspaces, &env);
     toast::show(&ctx, acrux, &env, (area.center().x, composer_top));
     cmds
+}
+
+/// The folder picker over a Git tab, for the tab's own folder.
+pub fn show_git_folder(ui: &Ui, acrux: &mut Acrux) {
+    let t = acrux.tokens.clone();
+    let env = Env { t: &t.fx, frost: acrux.frost, busy: false, launching: false, fx: Fx::of(ui.ctx()) };
+    let state = acrux.listed_tab().and_then(super::Tab::state).filter(|s| !s.remote_peer);
+    let recent = state.map_or_else(|| acrux.config.recent_workspaces.clone(), |s| s.workspaces.clone());
+    workspace::show(ui, acrux, &recent, &env);
 }
 
 /// Settings (and its toasts) over a body without an agent (the usage view), where there is no

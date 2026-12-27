@@ -294,7 +294,10 @@ src/ui/git/         Git commit graph tab (`TabKind::Git`, `/git`, Alt+G, `+` men
                     rendering (`paint.rs`), local `src/orbit/git.rs` + `PeerLink` support (and hosted
                     `git:log`/`git:commit_files`/`git:file_diff`/`git:checkout` in `orbit/remote.rs`), a top card listing
                     files changed in the last clicked commit (`Tab` switches selection between the card and graph,
-                    `c` checks out, `y` copies hash), and one-click opening in `editor/diff` (`EditorMode::Diff`)
+                    `c` checks out, `y` copies hash), and one-click opening in `editor/diff` (`EditorMode::Diff`). A new tab takes the folder
+                    worked in before (`Acrux::git_folder`: this tab's, the last tab's that had one, the last workspace);
+                    its Folder key or Ctrl+Shift+O gives it another (`GitState::assign`), and `Alt+H` prefers the
+                    Git tab on the current folder
 src/ui/forge/       the Git tab's Issues and Pull requests modes (`1` `2` `3`, `V`; `/issues [n]`, `/prs [n]`,
                     Alt+Shift+I / U). `api.rs`, `state.rs`, `prompts.rs`, `view.rs`, `detail.rs`, `demo.rs` are
                     **identical in Naron** (`agy-pocket/android-egui/src/forge/`): change both. `kit.rs` (look,

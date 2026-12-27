@@ -167,6 +167,8 @@ pub enum TabKind {
 
 /// A linked computer and a folder on it.
 pub(crate) type Place = (PeerLink, String);
+/// A folder to work in, on the linked computer if there is one.
+pub(crate) type Folder = (Option<PeerLink>, String);
 
 pub struct Tab {
     pub id: u64,
@@ -445,6 +447,8 @@ pub struct Acrux {
     last_agent: Option<BackendKind>,
     /// The agent tab last looked at: its sessions stay listed on tabs without an agent.
     last_agent_tab: Option<u64>,
+    /// The tab last looked at that works in a folder: a new Git tab takes it over.
+    last_folder_tab: Option<u64>,
     /// The tab whose tool already took the keyboard (`setup::Body`).
     pub tool_focused: Option<u64>,
     /// Sky animation clock: only advances while an agent works (eased).
@@ -571,6 +575,7 @@ impl Acrux {
             hue_started: 0.0,
             last_agent: None,
             last_agent_tab: None,
+            last_folder_tab: None,
             tool_focused: None,
             sky_clock: 0.0,
             busy: 0.0,
@@ -724,12 +729,8 @@ impl Acrux {
             return;
         }
         if saved.kind == "git" {
-            let dir = if std::path::Path::new(&saved.cwd).is_dir() {
-                Some(std::path::PathBuf::from(&saved.cwd))
-            } else {
-                None
-            };
-            self.open_git_in(None, dir);
+            let dir = if std::path::Path::new(&saved.cwd).is_dir() { saved.cwd.clone() } else { default_cwd.to_owned() };
+            self.open_git_in((None, dir));
             self.tabs.last_mut().unwrap().title = saved.title;
             return;
         }
@@ -1015,25 +1016,53 @@ impl Acrux {
     /// The linked computer the focused tab works on, and the folder there. `Some(None)`: this
     /// computer. `None`: a peer tab without a link, which must not fall back to this disk.
     pub(crate) fn place(&mut self) -> Option<Option<Place>> {
-        let found = match self.focused() {
-            Some(Tab { kind: TabKind::Files(fm), .. }) => fm.remote.clone().map(|link| (link, fm.cwd.to_string_lossy().into_owned())),
-            Some(Tab { kind: TabKind::Git(g), .. }) => g.remote.clone().map(|link| (link, g.cwd.to_string_lossy().into_owned())),
-            Some(Tab { kind: TabKind::Terminal(term), .. }) => term.remote.clone().map(|link| (link, term.cwd().to_owned())),
-            Some(Tab { kind: TabKind::Editor(ed), .. }) => {
-                ed.active().remote.as_ref().map(|remote| (remote.link.clone(), remote.base.clone()))
+        if self.active_state().is_some_and(|s| s.remote_peer && self.tab_link(&s).is_none()) {
+            self.set_toast("The linked computer is disconnected");
+            return None;
+        }
+        let folder = self.focused().and_then(|tab| self.folder_of(tab));
+        Some(folder.and_then(|(link, cwd)| link.map(|link| (link, cwd))))
+    }
+
+    /// The folder `tab` works in, and the linked computer it is on. `None` for a tab without one:
+    /// Usage, an app, a local file in the editor, a peer tab without a link.
+    fn folder_of(&self, tab: &Tab) -> Option<Folder> {
+        Some(match &tab.kind {
+            TabKind::Files(fm) => (fm.remote.clone(), fm.cwd.to_string_lossy().into_owned()),
+            TabKind::Git(g) => (g.remote.clone(), g.cwd.to_string_lossy().into_owned()),
+            TabKind::Terminal(term) => (term.remote.clone(), term.cwd().to_owned()),
+            TabKind::Editor(ed) => {
+                let remote = ed.active().remote.as_ref()?;
+                (Some(remote.link.clone()), remote.base.clone())
             }
-            _ => match self.active_state().filter(|s| s.remote_peer) {
-                Some(state) => match self.tab_link(&state) {
-                    Some(link) => Some((link, state.cwd.clone())),
-                    None => {
-                        self.set_toast("The linked computer is disconnected");
-                        return None;
-                    }
-                },
-                None => None,
-            },
-        };
-        Some(found)
+            TabKind::Agent(_) => {
+                let state = tab.state()?;
+                let link = if state.remote_peer { Some(self.tab_link(&state)?) } else { None };
+                (link, state.cwd.clone())
+            }
+            TabKind::Usage | TabKind::App(_) => return None,
+        })
+    }
+
+    /// The folder a new Git tab shows: the focused tab's, else that of the tab last looked at
+    /// which had one, else the workspace used last. `None`: the linked computer is disconnected.
+    pub(crate) fn git_folder(&mut self) -> Option<Folder> {
+        self.place()?;
+        let exists = |folder: &Folder| folder.0.is_some() || std::path::Path::new(&folder.1).is_dir();
+        let last = self.last_folder_tab.and_then(|id| self.tabs.iter().find(|t| t.id == id));
+        let open = [self.focused(), last, self.listed_tab()];
+        let found = open.into_iter().flatten().filter_map(|tab| self.folder_of(tab)).find(exists);
+        let recent = || self.config.recent_workspaces.iter().map(|dir| (None, dir.clone())).find(exists);
+        let here = || std::env::current_dir().map_or_else(|_| ".".to_owned(), |dir| dir.to_string_lossy().into_owned());
+        Some(found.or_else(recent).unwrap_or_else(|| (None, here())))
+    }
+
+    /// The Git tab that shows `folder`.
+    pub(crate) fn git_tab_in(&self, (link, cwd): &Folder) -> Option<usize> {
+        let url = link.as_ref().map(crate::orbit::remote::link::PeerLink::url);
+        self.tabs.iter().position(|tab| {
+            tab.git().is_some_and(|g| g.remote.as_ref().map(crate::orbit::remote::link::PeerLink::url) == url && g.cwd == std::path::Path::new(cwd))
+        })
     }
 
     /// A typed or listed location as a path where the focused tab works. The other computer
@@ -1098,6 +1127,7 @@ impl Acrux {
             .map(|s| s.cwd.clone())
             .or_else(|| focused.and_then(Tab::terminal).filter(|t| t.remote.is_none()).map(|t| t.cwd().to_string()))
             .or_else(|| focused.and_then(Tab::files).filter(|f| f.remote.is_none()).map(|f| f.cwd.to_string_lossy().to_string()))
+            .or_else(|| focused.and_then(Tab::git).filter(|g| g.remote.is_none()).map(|g| g.cwd.to_string_lossy().to_string()))
             .or_else(|| self.listed_tab().and_then(Tab::state).map(|s| s.cwd.clone()))
             .unwrap_or_default()
     }
@@ -1284,30 +1314,18 @@ impl Acrux {
         });
     }
 
-    pub fn open_git(&mut self, dir: Option<std::path::PathBuf>) {
-        let Some(place) = self.place() else { return };
-        self.open_git_in(place, dir);
+    /// Opens a Git tab for the folder being worked in (`git_folder`).
+    pub fn open_git(&mut self) {
+        if let Some(folder) = self.git_folder() {
+            self.open_git_in(folder);
+        }
     }
 
-    fn open_git_in(&mut self, place: Option<Place>, dir: Option<std::path::PathBuf>) {
-        let state = if let Some((link, base)) = place {
-            let target = dir
-                .map(|d| d.to_string_lossy().into_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(base);
-            git::GitState::linked(link, &target)
-        } else if self.demo.is_some() {
-            git::GitState::demo("git")
-        } else {
-            let start = dir
-                .filter(|p| p.is_dir())
-                .or_else(|| self.active_state().map(|s| std::path::PathBuf::from(&s.cwd)).filter(|p| p.is_dir()))
-                .or_else(|| self.focused().and_then(Tab::terminal).map(|t| std::path::PathBuf::from(t.cwd())).filter(|p| p.is_dir()))
-                .or_else(|| self.focused().and_then(Tab::files).map(|f| f.cwd.clone()))
-                .or_else(|| self.focused().and_then(Tab::git).map(|g| g.cwd.clone()))
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or_else(|| std::path::PathBuf::from("."));
-            git::GitState::new(start)
+    fn open_git_in(&mut self, (link, cwd): Folder) {
+        let state = match link {
+            Some(link) => git::GitState::linked(link, &cwd),
+            None if self.demo.is_some() => git::GitState::demo("git"),
+            None => git::GitState::new(cwd.into()),
         };
         let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
         let id = self.take_id();
@@ -2177,6 +2195,9 @@ impl Acrux {
         if let Some(s) = &state {
             self.last_agent = Some(s.backend);
             self.last_agent_tab = self.focused().map(|t| t.id);
+        }
+        if let Some(tab) = self.focused().filter(|t| self.folder_of(t).is_some()) {
+            self.last_folder_tab = Some(tab.id);
         }
         let tool = self.focused().is_some_and(|t| t.agent().is_none() && !matches!(t.kind, TabKind::Usage));
         let agent = state.as_ref().map(|s| s.backend).or_else(|| tool.then(|| self.terminal_agent()));

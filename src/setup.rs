@@ -580,8 +580,12 @@ impl Component for Body {
                                 crate::ui::git::GitAction::OpenDiff(diff) => acrux.open_commit_diff(diff),
                                 crate::ui::git::GitAction::Recover(root, prompt, link) => acrux.recover_sync(root, prompt, link),
                                 crate::ui::git::GitAction::Toast(msg) => acrux.set_toast(msg),
+                                crate::ui::git::GitAction::PickFolder => menus::open_workspace(acrux),
                                 crate::ui::git::GitAction::Forge(act) => acrux.forge_act(tab_id, act),
                             }
+                        }
+                        if cx.focused {
+                            menus::show_git_folder(ui, acrux);
                         }
                         menus::show_without_agent(ui, acrux);
                     }

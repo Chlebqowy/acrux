@@ -86,7 +86,7 @@ pub fn run(acrux: &mut Acrux, cmd: TabCmd) {
         TabCmd::NewEditor => acrux.open_editor(None, None),
         TabCmd::NewTerminal(shell) => acrux.open_terminal(None, shell),
         TabCmd::NewFiles => acrux.open_files(None),
-        TabCmd::NewGit => acrux.open_git(None),
+        TabCmd::NewGit => acrux.open_git(),
         TabCmd::NewUsage => acrux.open_usage(&acrux.ctx.clone()),
         TabCmd::PickApp => new_tab::open(acrux, None, false, true),
         TabCmd::NewApp(source) => acrux.open_app(source),

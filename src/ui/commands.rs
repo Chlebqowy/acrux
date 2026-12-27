@@ -448,6 +448,7 @@ pub const COMMANDS: &[Command] = &[
     info(FILES, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
     info(FILES, "Trash / refresh", "Del / R"),
     info(FILES, "Show Markdown in the inspector", "I"),
+    info(GIT, "Choose the tab's folder", "Ctrl+Shift+O"),
     info(GIT, "Chart, issues, pull requests / next mode", "1 2 3 / V"),
     info(GIT, "Switch between changed files and graph", "Tab / Shift+Tab"),
     info(GIT, "Choose a commit or file", "↑ ↓ or K J"),
@@ -1060,7 +1061,7 @@ fn run(acrux: &mut Acrux, run: Run) {
             acrux.overlay = Overlay::None;
             acrux.sidebar.open = None;
             leave_text(acrux);
-            acrux.open_git(None);
+            acrux.open_git();
         }
         Run::Forge(view) => {
             acrux.overlay = Overlay::None;

@@ -14,29 +14,34 @@ use crate::ui::paint::{one_line, text_left};
 use crate::ui::style::{S2, S3, Tokens};
 use crate::ui::typography::{HEADING, ITEM, TEXT};
 use crate::ui::widgets::{self, Btn, focus_ring};
-use crate::ui::{Acrux, Overlay};
+use crate::ui::{Acrux, Overlay, Tab};
 
-pub(in crate::ui) fn open(acrux: &mut Acrux) {
+pub(crate) fn open(acrux: &mut Acrux) {
     if acrux.overlay == Overlay::Workspace {
         close(acrux);
         return;
     }
-    let Some(state) = acrux.active_state() else { return };
-    let link = state.remote_peer.then(|| acrux.tab_link(&state));
-    // A peer tab without a link lists the folders it knows.
-    if matches!(link, Some(None)) {
-        super::list_picker(acrux, PickerKind::Workspace);
-        return;
-    }
-    let mut browser = if let Some(link) = link.flatten() {
-        FileManagerState::linked(link, &state.cwd, "")
+    let (link, cwd) = if let Some(git) = acrux.focused().and_then(Tab::git) {
+        (git.remote.clone(), git.cwd.to_string_lossy().into_owned())
+    } else {
+        let Some(state) = acrux.active_state() else { return };
+        let link = state.remote_peer.then(|| acrux.tab_link(&state));
+        // A peer tab without a link lists the folders it knows.
+        if matches!(link, Some(None)) {
+            super::list_picker(acrux, PickerKind::Workspace);
+            return;
+        }
+        (link.flatten(), state.cwd.clone())
+    };
+    let mut browser = if let Some(link) = link {
+        FileManagerState::linked(link, &cwd, "")
     } else if acrux.demo.is_some() {
         FileManagerState::demo()
     } else {
-        FileManagerState::new(Some(PathBuf::from(&state.cwd)))
+        FileManagerState::new(Some(PathBuf::from(&cwd)))
     };
-    if !browser.demo && browser.remote.is_none() && Path::new(&state.cwd) != browser.cwd.as_path() {
-        browser.browse_str(&state.cwd);
+    if !browser.demo && browser.remote.is_none() && Path::new(&cwd) != browser.cwd.as_path() {
+        browser.browse_str(&cwd);
     }
     crate::ui::commands::close_all(acrux);
     acrux.focus_composer = false;
@@ -145,6 +150,12 @@ pub(super) fn show(ui: &Ui, acrux: &mut Acrux, recent: &[String], env: &Env<'_>)
                 }
                 if listed && !browser.loading() && browser.dir_error.is_empty() {
                     let path = browser.cwd.to_string_lossy().into_owned();
+                    if let Some(git) = acrux.focused_mut().and_then(Tab::git_mut) {
+                        git.assign(&path);
+                        acrux.save_tabs();
+                        close(acrux);
+                        return;
+                    }
                     let differs = acrux
                         .active_state()
                         .is_some_and(|s| Path::new(&s.cwd) != browser.cwd.as_path());
