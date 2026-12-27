@@ -2,7 +2,7 @@
 //! with the Acrux mark on top, clipped to a rounded square. Offscreen (wgpu), no window.
 //!
 //! ```sh
-//! cargo run --example icon     # writes assets/icon/acrux-ai{,-<engine>}.png (256 px) and acrux-ai.ico
+//! cargo run --example icon     # writes assets/icon/acrux-ai{,-<engine>,-testing}.png (256 px) and acrux-ai{,-testing}.ico
 //! ```
 //!
 //! `acrux-ai-nord.png` is drawn from `acrux-ai-nord.svg` instead.

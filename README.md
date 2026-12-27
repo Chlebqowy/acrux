@@ -207,6 +207,24 @@ powershell -ExecutionPolicy Bypass -File install.ps1              # Windows 10/1
 | macOS | needs `xcode-select --install`; installs `~/Applications/Acrux AI.app` |
 | Windows | offers the MSVC build tools and Rust through winget |
 
+#### Acrux Testing
+
+Acrux Testing is a **separate app, not a nightly build**. It installs next to Acrux without
+replacing or updating it, and is for trying changes before a release.
+
+```sh
+./install.sh --testing               # installs "Acrux AI Testing" (command: acrux-ai-testing)
+./install.sh --testing --uninstall   # removes only that; settings are kept
+```
+
+On Windows: `install.ps1 -Testing` (and `-Testing -Uninstall`). It is built from the checkout, so
+there are no release packages of it, and it isn't available on NixOS.
+
+* **Separate:** settings, sessions, windows, logs, speech files (`acrux-ai-testing` folders), cloud
+  checkouts (`naron-testing`), the bridge port (8797 instead of 8787), the icon and the menu entry.
+* **Shared, so it can break things:** the agent CLIs with their sign-ins, settings and
+  conversations. On Linux only one of the two can share itself with a phone or computer at a time.
+
 **Unsupported distribution:** install a C compiler, pkg-config, git, Rust 1.95+ and the
 development files of libxkbcommon, wayland, libX11, libXcursor, libXi, libXrandr and fontconfig,
 then run `./install.sh --skip-deps`. **Immutable distributions** (Silverblue, SteamOS, MicroOS, …)

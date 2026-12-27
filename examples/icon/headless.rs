@@ -38,6 +38,20 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     save_256(render_svg(&std::fs::read_to_string(dir.join("acrux-ai-nord.svg"))?)?, &dir.join("acrux-ai-nord.png"))?;
 
+    save_ico(&full, &dir.join("acrux-ai.ico"))?;
+
+    // Acrux Testing: the default icon with every agent's colour in the mark (as Naron Testing's).
+    let mut tokens = Tokens::build(&Theme::deep_space(), None, 0.0, 1.0);
+    tokens.ramp = [BackendKind::Agy, BackendKind::Claude, BackendKind::Codex, BackendKind::Kimi]
+        .map(|kind| Tokens::build(&Theme::deep_space(), Some(kind), 0.0, 1.0).ramp[1]);
+    let testing = render(tokens)?;
+    save_256(testing.clone(), &dir.join("acrux-ai-testing.png"))?;
+    save_ico(&testing, &dir.join("acrux-ai-testing.ico"))?;
+    println!("wrote {}", dir.display());
+    Ok(())
+}
+
+fn save_ico(full: &DynamicImage, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let frames = ICO_SIZES
         .iter()
         .map(|&size| {
@@ -45,8 +59,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             IcoFrame::as_png(img.as_raw(), size, size, ExtendedColorType::Rgba8)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    IcoEncoder::new(std::fs::File::create(dir.join("acrux-ai.ico"))?).encode_images(&frames)?;
-    println!("wrote {}", dir.display());
+    IcoEncoder::new(std::fs::File::create(out)?).encode_images(&frames)?;
     Ok(())
 }
 

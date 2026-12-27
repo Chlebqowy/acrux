@@ -21,6 +21,12 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, state: Option<&AppState>, t: &Tokens
     }
     const SUPPORT_EMAIL: Option<&str> = None;
     const TRACKER: &str = "https://github.com/Chlebqowy/acrux/issues";
+    if crate::TESTING {
+        section(ui, Category::Web, Icon::Alert, "Acrux Testing", "", t, |ui| {
+            hint(ui, "This is a separate app, not a nightly of Acrux. It installs next to Acrux and keeps its own settings, sessions, cloud checkouts and bridge port, so Acrux keeps working as it is.", t);
+            hint(ui, "It can still break things. The agent CLIs with their sign-ins, settings and conversations are shared with Acrux. Changing them here changes them there too.", t);
+        });
+    }
     section(ui, Category::Web, Icon::Globe, "Report an issue", "", t, |ui| {
         if SUPPORT_EMAIL.is_none() {
             hint(ui, "Email reporting is not configured yet.", t);

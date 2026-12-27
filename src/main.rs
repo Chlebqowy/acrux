@@ -26,7 +26,12 @@ Started again while it runs, Acrux opens another window.
       --screen           Linux X11 screen controls (run alone for usage)
   -h, --help           show this help";
 
-fn main() -> ExitCode {
+/// The help, with this app's own command name.
+fn help() -> String {
+    HELP.replace("acrux-ai", acrux::APP_ID)
+}
+
+pub fn main() -> ExitCode {
     acrux::restart::remember_exe();
     let mut config_path = None;
     let mut window = None;
@@ -34,7 +39,7 @@ fn main() -> ExitCode {
     while let Some(arg) = args.next() {
         match arg.to_string_lossy().as_ref() {
             "-h" | "--help" => {
-                println!("{HELP}");
+                println!("{}", help());
                 return ExitCode::SUCCESS;
             }
             #[cfg(target_os = "linux")]
@@ -86,14 +91,14 @@ fn main() -> ExitCode {
             "-c" | "--config" => match args.next() {
                 Some(path) => config_path = Some(PathBuf::from(path)),
                 None => {
-                    eprintln!("{} needs a file path\n\n{HELP}", arg.to_string_lossy());
+                    eprintln!("{} needs a file path\n\n{}", arg.to_string_lossy(), help());
                     return ExitCode::from(2);
                 }
             },
             // Set by another window (`acrux::windows`), so not in the help.
             acrux::restart::WINDOW_ARG => window = args.next().and_then(|id| id.to_str()?.parse().ok()),
             other => {
-                eprintln!("unknown argument `{other}`\n\n{HELP}");
+                eprintln!("unknown argument `{other}`\n\n{}", help());
                 return ExitCode::from(2);
             }
         }

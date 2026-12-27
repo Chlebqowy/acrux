@@ -41,11 +41,20 @@ pub mod voice;
 pub mod window;
 pub mod windows;
 
+/// Acrux Testing (the `testing` feature): a separate app that installs next to Acrux, for trying
+/// changes before a release. Everything named after [`APP_ID`] is its own, and so are its cloud
+/// checkouts (`storage`) and [`BRIDGE_PORT`]. The agent CLIs and their files are shared.
+pub const TESTING: bool = cfg!(feature = "testing");
+
 /// The name Acrux AI uses outside the app: binary, app id and config folder.
-pub const APP_ID: &str = env!("CARGO_PKG_NAME");
+pub const APP_ID: &str = if TESTING { "acrux-ai-testing" } else { env!("CARGO_PKG_NAME") };
 
 /// The window title (inside the app the name is just "Acrux").
-pub const APP_TITLE: &str = "Acrux AI";
+pub const APP_TITLE: &str = if TESTING { "Acrux AI Testing" } else { "Acrux AI" };
+
+/// The port the bridge for phones and other computers listens on (the numbers Naron and Naron
+/// Testing use).
+pub const BRIDGE_PORT: u16 = if TESTING { 8797 } else { 8787 };
 
 /// Compatibility of the PC link (Acrux and Orbit's phone side), shown as `P1`. The same number
 /// as `PEER_COMPAT` in Orbit's `android-egui/src/version.rs`.
@@ -55,7 +64,11 @@ pub const APP_TITLE: &str = "Acrux AI";
 pub const PEER_COMPAT: u32 = 6;
 
 /// The window/taskbar icon: the app's sky behind the Acrux mark (`cargo run --example icon`).
+#[cfg(not(feature = "testing"))]
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon/acrux-ai.png");
+/// Acrux Testing's: the same mark in all the agents' colours.
+#[cfg(feature = "testing")]
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon/acrux-ai-testing.png");
 
 /// Per-user Acrux settings. Migrates the old settings folder on first use.
 pub fn config_dir() -> Option<std::path::PathBuf> {

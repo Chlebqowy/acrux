@@ -47,6 +47,20 @@ commit: `acrux::orbit` (the engine) plus some of `acrux::ui` (prefs, commands, c
 `acrux::keymap`. Changes here don't have to keep it compiling. Before a release, move its pin
 (`scripts/sync-acrux.sh` there) and adapt its UI.
 
+## Acrux Testing
+
+A separate app that installs next to Acrux (as Naron Testing does next to Naron), for trying changes
+before a release: `./install.sh --testing`, `install.ps1 -Testing`. The `testing` cargo feature sets
+`TESTING` in `src/lib.rs`, which picks `APP_ID` (`acrux-ai-testing`: config, state and speech
+folders, window id, launcher icon), `APP_TITLE`, `BRIDGE_PORT` (8797) and the icon; `src/storage.rs`
+keeps its cloud checkouts in `naron-testing` and never touches Acrux's older ones. Name anything new
+that is per app after `APP_ID`. The binary is its own target (`src/main_testing.rs`), so building it
+leaves `target/*/acrux-ai` alone:
+`cargo build --features testing --bin acrux-ai-testing`; also run `cargo test --features testing`
+after changing any of this. Shared on purpose: the agent CLIs' own files, and the Linux screen lock
+(`remote/desktop_lock.rs`), so only one of the two can share itself at a time. Release packages are
+only made of Acrux.
+
 ## Desktop releases
 
 A `vX.Y.Z` tag must match the version in `Cargo.toml`.
@@ -573,7 +587,8 @@ examples/screenshot.rs  headless PNG + .txt report for visual checks (dev-deps o
 examples/profile.rs     headless CPU/wgpu frame & startup profiler (dev-deps only); `--fill` reports overdraw and
                     what keeps frames coming, `--cpu` loops for a sampling profiler
 examples/icon.rs    renders the app icon: sky::paint + the Acrux mark, rounded, to assets/icon/; the Nord one from its .svg
-assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.exe, via build.rs)
+assets/icon/        acrux-ai.png (window icon, APP_ICON_PNG) + acrux-ai.ico (.exe, via build.rs);
+                    acrux-ai-testing.{png,ico}: Acrux Testing's
 build.rs            Windows only: embeds the .ico and "Acrux AI" product name (winresource)
 tests/app.rs        headless end-to-end tests (egui::Context::run_ui)
 android/            the Android preview app (above)

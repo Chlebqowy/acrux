@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn window_names_leave_out_the_app() {
-        assert_eq!(short("Fix the build — Acrux AI"), "Fix the build");
+        assert_eq!(short(&format!("Fix the build — {}", crate::APP_TITLE)), "Fix the build");
         assert_eq!(short(crate::APP_TITLE), crate::APP_TITLE);
         assert_eq!(short(&"x".repeat(40)).chars().count(), NAME_CHARS + 1);
     }

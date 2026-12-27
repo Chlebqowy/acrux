@@ -2,7 +2,8 @@
 # Builds and installs Acrux AI from this checkout, for the current user, on Linux and macOS.
 # Windows: install.ps1. Phones and tablets: Acrux is desktop only, use Orbit instead.
 #
-#   ./install.sh [--yes] [--skip-deps] [--dry-run] [--uninstall]
+#   ./install.sh [--testing] [--yes] [--skip-deps] [--dry-run] [--uninstall]
+#     --testing    Acrux Testing instead: a separate app next to Acrux, with its own settings
 #     --yes        don't ask before installing packages or Rust
 #     --skip-deps  don't touch system packages (you installed them yourself)
 #     --dry-run    only print what would be done
@@ -11,17 +12,18 @@ set -euo pipefail
 
 ORBIT_URL="https://chlebqowy.github.io/orbit/"
 MIN_RUST="1.95"
-APP=acrux-ai
+APP=acrux-ai NAME="Acrux AI" build_args=(--bin acrux-ai)
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 yes=0 skip_deps=0 dry=0 uninstall=0
 for arg in "$@"; do
     case $arg in
+        --testing) APP=acrux-ai-testing NAME="Acrux AI Testing" build_args=(--features testing --bin acrux-ai-testing) ;;
         --yes|-y) yes=1 ;;
         --skip-deps) skip_deps=1 ;;
         --dry-run) dry=1 ;;
         --uninstall) uninstall=1 ;;
-        --help|-h) sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        --help|-h) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -181,7 +183,7 @@ ensure_rust() {
 }
 build() {
     say "Building (this takes a while the first time)…"
-    run cargo build --release --locked --manifest-path "$here/Cargo.toml" --target-dir "$here/target"
+    run cargo build --release --locked "${build_args[@]}" --manifest-path "$here/Cargo.toml" --target-dir "$here/target"
 }
 
 # ---- install -----------------------------------------------------------------------------
@@ -189,7 +191,7 @@ bin_dir="$HOME/.local/bin"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 desktop="$data_dir/applications/$APP.desktop"
 icon="$data_dir/icons/hicolor/256x256/apps/$APP.png"
-mac_app="$HOME/Applications/Acrux AI.app"
+mac_app="$HOME/Applications/$NAME.app"
 
 install_linux() {
     local family
@@ -220,7 +222,7 @@ install_linux() {
         cat >"$desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Acrux AI
+Name=$NAME
 Comment=Antigravity, Claude Code, Codex and local LLM agents
 Exec="$bin_dir/$APP"
 Icon=$APP
@@ -241,6 +243,7 @@ EOF
 }
 
 install_nix() {
+    [[ $APP == acrux-ai ]] || die "--testing is not available on NixOS yet"
     ((dry)) || command -v nix-env >/dev/null || die "nix-env was not found"
     say "Building with Nix (nix/default.nix) and adding it to your profile."
     run nix-env -f "$here/nix/default.nix" -i
@@ -273,8 +276,8 @@ install_macos() {
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Acrux AI</string>
-  <key>CFBundleIdentifier</key><string>io.github.chlebqowy.acrux-ai</string>
+  <key>CFBundleName</key><string>$NAME</string>
+  <key>CFBundleIdentifier</key><string>io.github.chlebqowy.$APP</string>
   <key>CFBundleExecutable</key><string>$APP</string>
   <key>CFBundleIconFile</key><string>$APP</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -294,7 +297,7 @@ remove_all() {
             if [[ $(linux_family) == nix ]]; then run nix-env -e "$APP"
             else run rm -f "$bin_dir/$APP" "$desktop" "$icon"; fi ;;
     esac
-    say "Removed. Your settings stay in the acrux-ai config folder."
+    say "Removed. Your settings stay in the $APP config folder."
 }
 
 main() {
@@ -304,6 +307,7 @@ main() {
         MINGW*|MSYS*|CYGWIN*) die "On Windows run this in PowerShell instead:  powershell -ExecutionPolicy Bypass -File install.ps1" ;;
         *) unsupported "$(uname -s) isn't supported." ;;
     esac
+    [[ $APP == acrux-ai ]] || say "This is $NAME: a separate app, Acrux is not touched."
     if ((uninstall)); then remove_all; return; fi
     case $(uname -m) in
         x86_64|amd64|aarch64|arm64) ;;

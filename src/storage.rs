@@ -4,7 +4,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::APP_ID;
+use crate::{APP_ID, TESTING};
+
+/// The folder shared with Naron's bridge; Acrux Testing shares Naron Testing's.
+const SHARED: &str = if TESTING { "naron-testing" } else { "naron" };
 
 // Integration tests link a non-cfg(test) library. Windows known folders ignore HOME.
 fn test_home() -> Option<PathBuf> {
@@ -33,7 +36,7 @@ fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
 
 fn private_dir(name: &str) -> Option<PathBuf> {
     if let Some(root) = test_home() {
-        let folder = if name == "data" { "naron" } else { APP_ID };
+        let folder = if name == "data" { SHARED } else { APP_ID };
         return Some(root.join(name).join(folder));
     }
     #[cfg(target_os = "android")]
@@ -100,23 +103,23 @@ pub(crate) fn state_dir() -> Option<PathBuf> {
 }
 
 /// The folder of a cloud checkout (`cloud`, `cloud-locations`), shared with Naron's bridge:
-/// `$XDG_DATA_HOME/naron/<name>`. A checkout still in `.../orbit/<name>` or in the home folder's
+/// `$XDG_DATA_HOME/naron/<name>` ([`SHARED`]). A checkout still in `.../orbit/<name>` or in the home folder's
 /// `legacy_name` is moved there, never over or into an existing folder; whatever can't be moved
-/// stays in use where it is.
+/// stays in use where it is. Those are Acrux's: Acrux Testing neither moves nor uses them.
 pub(crate) fn cloud_dir(legacy_name: &str, name: &str) -> Option<PathBuf> {
     let private = private_dir("data");
     let base = match &private {
         Some(base) => base.clone(),
-        None => data_home()?.join("naron"),
+        None => data_home()?.join(SHARED),
     };
     let dest = base.join(name);
     let mut old = Vec::new();
-    if private.is_none() {
+    if private.is_none() && !TESTING {
         old.extend(data_home().map(|data| data.join("orbit").join(name)));
     }
     // A redirected XDG folder (a test run, a temporary profile) never moves anything, and the
     // real home folder's legacy checkout is not its business.
-    let moving = !redirected("XDG_DATA_HOME", ".local/share");
+    let moving = !TESTING && !redirected("XDG_DATA_HOME", ".local/share");
     if moving {
         old.extend(home().map(|base| base.join(legacy_name)));
     }
@@ -256,7 +259,19 @@ mod tests {
         assert_eq!(home().unwrap(), root);
         assert_eq!(config_dir().unwrap(), root.join("config").join(APP_ID));
         assert_eq!(state_dir().unwrap(), root.join("state").join(APP_ID));
-        assert_eq!(cloud_dir(".old", "cloud").unwrap(), root.join("data/naron/cloud"));
+        assert_eq!(cloud_dir(".old", "cloud").unwrap(), root.join("data").join(SHARED).join("cloud"));
+    }
+
+    #[cfg(feature = "testing")]
+    #[test]
+    fn acrux_testing_leaves_acrux_checkouts_alone() {
+        if crate::test_profile::isolated(|_, _| {}) { return; }
+        let legacy = test_home().unwrap().join(".orbit-cloud");
+        checkout(&legacy, "acrux");
+        let dir = cloud_dir(".orbit-cloud", "cloud").unwrap();
+        assert!(dir.ends_with("naron-testing/cloud") && !dir.exists());
+        assert_eq!(fs::read_to_string(legacy.join(".git/HEAD")).unwrap(), "acrux");
+        assert!(config_dir().unwrap().ends_with("acrux-ai-testing"));
     }
 
     #[test]

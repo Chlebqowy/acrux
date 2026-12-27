@@ -2,16 +2,24 @@
 # Linux and macOS: install.sh. Phones and tablets: Acrux is desktop only, use Orbit instead
 # (https://chlebqowy.github.io/orbit/).
 #
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Yes] [-DryRun] [-Uninstall]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Testing] [-Yes] [-DryRun] [-Uninstall]
+#     -Testing  Acrux Testing instead: a separate app next to Acrux, with its own settings
 [CmdletBinding()]
-param([switch]$Yes, [switch]$DryRun, [switch]$Uninstall)
+param([switch]$Testing, [switch]$Yes, [switch]$DryRun, [switch]$Uninstall)
 
 $ErrorActionPreference = 'Stop'
 $app = 'acrux-ai'
+$name = 'Acrux AI'
+$buildArgs = @('--bin', 'acrux-ai')
+if ($Testing) {
+    $app = 'acrux-ai-testing'
+    $name = 'Acrux AI Testing'
+    $buildArgs = @('--features', 'testing', '--bin', $app)
+}
 $minRust = [version]'1.95'
 $here = $PSScriptRoot
 $dest = Join-Path $env:LOCALAPPDATA "Programs\$app"
-$shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Acrux AI.lnk'
+$shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$name.lnk"
 
 function Say($text) { Write-Host "[Acrux] $text" }
 function Stop-With($text) { Write-Host "[Acrux] $text" -ForegroundColor Red; exit 1 }
@@ -30,7 +38,7 @@ if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
 if ($Uninstall) {
     Invoke-Step "remove $dest" { if (Test-Path $dest) { Remove-Item -Recurse -Force $dest } }
     Invoke-Step "remove $shortcut" { if (Test-Path $shortcut) { Remove-Item -Force $shortcut } }
-    Say 'Removed. Your settings stay in the acrux-ai config folder.'
+    Say "Removed. Your settings stay in the $app config folder."
     exit 0
 }
 
@@ -76,8 +84,8 @@ if (-not (Test-Rust)) {
 }
 
 Say 'Building (this takes a while the first time)...'
-Invoke-Step 'cargo build --release --locked' {
-    cargo build --release --locked --manifest-path (Join-Path $here 'Cargo.toml') --target-dir (Join-Path $here 'target')
+Invoke-Step "cargo build --release --locked $buildArgs" {
+    cargo build --release --locked @buildArgs --manifest-path (Join-Path $here 'Cargo.toml') --target-dir (Join-Path $here 'target')
     if ($LASTEXITCODE -ne 0) { Stop-With 'The build failed (see above).' }
 }
 
@@ -93,8 +101,8 @@ Invoke-Step "install into $dest and add a Start menu shortcut" {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     $link.TargetPath = Join-Path $dest "$app.exe"
     $link.WorkingDirectory = $env:USERPROFILE
-    $link.Description = 'Acrux AI'
+    $link.Description = $name
     $link.Save()
 }
 Invoke-Step 'restart a running Acrux once it is idle' { & (Join-Path $dest "$app.exe") --restart }
-Say "Installed. Start 'Acrux AI' from the Start menu."
+Say "Installed. Start '$name' from the Start menu."

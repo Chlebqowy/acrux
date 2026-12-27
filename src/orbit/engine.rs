@@ -50,7 +50,7 @@ impl BinPaths {
             claude: "claude".to_string(),
             codex: "codex".to_string(),
             kimi: "kimi".to_string(),
-            remote_port: 8787,
+            remote_port: crate::BRIDGE_PORT,
             remote_token: String::new(),
             local_rt: std::sync::Arc::new(LocalRuntimeManager::new(ollama_url.to_string())),
             acp_pool: std::sync::Arc::new(AcpPool::new("agy".to_string())),
