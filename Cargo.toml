@@ -4,7 +4,7 @@ version = "1.2.0"
 license = "MIT"
 edition = "2024"
 rust-version = "1.95"
-description = "Acrux AI: desktop home for Antigravity, Claude Code, Codex and local LLM agents, with tabs and usage tracking"
+description = "Acrux AI: the desktop home for Claude Code, Codex, Antigravity, Kimi and local LLM agents, with tabs, an editor, terminals, Git and usage tracking"
 publish = false
 default-run = "acrux-ai"
 

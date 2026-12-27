@@ -223,12 +223,12 @@ install_linux() {
 [Desktop Entry]
 Type=Application
 Name=$NAME
-Comment=Antigravity, Claude Code, Codex and local LLM agents
+Comment=Claude Code, Codex, Antigravity, Kimi and local LLM agents
 Exec="$bin_dir/$APP"
 Icon=$APP
 Terminal=false
 Categories=Development;
-Keywords=ai;agent;claude;codex;antigravity;ollama;
+Keywords=ai;agent;claude;codex;antigravity;kimi;ollama;
 StartupWMClass=$APP
 Actions=new-window;
 

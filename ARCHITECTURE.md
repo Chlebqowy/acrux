@@ -113,8 +113,9 @@ folder involved points away from its default, so test and temporary profiles nev
 ```
 site/               Acrux's one-page website (static, opens from file://; published to
                     https://chlebqowy.github.io/acrux/ via `bash site/publish.sh`). Screenshots:
-                    `bash site/render-shots.sh` (chat, home, approve, question, terminal, editor,
-                    files, usage via `Telemetry::demo()`, and app mode) and the background, the real
+                    `bash site/render-shots.sh [name...]`, shared with the README: the demo
+                    of Acrux Testing in a throwaway profile, 4 at a time (chat also becomes
+                    `screenshots/release.png`; app captures Firefox in Xvfb), and the background, the real
                     sky dimmed (`examples/site_sky.rs`)
 apphost/            `acrux-apphost`: holds other apps' windows (Win32 `SetParent` into a frameless child
                     container, X11/XWayland `ReparentWindow` via x11rb, macOS Accessibility docking over

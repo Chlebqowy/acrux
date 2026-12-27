@@ -3,7 +3,7 @@
 Guide for AI agents (and humans) extending this template. Read "Mental model" and "Where to
 change what" first; the recipes are copy-paste starting points.
 
-First thing in a fresh checkout (on Linux, install the packages listed in `README.md` first):
+First thing in a fresh checkout (on Linux, install the packages listed in `docs/development.md` first):
 
 ```sh
 cargo build && cargo test && cargo clippy --all-targets

@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Acrux AI
-Comment=Antigravity, Claude Code, Codex and local LLM agents
+Comment=Claude Code, Codex, Antigravity, Kimi and local LLM agents
 Exec=/usr/bin/acrux-ai
 Icon=acrux-ai
 Terminal=false
 Categories=Development;
-Keywords=ai;agent;claude;codex;antigravity;ollama;
+Keywords=ai;agent;claude;codex;antigravity;kimi;ollama;
 StartupWMClass=acrux-ai
 Actions=new-window;
 

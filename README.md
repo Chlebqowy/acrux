@@ -1,162 +1,117 @@
+<div align="center">
+
+<img src="site/acrux-ai.png" alt="" width="112">
+
 # Acrux AI
+
+**The desktop home for your coding agents.**
+
+Claude Code, Codex, Antigravity, Kimi and local LLMs in one window, under a living sky.
+
+[![Release](https://img.shields.io/github/v/release/Chlebqowy/acrux?color=c8553d&label=release)](https://github.com/Chlebqowy/acrux/releases/latest)
+[![Platforms](https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-x86__64%20%26%20ARM64-5b3a8c)](#install)
+[![Built with Rust and egui](https://img.shields.io/badge/Rust-egui-b7410e?logo=rust)](docs/development.md)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-3d7ea6)](LICENSE)
+
+**[Download](https://github.com/Chlebqowy/acrux/releases/latest)** ·
+**[Website](https://chlebqowy.github.io/acrux/)** ·
+**[Features](#features)** ·
+**[Install](#install)** ·
+**[Build from source](#build-and-install-from-source)**
+
+<img src="site/shots/chat.webp" alt="Acrux with a Claude Code session at work: agents and sessions on the left, the conversation with a running sub-agent in the middle, and the plan, active sessions and usage limits on the right.">
+
+</div>
 
 > [!WARNING]
 > **Acrux is vibe-coded:** written by AI coding agents. Not every line has been read by a person.
 
-Website and downloads: **https://chlebqowy.github.io/acrux/**
+Your agents live in separate terminals, and you keep switching between them to see who is done, who
+is stuck and who wants permission. Acrux puts them side by side in tabs, with the plan, the tool
+calls, the changed files and your usage limits in view. An editor, terminals, a file manager and Git
+are one key away. It runs each agent's own official tool, with your own sign-in.
 
-![Acrux AI showing a streaming demo session](screenshots/release.png)
+## A look inside
 
-> [!IMPORTANT]
-> **On a phone or tablet? Don't install this. Get [Naron](https://chlebqowy.github.io/orbit/)**, the
-> mobile app (Android only; there is no iOS version). Acrux is for desktops: Linux, macOS and
-> Windows. It can still be controlled *from* Orbit (Settings > Bridges).
+| | |
+| :---: | :---: |
+| <img src="site/shots/home.webp" alt="A new Antigravity tab: a ringed planet over a blue sky, with four suggested prompts."><br>**Every agent has its own sky.** The window takes its colours. | <img src="site/shots/approve.webp" alt="An approval card for a cargo test command, with Allow once, Always allow and Deny."><br>**You stay in charge.** Allow once, always, or deny. |
+| <img src="site/shots/question.webp" alt="A question card from Codex with single and multiple choice answers."><br>**Agents can ask.** Answer with a click. | <img src="site/shots/git.webp" alt="A pull request with an agent's review, its findings and the diff."><br>**Issues and pull requests**, reviewed with your agent. *On `main`, after 1.2.0.* |
+| <img src="site/shots/manual.webp" alt="Manual mode: a file manager on the left, the code editor in the middle and build, run and test buttons on the right."><br>**Manual mode.** Files and code first, agents in tabs. | <img src="site/shots/terminal.webp" alt="A terminal tab with git status and cargo test output, beside the terminal's key guide."><br>**Real terminals** next to your agents. |
+| <img src="site/shots/usage.webp" alt="The token analyser with estimated cost, token types and a list of models."><br>**Where did the tokens go?** Usage and estimated cost. | <img src="site/shots/app.webp" alt="Firefox running inside an Acrux tab."><br>**App tabs.** Put another program's window in a tab (on Linux: X11 and XWayland apps). |
 
-The desktop home for coding agents (Antigravity, Claude Code, Codex, Kimi and local LLMs), with tabs,
-an animated sky and usage tracking. Named after Acrux (α Crucis), the brightest star of the
-Southern Cross. Settings live in the per-user config directory under `acrux-ai`.
+<details>
+<summary><b>More screenshots:</b> editor and files</summary>
+<br>
 
-Don't want the AI in front? **Manual mode** (`Alt+M`) puts a file manager on the left and makes agents
-just another kind of tab. The inspector then leads with a Markdown file of your choice and buttons to
-build, run, test, debug and profile the project.
+| | |
+| :---: | :---: |
+| <img src="site/shots/editor.webp" alt="The code editor with highlighted Rust code and its key guide."><br>**Code and hex editor** | <img src="site/shots/files.webp" alt="The file manager showing the folders and files of a project."><br>**File manager** |
 
-It is built on a general-purpose [egui](https://github.com/emilk/egui) / eframe framework
-(from `egui-template`) that assumes nothing about the app: the window is a data-driven layout tree of blocks (any
-of which can size itself to its content), every algorithm (layout, draw order, rendering,
-error presentation) is a swappable trait object with a working default, and every plain-data
-type is `serde`, so layouts, themes, key bindings and even solved layouts can be stored and
-loaded.
+</details>
 
-```sh
-cargo run                                  # demo of the framework features
-cargo run -- --config config/example.ron   # same, driven by a config file
-cargo run -- --dump-config > my.ron        # every setting with its default
-cargo test                                 # headless: no window needed
-cargo run --example screenshot -- --out screenshots/main.png --keys "f6"   # headless PNG
-```
+### Six themes, or your own
 
-Demo keys: `1`–`4` switch layouts (split, grid, flow, custom algorithm), `F6`/`Shift+F6` move
-focus (clicking a panel focuses it too), `S` toggles the sidebar, `F` the floating panel, `E`
-shows a sample error, `F12` labels every layout node, `Ctrl+Q` quits (`⌘Q` on macOS).
+<img src="site/shots/themes.webp" alt="One Acrux window cut into six slanted strips, one per theme: Orbit, Black Hole, Slate, Starlight, Aurora Light and Paper.">
 
-New project from this template: `new-gui <kebab-name>` (script in `scripts/new-gui.ps1`):
-copies, renames the crate and window title, sets up the chezmoi palette, `git init`, builds.
-
-To start a project by hand: replace `src/setup.rs` (the only app-specific file), rename the package in
-`Cargo.toml` and the `acrux::` paths in `src/main.rs` and `tests/`.
+From left to right: Orbit, Black Hole, Slate, Starlight, Aurora Light and Paper. `Ctrl+T` switches,
+and **Settings → Look → Your themes** makes new ones.
 
 ## Features
 
-**Windows.** Start Acrux again, or press **Alt+Shift+W**, for another window. Each has its own tabs
-and panels; they share the settings. A tab's right-click menu moves it to a new or another open window
-(**W** in Tab mode), and a conversation open in one window is shown there instead of being opened
-twice. To leave arranging to your window manager altogether, set **Settings → General → New tabs open
-in** to **A new window**.
+**Agents**
+* **Five kinds in one window:** Claude Code, Codex, Antigravity, Kimi and local LLMs. Provider APIs
+  work too, with your own key (text only).
+* **See what they do:** plan steps, tool calls with diffs, sub-agents, the files each turn changed,
+  and your 5-hour, 7-day and monthly limits.
+* **Token analyser** (`F3`): token counts and estimated API costs from local Claude Code, Antigravity,
+  Gemini CLI and Codex transcripts, by provider, project, date or chat.
+* **Voice:** dictate offline with Whisper and have replies read aloud. Dictation isn't available on
+  Windows ARM.
 
-**Star spirit.** `/pet` gives you one companion for all tabs, with its own random personality. It reacts
-to your agents working, waiting, finishing or failing, and you can pet it, drag it around or hide it.
-If you allow it, it also comments on your work through your current agent (a little extra usage), in
-the language you pick.
+**Workspace**
+* **Tabs for everything:** agents, code and hex editor, terminals, files, usage, Git and other apps.
+* **Manual mode** (`Alt+M`) for when you don't want the AI in front: a file manager on the left, and
+  buttons to build, run, test, debug and profile the project.
+* **Several windows** (`Alt+Shift+W`), with tabs you can move between them. Prefer your window manager
+  to arrange things? Set **Settings → General → New tabs open in** to **A new window**.
+* **Keyboard first:** every action has a key and a `/command`, and `F1` lists them all.
 
-**Voice.** Dictate messages offline with Whisper and have replies read aloud.
+**Everywhere**
+* **Your phone as a remote:** share a session to [Naron](https://chlebqowy.github.io/naron/) on Android
+  (`Ctrl+Shift+L`), then approve and reply from the couch.
+* **Conversations in your own Git repository**, along with your agents' rules and Acrux's settings.
 
-**Token analyser.** Select **+ → Usage** (or press **U** in the picker). F3, `/usage` and
-`/new-tab usage` open the same tab. It shows token counts and estimated API costs
-from local Claude Code, Antigravity, Gemini CLI and Codex transcripts. Filter by provider, project,
-date or chat and inspect the overview, categories, subagents and hourly, daily or weekly totals.
-The Subagents view can copy the filtered report as CSV.
+### Meet your star spirit
 
-**Layout** (`src/layout/`)
-* A tree of `Node`s: `Split` (rows/columns), `Stack` (layers, floating panels, overlays),
-  `Grid` (cell placement and spans), `Flow` (blocks of different sizes wrapping onto rows),
-  `Custom` (your algorithm), nested to any depth.
-* Sizes (`Extent`, in points): `Length`, `Fill` (weighted), `Percent`, `Ratio`, `Min`, `Max`,
-  `Auto` and `Fit { min, max }`. Content-sized blocks ask the component's `measure`, or are
-  measured from what they actually drew: egui runs an invisible extra pass within the same
-  frame, so a new size never shows up late or flickers.
-* Per node: margin, alignment, offset, z, visibility, responsive `when` conditions, scrolling
-  (a leaf's component, or a container's whole content), free-form `params`, and an optional
-  block (fill, border, title, padding) styled by the theme.
-* The algorithm is pluggable at two levels: register an `Arrange` for one container (or
-  replace a built-in one), or swap the whole `LayoutEngine`.
+<img src="site/shots/pet.webp" align="right" width="340" alt="The star spirit's profile: a smiling pixel-art star, its name, its mood, its personality scores and its two quirks.">
 
-**Drawing** (`src/render/`)
-* `DrawOrder` decides what is painted on top (and therefore what gets the clicks): tree order,
-  by z, focused-last, or your own function.
-* `RenderPass`es run before/after the nodes (a debug overlay is included); the whole
-  `Renderer` can be replaced.
-* Everything lives in the one native window: overlays and popups are layers inside it, never
-  extra windows or viewports.
+`/pet` gives you one companion for all your tabs, with its own random personality. Yours might
+celebrate green builds, distrust regexes or nap during compilation.
 
-**Components** (`src/components/`)
-* `Component` trait: `ui` (plain egui code), plus optional `measure`, `init`, `on_action`,
-  `on_focus`, `tick`, `save`/`load`. Closures work too: `from_fn(|ui, cx| ...)`.
-* Looked up by name, downcast to the concrete type when app code needs it.
+It reacts when your agents work, wait, finish or fail. Pet it, drag it around or hide it. If you allow
+it, it also comments on your work through your current agent, in the language you pick. That's off by
+default and uses a little extra usage.
 
-**Errors** (`src/error/`)
-* One `AppError` type with kind, severity, causes, origin, location and details; `?` works on
-  any `std::error::Error`.
-* Errors and panics from components, hooks, layout, background threads and the config file all
-  end up in the error popup instead of crashing. Repeats are collapsed; dismissed errors are
-  muted for a while so an error raised every frame can't lock the UI.
-* The popup is an overlay inside the window; configurable (size, position, modal, which
-  details, keys, auto-dismiss) or replaceable through the `ErrorView` trait.
+<br clear="both">
 
-**Input and events**
-* On Windows, focusing an embedded app captures the pointer in its window. The game receives
-  keyboard input directly. Press `Ctrl+Alt+F12` to release capture and return to Acrux, then
-  click the embedded app to capture again. OS shortcuts remain under system control.
-* The Windows App tab's **Fullscreen** button fills Acrux's client area at its current size.
-  Press `Ctrl+Alt+F11` to toggle fullscreen independently of input capture.
-* `Keymap` with `"cmd+shift+k"` syntax, focus-scoped bindings, later-wins overrides, and
-  sensible behaviour while a text field has focus. Matched keys are consumed, so widgets don't
-  see them too.
-* `Action`s for everything the app can do; hooks see every action; components receive them.
-* `EventSender` (clone it into any thread): actions, errors, or closures that run on the UI
-  thread with full access to the app. Sending wakes the UI.
+## Keys to start with
 
-**Config and persistence**
-* Everything above can come from a RON file (`config/example.ron`); every field is optional.
-* Opt-in persistence (`app.persist`): layout, focus and component state through eframe's
-  storage.
-
-## Structure
-
-```text
-src/
-├── main.rs          CLI: --config, --dump-config; runs the window
-├── lib.rs           module list + prelude
-├── setup.rs         ★ your app: components, layouts, key bindings, algorithms
-├── app.rs           App: owns everything, runs one frame (input → layout → draw → actions)
-├── window.rs        WindowConfig → eframe NativeOptions, run()
-├── action.rs        Action: everything the app can be told to do
-├── event.rs         EventSender / EventQueue: messages from other threads
-├── keymap.rs        KeySpec ("cmd+s"), Binding, Keymap
-├── theme.rs         Theme, StyleSpec, Color (hex or palette), dotted fallback, role keys
-├── palette.rs       the user's chezmoi palette -> egui Visuals + role keys, with fallbacks
-├── config.rs        Config + AppSettings, RON load/save
-├── name.rs          Name: interned Copy string used as an identifier everywhere
-├── params.rs        Params / Value: free-form data on nodes and actions
-├── components/      Component trait, registry, TextPanel
-├── layout/          Node tree, Extent, BlockSpec, engine, built-in algorithms, ResolvedLayout
-├── render/          Renderer, StandardRenderer, paint helpers, DrawOrder
-└── error/           AppError, ErrorLog, panic capture, ErrorView + ErrorPopup
-tests/app.rs         headless tests (egui::Context::run_ui)
-examples/screenshot.rs  headless PNG + .txt report (egui_kittest, wgpu offscreen; no window)
-scripts/new-gui.ps1  scaffold a new project from this template (not copied into it)
-config/example.ron   annotated example config
-AGENTS.md            guide and recipes for extending the template
-ARCHITECTURE.md      machine-specific parts: palette, screenshots, decisions, gotchas
-```
-
-## Configuration
-
-`cargo run -- --dump-config` prints every setting with its default; `config/example.ron`
-shows the syntax for each kind of value with comments. Layouts in a config file replace the
-built-in layouts of the same name; the theme is merged over the default one; the keymap
-replaces the default bindings.
+| | |
+| --- | --- |
+| New Antigravity / Claude / Codex / local tab | `F7` `F8` `F9` `F10` |
+| Usage / editor / terminal / files | `F3` `F4` `F5` `Alt+F` |
+| Quick commands | `Ctrl+Shift+P` |
+| Resume a session | `Ctrl+S` |
+| AI or Manual mode | `Alt+M` |
+| Every key and command | `F1` |
 
 ## Install
+
+> [!IMPORTANT]
+> **On a phone or tablet? Don't install this.** Get [Naron](https://chlebqowy.github.io/naron/), the
+> Android app (there is no iOS version). It can also control Acrux on your computer
+> (Settings → Bridges).
 
 Download the package for your system from [GitHub Releases](https://github.com/Chlebqowy/acrux/releases).
 
@@ -187,7 +142,7 @@ sudo zypper install acrux-ai
 
 ### Build and install from source
 
-From this checkout, on x86_64 or aarch64. Phones: see the note at the top.
+From this checkout, on x86_64 or aarch64. Phones: see the note under [Install](#install).
 
 ```sh
 ./install.sh              # Linux and macOS
@@ -231,57 +186,33 @@ then run `./install.sh --skip-deps`. **Immutable distributions** (Silverblue, St
 are not supported: use a Distrobox container, e.g.
 `distrobox create -n acrux -i archlinux && distrobox enter acrux && ./install.sh`.
 
-## Android preview
+## App tabs on Windows
 
-`android/build.sh --open`, run in Termux, builds and offers to install two APKs that show the UI
-with demo data: landscape (wide monitors) and portrait (vertical monitors). See
-`ARCHITECTURE.md`.
+* On Windows, focusing an embedded app captures the pointer in its window. The game receives
+  keyboard input directly. Press `Ctrl+Alt+F12` to release capture and return to Acrux, then
+  click the embedded app to capture again. OS shortcuts remain under system control.
+* The Windows App tab's **Fullscreen** button fills Acrux's client area at its current size.
+  Press `Ctrl+Alt+F11` to toggle fullscreen independently of input capture.
 
-## Linux
-
-Nothing in the template is platform-specific (`cmd` in key bindings is Ctrl on Linux and
-Windows). eframe's default features include both X11 and Wayland. To build, install the
-development packages eframe needs:
+## Development
 
 ```sh
-# Debian / Ubuntu
-sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libasound2-dev cmake libclang-dev
-# Fedora
-sudo dnf install cmake alsa-lib-devel clang clang-devel clang-tools-extra libxkbcommon-devel pkg-config openssl-devel libxcb-devel gtk3-devel atk fontconfig-devel
+cargo run    # the app
+cargo test   # headless, no window needed
 ```
 
-On NixOS, run inside a shell that puts the window-system and graphics libraries on the
-library path:
+Rust 1.95+. See [`docs/development.md`](docs/development.md) for the framework, the configuration file,
+Linux build packages and the Android preview, and [`ARCHITECTURE.md`](ARCHITECTURE.md) for how the app
+is put together. `bash site/render-shots.sh` renders every screenshot on this page.
 
-```nix
-# shell.nix
-{ pkgs ? import <nixpkgs> { } }:
-pkgs.mkShell rec {
-  nativeBuildInputs = [ pkgs.pkg-config ];
-  buildInputs = with pkgs; [
-    libxkbcommon libGL vulkan-loader wayland
-    xorg.libX11 xorg.libXcursor xorg.libXi xorg.libXrandr
-  ];
-  LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath buildInputs;
-}
-```
+Found a bug? [Open an issue](https://github.com/Chlebqowy/acrux/issues).
 
-`window.app_id` in the config sets the X11 window class / Wayland app id, for window manager
-rules (floating, workspace, size). If the default wgpu renderer has trouble with your GPU
-driver, switch eframe to the OpenGL renderer (`glow` feature, see the comment in
-`Cargo.toml`).
+## About
 
-## Serde, Clone and Copy
+Acrux (α Crucis) is the brightest star of the Southern Cross. Settings live in the per-user config
+directory under `acrux-ai`.
 
-Every plain-data type derives `Debug`, `Clone`, `PartialEq`, `Serialize` and `Deserialize`, plus
-`Copy`, `Eq`, `Hash` and `Default` wherever all fields allow it (`f32` fields rule out `Eq` and
-`Hash`). Types that own trait objects, channels, closures or borrows (`App`, `Components`,
-`Solver`, `StandardRenderer`, `EventQueue`, `EventSender`, `Event`, and the per-call contexts
-`ComponentCx`, `MeasureCx`, `LayoutCx`, `Scene`) don't, because serializing or copying them has
-no meaning; `ErrorPopup` and `ContentSizes` only hold per-frame state and are just `Clone`.
-No `#[serde(tag)]`, `untagged` or `flatten` is used, so the types work with any
-self-describing serde format.
+Acrux isn't affiliated with Anthropic, OpenAI, Google or Moonshot AI. Claude is a trademark of
+Anthropic, Codex of OpenAI, Antigravity and Gemini of Google, and Kimi of Moonshot AI.
 
-## Requirements
-
-Rust 1.95+. Dependencies: eframe 0.37 and egui 0.37 (with `serde`), serde 1, ron 0.12.
+[MIT licence](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
