@@ -21,6 +21,7 @@ pub(crate) mod direct_chat;
 pub mod direct_usage;
 pub mod direct_settings;
 pub mod engine;
+pub mod forge;
 pub mod git;
 mod history;
 pub mod images;

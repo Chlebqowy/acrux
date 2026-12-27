@@ -23,14 +23,14 @@ use crate::ui::paint::{fade, mix};
 use crate::ui::style::Tokens;
 
 /// Space either side of line numbers, in points (from `fastframe-ui-diff`).
-const GUTTER_PADDING: f32 = 8.0;
+pub(super) const GUTTER_PADDING: f32 = 8.0;
 /// Height of each tile's compact header bar (`OLD · ...` / `NEW · ...`).
 const TILE_HEADER_H: f32 = 24.0;
 /// Horizontal scroll padding after the widest line.
-const RIGHT_PAD: f32 = 24.0;
+pub(super) const RIGHT_PAD: f32 = 24.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(super) enum Side {
     Old,
     New,
 }
@@ -369,7 +369,7 @@ fn paint_tile_header(
     );
 }
 
-fn paint_folded_row(
+pub(super) fn paint_folded_row(
     ui: &mut Ui,
     rect: Rect,
     gutter_w: f32,
@@ -422,7 +422,7 @@ fn paint_folded_row(
 /// Paints one line cell (sticky gutter + line number + `+/-` marker + row tint + word emphasis +
 /// syntax-highlighted text), copied 1:1 from Orbit mobile (`editor/diff/view.rs`).
 #[allow(clippy::too_many_arguments)]
-fn paint_line_cell(
+pub(super) fn paint_line_cell(
     ui: &Ui,
     rect: Rect,
     side: Side,
@@ -592,7 +592,7 @@ fn line_layout_job(
     job
 }
 
-fn digit_count(number: u32) -> u32 {
+pub(super) fn digit_count(number: u32) -> u32 {
     number.max(10).ilog10() + 1
 }
 

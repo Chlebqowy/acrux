@@ -89,6 +89,8 @@ pub enum Cmd {
     EditQueued { id: String, text: String },
     /// Alt+Enter: resend messages the agent never saw.
     ResendUnseen,
+    /// Keep this conversation in a mode of its own; `None` returns it to the usual one.
+    PinMode(Option<String>),
     /// Esc / Alt+X: stop the running turn.
     Halt,
     /// Answer the pending permission prompt with the first option of these kinds.
@@ -170,6 +172,15 @@ pub struct TabHandle {
 }
 
 impl TabHandle {
+    /// Another handle to the same running tab.
+    pub(crate) fn share(&self) -> Self {
+        Self { tx: self.tx.clone(), snapshot: self.snapshot.clone(), alive: self.alive.clone() }
+    }
+
+    pub(crate) fn is_alive(&self) -> bool {
+        self.alive.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn send(&self, cmd: Cmd) {
         let _ = self.tx.send(cmd);
     }
@@ -219,6 +230,8 @@ pub(crate) struct PeerCredentials {
 #[derive(Default)]
 pub(crate) struct TabStartup {
     pub queued: Vec<String>,
+    /// See `AppState::pinned_mode`.
+    pub pinned_mode: Option<String>,
     pub work: RestoredWork,
     pub peer: Option<StartupPeer>,
 }
@@ -232,6 +245,7 @@ pub(crate) fn spawn_tab_with_settings(
     state.session_journal = spec.demo.is_none().then(Default::default);
     state.new_session_settings = settings;
     state.restored_work = startup.work;
+    state.pinned_mode = startup.pinned_mode;
     if let Some(peer) = &startup.peer {
         state.remote_peer = true;
         state.peer_url.clone_from(&peer.url);
@@ -421,8 +435,13 @@ impl Core {
                 if let ResumeMode::ResumeId(id) = &initial_resume {
                     self.restoring_peer_session = Some((self.state.backend, id.clone()));
                 }
+                let pinned = self.state.pinned_mode.clone();
                 connect_peer(&url, &peer.token, &peer.workspace, peer.fingerprint.as_deref(),
                     &mut self.state, &mut client, &acp_tx, &bins).await;
+                if let Some(mode) = pinned {
+                    self.state.current_mode.clone_from(&mode);
+                    self.state.pinned_mode = Some(mode);
+                }
                 if let Some(prompt) = prompt
                     && let Some(AgentClient::RemotePhone(peer)) = client.as_ref()
                 {
@@ -976,8 +995,8 @@ impl Core {
                 state.config.custom_instructions = fresh.custom_instructions;
                 state.config.auto_title = fresh.auto_title;
                 state.config.title_prompt = fresh.title_prompt;
-                let desired = state.new_session_settings.as_ref()
-                    .map(|(_, mode)| mode.clone())
+                let desired = state.pinned_mode.clone()
+                    .or_else(|| state.new_session_settings.as_ref().map(|(_, mode)| mode.clone()))
                     // Carried over from a direct API session: not a Kimi CLI mode.
                     .filter(|mode| state.backend != BackendKind::Kimi || mode != "chat")
                     .or_else(|| state.config.preferred_mode_for(state.backend))
@@ -1278,6 +1297,7 @@ impl Core {
                 }
             }
             Cmd::ResendUnseen => resend_unseen_messages(state, client, remote_srv).await,
+            Cmd::PinMode(mode) => pin_mode(mode, state, client, bins, acp_tx).await,
             Cmd::Halt => {
                 self.title_filter = None;
                 state.title_filter_armed = false;

@@ -7,40 +7,9 @@ fn mode_switch(ui: &mut Ui, t: &Tokens, active: EditorMode, can_preview: bool) -
         segments.push((EditorMode::Preview, "View"));
     }
     segments.extend([(EditorMode::Diff, "Diff"), (EditorMode::Hex, "Hex"), (EditorMode::Terminal, "Term")]);
-    let galleys = segments.iter().map(|(_, label)| CONTROL.galley(ui, label, Color32::WHITE));
-    let galleys: Vec<_> = galleys.collect();
-    let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 14.0;
-    let n = segments.len() as f32;
-    let size = vec2(2.0 + 6.0 + n * btn_w + (n - 1.0) * 2.0, KEY_H);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let p = ui.painter().clone();
-    let track = Gradient::new(120.0, &[(0.0, t.raised), (1.0, mix(t.ramp[1], 0.10, t.bg))]);
-    gradient_rect(&p, rect, RADIUS_PILL, &track);
-    p.rect_stroke(rect, RADIUS_PILL, Stroke::new(1.0, t.border), StrokeKind::Inside);
-
-    let mut picked = None;
-    for (i, ((mode, label), g)) in segments.into_iter().zip(galleys).enumerate() {
-        let b = Rect::from_min_size(pos2(rect.left() + 4.0 + i as f32 * (btn_w + 2.0), rect.top() + 4.0), vec2(btn_w, KEY_H - 8.0));
-        let selected = active == mode;
-        let resp = ui.interact(b, ui.scope_id().with(("ed-seg", label)), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let fg = if selected {
-            fx::box_shadows(&p, b, RADIUS_PILL, &[BoxShadow::new(0.0, 2.0, 10.0, 0.0, fade(t.ramp[1], 0.35))]);
-            gradient_rect(&p, b, RADIUS_PILL, &t.fill_grad());
-            t.on_fill
-        } else {
-            let h = fx::tween(ui.ctx(), resp.id.with("h"), if resp.hovered() { 1.0 } else { 0.0 }, 0.16, Ease::STANDARD);
-            mix(t.text, h, t.muted)
-        };
-        p.galley(b.center() - g.size() / 2.0, g, fg);
-        if resp.clicked() && !selected {
-            picked = Some(mode);
-        }
-    }
-    picked
+    let labels: Vec<&str> = segments.iter().map(|(_, label)| *label).collect();
+    let at = segments.iter().position(|(mode, _)| *mode == active).unwrap_or(usize::MAX);
+    segmented(ui, t, &labels, at).map(|i| segments[i].0)
 }
 
 /// Mobile's `.tui-toolbar`: horizontal scroll on the left with a pinned right-aligned Save button.

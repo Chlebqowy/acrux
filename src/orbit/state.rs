@@ -319,6 +319,9 @@ pub struct AppState {
     pub peer_workspace: String,
     pub(crate) background_tasks: BTreeSet<String>,
     pub(crate) new_session_settings: Option<(String, String)>,
+    /// The mode of this conversation only, whatever the agent's saved one is (the Git tab's insight
+    /// and review runs only look). Choosing a mode or a new session ends it.
+    pub(crate) pinned_mode: Option<String>,
     pub(crate) worker_generation: u64,
     pub(crate) opening_session_id: Option<String>,
     pub(crate) restored_work: super::core::RestoredWork,
@@ -528,6 +531,7 @@ impl AppState {
             peer_workspace: String::new(),
             background_tasks: BTreeSet::new(),
             new_session_settings: None,
+            pinned_mode: None,
             worker_generation: 0,
             opening_session_id: None,
             restored_work: Default::default(),
@@ -1799,6 +1803,7 @@ impl AppState {
 
     /// Clear conversation-scoped state only. The caller owns transport and journal changes.
     pub(crate) fn reset_conversation(&mut self) {
+        self.pinned_mode = None;
         self.items.clear();
         self.queued_prompts.clear();
         self.turn_changed_files.clear();

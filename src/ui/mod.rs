@@ -23,6 +23,7 @@ pub mod files;
 pub mod font_sets;
 pub mod flags;
 pub mod fonts;
+pub mod forge;
 pub mod fx;
 pub mod git;
 pub mod glass;
@@ -633,8 +634,8 @@ impl Acrux {
                     self.open_files_demo();
                     continue;
                 }
-                if name == "git" {
-                    self.push_tab(TabKind::Git(Box::new(git::GitState::demo())));
+                if name.starts_with("git") {
+                    self.push_tab(TabKind::Git(Box::new(git::GitState::demo(name))));
                     continue;
                 }
                 if name == "app" {
@@ -760,7 +761,7 @@ impl Acrux {
         let resume = session_id.map(ResumeMode::ResumeId).unwrap_or(ResumeMode::Fresh);
         let index = self.open_agent_tab(
             TabSpec { backend, cwd, resume, demo: None }, saved.title, None,
-            core::TabStartup { queued: saved.queued, work, peer },
+            core::TabStartup { queued: saved.queued, work, peer, ..Default::default() },
         );
         self.tabs[index].set_draft_message(&saved.draft);
         self.tabs[index].stash = saved.stash;
@@ -1279,7 +1280,7 @@ impl Acrux {
                 .unwrap_or(base);
             git::GitState::linked(link, &target)
         } else if self.demo.is_some() {
-            git::GitState::demo()
+            git::GitState::demo("git")
         } else {
             let start = dir
                 .filter(|p| p.is_dir())

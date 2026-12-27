@@ -13,12 +13,18 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 
 use egui::{
-    Align, Color32, CornerRadius, Id, Key, Layout, Modifiers, Rect, Role, Sense, Stroke,
+    Color32, CornerRadius, Id, Key, Modifiers, Rect, Role, Sense, Stroke,
     StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use serde_json::{Value, json};
 
 use graph::{FileChange, Graph, RefKind};
+use crate::ui::forge::api::Kind;
+use crate::ui::forge::glue::GitForge;
+use crate::ui::forge::kit::Kit;
+use crate::ui::forge::state::Act;
+use crate::ui::forge::{Forge, View, view as forge_view};
+use crate::ui::prefs::Prefs;
 use crate::orbit::remote::link::Reply as RemoteReply;
 use crate::ui::PeerLink;
 use crate::ui::editor::highlight::leaf_name;
@@ -29,7 +35,7 @@ use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::paint::fade;
 use crate::ui::style::Tokens;
 use crate::ui::tip::Tip;
-use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
+use crate::ui::tui_key::{self, KeyLook, TuiKey};
 
 const MAX_COMMITS: usize = 250;
 const ROW_H: f32 = 30.0;
@@ -48,6 +54,8 @@ pub enum GitAction {
     Recover(String, String, Option<PeerLink>),
     OpenDiff(CommitDiffReady),
     Toast(String),
+    /// What the Issues and Pull requests modes ask of the app.
+    Forge(Act),
 }
 
 /// Which part of the Git tab holds the active row selection (selected, not widget-focused).
@@ -59,7 +67,7 @@ pub enum GitPane {
 }
 
 enum Reply {
-    Log(Result<Graph, String>),
+    Log(u64, Result<Graph, String>),
     Files { hash: String, result: Result<Vec<FileChange>, String> },
     Diff(Result<CommitDiffReady, String>),
     Action(Result<String, String>),
@@ -90,12 +98,19 @@ pub struct GitState {
     remote_diff: Option<RemoteReply>,
     remote_action: Option<RemoteReply>,
     demo: bool,
+    /// The Issues and Pull requests modes, and the repository chosen for this folder.
+    pub forge: GitForge,
+    /// The folder the chart shows: `cwd`, or the checkout of the chosen repository.
+    charted: PathBuf,
+    /// Counts the local chart requests, to drop the answer to an older one.
+    asked: u64,
 }
 
 impl GitState {
     pub fn new(cwd: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel();
         let mut s = Self {
+            charted: cwd.clone(),
             cwd,
             remote: None,
             graph: None,
@@ -120,6 +135,8 @@ impl GitState {
             remote_diff: None,
             remote_action: None,
             demo: false,
+            forge: GitForge::default(),
+            asked: 0,
         };
         s.refresh();
         s
@@ -127,6 +144,7 @@ impl GitState {
 
     pub fn linked(link: PeerLink, cwd: &str) -> Self {
         let mut s = Self {
+            charted: PathBuf::from(cwd),
             cwd: PathBuf::from(cwd),
             remote: Some(link),
             graph: None,
@@ -151,15 +169,26 @@ impl GitState {
             remote_diff: None,
             remote_action: None,
             demo: false,
+            forge: GitForge::default(),
+            asked: 0,
         };
         s.refresh();
         s
     }
 
-    pub fn demo() -> Self {
+    /// `ACRUX_DEMO_TABS=git-issues`, `git-prs`, `git-issue` and `git-pr` show the other modes.
+    pub fn demo(name: &str) -> Self {
+        let mut forge = Forge::default();
+        forge.load_demo(matches!(name, "git-issue" | "git-pr"));
+        forge.view = match name {
+            "git-issues" | "git-issue" => View::Issues,
+            "git-prs" | "git-pr" => View::Pulls,
+            _ => View::Chart,
+        };
         let (graph, demo_files) = Graph::demo();
         let first = graph.commits.first().map(|c| c.hash.clone());
         Self {
+            charted: PathBuf::from(&graph.root),
             cwd: PathBuf::from(&graph.root),
             remote: None,
             graph: Some(graph),
@@ -184,10 +213,16 @@ impl GitState {
             remote_diff: None,
             remote_action: None,
             demo: true,
+            forge: GitForge::with(forge),
+            asked: 0,
         }
     }
 
     pub fn tab_label(&self) -> String {
+        if let (Some(kind), Some(repo)) = (self.forge.forge.view.kind(), &self.forge.forge.repo) {
+            let what = if kind == Kind::Issue { "Issues" } else { repo.pull_short() };
+            return format!("{what} · {}", repo.slug.rsplit('/').next().unwrap_or_default());
+        }
         if let Some(b) = self.graph.as_ref().and_then(|g| g.head_branch.as_deref()) {
             format!("Git · {b}")
         } else {
@@ -202,14 +237,16 @@ impl GitState {
         self.loading = true;
         self.error.clear();
         if let Some(link) = &self.remote {
-            let cwd = self.cwd.to_string_lossy().into_owned();
+            let cwd = self.charted.to_string_lossy().into_owned();
             let req = json!({ "type": "git:log", "cwd": cwd, "limit": MAX_COMMITS });
             self.remote_log = Some(link.request(req));
         } else if let Some(tx) = self.tx.clone() {
-            let cwd = self.cwd.clone();
+            let cwd = self.charted.clone();
+            self.asked += 1;
+            let asked = self.asked;
             std::thread::spawn(move || {
                 let v = crate::orbit::git::repo_log(&cwd, MAX_COMMITS);
-                let _ = tx.send(Reply::Log(Graph::from_json(&v)));
+                let _ = tx.send(Reply::Log(asked, Graph::from_json(&v)));
             });
         }
     }
@@ -226,7 +263,7 @@ impl GitState {
             .as_ref()
             .map(|g| g.root.clone())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.cwd.to_string_lossy().into_owned());
+            .unwrap_or_else(|| self.charted.to_string_lossy().into_owned());
         if let Some(link) = &self.remote {
             let req = json!({ "type": "git:commit_files", "cwd": root_str, "hash": hash_owned });
             self.remote_files = Some((hash_owned, link.request(req)));
@@ -260,7 +297,7 @@ impl GitState {
             .as_ref()
             .map(|g| g.root.clone())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.cwd.to_string_lossy().into_owned());
+            .unwrap_or_else(|| self.charted.to_string_lossy().into_owned());
         if let Some(link) = &self.remote {
             let req = json!({
                 "type": "git:file_diff",
@@ -392,7 +429,7 @@ impl GitState {
             .as_ref()
             .map(|g| g.root.clone())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.cwd.to_string_lossy().into_owned());
+            .unwrap_or_else(|| self.charted.to_string_lossy().into_owned());
         if let Some(link) = &self.remote {
             let req = if let Some((hash, branch)) = checkout { json!({
                 "type": "git:checkout",
@@ -413,6 +450,19 @@ impl GitState {
         }
     }
 
+    /// Follows the repository chosen for the tab. `Err` says why there is no chart of it.
+    fn follow_repo(&mut self) -> Result<(), &'static str> {
+        let dir = self.forge.forge.chart_dir()?.map_or_else(|| self.cwd.clone(), PathBuf::from);
+        if dir != self.charted && !self.demo {
+            self.charted = dir;
+            self.graph = None;
+            self.selected_hash = None;
+            self.sync_error = None;
+            self.refresh();
+        }
+        Ok(())
+    }
+
     fn poll(&mut self, ctx: &egui::Context, actions: &mut Vec<GitAction>) {
         let mut replies = Vec::new();
         if let Some(rx) = &self.rx {
@@ -422,7 +472,7 @@ impl GitState {
         }
         if let Some(res) = self.remote_log.as_ref().and_then(RemoteReply::take) {
             self.remote_log = None;
-            replies.push(Reply::Log(res.and_then(|v| Graph::from_json(&v))));
+            replies.push(Reply::Log(self.asked, res.and_then(|v| Graph::from_json(&v))));
         }
         if let Some((hash, rep)) = self.remote_files.take() {
             if let Some(res) = rep.take() {
@@ -444,7 +494,8 @@ impl GitState {
         let mut do_refresh = false;
         for reply in replies {
             match reply {
-                Reply::Log(Ok(graph)) => {
+                Reply::Log(asked, _) if asked != self.asked => {}
+                Reply::Log(_, Ok(graph)) => {
                     self.loading = false;
                     self.error.clear();
                     self.files_by_hash.clear();
@@ -461,7 +512,7 @@ impl GitState {
                     self.selected_file = 0;
                     self.graph = Some(graph);
                 }
-                Reply::Log(Err(err)) => {
+                Reply::Log(_, Err(err)) => {
                     self.loading = false;
                     self.graph = None;
                     self.selected_hash = None;
@@ -573,29 +624,45 @@ fn parse_action_reply(v: &Value) -> Result<String, String> {
 pub fn show(
     ui: &mut Ui,
     git: &mut GitState,
-    t: &Tokens,
-    frost: Option<fx::Frost>,
-    tab_id: u64,
-    keyboard_active: bool,
-) -> Vec<GitAction> {
-    let area = crate::ui::mode::files_area(ui.ctx(), ui.available_rect_before_wrap());
-    ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-        show_inner(ui, git, t, frost, tab_id, keyboard_active)
-    })
-    .inner
-}
-
-fn show_inner(
-    ui: &mut Ui,
-    git: &mut GitState,
+    prefs: &Prefs,
     t: &Tokens,
     frost: Option<fx::Frost>,
     tab_id: u64,
     keyboard_active: bool,
 ) -> Vec<GitAction> {
     let mut actions = Vec::new();
+    let cwd = git.cwd.to_string_lossy().into_owned();
+    let acts = git.forge.tick(git.remote.as_ref(), &cwd, prefs, ui.ctx());
+    actions.extend(acts.into_iter().map(GitAction::Forge));
+    // Keys belong to a text field while one has them.
+    let keyboard = keyboard_active && !ui.ctx().egui_wants_keyboard_input();
+    if keyboard {
+        git.forge.keys(ui);
+    }
+    let missing = git.follow_repo().err();
     git.poll(ui.ctx(), &mut actions);
 
+    let area = crate::ui::mode::files_area(ui.ctx(), ui.available_rect_before_wrap());
+    // Beside the rest of the tab while it draws; what it asks for is done in the next frame.
+    let mut forge = std::mem::take(&mut git.forge.forge);
+    let peer = git.remote.clone();
+    let kit = Kit { t, fx: Fx::of(ui.ctx()), frost, peer: peer.as_ref().map(PeerLink::url), tab: tab_id, now: Kit::time(forge.demo) };
+    ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+        if forge.view == View::Chart {
+            show_chart(ui, git, &mut forge, missing, &kit, keyboard, &mut actions);
+        } else {
+            forge_view::show(ui, &mut forge, &kit);
+        }
+    });
+    if forge.has_acts() {
+        ui.ctx().request_repaint();
+    }
+    git.forge.forge = forge;
+    actions
+}
+
+fn show_chart(ui: &mut Ui, git: &mut GitState, forge: &mut Forge, missing: Option<&str>, kit: &Kit, keyboard_active: bool, actions: &mut Vec<GitAction>) {
+    let (t, frost, fx_clock, tab_id) = (kit.t, kit.frost, kit.fx, kit.tab);
     let can_sync = !git.demo && !git.loading && !git.git_busy && git.graph.is_some();
     let mut sync = false;
     if keyboard_active {
@@ -619,7 +686,7 @@ fn show_inner(
             match git.pane {
                 GitPane::Files => {
                     if let Some((hash, file)) = git.selected_file_entry() {
-                        git.request_diff(&hash, &file, &mut actions);
+                        git.request_diff(&hash, &file, actions);
                     }
                 }
                 GitPane::Graph => git.toggle_pane(),
@@ -627,15 +694,14 @@ fn show_inner(
         } else if can_sync && consume(Modifiers::NONE, Key::S) {
             sync = true;
         } else if consume(Modifiers::NONE, Key::C) {
-            git.request_checkout(&mut actions);
+            git.request_checkout(actions);
         } else if consume(Modifiers::NONE, Key::Y) {
-            git.copy_selected_hash(ui.ctx(), &mut actions);
+            git.copy_selected_hash(ui.ctx(), actions);
         } else if consume(Modifiers::NONE, Key::R) {
             git.refresh();
         }
     }
 
-    let fx_clock = Fx::of(ui.ctx());
     let mut do_refresh = false;
     let mut do_checkout = false;
     let mut do_copy_hash = false;
@@ -654,76 +720,66 @@ fn show_inner(
         .map(|g| format!("{} commits", g.commits.len()))
         .unwrap_or_default();
 
-    // 0. Shared 30 pt toolbar pill row (horizontally scrollable like file_manager::view::toolbar)
-    let vw = ui.available_width();
-    let (tb_rect, _) = ui.allocate_exact_size(vec2(vw, KEY_H), Sense::hover());
-    let mut tb_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(tb_rect)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    tb_ui.set_clip_rect(tb_rect.intersect(ui.clip_rect()));
-    tb_ui.style_mut().always_scroll_the_only_direction = true;
-    egui::ScrollArea::horizontal()
-        .id_salt(Id::unique(("git-toolbar", tab_id)))
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(&mut tb_ui, |ui| {
-            ui.set_min_height(KEY_H);
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                let _ = TuiKey::new(&branch_label, KeyLook::Agent)
-                    .icon(Icon::Branch, 13.0)
-                    .show(ui, t);
-                if TuiKey::new(
-                    if git.loading { "Loading…" } else { "Refresh" },
-                    KeyLook::Tone(t.info),
-                )
-                .icon(Icon::Refresh, 13.0)
-                .enabled(!git.loading)
-                .show(ui, t)
-                .clicked()
-                {
-                    do_refresh = true;
-                }
-                let syncing = git.git_busy && git.syncing;
-                sync |= TuiKey::new(if syncing { "Syncing…" } else { "Sync" }, KeyLook::Tone(t.info))
-                    .enabled(can_sync)
-                    .show(ui, t)
-                    .tip("Pull then push the current branch to origin (fast-forward only, S)")
-                    .clicked();
-                if TuiKey::new(
-                    if git.git_busy && !syncing { "Checking out…" } else { "Checkout" },
-                    KeyLook::Tone(t.purple),
-                )
-                .icon(Icon::Check, 13.0)
-                .enabled(has_selected && !git.git_busy)
-                .show(ui, t)
-                .tip("Checkout selected commit or branch (C)")
-                .clicked()
-                {
-                    do_checkout = true;
-                }
-                if TuiKey::new("Copy hash", KeyLook::Tone(t.info))
-                    .icon(Icon::Copy, 13.0)
-                    .enabled(has_selected)
-                    .show(ui, t)
-                    .tip("Copy selected commit hash (Y)")
-                    .clicked()
-                {
-                    do_copy_hash = true;
-                }
-                if !count_label.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(
-                        TextStyle::new(Family::Mono, Weight::W500, 12.0)
-                            .rich(&count_label)
-                            .color(t.muted),
-                    );
-                }
-            });
-        });
+    // 0. Shared 30 pt toolbar pill row
+    tui_key::toolbar(ui, ("git-toolbar", tab_id), |ui| {
+        forge_view::mode_switch(ui, forge, kit);
+        forge_view::repo_key(ui, forge, kit);
+        let _ = TuiKey::new(&branch_label, KeyLook::Agent)
+            .icon(Icon::Branch, 13.0)
+            .show(ui, t);
+        if TuiKey::new(
+            if git.loading { "Loading…" } else { "Refresh" },
+            KeyLook::Tone(t.info),
+        )
+        .icon(Icon::Refresh, 13.0)
+        .enabled(!git.loading)
+        .show(ui, t)
+        .clicked()
+        {
+            do_refresh = true;
+        }
+        let syncing = git.git_busy && git.syncing;
+        sync |= TuiKey::new(if syncing { "Syncing…" } else { "Sync" }, KeyLook::Tone(t.info))
+            .enabled(can_sync)
+            .show(ui, t)
+            .tip("Pull then push the current branch to origin (fast-forward only, S)")
+            .clicked();
+        if TuiKey::new(
+            if git.git_busy && !syncing { "Checking out…" } else { "Checkout" },
+            KeyLook::Tone(t.purple),
+        )
+        .icon(Icon::Check, 13.0)
+        .enabled(has_selected && !git.git_busy)
+        .show(ui, t)
+        .tip("Checkout selected commit or branch (C)")
+        .clicked()
+        {
+            do_checkout = true;
+        }
+        if TuiKey::new("Copy hash", KeyLook::Tone(t.info))
+            .icon(Icon::Copy, 13.0)
+            .enabled(has_selected)
+            .show(ui, t)
+            .tip("Copy selected commit hash (Y)")
+            .clicked()
+        {
+            do_copy_hash = true;
+        }
+        if !count_label.is_empty() {
+            ui.add_space(4.0);
+            ui.label(
+                TextStyle::new(Family::Mono, Weight::W500, 12.0)
+                    .rich(&count_label)
+                    .color(t.muted),
+            );
+        }
+    });
 
     ui.add_space(12.0);
+    forge_view::repo_bar(ui, forge, kit);
+    if let Some(reason) = missing {
+        return empty_surface(ui, t, frost, fx_clock, reason);
+    }
 
     if let Some(error) = &git.sync_error {
         ui.label(error);
@@ -740,7 +796,7 @@ fn show_inner(
     }
     if git.loading && git.graph.is_none() {
         empty_surface(ui, t, frost, fx_clock, "Loading Git commit graph…");
-        return actions;
+        return;
     }
     if !git.error.is_empty() && git.graph.is_none() {
         let msg = git.error.clone();
@@ -748,11 +804,11 @@ fn show_inner(
         if do_refresh {
             git.refresh();
         }
-        return actions;
+        return;
     }
     let Some(graph) = git.graph.as_ref() else {
         empty_surface(ui, t, frost, fx_clock, "No commits in this repository.");
-        return actions;
+        return;
     };
 
     let avail = ui.available_size();
@@ -1007,10 +1063,10 @@ fn show_inner(
         git.run_git_action(None);
     }
     if do_checkout {
-        git.request_checkout(&mut actions);
+        git.request_checkout(actions);
     }
     if do_copy_hash {
-        git.copy_selected_hash(ui.ctx(), &mut actions);
+        git.copy_selected_hash(ui.ctx(), actions);
     }
     if let Some(hash) = clicked_commit {
         git.pane = GitPane::Graph;
@@ -1022,12 +1078,11 @@ fn show_inner(
     if let Some((idx, hash, file)) = clicked_file {
         git.pane = GitPane::Files;
         git.selected_file = idx;
-        git.request_diff(&hash, &file, &mut actions);
+        git.request_diff(&hash, &file, actions);
     }
-    actions
 }
 
-fn empty_surface(ui: &mut Ui, t: &Tokens, frost: Option<fx::Frost>, fx_clock: Fx, message: &str) {
+pub(crate) fn empty_surface(ui: &mut Ui, t: &Tokens, frost: Option<fx::Frost>, fx_clock: Fx, message: &str) {
     let avail = ui.available_size();
     let (r, _) = ui.allocate_exact_size(vec2(avail.x, avail.y.max(120.0)), Sense::hover());
     fx::work_surface(ui.painter(), r, t.code, t.border, frost, fx_clock);
@@ -1035,7 +1090,7 @@ fn empty_surface(ui: &mut Ui, t: &Tokens, frost: Option<fx::Frost>, fx_clock: Fx
     ui.painter().galley(r.center() - g.size() * 0.5, g, t.muted);
 }
 
-fn paint_file_row(
+pub(crate) fn paint_file_row(
     ui: &Ui,
     r: Rect,
     file: &FileChange,

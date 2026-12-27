@@ -19,21 +19,20 @@ use super::highlight::{
 use super::{BarKind, EditorMode, EditorPane, EditorState, is_previewable};
 use crate::ui::fonts::{self, TextStyle, Weight};
 use crate::ui::fx::selected_line::{paint_inactive_line, paint_selected_line};
-use crate::ui::fx::{self, BoxShadow, Ease, Fx};
+use crate::ui::fx::{self, Fx};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::{images, markdown};
-use crate::ui::paint::{Gradient, fade, gradient_rect, mix};
-use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey};
+use crate::ui::paint::{fade, mix};
+use crate::ui::tui_key::{KEY_H, KeyLook, TuiKey, segmented};
 use crate::ui::style::Tokens;
 use crate::ui::terminal::TerminalStatus;
 use crate::ui::terminal::view::show_window;
-use crate::ui::typography::{CODE, CODE_LINE, COMMAND, CONTROL, META, PATH_VALUE, TEXT, TEXT_BOLD};
+use crate::ui::typography::{CODE, CODE_LINE, COMMAND, META, PATH_VALUE, TEXT, TEXT_BOLD};
 
 const GAP: f32 = 8.0;
 const FOOTER_H: f32 = 38.0;
 /// Room around the status bar for its ring and glow, which the tab would otherwise clip.
 const FOOTER_PAD: egui::Vec2 = vec2(2.0, 4.0);
-const RADIUS_PILL: f32 = 999.0;
 
 mod toolbar;
 mod compare;

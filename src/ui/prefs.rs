@@ -113,6 +113,10 @@ pub struct Prefs {
     peers_seen: Vec<Peer>,
     /// Recently opened files shown in the file manager toolbar.
     pub recent_files: Vec<String>,
+    /// The repository chosen for a folder in the Git tab, where that isn't the folder's own.
+    pub git_repos: std::collections::BTreeMap<String, String>,
+    /// Repositories chosen there before, newest first.
+    pub recent_repos: Vec<String>,
     /// Commands app tabs started, newest first (the app picker offers them again).
     pub recent_apps: Vec<String>,
     /// Linux: Acrux's window on X11 (XWayland), so app tabs can hold other apps' windows.
@@ -186,6 +190,8 @@ impl Default for Prefs {
             peers: Vec::new(),
             peers_seen: Vec::new(),
             recent_files: Vec::new(),
+            git_repos: Default::default(),
+            recent_repos: Vec::new(),
             recent_apps: Vec::new(),
             run_on_x11: false,
             terminal_log: false,

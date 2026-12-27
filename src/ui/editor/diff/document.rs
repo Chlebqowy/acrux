@@ -327,6 +327,16 @@ impl DiffDocument {
         }
     }
 
+    /// Opens the fold that hides a line of the new text.
+    pub fn reveal(&mut self, new_number: u32) {
+        let line = self.lines.iter().position(|line| line.new_number == Some(new_number)).map(to_u32);
+        if let Some(line) = line
+            && let Some(fold) = self.folds.iter().position(|fold| !fold.expanded && fold.lines.contains(&line))
+        {
+            self.expand(fold);
+        }
+    }
+
     /// Opens every fold, showing every line.
     pub fn expand_all(&mut self) {
         for fold in &mut self.folds {
@@ -679,6 +689,14 @@ mod tests {
 
     fn numbered(count: usize) -> String {
         (1..=count).map(|n| format!("line {n}\n")).collect()
+    }
+
+    #[test]
+    fn revealing_a_line_opens_only_its_fold() {
+        let old: String = (1..=60).map(|n| format!("{n}\n")).collect();
+        let mut doc = DiffDocument::new(old.clone(), old.replace("30\n", "x\n"));
+        doc.reveal(5);
+        assert_eq!(doc.folds().iter().map(|f| f.expanded).collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]

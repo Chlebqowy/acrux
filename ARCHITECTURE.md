@@ -280,6 +280,15 @@ src/ui/git/         Git commit graph tab (`TabKind::Git`, `/git`, Alt+G, `+` men
                     `git:log`/`git:commit_files`/`git:file_diff`/`git:checkout` in `orbit/remote.rs`), a top card listing
                     files changed in the last clicked commit (`Tab` switches selection between the card and graph,
                     `c` checks out, `y` copies hash), and one-click opening in `editor/diff` (`EditorMode::Diff`)
+src/ui/forge/       the Git tab's Issues and Pull requests modes (`1` `2` `3`, `V`; `/issues [n]`, `/prs [n]`,
+                    Alt+Shift+I / U). `api.rs`, `state.rs`, `prompts.rs`, `view.rs`, `detail.rs`, `demo.rs` are
+                    **identical in Naron** (`agy-pocket/android-egui/src/forge/`): change both. `kit.rs` (look,
+                    diff) and `glue.rs` (requests, agents) are Acrux's. `orbit/forge.rs` hosts `forge:repo` and
+                    `forge:call` for this computer and linked ones: an allow-list over the `gh`/`glab` CLIs,
+                    which hold the sign-in. The PR diff is `editor/diff/embed.rs`. The agent works on an item in
+                    a conversation without a tab (`GitForge::agents`) until "Open chat" gives it one, in a mode
+                    that asks before changes: `AppState::pinned_mode` (`Cmd::PinMode`), which is never saved. The
+                    repository of a folder is `prefs.git_repos`, also for the chart. Demos: `ACRUX_DEMO_TABS=git-pr`
 src/ui/manual.rs    AI / Manual mode (`prefs.manual_mode`): which layout, new-tab default, `work_dir`
 src/ui/file_sidebar.rs  the docked file manager (component "files"), its drawer and rail; this computer's files only
 src/ui/file_drag.rs files dragged from the sidebar or a Files tab: `Drop` is what each landing place does

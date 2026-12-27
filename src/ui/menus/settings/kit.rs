@@ -86,6 +86,11 @@ pub fn section_head(ui: &mut Ui, colour: Color32, icon: Icon, title: &str, sub: 
 
 /// `.pairing-box`: a bordered surface around related controls.
 pub fn boxed(ui: &mut Ui, t: &Tokens, add: impl FnOnce(&mut Ui)) {
+    boxed_in(ui, t, None, add);
+}
+
+/// [`boxed`] in the colour of what it is about.
+pub fn boxed_in(ui: &mut Ui, t: &Tokens, tint: Option<egui::Color32>, add: impl FnOnce(&mut Ui)) {
     let slot = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(S3 as i8).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -96,8 +101,8 @@ pub fn boxed(ui: &mut Ui, t: &Tokens, add: impl FnOnce(&mut Ui)) {
     ui.painter().set(
         slot,
         Shape::Vec(vec![
-            Shape::rect_filled(r, rad, alpha(t.text, 0.04)),
-            Shape::rect_stroke(r, rad, Stroke::new(t.surface.border_subtle, t.border), StrokeKind::Inside),
+            Shape::rect_filled(r, rad, alpha(tint.unwrap_or(t.text), if tint.is_some() { 0.07 } else { 0.04 })),
+            Shape::rect_stroke(r, rad, Stroke::new(t.surface.border_subtle, tint.map_or(t.border, |c| alpha(c, 0.4))), StrokeKind::Inside),
         ]),
     );
 }
@@ -245,6 +250,22 @@ pub fn switch(ui: &mut Ui, options: [&str; 2], value: &mut bool, t: &Tokens) {
     }
 }
 
+/// The 18 pt box of [`checkbox`].
+pub fn paint_checkbox(p: &egui::Painter, b: Rect, checked: bool, hovered: bool, t: &Tokens) {
+    if checked {
+        p.rect_filled(b, 4.0, t.fill[0]);
+        let tick = vec![
+            pos2(b.left() + 4.0, b.center().y + 0.5),
+            pos2(b.left() + 7.5, b.bottom() - 4.5),
+            pos2(b.right() - 3.5, b.top() + 4.5),
+        ];
+        p.add(Shape::line(tick, Stroke::new(2.2, t.on_fill)));
+    } else {
+        let line = if hovered { t.accent } else { t.border_strong };
+        p.rect(b, 4.0, alpha(t.text, 0.05), Stroke::new(1.5, line), StrokeKind::Inside);
+    }
+}
+
 /// `.checkbox-row`: an 18 px box and its label. Returns whether it changed.
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str, t: &Tokens) -> bool {
     let w = ui.available_width();
@@ -256,18 +277,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str, t: &Tokens) -> bool
     if resp.has_focus() {
         p.rect_stroke(b.expand(2.0), 5.0, Stroke::new(1.5, t.accent_strong), StrokeKind::Outside);
     }
-    if *checked {
-        p.rect_filled(b, 4.0, t.fill[0]);
-        let tick = vec![
-            pos2(b.left() + 4.0, b.center().y + 0.5),
-            pos2(b.left() + 7.5, b.bottom() - 4.5),
-            pos2(b.right() - 3.5, b.top() + 4.5),
-        ];
-        p.add(Shape::line(tick, Stroke::new(2.2, t.on_fill)));
-    } else {
-        let line = if resp.hovered() { t.accent } else { t.border_strong };
-        p.rect(b, 4.0, alpha(t.text, 0.05), Stroke::new(1.5, line), StrokeKind::Inside);
-    }
+    paint_checkbox(p, b, *checked, resp.hovered(), t);
     p.galley(pos2(b.right() + S2, rect.center().y - g.size().y / 2.0), g, t.text);
     if resp.clicked() {
         *checked = !*checked;

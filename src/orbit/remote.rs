@@ -672,7 +672,7 @@ async fn run_ws_session(
             "sessions": [session_json(&s)],
             "pendingPermissions": s.pending_permissions,
             // Session flow (`remote/flow.rs`); the PC's Autoresume is its own and a phone can't set it.
-            "features": flow::FEATURES.iter().copied().chain(["images", "tasks"]).chain(speech::features()).collect::<Vec<_>>(),
+            "features": flow::FEATURES.iter().copied().chain(["images", "tasks", "forge"]).chain(speech::features()).collect::<Vec<_>>(),
             "flowPaused": s.paused,
             "flowAutoresume": flow::autoresume(),
             // Prompts sent during a turn queue (and can be edited) here; shells are keyed by
@@ -1123,6 +1123,18 @@ async fn run_ws_session(
                                 })
                                 .await;
                                 reply(out.unwrap_or_else(|e| json!({ "type": "bridge:error", "message": e.to_string() })));
+                            }
+                            // Beside the loop: a page asks for several things at once, and the server may be slow.
+                            "forge:repo" | "forge:call" => {
+                                let workspace = std::path::PathBuf::from(snapshot.lock().await.cwd.clone());
+                                let (msg, direct_tx) = (msg.clone(), direct_tx.clone());
+                                tokio::task::spawn_blocking(move || {
+                                    let mut answer = crate::orbit::forge::answer(&msg, &workspace);
+                                    if let Some(id) = msg.get("reqId") {
+                                        answer["reqId"] = id.clone();
+                                    }
+                                    let _ = direct_tx.send(answer.to_string());
+                                });
                             }
                             "git:sync" | "git:checkout" => {
                                 let sync = msg["type"] == "git:sync";

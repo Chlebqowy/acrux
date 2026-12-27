@@ -21,6 +21,7 @@ use crate::orbit::backend::BackendKind;
 use crate::orbit::config::ThemeMode;
 use crate::orbit::core::Cmd;
 use crate::orbit::state::StreamItem;
+use super::forge::View;
 use crate::prelude::*;
 
 /// `Action::custom(RUN)` runs the command in its `cmd` param.
@@ -76,6 +77,8 @@ pub enum Run {
     TerminalKind,
     Files,
     Git,
+    /// A mode of the Git tab of the current folder.
+    Forge(super::forge::View),
     /// A menu of `ui::menus` (which binds its own key).
     Menu(&'static str),
     Agent(BackendKind),
@@ -272,6 +275,8 @@ pub const COMMANDS: &[Command] = &[
     cmd(GLOBAL, "New terminal tab", "/terminal", "f5", Run::Terminal),
     cmd(GLOBAL, "New files tab", "/files", "alt+f", Run::Files),
     cmd(GLOBAL, "New git graph tab", "/git", "alt+g", Run::Git),
+    cmd(GLOBAL, "Issues of this repository (/issues <number>)", "/issues", "alt+shift+i", Run::Forge(View::Issues)),
+    cmd(GLOBAL, "Pull requests of this repository (/prs <number>)", "/prs", "alt+shift+u", Run::Forge(View::Pulls)),
     cmd(GLOBAL, "Show the current folder", "/pwd", "", Run::Pwd),
     cmd(GLOBAL, "Restart Acrux when idle", "/restart", "", Run::Restart(Request::WhenIdle)),
     cmd(GLOBAL, "Restart Acrux now", "/restart now", "", Run::Restart(Request::Now)),
@@ -440,6 +445,7 @@ pub const COMMANDS: &[Command] = &[
     info(FILES, "Focus path bar", "P, /, Ctrl+L, Alt+D"),
     info(FILES, "Trash / refresh", "Del / R"),
     info(FILES, "Show Markdown in the inspector", "I"),
+    info(GIT, "Chart, issues, pull requests / next mode", "1 2 3 / V"),
     info(GIT, "Switch between changed files and graph", "Tab / Shift+Tab"),
     info(GIT, "Choose a commit or file", "↑ ↓ or K J"),
     info(GIT, "Open file diff / jump to files", "Enter"),
@@ -447,6 +453,10 @@ pub const COMMANDS: &[Command] = &[
     info(GIT, "Checkout selected commit or branch", "C"),
     info(GIT, "Copy selected commit hash", "Y"),
     info(GIT, "Refresh commit graph", "R"),
+    info(GIT, "Issue or PR: open, filter / back to the list", "Enter, F / Esc"),
+    info(GIT, "Ask the agent: insight or review / debug", "I / D"),
+    info(GIT, "Fix in chat / open its chat / browser", "X / G / O"),
+    info(GIT, "PR: ask about the file / next, previous finding", "A / N, P"),
     cmd(TERM, "Next shell or agent TUI", "/terminal-next", "alt+shift+j", Run::TerminalKind),
     info(TERM, "Copy selection (or Ctrl+C) / paste", "Ctrl+Shift+C / V"),
     info(TERM, "Scroll back / forward", "Shift+PageUp / Down"),
@@ -582,6 +592,7 @@ fn has_argument(line: &str) -> bool {
         || task_arg(line).is_some()
         || image_arg(line).is_some()
         || files_arg(line).is_some()
+        || forge_arg(line).is_some()
         || shell_arg(line).is_some()
 }
 
@@ -620,6 +631,18 @@ fn task_arg(line: &str) -> Option<&str> {
 /// `/image <path>`.
 fn image_arg(line: &str) -> Option<&str> {
     line.strip_prefix("/image ").map(str::trim).filter(|s| !s.is_empty() && *s != "remove")
+}
+
+/// `/issues <number>` and `/prs <number>`.
+fn forge_arg(line: &str) -> Option<(View, &str)> {
+    let (command, number) = line.split_once(' ')?;
+    let view = match command {
+        "/issues" | "/issue" => View::Issues,
+        "/prs" | "/pr" | "/mrs" => View::Pulls,
+        _ => return None,
+    };
+    let number = number.trim();
+    number.trim_start_matches(['#', '!']).parse::<u64>().is_ok().then_some((view, number))
 }
 
 fn files_arg(line: &str) -> Option<&str> {
@@ -741,6 +764,12 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 let path = acrux.locate(dir);
                 acrux.open_files(Some(path));
             });
+        } else if let Some((view, number)) = forge_arg(line) {
+            app.set_focus(Some(Name::from_static("body")));
+            shell.with_loaded(|acrux| {
+                leave_text(acrux);
+                acrux.open_forge(view, number);
+            });
         } else if let Some(tab) = settings_tab(line) {
             shell.with_loaded(|acrux| {
                 acrux.menus.tab = tab;
@@ -810,7 +839,8 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 | Run::Hex
                 | Run::Terminal
                 | Run::Files
-                | Run::Git => Some("body"),
+                | Run::Git
+                | Run::Forge(_) => Some("body"),
                 _ => None,
             };
             if let Some(focus) = focus {
@@ -1019,6 +1049,12 @@ fn run(acrux: &mut Acrux, run: Run) {
             acrux.sidebar.open = None;
             leave_text(acrux);
             acrux.open_git(None);
+        }
+        Run::Forge(view) => {
+            acrux.overlay = Overlay::None;
+            acrux.sidebar.open = None;
+            leave_text(acrux);
+            acrux.open_forge(view, "");
         }
         Run::Menu(name) => menus::toggle(acrux, name),
         Run::Restart(request) => super::restart::request(acrux, request),

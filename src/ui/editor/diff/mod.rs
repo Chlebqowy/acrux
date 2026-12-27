@@ -5,6 +5,7 @@
 //! Diff engine and row layout are adapted from `fastframe-ui-diff` (MIT License) + `similar`.
 
 pub mod document;
+pub(crate) mod embed;
 pub(super) mod view;
 
 mod pair;

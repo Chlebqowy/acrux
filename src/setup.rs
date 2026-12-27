@@ -569,8 +569,9 @@ impl Component for Body {
                         let tab_id = tab.id;
                         let keyboard_active =
                             cx.focused && acrux.overlay == Overlay::None;
+                        let prefs = &acrux.prefs;
                         let actions = if let Some(g) = acrux.tabs.get_mut(index).and_then(|t| t.git_mut()) {
-                            crate::ui::git::show(ui, g, &t, frost, tab_id, keyboard_active)
+                            crate::ui::git::show(ui, g, prefs, &t, frost, tab_id, keyboard_active)
                         } else {
                             Vec::new()
                         };
@@ -579,6 +580,7 @@ impl Component for Body {
                                 crate::ui::git::GitAction::OpenDiff(diff) => acrux.open_commit_diff(diff),
                                 crate::ui::git::GitAction::Recover(root, prompt, link) => acrux.recover_sync(root, prompt, link),
                                 crate::ui::git::GitAction::Toast(msg) => acrux.set_toast(msg),
+                                crate::ui::git::GitAction::Forge(act) => acrux.forge_act(tab_id, act),
                             }
                         }
                         menus::show_without_agent(ui, acrux);

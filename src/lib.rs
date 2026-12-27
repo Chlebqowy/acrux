@@ -51,7 +51,7 @@ pub const APP_TITLE: &str = "Acrux AI";
 ///
 /// **Changing it?** A change that breaks the link or adds a feature to it raises it here **and** in Orbit
 /// (`agy-pocket` repo), in the same piece of work. Never change one side only.
-pub const PEER_COMPAT: u32 = 5;
+pub const PEER_COMPAT: u32 = 6;
 
 /// The window/taskbar icon: the app's sky behind the Acrux mark (`cargo run --example icon`).
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon/acrux-ai.png");

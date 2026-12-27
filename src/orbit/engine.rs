@@ -106,8 +106,8 @@ async fn start_backend_session_inner(
     state.agent_name = state.backend.label().to_string();
     let initial_model = state.new_session_settings.as_ref()
         .map(|(model, _)| model.clone()).filter(|model| !model.is_empty());
-    let initial_mode = state.new_session_settings.as_ref()
-        .map(|(_, mode)| mode.clone())
+    let initial_mode = state.pinned_mode.clone()
+        .or_else(|| state.new_session_settings.as_ref().map(|(_, mode)| mode.clone()))
         .or_else(|| state.config.preferred_mode_for(state.backend))
         .map(|m| modes::normalize_mode(state.backend, &m))
         .unwrap_or_else(|| modes::default_mode_for(state.backend));
@@ -985,16 +985,46 @@ pub(crate) async fn apply_mode_selection(
     acp_tx: &mpsc::UnboundedSender<AcpEvent>,
 ) {
     let next_mode = modes::normalize_mode(state.backend, mode_id);
+    state.pinned_mode = None;
     let label = if mode_name.is_empty() || mode_name.eq_ignore_ascii_case(mode_id) {
         modes::mode_label(state.backend, next_mode)
     } else {
         mode_name.to_string()
     };
-    state.current_mode = next_mode.to_string();
     // The direct API's `chat` must not become the CLI agent's saved mode.
     if state.config.persist_agent_mode && !matches!(client.as_ref(), Some(AgentClient::Direct(_))) {
         state.config.set_saved_mode(state.backend, next_mode);
     }
+    switch_mode(next_mode, state, client, bins, acp_tx).await;
+    state.set_toast(format!("Mode: {label}"));
+}
+
+/// Keeps this conversation in `mode`, or with `None` returns it to the agent's usual one. Nothing
+/// is saved.
+pub(crate) async fn pin_mode(
+    mode: Option<String>,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    let usual = || crate::orbit::config::AppConfig::load().preferred_mode_for(state.backend);
+    let next = mode.clone().or_else(usual).unwrap_or_else(|| modes::default_mode_for(state.backend).to_owned());
+    let next = modes::normalize_mode(state.backend, &next);
+    state.pinned_mode = mode;
+    if state.current_mode != next {
+        switch_mode(next, state, client, bins, acp_tx).await;
+    }
+}
+
+async fn switch_mode(
+    next_mode: &str,
+    state: &mut AppState,
+    client: &mut Option<AgentClient>,
+    bins: &BinPaths,
+    acp_tx: &mpsc::UnboundedSender<AcpEvent>,
+) {
+    state.current_mode = next_mode.to_string();
     let claude_bypass_change = matches!(
         client.as_ref(),
         Some(AgentClient::Claude(c)) if c.needs_bypass_restart(next_mode)
@@ -1013,7 +1043,6 @@ pub(crate) async fn apply_mode_selection(
         }
     }
     auto_approve_pending_permissions(state, client);
-    state.set_toast(format!("Mode: {label}"));
 }
 
 pub(crate) async fn connect_peer(

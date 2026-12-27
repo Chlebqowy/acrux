@@ -11,6 +11,7 @@ use super::typography::CONTROL;
 
 /// `.tui-key` height.
 pub(crate) const KEY_H: f32 = 30.0;
+const RADIUS_PILL: f32 = 999.0;
 
 /// `.tui-key`'s two looks: the agent gradient, or glass tinted with a tone.
 #[derive(Debug, Clone, Copy)]
@@ -142,4 +143,59 @@ impl<'a> TuiKey<'a> {
         }
         resp
     }
+}
+
+/// Mobile's segmented pill (`Vis | Diff | Hex`): returns the newly picked segment.
+pub(crate) fn segmented(ui: &mut Ui, t: &Tokens, labels: &[&str], active: usize) -> Option<usize> {
+    // Placeholder: the label takes its colour when it is drawn, white or not.
+    let galleys: Vec<_> = labels.iter().map(|label| CONTROL.galley(ui, label, Color32::PLACEHOLDER)).collect();
+    let btn_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max).ceil() + 14.0;
+    let n = labels.len() as f32;
+    let (rect, _) = ui.allocate_exact_size(vec2(2.0 + 6.0 + n * btn_w + (n - 1.0) * 2.0, KEY_H), Sense::hover());
+    let p = ui.painter().clone();
+    let track = Gradient::new(120.0, &[(0.0, t.raised), (1.0, mix(t.ramp[1], 0.10, t.bg))]);
+    gradient_rect(&p, rect, RADIUS_PILL, &track);
+    p.rect_stroke(rect, RADIUS_PILL, Stroke::new(1.0, t.border), StrokeKind::Inside);
+
+    let mut picked = None;
+    for (i, (label, g)) in labels.iter().zip(galleys).enumerate() {
+        let b = Rect::from_min_size(pos2(rect.left() + 4.0 + i as f32 * (btn_w + 2.0), rect.top() + 4.0), vec2(btn_w, KEY_H - 8.0));
+        let selected = active == i;
+        let resp = ui.interact(b, ui.scope_id().with(("ed-seg", label)), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, *label));
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let fg = if selected {
+            fx::box_shadows(&p, b, RADIUS_PILL, &[BoxShadow::new(0.0, 2.0, 10.0, 0.0, fade(t.ramp[1], 0.35))]);
+            gradient_rect(&p, b, RADIUS_PILL, &t.fill_grad());
+            t.on_fill
+        } else {
+            let h = fx::tween(ui.ctx(), resp.id.with("h"), if resp.hovered() { 1.0 } else { 0.0 }, 0.16, Ease::STANDARD);
+            mix(t.text, h, t.muted)
+        };
+        p.galley(b.center() - g.size() / 2.0, g, fg);
+        if resp.clicked() && !selected {
+            picked = Some(i);
+        }
+    }
+    picked
+}
+
+/// Mobile's `.tui-toolbar`: one row of keys that scrolls sideways when it doesn't fit.
+pub(crate) fn toolbar(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), KEY_H), Sense::hover());
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    row.set_clip_rect(rect.intersect(ui.clip_rect()));
+    row.style_mut().always_scroll_the_only_direction = true;
+    egui::ScrollArea::horizontal()
+        .id_salt(egui::Id::unique(id))
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(&mut row, |ui| {
+            ui.set_min_height(KEY_H);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                add(ui);
+            });
+        });
 }

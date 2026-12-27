@@ -126,6 +126,8 @@ fn portable(mut prefs: Prefs) -> Prefs {
     prefs.tabs.clear();
     prefs.active = 0;
     prefs.recent_files.clear();
+    prefs.git_repos.clear();
+    prefs.recent_repos.clear();
     prefs
 }
 
@@ -139,6 +141,8 @@ fn merged(mut remote: Prefs, local: &Prefs) -> Prefs {
     remote.tabs.clone_from(&local.tabs);
     remote.active = local.active;
     remote.recent_files.clone_from(&local.recent_files);
+    remote.git_repos.clone_from(&local.git_repos);
+    remote.recent_repos.clone_from(&local.recent_repos);
     remote.dotfiles.clone_from(&local.dotfiles);
     remote.config_repo.clone_from(&local.config_repo);
     remote.config_branch.clone_from(&local.config_branch);
