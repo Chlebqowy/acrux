@@ -57,3 +57,35 @@ fn a_fresh_agent_shows_the_home_screen_and_sends_a_suggestion() {
     }
     assert!(sent(&shell), "the suggestion was not sent");
 }
+
+/// Acrux's own news comes after the agent's: closing a card brings the next one, and the star
+/// spirit's opens `/pet` and is not shown again.
+#[test]
+fn the_star_spirit_is_announced_until_it_is_met() {
+    let mut config = acrux::setup::config();
+    config.app.log_errors = false;
+    let shell = acrux::ui::Shell::with_demo(Some("empty".to_owned()));
+    let mut app = acrux::setup::build_with(config, shell.clone());
+    let ctx = egui::Context::default();
+    let mut texts = Vec::new();
+    let find = |texts: &[(String, Pos2)], label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, p)| *p);
+    for _ in 0..8 {
+        for _ in 0..4 {
+            texts = frame(&ctx, &mut app, Vec::new());
+        }
+        if find(&texts, "Meet it").is_some() {
+            break;
+        }
+        let close = find(&texts, "Not now").expect("an agent's card to close");
+        frame(&ctx, &mut app, vec![Event::PointerMoved(close)]);
+        frame(&ctx, &mut app, click(close));
+    }
+    let meet = find(&texts, "Meet it").expect("the star spirit's card");
+    frame(&ctx, &mut app, vec![Event::PointerMoved(meet)]);
+    frame(&ctx, &mut app, click(meet));
+    for _ in 0..4 {
+        texts = frame(&ctx, &mut app, Vec::new());
+    }
+    assert!(shell.with(&ctx, |a| a.prefs.pet.is_some() && a.prefs.dismissed_news.iter().any(|id| id == "acrux:pet")));
+    assert!(find(&texts, "Meet it").is_none(), "still announced: {texts:?}");
+}

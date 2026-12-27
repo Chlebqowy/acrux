@@ -549,7 +549,9 @@ src/orbit/news.rs   what Claude Code and Codex announce, read from their own fil
                     `ACRUX_NO_UPDATE_CHECK=1` turns the update check off
 src/ui/news.rs      those as one card on the home screen (`Prefs::dismissed_news`, so each NUX is shown only once
                     even though agy repeats its NUX on every TUI open), `/letter` and `/recap`; an
-                    update card opens Settings → Accounts (Update) and stays away until the next version
+                    update card opens Settings → Accounts (Update) and stays away until the next version.
+                    `news/own.rs`: Acrux's own highlights (`/pet`, speech, tasks) as the same card on any agent's
+                    home, after the agent's news; each has the release that stops announcing it (`until`)
 src/ui/letter.rs    the drawn, animated letter; identical to Naron's `android-egui/src/letter.rs`
 src/orbit/recap.rs  the year's Codex totals for the recap, counted from the Codex sessions with Codex's own
                     rules (Naron's `bridge/recap.mjs`)

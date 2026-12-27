@@ -75,6 +75,8 @@ icons! {
     Pencil => "pencil", 14;
     Search => "search", 14;
     Globe => "globe", 14;
+    /// Acrux: the star spirit.
+    Star => "star", 16;
     /// `SparkIcon`: Claude's agent icon.
     Spark => "spark", 14;
     /// `OrbitIcon`: Antigravity's agent icon (planet + ring + moon).

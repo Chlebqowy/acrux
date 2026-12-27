@@ -30,6 +30,19 @@ pub enum Action {
     Update,
     /// An Antigravity TUI NUX announcement; opens the optional link.
     Nux(Option<String>),
+    /// Something new in Acrux itself (`ui/news/own.rs`).
+    Own(Own),
+}
+
+/// Acrux's own announcements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Own {
+    /// `/pet`.
+    Pet,
+    /// Dictation and reading aloud: opens `/speech`.
+    Voice,
+    /// `/task`: nothing to open, as its commands start at once.
+    Tasks,
 }
 
 #[derive(Debug, Clone, PartialEq)]

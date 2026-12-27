@@ -92,7 +92,7 @@ const LANGUAGES: [(Option<Flag>, &str, &str); 14] = [
 ];
 const COMMENTS_HINT: &str = "Uses extra agent usage: every few minutes, one of your messages also asks your current agent for a one-line comment. No separate requests.";
 impl Pet {
-    fn roll(bytes: [u8; 11]) -> Self {
+    pub(super) fn roll(bytes: [u8; 11]) -> Self {
         let name = ["Pip", "Vesper", "Nova", "Io", "Mira", "Sol"][bytes[8] as usize % 6].into();
         let a = bytes[9] % 6;
         let b = (a + 1 + bytes[10] % 5) % 6;

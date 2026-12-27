@@ -3,7 +3,9 @@
 //! (`recap.rs` plays it), a newer version of the CLI itself (opens Settings → Accounts, where each
 //! agent has Update) and a new Gemini model. Closing a card or using it keeps it away (an update's
 //! id has its version, so it returns for the next one); `/letter` and `/recap` work regardless.
-//! Copied from Naron's `news.rs`.
+//! Copied from Naron's `news.rs`. What is new in Acrux itself comes after those (`own.rs`).
+
+mod own;
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,7 +24,7 @@ use super::menus::SettingsTab;
 use super::{Acrux, Overlay, terminal, widgets};
 use crate::orbit::acp::ModelOption;
 use crate::orbit::backend::BackendKind;
-use crate::orbit::news::{self, Action, Homes, News};
+use crate::orbit::news::{self, Action, Homes, News, Own};
 use crate::orbit::state::{AppState, PickerKind, PickerOption};
 
 /// How long a look at the CLIs' files is good for.
@@ -116,6 +118,11 @@ impl NewsState {
     fn nux(&self) -> Option<Vec<News>> {
         lock(&self.found).nux.clone()
     }
+
+    /// The CLIs' files were looked at, so nothing of theirs is about to turn up.
+    fn looked(&self) -> bool {
+        lock(&self.found).at.is_some()
+    }
 }
 
 #[derive(Clone)]
@@ -162,8 +169,17 @@ pub fn update(acrux: &mut Acrux) {
     });
 }
 
-/// The announcement for the focused tab's agent. A linked computer's CLIs aren't read.
+/// The announcement for the focused tab: its agent's, else Acrux's own.
 fn card(acrux: &Acrux, state: &AppState, demo: bool) -> Option<News> {
+    let agents = agent_card(acrux, state, demo);
+    if agents.is_some() || !(demo || state.remote_peer || acrux.news.looked()) {
+        return agents;
+    }
+    own::cards(env!("CARGO_PKG_VERSION"), state.backend, &acrux.prefs).find(|n| !acrux.prefs.dismissed_news.contains(&n.id))
+}
+
+/// The announcement of the focused tab's agent. A linked computer's CLIs aren't read.
+fn agent_card(acrux: &Acrux, state: &AppState, demo: bool) -> Option<News> {
     let host = if state.remote_peer { Vec::new() } else { acrux.news.all(demo) };
     if !demo && !state.remote_peer && state.backend == BackendKind::Agy {
         // Once agy's own NUX list was fetched it replaces the model-list guess (and its empty
@@ -195,6 +211,13 @@ fn run(acrux: &mut Acrux, action: &Action) {
                 acrux.ctx.open_url(egui::OpenUrl::new_tab(url));
             }
         }
+        Action::Own(Own::Pet) => super::pet::open(acrux),
+        Action::Own(Own::Voice) => {
+            if !acrux.voice.settings {
+                acrux.voice(super::voice::Do::Settings);
+            }
+        }
+        Action::Own(Own::Tasks) => {}
         Action::Model(model) => {
             let Some(state) = acrux.active_state() else { return };
             let effort = state.current_effort().to_ascii_lowercase();
@@ -281,6 +304,9 @@ pub fn show_card(ui: &mut Ui, state: &AppState, t: &Tokens, clock: Fx) {
     let icon = match news.action {
         Action::Letter { .. } => Icon::Mail,
         Action::Update => Icon::Refresh,
+        Action::Own(Own::Pet) => Icon::Star,
+        Action::Own(Own::Voice) => Icon::Mic,
+        Action::Own(Own::Tasks) => Icon::Wrench,
         _ => Icon::agent(news.agent),
     };
     let card = Callout {
