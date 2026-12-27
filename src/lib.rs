@@ -7,8 +7,8 @@
 //! * [`error`]: one error type, panic capture and a customisable error popup.
 //! * [`app`]: the frame loop tying it all together; [`setup`] is the app-specific part.
 //!
-//! Everything is drawn inside the one native window ([`window`]); popups and overlays are
-//! layers, not extra windows. See `README.md` for an overview and `AGENTS.md` for recipes.
+//! A process draws everything inside its one native window ([`window`]); popups and overlays are
+//! layers, not extra windows. More windows are more processes ([`windows`]). See `README.md` for an overview and `AGENTS.md` for recipes.
 
 pub mod restart;
 pub mod action;
@@ -39,6 +39,7 @@ mod filename_colors;
 pub mod ui;
 pub mod voice;
 pub mod window;
+pub mod windows;
 
 /// The name Acrux AI uses outside the app: binary, app id and config folder.
 pub const APP_ID: &str = env!("CARGO_PKG_NAME");

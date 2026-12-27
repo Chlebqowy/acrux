@@ -124,6 +124,7 @@ fn portable(mut prefs: Prefs) -> Prefs {
         peer.token.clear();
     }
     prefs.tabs.clear();
+    prefs.parked_sessions.clear();
     prefs.active = 0;
     prefs.recent_files.clear();
     prefs.git_repos.clear();

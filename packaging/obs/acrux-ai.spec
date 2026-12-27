@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           acrux-ai
-Version:        1.1.2
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Desktop workspace for coding agents
 License:        MIT
@@ -88,6 +88,13 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
 %{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
 
 %changelog
+* Sun Dec 27 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.2.0-1
+- /pet: a star spirit that reacts to your agents, can be petted and dragged,
+  and comments on your work if you allow it, in a language you choose
+- Dictate messages and have replies read aloud, also for a linked phone
+- Build, run and test a project from .agents/tasks.json
+- Font sets have a slot for extended characters, with Noto Sans SC built in
+
 * Thu Dec 24 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.1.2-1
 - Alpine font set (Barlow, Chakra Petch, Geist Mono), bundled
 - Flat Nord app icon in Settings > Look

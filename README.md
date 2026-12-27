@@ -47,6 +47,19 @@ To start a project by hand: replace `src/setup.rs` (the only app-specific file),
 
 ## Features
 
+**Windows.** Start Acrux again, or press **Alt+Shift+W**, for another window. Each has its own tabs
+and panels; they share the settings. A tab's right-click menu moves it to a new or another open window
+(**W** in Tab mode), and a conversation open in one window is shown there instead of being opened
+twice. To leave arranging to your window manager altogether, set **Settings → General → New tabs open
+in** to **A new window**.
+
+**Star spirit.** `/pet` gives you one companion for all tabs, with its own random personality. It reacts
+to your agents working, waiting, finishing or failing, and you can pet it, drag it around or hide it.
+If you allow it, it also comments on your work through your current agent (a little extra usage), in
+the language you pick.
+
+**Voice.** Dictate messages offline with Whisper and have replies read aloud.
+
 **Token analyser.** Select **+ → Usage** (or press **U** in the picker). F3, `/usage` and
 `/new-tab usage` open the same tab. It shows token counts and estimated API costs
 from local Claude Code, Antigravity, Gemini CLI and Codex transcripts. Filter by provider, project,

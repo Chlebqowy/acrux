@@ -33,7 +33,7 @@ one frame (egui may run it twice, see below):
 * egui repaints on input. The app also repaints after actions and new errors, every
   `tick_rate_ms`, and when an `EventSender` sends something.
 * **One window.** Overlays are layers of the layout (`Stack` + `z`) or egui areas inside the
-  window. Nothing opens a second window.
+  window. Nothing opens a second window in the same process; more windows are more processes (`src/windows.rs`).
 
 ## Where to change what
 

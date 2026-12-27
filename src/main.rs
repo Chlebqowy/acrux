@@ -17,6 +17,9 @@ use acrux::{setup, window};
 
 const HELP: &str = "\
 usage: acrux-ai [--config <file>] [--dump-config] [--restart]
+
+Started again while it runs, Acrux opens another window.
+
   -c, --config <file>  load a RON config file
       --dump-config    print the built-in config and exit
       --restart        ask the running Acrux to restart when idle, and exit
@@ -26,6 +29,7 @@ usage: acrux-ai [--config <file>] [--dump-config] [--restart]
 fn main() -> ExitCode {
     acrux::restart::remember_exe();
     let mut config_path = None;
+    let mut window = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_string_lossy().as_ref() {
@@ -86,6 +90,8 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
+            // Set by another window (`acrux::windows`), so not in the help.
+            acrux::restart::WINDOW_ARG => window = args.next().and_then(|id| id.to_str()?.parse().ok()),
             other => {
                 eprintln!("unknown argument `{other}`\n\n{HELP}");
                 return ExitCode::from(2);
@@ -100,10 +106,14 @@ fn main() -> ExitCode {
     if let Some(dir) = acrux::state_dir() {
         acrux::crash::install(&dir);
     }
-    if std::env::var_os("ACRUX_DEMO").is_none_or(|value| value.is_empty())
-        && let Err(error) = acrux::event_log::install()
-    {
-        eprintln!("Couldn't open Acrux event log: {error}");
+    if std::env::var_os("ACRUX_DEMO").is_none_or(|value| value.is_empty()) {
+        if let Err(error) = acrux::event_log::install() {
+            eprintln!("Couldn't open Acrux event log: {error}");
+        }
+        // Before anything reads the settings: the tabs are the window's own.
+        if let Err(error) = acrux::windows::claim(window) {
+            eprintln!("Windows won't know of each other: {error}");
+        }
     }
     let outcome = std::panic::catch_unwind(|| run(config_path.as_deref()));
     for report in panic::drain() {

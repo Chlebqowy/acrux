@@ -18,6 +18,7 @@ use crate::ui::paint::{gradient_rect, one_line, text_left};
 use crate::ui::style::Tokens;
 use crate::ui::typography::CONTROL;
 use crate::ui::{Acrux, Overlay, Shell};
+use crate::windows::Other;
 
 /// The strip's height, `.settings-tab`'s.
 pub const HEIGHT: f32 = 32.0;
@@ -346,12 +347,12 @@ fn pill(
     {
         acts.push(Act::Move(from, index));
     }
-    menu(&resp, index, acts);
+    menu(&resp, index, acrux.windows.others(), acts);
 }
 
 /// A tab's right-click menu.
-fn menu(resp: &Response, index: usize, acts: &mut Vec<Act>) {
-    let items = [
+fn menu(resp: &Response, index: usize, windows: &[Other], acts: &mut Vec<Act>) {
+    let mut items = vec![
         ("Rename", Act::Rename(index)),
         ("Pin or unpin", Act::On(index, TabCmd::Pin)),
         ("Duplicate", Act::On(index, TabCmd::Duplicate)),
@@ -360,8 +361,11 @@ fn menu(resp: &Response, index: usize, acts: &mut Vec<Act>) {
         ("Close", Act::On(index, TabCmd::Close)),
         ("Close others", Act::On(index, TabCmd::CloseOthers)),
         ("Close to the right", Act::On(index, TabCmd::CloseRight)),
+        ("Move to a new window", Act::On(index, TabCmd::ToWindow(None))),
     ];
-    let entries = items.each_ref().map(|(label, _)| Entry::new(label));
+    let names: Vec<String> = windows.iter().map(|w| format!("Move to window {}: {}", w.id, crate::ui::windows::short(&w.title))).collect();
+    items.extend(windows.iter().zip(&names).map(|(w, name)| (name.as_str(), Act::On(index, TabCmd::ToWindow(Some(w.id))))));
+    let entries: Vec<_> = items.iter().map(|(label, _)| Entry::new(label)).collect();
     if let Some(i) = context::show(resp, &entries) {
         acts.extend(items.into_iter().nth(i).map(|(_, act)| act));
     }

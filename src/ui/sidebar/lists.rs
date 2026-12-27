@@ -301,8 +301,10 @@ fn session_tab_menu(row: &Response, session: &SessionSummary, acts: &mut Vec<Act
     }
     let background = row.ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
     let shortcut = if background { "Ctrl+Shift+Enter" } else { "Ctrl+Enter" };
-    if context::show(row, &[Entry::new("Open in new tab").keys(shortcut)]).is_some() {
-        acts.push(Act::OpenSessionInTab { session: session.clone(), background });
+    match context::show(row, &[Entry::new("Open in new tab").keys(shortcut), Entry::new("Open in new window")]) {
+        Some(0) => acts.push(Act::OpenSessionInTab { session: session.clone(), background }),
+        Some(_) => acts.push(Act::OpenSessionInWindow(session.clone())),
+        None => {}
     }
 }
 

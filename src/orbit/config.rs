@@ -380,6 +380,11 @@ impl AppConfig {
         text.and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
     }
 
+    /// The saved settings, or `None` when the file is missing or can't be read.
+    pub(crate) fn stored() -> Option<Self> {
+        toml::from_str(&fs::read_to_string(Self::config_path()?).ok()?).ok()
+    }
+
     pub fn save(&self) {
         if let Err(error) = self.try_save() { eprintln!("{error}"); }
     }

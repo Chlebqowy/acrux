@@ -65,6 +65,7 @@ pub mod typography;
 pub mod usage;
 pub mod voice;
 pub mod widgets;
+pub mod windows;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -466,6 +467,8 @@ pub struct Acrux {
     pub demo: Option<String>,
     pub quit: bool,
     pub restart: restart::Restart,
+    /// Acrux's other windows (`windows`).
+    pub windows: windows::Windows,
     pub fonts_installed: bool,
     pub drag_tab: Option<usize>,
     pub focus_composer: bool,
@@ -584,6 +587,7 @@ impl Acrux {
             demo,
             quit: false,
             restart: Default::default(),
+            windows: Default::default(),
             fonts_installed: false,
             drag_tab: None,
             focus_composer: true,
@@ -653,61 +657,14 @@ impl Acrux {
             return;
         }
         let restarted = std::mem::take(&mut self.prefs.restarting);
-        if (self.prefs.restore_tabs || restarted) && (!self.prefs.tabs.is_empty() || !self.prefs.parked_sessions.is_empty()) {
+        let restore = self.prefs.restore_tabs || restarted;
+        windows::reopen(restore);
+        if (restore || crate::windows::handed()) && (!self.prefs.tabs.is_empty() || !self.prefs.parked_sessions.is_empty()) {
             let saved_tabs = self.prefs.tabs.clone();
             let pins: Vec<bool> = saved_tabs.iter().map(|t| t.pinned).collect();
             let mut continuing = std::collections::HashSet::new();
             for saved in saved_tabs {
-                if saved.kind == "usage" {
-                    self.open_usage(ctx);
-                    self.tabs.last_mut().unwrap().title = saved.title;
-                    continue;
-                }
-                if saved.kind == "editor" || saved.kind == "hex" {
-                    let path = saved.path.as_deref().map(std::path::PathBuf::from).filter(|p| p.is_file());
-                    self.open_editor_in(None, path, None, saved.kind == "hex");
-                    self.tabs.last_mut().unwrap().title = saved.title;
-                    continue;
-                }
-                if saved.kind == "terminal" {
-                    let dir = if std::path::Path::new(&saved.cwd).is_dir() {
-                        saved.cwd.clone()
-                    } else {
-                        cwd.clone()
-                    };
-                    self.add_terminal(None, Some(dir), terminal::Shell::parse(&saved.backend).unwrap_or_default(), None, None);
-                    self.tabs.last_mut().unwrap().title = saved.title;
-                    continue;
-                }
-                if saved.kind == "files" {
-                    let dir = if std::path::Path::new(&saved.cwd).is_dir() {
-                        Some(std::path::PathBuf::from(&saved.cwd))
-                    } else {
-                        None
-                    };
-                    self.open_files_in(None, dir);
-                    self.tabs.last_mut().unwrap().title = saved.title;
-                    continue;
-                }
-                if saved.kind == "git" {
-                    let dir = if std::path::Path::new(&saved.cwd).is_dir() {
-                        Some(std::path::PathBuf::from(&saved.cwd))
-                    } else {
-                        None
-                    };
-                    self.open_git_in(None, dir);
-                    self.tabs.last_mut().unwrap().title = saved.title;
-                    continue;
-                }
-                if saved.kind == "app" {
-                    if let Some(mut launch) = saved.path.as_deref().and_then(apphost::Launch::parse) {
-                        launch.cwd = Some(std::path::PathBuf::from(&saved.cwd)).filter(|d| d.is_dir());
-                        self.push_tab(TabKind::App(Box::new(app_tab::AppTab::launch(launch))));
-                        self.tabs.last_mut().unwrap().title = saved.title;
-                    }
-                    continue;
-                }
-                self.restore_agent_tab(saved, &cwd, &mut continuing);
+                self.restore_tab(ctx, saved, &cwd, &mut continuing);
             }
             for (tab, pinned) in self.tabs.iter_mut().zip(pins) {
                 tab.pinned = pinned;
@@ -725,6 +682,66 @@ impl Acrux {
                 self.open_agent(self.config.backend, cwd, ResumeMode::Fresh, None, None);
             }
         }
+    }
+
+    /// Opens a saved tab at the end of the strip.
+    fn restore_tab(
+        &mut self,
+        ctx: &egui::Context,
+        saved: SavedTab,
+        default_cwd: &str,
+        continuing: &mut std::collections::HashSet<(BackendKind, String)>,
+    ) {
+        if saved.kind == "usage" {
+            self.open_usage(ctx);
+            self.tabs.last_mut().unwrap().title = saved.title;
+            return;
+        }
+        if saved.kind == "editor" || saved.kind == "hex" {
+            let path = saved.path.as_deref().map(std::path::PathBuf::from).filter(|p| p.is_file());
+            self.open_editor_in(None, path, None, saved.kind == "hex");
+            self.tabs.last_mut().unwrap().title = saved.title;
+            return;
+        }
+        if saved.kind == "terminal" {
+            let dir = if std::path::Path::new(&saved.cwd).is_dir() {
+                saved.cwd.clone()
+            } else {
+                default_cwd.to_owned()
+            };
+            self.add_terminal(None, Some(dir), terminal::Shell::parse(&saved.backend).unwrap_or_default(), None, None);
+            self.tabs.last_mut().unwrap().title = saved.title;
+            return;
+        }
+        if saved.kind == "files" {
+            let dir = if std::path::Path::new(&saved.cwd).is_dir() {
+                Some(std::path::PathBuf::from(&saved.cwd))
+            } else {
+                None
+            };
+            self.open_files_in(None, dir);
+            self.tabs.last_mut().unwrap().title = saved.title;
+            return;
+        }
+        if saved.kind == "git" {
+            let dir = if std::path::Path::new(&saved.cwd).is_dir() {
+                Some(std::path::PathBuf::from(&saved.cwd))
+            } else {
+                None
+            };
+            self.open_git_in(None, dir);
+            self.tabs.last_mut().unwrap().title = saved.title;
+            return;
+        }
+        if saved.kind == "app" {
+            if let Some(mut launch) = saved.path.as_deref().and_then(apphost::Launch::parse) {
+                launch.cwd = Some(std::path::PathBuf::from(&saved.cwd)).filter(|d| d.is_dir());
+                self.push_tab(TabKind::App(Box::new(app_tab::AppTab::launch(launch))));
+                self.tabs.last_mut().unwrap().title = saved.title;
+            }
+            return;
+        }
+        self.restore_agent_tab(saved, default_cwd, continuing);
     }
 
     fn restore_agent_tab(
@@ -1584,6 +1601,14 @@ impl Acrux {
             self.set_toast(format!("{} is unavailable", session.backend.label()));
             return;
         }
+        // Two agents on one conversation would overwrite each other.
+        if windows::show_elsewhere(self, session) {
+            return;
+        }
+        if target == SessionTarget::Foreground && self.prefs.tabs_as_windows && self.demo.is_none() {
+            windows::open_session(self, session);
+            return;
+        }
         let cwd = if std::path::Path::new(&session.cwd).is_dir() || self.demo.is_some() {
             session.cwd.clone()
         } else {
@@ -1698,6 +1723,16 @@ impl Acrux {
         if index >= self.tabs.len() {
             return;
         }
+        // With windows for tabs, a window goes with its tab.
+        if self.prefs.tabs_as_windows && self.tabs.len() == 1 && self.parked_sessions.is_empty() && self.demo.is_none() {
+            windows::close_empty(self);
+            return;
+        }
+        self.drop_tab(index);
+    }
+
+    /// Closes a tab without asking.
+    fn drop_tab(&mut self, index: usize) {
         let tab = self.tabs.remove(index);
         tab.shutdown(&self.ctx);
         if self.split == Some(tab.id) {
@@ -1849,60 +1884,62 @@ impl Acrux {
         if self.demo.is_some() {
             return;
         }
-        // Taken-over windows can't come back after a restart, so they aren't saved.
-        let kept = |t: &Tab| {
-            t.app().is_none_or(|app| app.command_line().is_some())
-                && t.terminal().is_none_or(|term| term.editor.is_none() && term.remote.is_none())
-                // A restored tab would read the other computer's paths from this disk.
-                && t.files().is_none_or(|fm| fm.remote.is_none())
-                && t.editor().is_none_or(|ed| ed.linked().is_none())
-        };
-        self.prefs.tabs = self
-            .tabs
-            .iter()
-            .filter(|t| kept(t))
-            .map(|t| SavedTab { pinned: t.pinned, ..match &t.kind {
-                TabKind::Usage => SavedTab { kind: "usage".into(), title: t.title.clone(), ..Default::default() },
-                TabKind::Editor(ed) => SavedTab {
-                    kind: if ed.hex_tab { "hex" } else { "editor" }.into(),
-                    path: ed.open_path().map(str::to_owned),
-                    title: t.title.clone(),
-                    ..Default::default()
-                },
-                TabKind::Terminal(term) => SavedTab {
-                    kind: "terminal".into(),
-                    backend: term.shell.id().to_owned(),
-                    cwd: term.cwd().to_owned(),
-                    title: t.title.clone(),
-                    ..Default::default()
-                },
-                TabKind::Files(fm) => SavedTab {
-                    kind: "files".into(),
-                    cwd: fm.cwd.to_string_lossy().into_owned(),
-                    title: t.title.clone(),
-                    ..Default::default()
-                },
-                TabKind::Git(g) => SavedTab {
-                    kind: "git".into(),
-                    cwd: g.cwd.to_string_lossy().into_owned(),
-                    title: t.title.clone(),
-                    ..Default::default()
-                },
-                TabKind::App(app) => SavedTab {
-                    kind: "app".into(),
-                    path: app.command_line(),
-                    cwd: app.cwd().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
-                    title: t.title.clone(),
-                    ..Default::default()
-                },
-                TabKind::Agent(h) => Self::save_agent_tab(t, &h.state(), self.prefs.restarting),
-            } })
-            .collect();
+        self.prefs.tabs = self.tabs.iter().filter(|t| Self::kept(t)).map(|t| self.saved_tab(t)).collect();
         self.prefs.parked_sessions = self.parked_sessions.iter()
             .filter_map(|tab| tab.state().filter(|s| !s.should_quit).map(|s| Self::save_agent_tab(tab, &s, self.prefs.restarting)))
             .collect();
-        self.prefs.active = self.tabs.iter().take(self.active).filter(|t| kept(t)).count();
+        self.prefs.active = self.tabs.iter().take(self.active).filter(|t| Self::kept(t)).count();
         self.prefs.save();
+    }
+
+    /// Whether the tab can be opened again from what is saved of it.
+    fn kept(t: &Tab) -> bool {
+        // Taken-over windows can't come back after a restart, so they aren't saved.
+        t.app().is_none_or(|app| app.command_line().is_some())
+            && t.terminal().is_none_or(|term| term.editor.is_none() && term.remote.is_none())
+            // A restored tab would read the other computer's paths from this disk.
+            && t.files().is_none_or(|fm| fm.remote.is_none())
+            && t.editor().is_none_or(|ed| ed.linked().is_none())
+    }
+
+    fn saved_tab(&self, t: &Tab) -> SavedTab {
+        let saved = match &t.kind {
+            TabKind::Usage => SavedTab { kind: "usage".into(), title: t.title.clone(), ..Default::default() },
+            TabKind::Editor(ed) => SavedTab {
+                kind: if ed.hex_tab { "hex" } else { "editor" }.into(),
+                path: ed.open_path().map(str::to_owned),
+                title: t.title.clone(),
+                ..Default::default()
+            },
+            TabKind::Terminal(term) => SavedTab {
+                kind: "terminal".into(),
+                backend: term.shell.id().to_owned(),
+                cwd: term.cwd().to_owned(),
+                title: t.title.clone(),
+                ..Default::default()
+            },
+            TabKind::Files(fm) => SavedTab {
+                kind: "files".into(),
+                cwd: fm.cwd.to_string_lossy().into_owned(),
+                title: t.title.clone(),
+                ..Default::default()
+            },
+            TabKind::Git(g) => SavedTab {
+                kind: "git".into(),
+                cwd: g.cwd.to_string_lossy().into_owned(),
+                title: t.title.clone(),
+                ..Default::default()
+            },
+            TabKind::App(app) => SavedTab {
+                kind: "app".into(),
+                path: app.command_line(),
+                cwd: app.cwd().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
+                title: t.title.clone(),
+                ..Default::default()
+            },
+            TabKind::Agent(h) => Self::save_agent_tab(t, &h.state(), self.prefs.restarting),
+        };
+        SavedTab { pinned: t.pinned, ..saved }
     }
 
     fn save_agent_tab(tab: &Tab, state: &AppState, restarting: bool) -> SavedTab {
@@ -2032,6 +2069,7 @@ impl Acrux {
         }
         cloud::poll(self);
         restart::poll(self, ctx);
+        windows::poll(self, ctx);
         if crate::orbit::config_host::take_pulled() {
             if self.demo.is_none() {
                 self.config = AppConfig::load();
@@ -2227,6 +2265,7 @@ impl Acrux {
             self.config.try_save()?;
             self.prefs.save_checked()?;
         }
+        self.config_changed();
         for tab in self.session_tabs() {
             tab.send(Cmd::Config(Box::new(self.config.clone())));
             if let Some(state) = tab.state().filter(|state| state.remote_peer) {
@@ -2237,17 +2276,25 @@ impl Acrux {
                 }
             }
         }
-        let caps = core::caps_of(&self.config);
-        self.globals.caps.send_if_modified(|old| std::mem::replace(old, caps) != caps);
         Ok(())
     }
 
+    /// Hands new usage budgets to the tracker.
+    fn config_changed(&self) {
+        let caps = core::caps_of(&self.config);
+        self.globals.caps.send_if_modified(|old| std::mem::replace(old, caps) != caps);
+    }
+
     pub fn shutdown(&mut self) {
+        if !self.prefs.restarting {
+            crate::windows::set_closing();
+        }
         self.save_tabs();
         if let Err(error) = Prefs::flush() { eprintln!("{error}"); }
         for tab in self.session_tabs() {
             tab.shutdown(&self.ctx);
         }
+        self.windows.finish();
         // Give agents a moment to exit cleanly (Orbit Deck's shutdown path).
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
         while std::time::Instant::now() < deadline

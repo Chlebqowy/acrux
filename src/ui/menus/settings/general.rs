@@ -35,6 +35,14 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
         }
         changed |= checkbox(ui, &mut acrux.prefs.show_inspector, "Show the inspector (Ctrl+Shift+I)", t);
         hint(ui, "The inspector also hides in windows narrower than 1100 points.", t);
+        field(ui, "New tabs open in", t, |ui| {
+            let mut cur = usize::from(acrux.prefs.tabs_as_windows);
+            if segmented(ui, &["This window", "A new window"], &mut cur, t) {
+                acrux.prefs.tabs_as_windows = cur == 1;
+                changed = true;
+            }
+        });
+        hint(ui, "A new window leaves arranging to your window manager; a window then closes with its last tab. Alt+Shift+W opens one either way. Windows share the settings; panels and tabs are each window's own.", t);
         field(ui, "Around mode guide", t, |ui| {
             let mut cur = match acrux.prefs.guide_fit {
                 crate::ui::fx::GuideFit::Morph => 0,
@@ -57,7 +65,7 @@ pub fn general(ui: &mut Ui, acrux: &mut Acrux, t: &Tokens) -> Option<Ask> {
         );
     });
     section(ui, Category::Exec, Icon::Refresh, "Startup", "What Acrux opens with", t, |ui| {
-        changed |= checkbox(ui, &mut acrux.prefs.restore_tabs, "Reopen last time's tabs and sessions", t);
+        changed |= checkbox(ui, &mut acrux.prefs.restore_tabs, "Reopen last time's windows, tabs and sessions", t);
         ui.add_enabled_ui(acrux.prefs.restore_tabs, |ui| {
             changed |= checkbox(ui, &mut acrux.prefs.autoresume, "Autoresume interrupted conversations", t);
         });
