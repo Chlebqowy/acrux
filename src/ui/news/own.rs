@@ -18,15 +18,23 @@ struct Feature {
     own: Own,
 }
 
-/// Highlights, the newest and most important first. Those of 1.2 stay through 1.3: 1.2.0 came out
+/// Highlights, the newest and most important first. Those of 1.2 stay through 2.0: 1.2.0 came out
 /// before these cards.
-const FEATURES: [Feature; 3] = [
+const FEATURES: [Feature; 4] = [
+    Feature {
+        id: "acrux:forge",
+        title: "Issues and pull requests",
+        body: "The Git tab shows them from GitHub and GitLab. Your agent can explain an issue, review a pull request line by line and fix what it finds. /issues and /prs open them.",
+        button: "Show pull requests",
+        until: [2, 1, 0],
+        own: Own::Forge,
+    },
     Feature {
         id: "acrux:pet",
         title: "Meet your star spirit",
         body: "A companion with a personality of its own. It reacts while your agents work, and you can pet it, drag it around or hide it. /pet opens it at any time.",
         button: "Meet it",
-        until: [1, 4, 0],
+        until: [2, 1, 0],
         own: Own::Pet,
     },
     Feature {
@@ -34,7 +42,7 @@ const FEATURES: [Feature; 3] = [
         title: "Talk to your agents",
         body: "Dictate messages offline with /dictate, and have replies read aloud with /tts. Choose the speech model and language first.",
         button: "Set up speech",
-        until: [1, 4, 0],
+        until: [2, 1, 0],
         own: Own::Voice,
     },
     Feature {
@@ -42,7 +50,7 @@ const FEATURES: [Feature; 3] = [
         title: "Build, run and test",
         body: "Acrux runs your project's own commands without the agent: /task build, /task run and /task test.",
         button: "Got it",
-        until: [1, 4, 0],
+        until: [2, 1, 0],
         own: Own::Tasks,
     },
 ];
@@ -52,7 +60,7 @@ pub(super) fn cards(version: &str, agent: BackendKind, prefs: &Prefs) -> impl It
     let known = |own| match own {
         Own::Pet => prefs.pet.is_some(),
         Own::Voice => !hear::supported(),
-        Own::Tasks => false,
+        Own::Tasks | Own::Forge => false,
     };
     FEATURES.iter().filter(move |f| !version_at_least(version, f.until) && !known(f.own)).map(move |f| News {
         id: f.id.into(),
@@ -75,13 +83,13 @@ mod tests {
     }
 
     #[test]
-    fn the_pet_is_announced_until_the_release_after() {
+    fn highlights_stop_with_the_release_after() {
         let prefs = Prefs::default();
-        for version in ["1.2.0", "1.2.1", "1.3.0", "1.3.5"] {
-            assert_eq!(ids(version, &prefs).first().map(String::as_str), Some("acrux:pet"), "{version}");
+        for version in ["2.0.0", "2.0.5"] {
+            assert_eq!(ids(version, &prefs)[..2], ["acrux:forge", "acrux:pet"], "{version}");
         }
-        for version in ["1.4.0", "1.10.0", "2.0.0"] {
-            assert!(!ids(version, &prefs).contains(&"acrux:pet".to_owned()), "{version}");
+        for version in ["2.1.0", "2.10.0", "3.0.0"] {
+            assert!(ids(version, &prefs).is_empty(), "{version}");
         }
     }
 
@@ -89,7 +97,7 @@ mod tests {
     fn who_has_a_pet_is_not_told_about_it() {
         let mut prefs = Prefs::default();
         prefs.pet = Some(Pet::roll([7; 11]));
-        assert!(!ids("1.3.0", &prefs).contains(&"acrux:pet".to_owned()));
-        assert!(ids("1.3.0", &prefs).contains(&"acrux:tasks".to_owned()));
+        assert!(!ids("2.0.0", &prefs).contains(&"acrux:pet".to_owned()));
+        assert!(ids("2.0.0", &prefs).contains(&"acrux:tasks".to_owned()));
     }
 }

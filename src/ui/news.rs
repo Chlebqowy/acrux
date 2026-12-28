@@ -218,6 +218,7 @@ fn run(acrux: &mut Acrux, action: &Action) {
             }
         }
         Action::Own(Own::Tasks) => {}
+        Action::Own(Own::Forge) => acrux.open_forge(super::forge::View::Pulls, ""),
         Action::Model(model) => {
             let Some(state) = acrux.active_state() else { return };
             let effort = state.current_effort().to_ascii_lowercase();
@@ -307,6 +308,7 @@ pub fn show_card(ui: &mut Ui, state: &AppState, t: &Tokens, clock: Fx) {
         Action::Own(Own::Pet) => Icon::Star,
         Action::Own(Own::Voice) => Icon::Mic,
         Action::Own(Own::Tasks) => Icon::Wrench,
+        Action::Own(Own::Forge) => Icon::Branch,
         _ => Icon::agent(news.agent),
     };
     let card = Callout {

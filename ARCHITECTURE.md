@@ -2,7 +2,7 @@
 
 **Purpose:** Acrux AI (called just "Acrux" inside the app), the desktop home for coding agents (Antigravity, Claude Code, Codex, Kimi, local
 LLMs): tabs of agent sessions over an animated sky, plus usage tracking. Looks come from
-Orbit's egui app (`agy-pocket/android-egui`);
+Orbit's egui app (`naron/android-egui`);
 see the rules at the top of `AGENTS.md`.
 
 Built from `~/Projects/egui-template` (eframe/egui 0.37). This is the main guide to the app:
@@ -179,7 +179,7 @@ src/orbit/remote.rs   LAN sharing uses TLS with the persistent identity in tls.r
                     Session flow (`flow` in the hello's `features`; host `remote/flow.rs` + `engine/flow.rs`, peer `remote/peer_flow.rs`): `flow:pause|unpause|resend|rollover` run the PC's own `/pause`, `/unpause`, `/resend` and `/rollover` on the conversation the server shares (same checks and scope) and answer `flow:result`; a rollover answers when its handoff turn starts and again with `newSessionId` when the fresh conversation exists. `flow:options` never changes the PC user's Autoresume (a UI preference): it is answered with `flow:state` carrying the PC's value, and the hello's `flowAutoresume` reports it. Unread marks are kept for phones in memory (a finished turn or an opened approval sets one; `session:seen` or a prompt clears it; `session:unread`, each session's `unread`), not the tab's own unread dot, and are forgotten on restart. A peer tab on a host with the flow sends these messages for the four commands and follows `flow:state`/`flow:result`; without the feature they keep acting on this computer.
                     The local Files/Editor/Terminal tabs carry an optional link (`*/remote.rs`) and open on the focused tab's computer (`Acrux::place`). Their paths are never touched locally, and those tabs aren't restored.
                     Further hosted messages: `skills_list.rs` (`skills:list`), `tasks_list.rs` (`tasks:list`, feature `tasks`), `speech.rs` (`speech:*`, features `hear` and `speak`: the phone's microphone and loudspeaker, this computer's models), `editor_info.rs` (`editor:config`, `file:baseline`), `config_repo.rs` (`config_host:push|pull`: `naron-settings.json` on a branch of its own, never `main`/`master`; the phone strips its secrets, as for the bridge), `analytics.rs` (`usage:analytics` with `agents`, on `telemetry::data`), `phase.rs` (`acp:phase`) and `unhandled.rs` (`termux:appearance_status` answers `supported:false`, other unsupported messages a `bridge:error` naming the type). The hello advertises `promptQueue` and `multipleShells`; Kimi is hosted like the other agents (`backend=kimi` on `/ws/tui`, `setup:install_kimi`, its version in `bridge:versions`) and an unknown `backend` is refused rather than starting agy. `fs:dirs` carries `lsColors` and per-file `link`/`exec`.
-                    `remote/` holds the hosted side of `agy-pocket/bridge/server.mjs`, one file per
+                    `remote/` holds the hosted side of `naron/bridge/server.mjs`, one file per
                     area: files (messages and `GET /api/file`), diagnostics, pty (`/ws/tui` persistent PTYs and `cmd:exec`), auth
                     (`auth:*`, re-exporting `orbit::auth`), sync (`cloud:*`, `sync:*` on `orbit::{cloud,sync}`),
                     setup (`setup:*`, `local:status`, pairing info), rc (`claude:rc_*` on
@@ -207,7 +207,7 @@ src/ui/tabs/        agent tabs: mod (`TabCmd`, `run`, `parse`: the one way keys,
                     `/new-tab`, `/close-tab`, `/next-tab`, `/tab <n>`, ... live in ui/commands.rs.
                     No tiling yet (`Acrux::split` is unused by the UI)
 src/ui/editor/      native code & hex editor tab (`TabKind::Editor`, `/editor [path]`, F4, `+` menu):
-                    ported from Orbit mobile (`agy-pocket/android-egui/src/editor.rs`), with local
+                    ported from Orbit mobile (`naron/android-egui/src/editor.rs`), with local
                     file I/O, `syntect` live syntax highlighting, `fx::selected_line` orbital line
                     aura, `fx::work_surface_fit` custom border routing around the floating mode
                     guide popups, `fx::composer` floating glass bottom status bar, diff gutter, splits
@@ -265,7 +265,7 @@ src/ui/app_icon.rs  Settings -> Look -> App icon: the icon in any agent's colour
                     `cargo run --example icon`), set on the window and, on Linux, in hicolor
 src/ui/terminal/input.rs  terminal pointer selection, context menu, keyboard events and escape sequences
 src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/terminal`, F5, `+` menu):
-                    ported from Orbit mobile (`agy-pocket/android-egui/src/terminal.rs`) without
+                    ported from Orbit mobile (`naron/android-egui/src/terminal.rs`) without
                     custom shell rice and with direct desktop keyboard input (no mobile composer),
                     `fx::work_surface_fit` custom border routing around the floating mode guide
                     popups, backed by `portable-pty` + `vt100`; handles `OSC 7777;acrux-edit;<path>` (or `meissa-edit`)
@@ -277,7 +277,7 @@ src/ui/terminal/    native VT100 local terminal tab (`TabKind::Terminal`, `/term
                     parked sessions keep running; a PTY uses bounded input and output queues and closes off the UI thread (`pty.rs`, `view.rs`, `mod.rs`)
 src/ui/file_manager/view/request.rs  resolves keyboard and pointer requests after rendering the directory
 src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`, Alt+F, `+` menu):
-                    ported from Orbit mobile (`agy-pocket/android-egui/src/file_manager.rs`), with
+                    ported from Orbit mobile (`naron/android-egui/src/file_manager.rs`), with
                     local directory browsing, filename colours (`src/filename_colors.rs` resolves
                     EZA_COLORS, eza theme and LS_COLORS for Files, editor tabs, attachments and changes.
                     Peers exchange optional `filenameColors` on hello and refresh rules in file listings.
@@ -289,7 +289,7 @@ src/ui/file_manager/  local file manager tab (`TabKind::Files`, `/files [path]`,
 src/ui/git/         Git commit graph tab (`TabKind::Git`, `/git`, Alt+G, `+` menu -> G) and Git keyboard mode
                     (`Mode::Git`, `Alt+H` or `/git-mode` switches to it, opening or cycling Git tabs like
                     Files/Editor modes; plain keys `Tab`, `↑`/`↓`, `Enter`, `C`, `Y`, `R`): copied 1:1 from
-                    Orbit mobile (`agy-pocket/android-egui/src/git_chart.rs` + `core/naron-core/src/git_graph.rs`),
+                    Orbit mobile (`naron/android-egui/src/git_chart.rs` + `core/naron-core/src/git_graph.rs`),
                     adapting `lusingander/serie`'s MIT lane-layout engine (`graph.rs`) with vector curve
                     rendering (`paint.rs`), local `src/orbit/git.rs` + `PeerLink` support (and hosted
                     `git:log`/`git:commit_files`/`git:file_diff`/`git:checkout` in `orbit/remote.rs`), a top card listing
@@ -300,7 +300,7 @@ src/ui/git/         Git commit graph tab (`TabKind::Git`, `/git`, Alt+G, `+` men
                     Git tab on the current folder
 src/ui/forge/       the Git tab's Issues and Pull requests modes (`1` `2` `3`, `V`; `/issues [n]`, `/prs [n]`,
                     Alt+Shift+I / U). `api.rs`, `state.rs`, `prompts.rs`, `view.rs`, `detail.rs`, `demo.rs` are
-                    **identical in Naron** (`agy-pocket/android-egui/src/forge/`): change both. `kit.rs` (look,
+                    **identical in Naron** (`naron/android-egui/src/forge/`): change both. `kit.rs` (look,
                     diff) and `glue.rs` (requests, agents) are Acrux's. `orbit/forge.rs` hosts `forge:repo` and
                     `forge:call` for this computer and linked ones: an allow-list over the `gh`/`glab` CLIs,
                     which hold the sign-in. The PR diff is `editor/diff/embed.rs`. The agent works on an item in
@@ -436,7 +436,7 @@ src/orbit/session_journal.rs  batches live transcript updates per tab, persists 
                     The engine changes the text in place and publishes the updated queue.
 src/orbit/companion.rs  the /pet companion's comments: the instruction one prompt carries (`offer`/`take`, process-wide)
                     and `CommentFilter`, which takes `<pet-comment>…</pet-comment>` lines out of replies
-src/orbit/title.rs  model-generated conversation titles (copied 1:1 from `agy-pocket/core/naron-core/src/title.rs`):
+src/orbit/title.rs  model-generated conversation titles (copied 1:1 from `naron/core/naron-core/src/title.rs`):
                     controlled by Settings > Agents > Conversation titles (`AppConfig::auto_title`, on by default,
                     and customisable `title_prompt`). Prepends a wire-only `[Title]` instruction on the first turn
                     of an unnamed session, strips `<conversation-title>…</conversation-title>` from streamed replies
@@ -449,7 +449,7 @@ src/orbit/message_breaks.rs  separates complete Codex CLI messages and Kimi comp
                     before journaling and mirroring. On restore, old Codex replies regain paragraph
                     breaks only if the full turn's assistant text matches a unique turn in the
                     native completed-item log. Repairs affect the decoded copy only.
-src/orbit/images.rs  images in the chat, ported from `agy-pocket/bridge/images.mjs`. One form everywhere:
+src/orbit/images.rs  images in the chat, ported from `naron/bridge/images.mjs`. One form everywhere:
                     Markdown `![alt](path)` with a path on the agent's computer, in replies and prompts, so
                     history, the queue and phones need nothing special. Each backend turns a prompt's images
                     into its own input: Claude base64 blocks, Codex `--image=`, ACP image blocks if the agent
@@ -528,7 +528,7 @@ src/ui/chat_fold.rs   1:1 port of Orbit mobile's `android-egui/src/chat_fold.rs`
                     `FoldPill`, `show_filter_pill`, `show_files_fold_header`, per-section overrides
                     that reset when `Prefs` defaults change in Settings > Look)
 src/ui/markdown.rs  markdown and fenced code renderer copied 1:1 from Orbit mobile
-                    (`agy-pocket/android-egui/src/markdown.rs`): pulldown-cmark + syntect
+                    (`naron/android-egui/src/markdown.rs`): pulldown-cmark + syntect
                     highlighting, quote bars, clickable HTTP(S) links, window-dot code cards
                     with Copy buttons, and images (web ones stay links, so a reply can't leak data by
                     having one fetched)

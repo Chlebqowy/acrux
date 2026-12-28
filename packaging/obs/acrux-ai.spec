@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           acrux-ai
-Version:        1.2.0
+Version:        2.0.0
 Release:        1%{?dist}
 Summary:        Desktop workspace for coding agents
 License:        MIT
@@ -88,6 +88,13 @@ desktop-file-validate "%{buildroot}%{_datadir}/applications/acrux-ai.desktop"
 %{_datadir}/icons/hicolor/256x256/apps/acrux-ai.png
 
 %changelog
+* Mon Dec 28 2026 Chlebqowy <chlebqowy@protonmail.com> - 2.0.0-1
+- GitHub and GitLab issues and pull requests in the Git tab, with agent
+  insights, reviews at the lines of the diff, and fixes in the chat
+- Several windows, each with its own tabs, that come back after a restart
+- Git tabs take the folder worked in before and can be given another
+- The Git tab has the same background as Files and Terminal
+
 * Sun Dec 27 2026 Chlebqowy <chlebqowy@protonmail.com> - 1.2.0-1
 - /pet: a star spirit that reacts to your agents, can be petted and dragged,
   and comments on your work if you allow it, in a language you choose

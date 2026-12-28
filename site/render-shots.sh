@@ -57,8 +57,8 @@ render_embedded_app() (
     local serve_dir="$ROOT/site"
     if [ -d "${TMPDIR:-/tmp}/chlebqowy.github.io/naron" ]; then
       serve_dir="${TMPDIR:-/tmp}/chlebqowy.github.io/naron"
-    elif [ -d "$ROOT/../agy-pocket/site" ]; then
-      serve_dir="$ROOT/../agy-pocket/site"
+    elif [ -d "$ROOT/../naron/site" ]; then
+      serve_dir="$ROOT/../naron/site"
     fi
     python3 -m http.server 5173 --bind 127.0.0.1 -d "$serve_dir" >/dev/null 2>&1 &
     http_pid=$!

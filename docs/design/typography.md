@@ -3,7 +3,7 @@
 How Acrux sets every piece of text: the faces, the roles, where each role is used, and the
 colours text may have. The code is `src/ui/typography.rs` (roles + `Ink`), `src/ui/fonts.rs`
 (the faces, copied from Orbit mobile) and `Tokens::ink` (colours). The rules come from
-`agy-pocket/AESTHETIC.md` and Orbit mobile's egui code (`android-egui`: `fonts.rs`,
+`naron/AESTHETIC.md` and Orbit mobile's egui code (`android-egui`: `fonts.rs`,
 `drawer.rs`, `chat.rs`, `composer.rs`); where those say nothing, this file decides.
 
 **The one rule:** text is drawn with a role from `ui::typography` and a colour from the `Ink`

@@ -43,6 +43,8 @@ pub enum Own {
     Voice,
     /// `/task`: nothing to open, as its commands start at once.
     Tasks,
+    /// The Pull requests mode of the Git tab.
+    Forge,
 }
 
 #[derive(Debug, Clone, PartialEq)]

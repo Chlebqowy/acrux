@@ -2,7 +2,7 @@
 
 Structure from Orbit Deck (`agytui/src/ui/inspector.rs`, `stream.rs`), look from Orbit mobile
 (`android-egui/src/chat.rs`, `composer.rs`, `drawer.rs`, `fx.rs`, `fonts.rs`), fonts per
-`agy-pocket/AESTHETIC.md`. The pseudocode below is the spec; `src/ui/inspector/` and
+`naron/AESTHETIC.md`. The pseudocode below is the spec; `src/ui/inspector/` and
 `src/ui/stream.rs` implement it. No new backend: everything reads the tab's `AppState`
 snapshot and sends the commands Deck already had (`Cmd::ToggleTool`, `Cmd::ToggleRemote`).
 

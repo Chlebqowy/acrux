@@ -7,14 +7,14 @@ Southern Cross). Its behaviour (features, keys, flows, the engine in `src/orbit/
 its look has one source app to copy from:
 
 * **UI (look, components, sizes, rows, controls)** comes from **Orbit's mobile egui app**
-  (`~/Projects/agy-pocket/android-egui`). **Follow the mobile app as closely as possible and do
+  (`~/Projects/naron/android-egui`). **Follow the mobile app as closely as possible and do
   not make your own stylistic decisions at all.** Always inspect the corresponding file in
-  `~/Projects/agy-pocket/android-egui` first and copy its egui code **1:1** (layout, sizing,
+  `~/Projects/naron/android-egui` first and copy its egui code **1:1** (layout, sizing,
   spacing, rounding, borders, fills, typography, controls, and surface effects). Only deviate
   where strictly required for desktop input/docking (hover, keyboard, a docked panel instead of
   a sliding drawer), Acrux's palette tokens (`src/ui/style.rs`), and Acrux's sky background
   (`src/sky.rs`). Never invent new visual treatments, proportions, or widgets of your own.
-* **Orbit's web UI (`agy-pocket/web`) is no longer supported.** Never use it as a reference,
+* **Orbit's web UI (its `web/` folder, now removed) is no longer supported.** Never use it as a reference,
   even where the egui code comments cite a CSS rule.
 * **Acrux keeps its own background** (`src/sky.rs`). Don't bring in Orbit's backdrop (nebula,
   mesh, decor blobs). Panels use Orbit's own surface effects (glass, ribbons, sheen, flowing
@@ -45,7 +45,7 @@ its look has one source app to copy from:
   library is `acrux` (`use acrux::prelude::*`). The `testing` feature builds the separate app
   **Acrux Testing** (outside: **Acrux AI Testing**, `acrux-ai-testing`). It is not published as a crate.
 
-General rules (shared with agy-pocket):
+General rules (shared with Naron):
 
 * Split large files into multiple files, one per part.
 * Minimise redundancy: reuse functions, and generalise them when needed.
@@ -57,7 +57,7 @@ General rules (shared with agy-pocket):
 * **PC link compatibility (`P`)**: when a change breaks the link between Acrux and Orbit or adds a
   feature to it, raise
   `PEER_COMPAT` in `src/lib.rs` **and** `PEER_COMPAT` in Orbit's
-  `android-egui/src/version.rs` (`agy-pocket` repo) to the same number, and commit and push
+  `android-egui/src/version.rs` (`naron` repo) to the same number, and commit and push
   both. Never change one side only.
 * Commit regularly, once per feature, with yourself as co-author. Commit (and push)
   with every finished feature, before starting the next; never let several pile up.
