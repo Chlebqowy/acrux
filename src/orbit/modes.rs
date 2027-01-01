@@ -57,6 +57,11 @@ pub fn codex_orbit_modes() -> Vec<ModeOption> {
             description: "Inspect code without writes".to_string(),
         },
         ModeOption {
+            id: "approval-only".to_string(),
+            name: "Approval only".to_string(),
+            description: "Ask before edits and untrusted commands".to_string(),
+        },
+        ModeOption {
             id: "auto-edit".to_string(),
             name: "Auto edit".to_string(),
             description: "Edit files inside workspace".to_string(),
@@ -153,6 +158,7 @@ pub fn normalize_mode(backend: BackendKind, mode: &str) -> &'static str {
             }
         }
         BackendKind::Codex => match trimmed.to_ascii_lowercase().as_str() {
+            "approval-only" => "approval-only",
             "suggest" | "read-only" => "suggest",
             "full-auto" | "danger-full-access" => "full-auto",
             _ => "auto-edit",
@@ -237,7 +243,7 @@ pub fn map_claude_permission_mode(mode: &str) -> &'static str {
 /// Orbit mode -> Codex CLI `--sandbox` value (`server.mjs` `_sendCodexPrompt` `modeMap`).
 pub fn map_codex_sandbox_mode(mode: &str) -> &'static str {
     match mode.trim().to_ascii_lowercase().as_str() {
-        "suggest" | "read-only" => "read-only",
+        "approval-only" | "suggest" | "read-only" => "read-only",
         "full-auto" | "danger-full-access" => "danger-full-access",
         _ => "workspace-write",
     }
@@ -420,6 +426,8 @@ mod tests {
         assert_eq!(normalize_mode(BackendKind::Codex, "read-only"), "suggest");
         assert_eq!(normalize_mode(BackendKind::Codex, "workspace-write"), "auto-edit");
         assert_eq!(normalize_mode(BackendKind::Codex, "danger-full-access"), "full-auto");
+        assert_eq!(normalize_mode(BackendKind::Codex, "approval-only"), "approval-only");
+        assert_eq!(map_codex_sandbox_mode("approval-only"), "read-only");
         assert_eq!(map_codex_sandbox_mode("suggest"), "read-only");
         assert_eq!(map_codex_sandbox_mode("auto-edit"), "workspace-write");
         assert_eq!(map_codex_sandbox_mode("full-auto"), "danger-full-access");

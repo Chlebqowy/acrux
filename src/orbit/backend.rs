@@ -1,3 +1,4 @@
+mod approval;
 use crate::orbit::acp::protocol::ToolUpdatePayload;
 use crate::orbit::acp::{
     AcpClient, AcpEvent, ModeOption, ModelOption, PermissionOption, PermissionRequest, PlanEntry,
@@ -229,7 +230,11 @@ impl AgentClient {
         match self {
             Self::Agy(c) => c.respond_permission(rpc_id, option_id),
             Self::Claude(c) => c.respond_permission(rpc_id, option_id, raw_input),
-            Self::Codex(_) | Self::Direct(_) => Ok(()),
+            Self::Codex(c) => {
+                c.review.answer(&rpc_id, option_id);
+                Ok(())
+            }
+            Self::Direct(_) => Ok(()),
             Self::Local(c) => {
                 anyhow::ensure!(c.approvals.respond(&rpc_id, option_id), "Approval expired");
                 Ok(())
@@ -1616,6 +1621,7 @@ fn format_relative_time(t: std::time::SystemTime) -> String {
 
 /// OpenAI Codex CLI client (`codex exec --json` / `codex exec resume <id> --json`).
 pub struct CodexClient {
+    review: Arc<approval::Review>,
     codex_bin: String,
     cwd: String,
     model: Arc<Mutex<String>>,
@@ -1682,6 +1688,7 @@ impl CodexClient {
             model: Arc::new(Mutex::new(initial_model)),
             mode: Arc::new(Mutex::new(initial_mode)),
             effort: Mutex::new(None),
+            review: Arc::default(),
             thread_id: Arc::new(Mutex::new(initial_thread)),
             events_tx,
             active_task: Arc::new(std::sync::Mutex::new(None)),
@@ -1731,7 +1738,37 @@ impl CodexClient {
         let tx = self.events_tx.clone();
         let (prompt, images) = super::images::prompt(text);
 
+        let review = self.review.clone();
         let handle = tokio::spawn(async move {
+            if mode == "approval-only" {
+                let mut cmd = Command::new(&bin);
+                cmd.current_dir(&cwd).arg("app-server");
+                if let Some(level) = effort {
+                    cmd.args(["-c", &format!("model_reasoning_effort={level:?}")]);
+                }
+                let mut params = json!({"cwd": cwd, "sandbox": "read-only",
+                    "approvalPolicy": "untrusted", "approvalsReviewer": "user"});
+                if let Some(id) = existing_tid {
+                    params["threadId"] = json!(id);
+                }
+                if !model.is_empty() && model != "default" {
+                    params["model"] = json!(model);
+                }
+                let mut input = vec![json!({"type":"text","text":prompt})];
+                input.extend(images.iter().map(|image| json!({"type":"localImage","path":image.path})));
+                let result = approval::run(cmd, params, input, review, &tid_arc, &tx).await;
+                let reason = if let Err(e) = result {
+                    let _ = tx.send(AcpEvent::RpcError {
+                        context: "codex".into(),
+                        message: e.to_string(),
+                    });
+                    "error"
+                } else {
+                    "end_turn"
+                };
+                let _ = tx.send(AcpEvent::PromptFinished { stop_reason: reason.into() });
+                return;
+            }
             let sandbox_mode = modes::map_codex_sandbox_mode(&mode);
             let mut cmd = Command::new(&bin);
             // Resume accepts its own flags, but --sandbox belongs to the parent exec command.

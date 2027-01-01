@@ -295,6 +295,7 @@ pub(super) fn mode_options(state: &AppState) -> Vec<PickerOption> {
         ],
         BackendKind::Codex => &[
             &["suggest", "read-only"],
+            &["approval-only"],
             &["auto-edit", "workspace-write"],
             &["full-auto", "danger-full-access"],
         ],

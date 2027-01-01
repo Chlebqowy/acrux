@@ -602,6 +602,7 @@ install.sh, install.ps1, nix/default.nix  user installers for Linux, macOS, Wind
 config/example.ron  annotated config example
 ```
 
+Codex Approval only uses app-server v2 in `src/orbit/backend/approval.rs`. Each turn verifies read-only sandbox, untrusted command policy and user review before submitting input. Other modes use exec.
 Codex sessions and Settings query the local CLI with `codex debug models`. The picker follows visible catalog entries in CLI order. An unset model delegates selection to Codex.
 
 ## Low-end computers
