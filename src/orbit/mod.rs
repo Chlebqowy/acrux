@@ -43,6 +43,7 @@ pub mod skills;
 pub mod state;
 pub mod sync;
 pub mod theme;
+pub(crate) mod memory;
 pub mod title;
 pub mod tls;
 pub mod usage;

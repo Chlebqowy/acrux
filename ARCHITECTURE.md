@@ -434,6 +434,16 @@ src/orbit/session_journal.rs  batches live transcript updates per tab, persists 
                     conversation through the peer's session list and history messages.
                     Queued edits use runtime IDs in the desktop transcript and on PC links.
                     The engine changes the text in place and publishes the updated queue.
+src/orbit/memory.rs Optional external context provider for locally hosted turns, including paired
+                    phone prompts. Installing a trusted ~/.local/bin/agent-memory (.exe on Windows)
+                    opts in. ACRUX_MEMORY_BIN overrides it with an absolute path, empty disables it.
+                    engine/prompts.rs sends JSON {op:"recall", project:cwd, text, local_model} via
+                    stdin, expects a JSON string array within 150 ms, and adds up to three notes
+                    to the backend request only. title.rs strips that prefix on history import.
+                    Backend providers can see and log these notes. core.rs asynchronously sends
+                    "learn" with the last delivered user message on successful completion.
+                    ACRUX_MEMORY_LOCAL_MODEL=1 requests local extraction. Errors are nonfatal.
+                    The provider owns all persistence. No provider or data ships with Acrux.
 src/orbit/companion.rs  the /pet companion's comments: the instruction one prompt carries (`offer`/`take`, process-wide)
                     and `CommentFilter`, which takes `<pet-comment>…</pet-comment>` lines out of replies
 src/orbit/title.rs  model-generated conversation titles (copied 1:1 from `naron/core/naron-core/src/title.rs`):

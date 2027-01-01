@@ -3,6 +3,26 @@
 use std::io::{BufRead, Write};
 
 fn main() {
+    if std::env::current_exe().unwrap().file_stem().unwrap() == "agent-memory" {
+        let request = std::io::read_to_string(std::io::stdin()).unwrap();
+        if request.contains(r#""op":"recall""#) {
+            println!(r#"["remembered sample"]"#);
+        } else if request.contains(r#""op":"learn""#) {
+            assert!(!request.contains("remembered sample"));
+            let marker = if request.contains("retry after stop") {
+                "learned-retry"
+            } else if request.contains("hold this reply") {
+                "learned-cancelled"
+            } else if request.contains("pineapple") {
+                "learned-first"
+            } else {
+                "learned-other"
+            };
+            std::fs::write(std::env::temp_dir().join(marker), "").unwrap();
+            println!("[]");
+        }
+        return;
+    }
     if !std::env::args().any(|arg| arg == "-p") {
         println!("Claude Code fixture --append-system-prompt");
         return;
@@ -39,6 +59,7 @@ fn main() {
             println!(r#"{{"type":"result","subtype":"success"}}"#);
             continue;
         }
+        assert!(line.contains("remembered sample"));
         turns += 1;
         match turns {
             1 => assert!(line.contains("Reply with only the word pineapple.")),

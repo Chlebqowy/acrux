@@ -404,9 +404,12 @@ fn a_prompt_gets_a_reply_from_claude() {
         let cli = home.join(format!("claude{}", std::env::consts::EXE_SUFFIX));
         let status = std::process::Command::new("rustc")
             .args(["--edition=2024", "tests/fixtures/claude.rs", "-o"])
-            .arg(cli)
+            .arg(&cli)
             .status().unwrap();
         assert!(status.success());
+        let memory = home.join(format!("agent-memory{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(&cli, &memory).unwrap();
+        cmd.env("ACRUX_MEMORY_BIN", memory);
         cmd.env("PATH", home).env_remove("ANTHROPIC_API_KEY").env("TEMP", home).env("TMP", home);
     }) {
         return;
@@ -486,6 +489,11 @@ fn a_prompt_gets_a_reply_from_claude() {
             _ => None,
         }).collect();
         assert_eq!(replies, ["fresh"]);
+        drop(state);
+        let root = std::env::temp_dir();
+        wait("memory after retry", &|_| root.join("learned-retry").exists());
+        assert!(root.join("learned-first").exists());
+        assert!(!root.join("learned-cancelled").exists());
     }
     tab.send(Cmd::Shutdown);
 }

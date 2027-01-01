@@ -870,6 +870,14 @@ impl Core {
             _ => None,
         };
         let prompt_done = prompt_stop_reason.is_some();
+        if matches!(prompt_stop_reason.as_deref(), Some("end_turn" | "success" | "stop"))
+            && state.turn_active && !self.demo && !state.remote_peer
+            && matches!(state.rollover, RolloverPhase::Idle)
+            && let Some(crate::orbit::state::StreamItem::User { text, delivered: true, .. }) =
+                state.items.iter().rev().find(|item| matches!(item, crate::orbit::state::StreamItem::User { .. }))
+        {
+            super::memory::learn(&state.cwd, text);
+        }
 
         // Forward rate-limit and turn-completion signals to the background UsageTracker
         // (mirrors Orbit's bridge/server.mjs hooks).

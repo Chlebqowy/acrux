@@ -247,6 +247,11 @@ pub(crate) async fn dispatch_prompt_now(
             && state.items.len() <= 1
             && (state.provisional_title || state.current_session_is_placeholder());
         let mut prefixes = Vec::new();
+        if !state.remote_peer && matches!(state.rollover, RolloverPhase::Idle)
+            && let Some(notes) = crate::orbit::memory::recall(&state.cwd, &text).await
+        {
+            prefixes.push(notes);
+        }
         if use_inline_note {
             prefixes.push(crate::orbit::runtime_env::runtime_note());
         }

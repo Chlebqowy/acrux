@@ -87,6 +87,7 @@ pub fn strip_injected_instruction(text: &str) -> &str {
     let mut current = text;
     loop {
         if (current.starts_with(INSTRUCTION_PREFIX)
+            || current.starts_with(crate::orbit::memory::PREFIX)
             || crate::orbit::runtime_env::is_runtime_note_prefix(current))
             && let Some(pos) = current.find("\n\n")
         {
