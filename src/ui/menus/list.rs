@@ -48,6 +48,7 @@ pub enum Place {
 
 #[derive(Debug, Clone, Default)]
 pub struct List {
+    pub effort_model: Option<String>,
     pub rows: Vec<Row>,
     /// The keyboard row.
     pub lit: Option<usize>,
@@ -129,7 +130,10 @@ pub fn show(
     let header = if list.title.is_some() { HEADER_H } else { 0.0 };
     let custom_h = if list.custom { CUSTOM_ROW_H } else { 0.0 };
     let fixed_footer = if list.title.is_some() { custom_h } else { 0.0 };
-    let content_h = if list.rows.is_empty() {
+    let map_width = w - 2.0 - 2.0 * S1;
+    let content_h = if list.effort_model.is_some() && !list.rows.is_empty() {
+        super::constellation::height(map_width, list.rows.len())
+    } else if list.rows.is_empty() {
         ITEM_MIN_H
     } else {
         laid.iter().map(|l| l.2).sum()
@@ -162,6 +166,7 @@ pub fn show(
                 ui.disable();
             }
             ui.set_clip_rect(rect.expand(60.0));
+            ui.set_min_size(rect.size());
             ui.interact(rect, area_id.with("swallow"), Sense::click());
             fx::floating(ui.painter(), rect, Floating::SlashMenu, env);
             let (pr, _) = fx::padding_box(rect, 14.0, 1.0);
@@ -183,6 +188,18 @@ pub fn show(
                 .show(&mut scroll_ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.add_space(S1);
+                    if let Some(model) = &list.effort_model && !list.rows.is_empty() {
+                        let (rect, _) = ui.allocate_exact_size(vec2(view.width(), content_h), Sense::hover());
+                        env.fx.animate(ui.ctx());
+                        let levels: Vec<_> = list.rows.iter().map(|r| r.key.clone()).collect();
+                        let map = super::constellation::Map {
+                            model, levels: &levels, selected: list.rows.iter().position(|r| r.selected),
+                            focus: list.lit, accent: t.accent, text: t.text, time: env.fx.deco() as f32,
+                        };
+                        out.clicked = map.show(ui, rect.shrink2(vec2(S1, 0.0))).filter(|_| !p.exiting);
+                        ui.add_space(S1);
+                        return;
+                    }
                     if list.rows.is_empty() {
                         let (r, _) = ui.allocate_exact_size(vec2(view.width(), ITEM_MIN_H), Sense::hover());
                         let g = TEXT.galley(ui, "Nothing to choose yet", t.muted);

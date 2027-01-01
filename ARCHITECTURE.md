@@ -478,6 +478,7 @@ src/ui/tool.rs      tool calls as mobile draws them: category/tone/icon, status 
                     and inspector
 src/ui/typography.rs every text role (face/weight/size/tracking) + `Ink` colour roles; the
                     guide is docs/design/typography.md
+src/ui/menus/constellation.rs  Effort map shared by the sidebar and keyboard picker. Mirrors Naron’s composer/constellation.rs. Live Codex levels override model-specific fallbacks in models.rs.
 src/ui/models.rs    Android model grouping and effort selection, using the engine's full model IDs
 src/ui/menus/workspace.rs  Android's workspace picker layout with the desktop folder browser
 src/ui/mode.rs      keyboard modes and a shared guide. General > Keep mode tips visible

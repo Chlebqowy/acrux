@@ -13,6 +13,7 @@
 //! [`keys`] runs before the composer so an open menu gets these first; [`show`] draws after it.
 
 mod approval;
+mod constellation;
 pub(super) mod list;
 mod modal;
 mod question;
@@ -427,7 +428,8 @@ pub fn show(ui: &mut Ui, acrux: &mut Acrux, area: Rect, composer_top: f32) -> Ve
             lit: Some(*index),
             custom: *kind == PickerKind::Model,
             kind: Some(*kind),
-            title: (*kind != PickerKind::Model).then_some(kind.title()),
+            title: (!matches!(kind, PickerKind::Model | PickerKind::Mode | PickerKind::Effort)).then_some(kind.title()),
+            effort_model: (*kind == PickerKind::Effort).then(|| state.current_model.clone()),
             ..Default::default()
         }),
         Overlay::None => acrux

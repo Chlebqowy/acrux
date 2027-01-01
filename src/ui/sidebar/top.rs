@@ -132,10 +132,10 @@ pub fn draw(ui: &mut Ui, inner: Rect, v: &View<'_>, acts: &mut Vec<Act>) -> f32 
     let hint = if has_models { "Model" } else { "Models appear once the agent connects" };
     chip(ui, l.model, Section::Model, has_models, hint, v, acts);
     let has_modes = s.is_some_and(|s| !s.modes.is_empty());
-    let mode_hint = s.map(|s| cycle_hint("Mode", Section::Mode, s)).unwrap_or_default();
+    let mode_hint = s.map(|s| picker_hint("Mode", Section::Mode, s)).unwrap_or_default();
     chip(ui, l.mode, Section::Mode, has_modes, &mode_hint, v, acts);
     if l.effort.is_positive() && let Some(s) = s {
-        let hint = cycle_hint("Effort", Section::Effort, s);
+        let hint = picker_hint("Effort", Section::Effort, s);
         chip(ui, l.effort, Section::Effort, true, &hint, v, acts);
     }
     l.bottom
@@ -147,7 +147,7 @@ fn model_label(s: &AppState) -> String {
         .map_or_else(|| s.current_model_name().to_owned(), |model| model.label)
 }
 
-fn cycle_hint(name: &str, section: Section, s: &AppState) -> String {
+fn picker_hint(name: &str, section: Section, s: &AppState) -> String {
     let choices = options(section, s).into_iter().map(|row| row.label).collect::<Vec<_>>().join(" → ");
     format!("{name}: {choices}")
 }
@@ -284,7 +284,6 @@ fn chip(ui: &mut Ui, rect: Rect, section: Section, enabled: bool, hint: &str, v:
     if r.clicked() {
         acts.push(match section {
             Section::Workspace => Act::RunApp("/workspace".to_owned()),
-            Section::Mode | Section::Effort => Act::Cycle(section, 1),
             _ => Act::Open(if open { None } else { Some(section) }),
         });
     }

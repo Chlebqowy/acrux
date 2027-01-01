@@ -138,7 +138,6 @@ pub struct SidebarState {
 pub enum Act {
     Agent(BackendKind),
     Pick(PickerKind, PickerOption),
-    Cycle(Section, isize),
     ChooseFolder,
     NewSession,
     OpenSession(crate::orbit::acp::SessionSummary),
@@ -280,7 +279,6 @@ fn activate(nav: &SidebarState, s: Option<&AppState>, cloud: &[(String, String)]
         Section::Sessions => s?.sessions.get(i).cloned().map(Act::OpenSession),
         Section::Commands => (i < s?.slash_commands.len()).then_some(Act::Command(i)),
         Section::Workspace => s.map(|_| Act::RunApp("/workspace".to_owned())),
-        section @ (Section::Mode | Section::Effort) => Some(Act::Cycle(section, 1)),
         section => {
             let kind = section.picker()?;
             if nav.open != Some(section) {
@@ -414,9 +412,7 @@ fn keys(
     if down != 0 {
         let len = section_len(nav.section, of(nav.section), cloud, nav.show_keys);
         // The first ↑/↓ on a closed list opens it at the current row.
-        if matches!(nav.section, Section::Mode | Section::Effort) {
-            acts.push(Act::Cycle(nav.section, down));
-        } else if nav.section.picker().is_some() && nav.open != Some(nav.section) {
+        if nav.section.picker().is_some() && nav.open != Some(nav.section) {
             nav.open = Some(nav.section);
         } else {
             nav.index = nav.index.saturating_add_signed(down).min(len.saturating_sub(1));
@@ -697,7 +693,7 @@ pub fn fold(acrux: &mut super::Acrux) -> bool {
         crate::ui::menus::open_workspace(acrux);
         return true;
     }
-    if section != Section::Model || acrux.active_state().is_none() {
+    if section.picker().is_none() || acrux.active_state().is_none() {
         return false;
     }
     focus_section(acrux, section, true);
@@ -792,19 +788,6 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
             acrux.sidebar.open = None;
             acrux.focus_composer = true;
             select(acrux, kind, opt);
-        }
-        Act::Cycle(section, by) => {
-            if let Some(state) = acrux.active_state() {
-                let rows = options(section, &state);
-                if let Some(kind) = section.picker().filter(|_| !rows.is_empty()) {
-                    let at = rows.iter().position(|row| row.active).map_or(-1, |i| i as isize);
-                    let next = if at < 0 { 0 } else { (at + by).rem_euclid(rows.len() as isize) as usize };
-                    acrux.sidebar.section = section;
-                    acrux.sidebar.open = None;
-                    acrux.sidebar.index = next;
-                    select(acrux, kind, rows[next].clone());
-                }
-            }
         }
         Act::ChooseFolder if acrux.active_state().is_some_and(|s| s.remote_peer) => {
             acrux.sidebar.open = None;

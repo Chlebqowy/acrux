@@ -67,6 +67,9 @@ pub fn draft(acrux: &mut Acrux, state: Option<&AppState>) -> Form {
     let model = state.map_or("", |s| s.current_model.as_str());
     let custom = if acrux.theme.mode == ThemeMode::Custom { acrux.theme.clone() } else { Theme::load(ThemeMode::Custom) };
     let mut form = Form::new(&acrux.config, &acrux.prefs, model, custom.custom_colours());
+    if let Some(state) = state {
+        form.model_levels = crate::ui::models::effort_options(state).into_iter().map(|row| row.id).collect();
+    }
     form.schemes = custom.schemes.clone();
     form.schemes_was = custom.schemes;
     form

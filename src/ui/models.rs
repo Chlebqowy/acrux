@@ -186,6 +186,22 @@ pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
             .collect();
     }
     let mut rows = Vec::new();
+    if models.live.is_empty() && state.backend == BackendKind::Codex {
+        for (id, name) in [
+            ("default", "Codex default"),
+            ("gpt-6.3-astra", "GPT-6.3 Astra"),
+            ("gpt-6.2-astra", "GPT-6.2 Astra"),
+            ("gpt-6.2-sol", "GPT-6.2 Sol"),
+            ("gpt-6.1-terra", "GPT-6.1 Terra"),
+            ("gpt-6.1-sol", "GPT-6.1 Sol"),
+            ("gpt-6-astra", "GPT-6 Astra"),
+            ("gpt-6-sol", "GPT-6 Sol"),
+            ("gpt-6-luna", "GPT-6 Luna"),
+            ("gpt-5.6-luna", "GPT-5.6 Luna"),
+        ] {
+            rows.push(model_option(id, name, id, selected == id || (selected.is_empty() && id == "default"), false));
+        }
+    }
     let mut seen = std::collections::HashSet::new();
     for model in models.live.iter().filter(|model| state.model_selectable(&model.id)) {
         if let Some((base, label, _)) = variant(&model.id, &model.name) {
@@ -229,6 +245,17 @@ pub(super) fn model_options(state: &AppState) -> Vec<PickerOption> {
     rows
 }
 
+fn codex_efforts(model: &str) -> &'static [&'static str] {
+    const LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+    let count = match model {
+        "gpt-6.3-astra" => 7,
+        "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.1-terra" | "gpt-6.1-sol" | "gpt-6-astra" | "gpt-6-sol" => 6,
+        "gpt-6-luna" | "gpt-5.6-luna" => 5,
+        _ => 3,
+    };
+    &LEVELS[..count]
+}
+
 pub(super) fn effort_options(state: &AppState) -> Vec<PickerOption> {
     let models = Models::new(state);
     if let Some(group) = models.base.and_then(|base| models.groups.get(base)) {
@@ -243,7 +270,7 @@ pub(super) fn effort_options(state: &AppState) -> Vec<PickerOption> {
         // Its models tell their levels; some have none.
         BackendKind::Kimi if model.is_some() => &[],
         BackendKind::Kimi => &crate::orbit::acp::kimi::EFFORTS,
-        BackendKind::Codex => &["low", "medium", "high"][..],
+        BackendKind::Codex => codex_efforts(&state.current_model),
         BackendKind::Local => &[],
     };
     let supported = model
@@ -355,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_picker_uses_session_catalog_only() {
+    fn codex_picker_prefers_session_catalog() {
         let state = codex_state("new-model", vec![ModelOption {
             id: "new-model".into(), name: "New Model".into(), ..Default::default()
         }]);
@@ -363,7 +390,10 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label, "New Model");
         assert!(rows[0].active);
-        assert!(model_options(&codex_state("", vec![])).is_empty());
+        assert_eq!(model_options(&codex_state("", vec![])).len(), 10);
+        for (id, count) in [("gpt-6.3-astra", 7), ("gpt-6.2-sol", 6), ("gpt-6-luna", 5), ("custom", 3)] {
+            assert_eq!(effort_options(&codex_state(id, vec![])).len(), count);
+        }
     }
 
     #[test]

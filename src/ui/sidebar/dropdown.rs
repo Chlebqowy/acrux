@@ -47,13 +47,20 @@ pub fn show(ui: &Ui, inner: egui::Rect, open: Option<Section>, v: &View<'_>, act
         lit,
         custom: model,
         kind: Some(kind),
-        title: (!model).then_some(kind.title()),
+        effort_model: (kind == PickerKind::Effort).then(|| s.current_model.clone()),
         ..Default::default()
     };
     let t = v.t;
     let env = Env { t: &t.fx, frost: None, busy: false, launching: false, fx: Fx::at(ui.input(|i| i.time), Fx::mode(ui.ctx())) };
-    let width = if model { inner.width().max(340.0).min(ui.ctx().content_rect().width() - 16.0) } else { inner.width() };
-    let place = (inner.left(), width, Place::Below(anchor.bottom() + S1));
+    let width = inner.width().max(340.0).min(ui.ctx().content_rect().right() - inner.left() - 4.0);
+    let screen = ui.ctx().content_rect();
+    let below = screen.bottom() - anchor.bottom();
+    let placement = if below < 246.0 && below < anchor.top() - screen.top() {
+        Place::Above(anchor.top() - S1)
+    } else {
+        Place::Below(anchor.bottom() + S1)
+    };
+    let place = (inner.left(), width, placement);
     let reveal = lit.is_some() && v.nav.reveal;
     let out = list::show(ui, "sidebar", t, &env, p, place, &menu, reveal, &mut custom);
     ui.data_mut(|data| data.insert_temp(custom_field, custom));

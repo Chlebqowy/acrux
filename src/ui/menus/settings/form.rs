@@ -34,6 +34,7 @@ pub struct Form {
     /// The focused session's model, and its own effort ([`INHERIT`] = the default).
     pub model: String,
     pub model_effort: String,
+    pub model_levels: Vec<String>,
     /// Default model per agent, in `AGENTS` order (empty = the agent's own).
     pub models: [String; 5],
     /// Explicit default mode per agent, in `AGENTS` order.
@@ -97,6 +98,7 @@ impl Form {
             agent: c.backend,
             effort: c.effort.clone(),
             model: model.to_owned(),
+            model_levels: Vec::new(),
             model_effort: c.model_efforts.get(model).cloned().unwrap_or_else(|| INHERIT.to_owned()),
             models: AGENTS.map(|k| c.default_model_for(k).unwrap_or_default()),
             startup_modes: AGENTS.map(|k| c.startup_mode_for(k)),

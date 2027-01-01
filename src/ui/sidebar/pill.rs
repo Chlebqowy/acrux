@@ -144,9 +144,8 @@ impl Pill {
                     p.circle_filled(c, DOT / 2.0, fg);
                 }
                 Lead::Bars { n, on } => {
-                    // mobile's four heights; five levels step evenly between the same ends
-                    let heights: &[f32] = if n > 4 { &[4.0, 6.0, 8.0, 10.0, 12.0] } else { &[4.0, 7.0, 10.0, 12.0] };
-                    for (i, bh) in heights.iter().take(n).enumerate() {
+                    for i in 0..n {
+                        let bh = 4.0 + 8.0 * i as f32 / n.saturating_sub(1).max(1) as f32;
                         let left = x + i as f32 * 5.0;
                         let bar = Rect::from_min_max(pos2(left, cy + 6.0 - bh), pos2(left + 3.0, cy + 6.0));
                         let lit = i <= on;

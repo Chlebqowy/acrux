@@ -28,11 +28,18 @@ pub fn defaults(ui: &mut Ui, form: &mut Form, codex: &[String], t: &Tokens) {
                 form.agent = AGENTS[i];
             }
         });
-        field(ui, "Default effort", t, |ui| pick(ui, &EFFORTS, &mut form.effort, 1, t));
-        if !form.model.is_empty() {
+        field(ui, "Default effort", t, |ui| {
+            let saved = form.effort.clone();
+            let mut options = EFFORTS.to_vec();
+            if !options.iter().any(|e| e.eq_ignore_ascii_case(&saved)) {
+                options.push(&saved);
+            }
+            pick(ui, &options, &mut form.effort, 1, t);
+        });
+        if !form.model.is_empty() && !form.model_levels.is_empty() {
             let name = format!("Effort for {}", form.model);
             field(ui, &name, t, |ui| {
-                let options: Vec<&str> = std::iter::once(INHERIT).chain(EFFORTS).collect();
+                let options: Vec<&str> = std::iter::once(INHERIT).chain(form.model_levels.iter().map(String::as_str)).collect();
                 pick(ui, &options, &mut form.model_effort, 0, t);
             });
         }
