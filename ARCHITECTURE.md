@@ -866,7 +866,7 @@ Comments are off until the user ticks "Comment on my work" (`Pet::comments`), be
 
 ### Session visibility
 The workspace crate `acrux-core` owns per-provider session rules. Its desktop adapter
-`src/orbit/visibility.rs` indexes native sessions during discovery, and the remote
+`acrux-backend-desktop` sets up Claude and Codex commands and indexes native sessions during discovery, and the remote
 adapter filters phone lists separately. Each UTF-8 provider:id key is hex encoded
 under ~/.acrux/chats (override ACRUX_CHAT_DIR). @origin records set creation defaults.
 This filters listings only. It does not secure transcripts or stop running sessions.

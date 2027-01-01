@@ -1,1 +1,1 @@
-{"test visibility":"cargo test -p acrux-core"}
+{"test visibility":"cargo test -p acrux-core -p acrux-backend-desktop"}

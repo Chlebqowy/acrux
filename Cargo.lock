@@ -133,6 +133,7 @@ name = "acrux-ai"
 version = "2.0.0"
 dependencies = [
  "acrux-apphost",
+ "acrux-backend-desktop",
  "acrux-core",
  "anyhow",
  "base64",
@@ -189,6 +190,14 @@ dependencies = [
  "raw-window-handle",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "acrux-backend-desktop"
+version = "0.1.0"
+dependencies = [
+ "acrux-core",
+ "tokio",
 ]
 
 [[package]]

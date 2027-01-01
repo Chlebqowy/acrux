@@ -340,19 +340,7 @@ impl ClaudeClient {
         runtime_enabled: bool,
         events_tx: mpsc::UnboundedSender<AcpEvent>,
     ) -> Result<Self> {
-        let mut cmd = Command::new(claude_bin);
-        cmd.args([
-            "-p",
-            "--verbose",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--include-partial-messages",
-            "--permission-prompts",
-            "host",
-            "--replay-user-messages",
-        ]);
+        let mut cmd = acrux_backend_desktop::claude(claude_bin);
         match resume {
             ResumeMode::Fresh => {}
             ResumeMode::ContinueLatest => {
@@ -1770,9 +1758,7 @@ impl CodexClient {
                 return;
             }
             let sandbox_mode = modes::map_codex_sandbox_mode(&mode);
-            let mut cmd = Command::new(&bin);
-            // Resume accepts its own flags, but --sandbox belongs to the parent exec command.
-            cmd.args(["exec", "--sandbox", sandbox_mode]);
+            let mut cmd = acrux_backend_desktop::codex(&bin, sandbox_mode);
             if let Some(tid) = &existing_tid {
                 cmd.arg("resume");
                 if tid == "--last" {
