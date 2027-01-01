@@ -447,7 +447,13 @@ impl RemoteServer {
         }
     }
 
-    pub fn broadcast_json(&self, payload: Value) {
+    pub fn broadcast_json(&self, mut payload: Value) {
+        if let Some(rows) = payload.get_mut("sessions").and_then(Value::as_array_mut) {
+            rows.retain(phone_visible);
+        }
+        if payload.get("session").is_some_and(|s| !phone_visible(s)) {
+            return;
+        }
         let Some(local) = &self.local else { return };
         // A turn that ended or an approval that opened leaves the session unread for phones.
         let unread = flow::observe(&payload);
@@ -594,7 +600,7 @@ async fn handle_connection(
     // REST API endpoints used by agy-pocket
     if path == "/api/sessions" {
         let s = snapshot.lock().await.clone();
-        let body = json!({ "sessions": [session_json(&s)] }).to_string();
+        let body = json!({ "sessions": phone_rows(&s) }).to_string();
         write_http_response(&mut stream, "200 OK", "application/json", &body).await?;
         return Ok(());
     }
@@ -669,7 +675,7 @@ async fn run_ws_session(
             "agyAvailable": true,
             "acpRunning": s.acp_running,
             "workspaceRoot": s.cwd,
-            "sessions": [session_json(&s)],
+            "sessions": phone_rows(&s),
             "pendingPermissions": s.pending_permissions,
             // Session flow (`remote/flow.rs`); the PC's Autoresume is its own and a phone can't set it.
             "features": flow::FEATURES.iter().copied().chain(["images", "tasks", "forge"]).chain(speech::features()).collect::<Vec<_>>(),
@@ -1322,6 +1328,17 @@ async fn run_tui_ws_session(
     }
     pty_registry.detach(req.key, session).await;
     Ok(())
+}
+
+fn phone_visible(row: &Value) -> bool {
+    let backend = row["backend"].as_str().unwrap_or("agy");
+    let id = row["id"].as_str().unwrap_or_default();
+    acrux_core::visible(&format!("{backend}:{id}"), "naron")
+}
+
+fn phone_rows(s: &RemoteSnapshot) -> Vec<Value> {
+    let row = session_json(s);
+    if phone_visible(&row) { vec![row] } else { Vec::new() }
 }
 
 pub(crate) fn session_json(s: &RemoteSnapshot) -> Value {

@@ -29,6 +29,12 @@ impl AppState {
                 models,
                 current_model,
             } => {
+                if !cfg!(test) && self.opening_session_id.is_none() {
+                    let key = format!("{}:{session_id}", self.backend.short_label());
+                    if let Err(error) = acrux_core::register(&key, crate::orbit::visibility::viewer(), "") {
+                        eprintln!("Cannot register session: {error}");
+                    }
+                }
                 self.opening_session_id = None;
                 self.session_id = Some(session_id.clone());
                 self.connection = ConnectionState::Connected;

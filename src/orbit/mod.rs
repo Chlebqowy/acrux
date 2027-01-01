@@ -46,3 +46,4 @@ pub mod theme;
 pub mod title;
 pub mod tls;
 pub mod usage;
+pub mod visibility;

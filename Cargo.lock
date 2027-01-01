@@ -133,6 +133,7 @@ name = "acrux-ai"
 version = "2.0.0"
 dependencies = [
  "acrux-apphost",
+ "acrux-core",
  "anyhow",
  "base64",
  "chrono",
@@ -188,6 +189,14 @@ dependencies = [
  "raw-window-handle",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "acrux-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

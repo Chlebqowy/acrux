@@ -12,7 +12,7 @@ default-run = "acrux-ai"
 # Meissa, the terminal sibling, lives in its own repo and links this crate's engine from a pinned
 # commit. `android/` has its own workspace.
 [workspace]
-members = [".", "apphost"]
+members = [".", "apphost", "acrux-core"]
 exclude = ["android"]
 
 [lib]
@@ -26,6 +26,7 @@ path = "src/main_testing.rs"
 required-features = ["testing"]
 
 [dependencies]
+acrux-core = { path = "acrux-core" }
 # eframe's default features, spelled out because `accesskit` (accessibility) is added per target
 # below: it does not build with Android's NativeActivity (the preview app in `android/`).
 # `persistence`: eframe's storage, used by `app.persist`.
