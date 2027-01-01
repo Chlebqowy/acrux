@@ -18,7 +18,7 @@ use crate::ui::paint::{gradient_rect, one_line, text_left};
 use crate::ui::style::Tokens;
 use crate::ui::typography::CONTROL;
 use crate::ui::{Acrux, Overlay, Shell};
-use crate::orbit::backend::BackendKind;
+use crate::windows::Other;
 
 /// The strip's height, `.settings-tab`'s.
 pub const HEIGHT: f32 = 32.0;
@@ -123,7 +123,6 @@ enum Act {
     Move(usize, usize),
     NewMenu,
     Rename(usize),
-    Continue(usize, BackendKind),
 }
 
 fn strip(ui: &mut Ui, acrux: &mut Acrux) -> (bool, f32, Rect) {
@@ -212,11 +211,6 @@ fn strip(ui: &mut Ui, acrux: &mut Acrux) -> (bool, f32, Rect) {
             Act::Move(from, to) => {
                 acrux.move_tab(from, to);
                 acrux.drag_tab = Some(to);
-            }
-            Act::Continue(index, target) => {
-                if let Some(state) = acrux.tabs[index].state() {
-                    acrux.continue_chat(&state, target);
-                }
             }
             Act::Rename(index) => {
                 acrux.select(index);
@@ -353,11 +347,11 @@ fn pill(
     {
         acts.push(Act::Move(from, index));
     }
-    menu(&resp, index, acrux, acts);
+    menu(&resp, index, acrux.windows.others(), acts);
 }
 
 /// A tab's right-click menu.
-fn menu(resp: &Response, index: usize, acrux: &Acrux, acts: &mut Vec<Act>) {
+fn menu(resp: &Response, index: usize, windows: &[Other], acts: &mut Vec<Act>) {
     let mut items = vec![
         ("Rename", Act::Rename(index)),
         ("Pin or unpin", Act::On(index, TabCmd::Pin)),
@@ -369,22 +363,10 @@ fn menu(resp: &Response, index: usize, acrux: &Acrux, acts: &mut Vec<Act>) {
         ("Close to the right", Act::On(index, TabCmd::CloseRight)),
         ("Move to a new window", Act::On(index, TabCmd::ToWindow(None))),
     ];
-    let windows = acrux.windows.others();
     let names: Vec<String> = windows.iter().map(|w| format!("Move to window {}: {}", w.id, crate::ui::windows::short(&w.title))).collect();
     items.extend(windows.iter().zip(&names).map(|(w, name)| (name.as_str(), Act::On(index, TabCmd::ToWindow(Some(w.id))))));
-    let mut entries: Vec<_> = items.iter().map(|(label, _)| Entry::new(label)).collect();
-    let clicked = if let Some(state) = acrux.tabs[index].state() {
-        entries.insert(1, Entry::new("Continue with…").keys("›"));
-        let (clicked, target) = context::conversation(resp, &entries, 1, state.backend, |a| {
-            let enabled = acrux.demo.is_some() || state.availability(a) != Some(crate::orbit::agents::AgentAvailability::NotInstalled);
-            (acrux.agent_tokens(a).accent_strong, enabled)
-        });
-        if let Some(target) = target { acts.push(Act::Continue(index, target)); }
-        clicked.map(|i| i.saturating_sub(1))
-    } else {
-        context::show(resp, &entries)
-    };
-    if let Some(i) = clicked {
+    let entries: Vec<_> = items.iter().map(|(label, _)| Entry::new(label)).collect();
+    if let Some(i) = context::show(resp, &entries) {
         acts.extend(items.into_iter().nth(i).map(|(_, act)| act));
     }
 }
