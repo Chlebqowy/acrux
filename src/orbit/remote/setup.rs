@@ -95,7 +95,8 @@ pub async fn local_status(ollama_url: &str) -> Value {
     let tags = tokio::time::timeout(Duration::from_millis(1500), ollama_models(ollama_url)).await.ok().flatten();
     let up = tags.is_some();
     let coder = find_on_path("coder").is_some();
-    let available = up || coder || find_on_path("ollama").is_some();
+    let zimage = find_on_path("zimg").is_some();
+    let available = zimage || up || coder || find_on_path("ollama").is_some();
     let model = |id: &str, name: String| json!({ "id": id, "name": name });
     let mut models: Vec<Value> =
         tags.unwrap_or_default().iter().map(|m| model(m, format!("{m} (Ollama)"))).collect();
@@ -103,12 +104,15 @@ pub async fn local_status(ollama_url: &str) -> Value {
     if coder && !models.iter().any(|m| m["id"] == "coder") {
         models.push(coder_model());
     }
+    if zimage {
+        models.push(json!({"id":"zimage", "name":"Z-Image Turbo (image generation)", "images":false}));
+    }
     if models.is_empty() && available {
         models = vec![model("gemma4:12b", "Gemma 4 12B (Ollama)".to_owned()), coder_model()];
     }
     let error = (!available).then(|| {
         json!({
-            "message": "Neither Ollama nor local `coder` was found on this PC.",
+            "message": "No Ollama, coder or zimg was found on this PC.",
             "hint": "Start Ollama (`ollama serve`) or ensure `coder` is on PATH on your PC.",
         })
     });

@@ -871,3 +871,5 @@ adapter filters phone lists separately. Each UTF-8 provider:id key is hex encode
 under ~/.acrux/chats (override ACRUX_CHAT_DIR). @origin records set creation defaults.
 This filters listings only. It does not secure transcripts or stop running sessions.
 Run cargo test -p acrux-core. Keep the Naron Termux JSON reader compatible.
+
+Local model `zimage` runs `zimg gen` on the PC with a single text prompt. The first JSON image path becomes a Markdown image in chat history and uses the existing linked image reader. The model accepts no image inputs.

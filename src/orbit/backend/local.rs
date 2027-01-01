@@ -416,26 +416,36 @@ impl LocalClient {
         let earlier = history_arc.lock().await.clone();
 
         let handle = tokio::spawn(async move {
-            if modes::is_local_code_mode(&mode, &model) {
-                let _ = tx.send(AcpEvent::LocalStatus("Starting local coder…".to_string()));
+            let image = model == "zimage";
+            if image || modes::is_local_code_mode(&mode, &model) {
+                let (status, context, id) = if image {
+                    ("Generating image…", "Z-Image Turbo", "zimage")
+                } else {
+                    ("Starting local coder…", "local coder", "coder")
+                };
+                let _ = tx.send(AcpEvent::LocalStatus(status.to_string()));
                 let _ = tx.send(AcpEvent::RawLog(RawLogEntry {
                     timestamp: Local::now().format("%H:%M:%S%.3f").to_string(),
                     direction: RawDirection::Tx,
-                    payload: format!("coder agent --json-stream: {prompt_text}"),
+                    payload: format!("{context}: {prompt_text}"),
                 }));
-                let res = run_coder_agent(&cwd, &prompt_text, &earlier, &approvals, &tx).await;
+                let res = if image {
+                    generate_image(&cwd, &stored_prompt).await
+                } else {
+                    run_coder_agent(&cwd, &prompt_text, &earlier, &approvals, &tx).await
+                };
                 let _ = tx.send(AcpEvent::LocalStatus(String::new()));
                 match res {
                     Ok(answer) => {
                         let _ = tx.send(AcpEvent::AgentMessageChunk(answer.clone()));
-                        save_completed_turn(&history_arc, &session_name, "coder", &stored_prompt, &answer).await;
+                        save_completed_turn(&history_arc, &session_name, id, &stored_prompt, &answer).await;
                         let _ = tx.send(AcpEvent::PromptFinished {
                             stop_reason: "end_turn".to_string(),
                         });
                     }
                     Err(e) => {
                         let _ = tx.send(AcpEvent::RpcError {
-                            context: "local coder".to_string(),
+                            context: context.to_string(),
                             message: e.to_string(),
                         });
                     }
@@ -668,12 +678,47 @@ async fn ollama_rejects_truncated_streams_and_reports_server_errors() {
     );
 }
 
+async fn generate_image(cwd: &str, prompt: &str) -> Result<String> {
+    let (text, attachments) = crate::orbit::images::split(prompt);
+    anyhow::ensure!(attachments.is_empty() && !text.trim().is_empty(), "Z-Image needs a text-only prompt");
+    let bin = crate::orbit::agents::find_on_path("zimg").context("Install zimg on the PC and add it to PATH")?;
+    let output = Command::new(bin)
+        .current_dir(cwd)
+        .args(["gen", "--", text.trim()])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .context("Could not launch zimg")?;
+    anyhow::ensure!(output.status.success(), "zimg failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr));
+    image_reply(&output.stdout)
+}
+
+fn image_reply(stdout: &[u8]) -> Result<String> {
+    let result: Value = serde_json::from_slice(stdout).context("Invalid zimg response")?;
+    let file = result["images"][0]["path"].as_str().filter(|s| !s.is_empty()).context("No image returned by zimg")?;
+    Ok(crate::orbit::images::markdown("Z-Image Turbo", file))
+}
+
+#[test]
+fn zimage_reply_quotes_spaces_and_requires_an_image() {
+    assert_eq!(image_reply(br#"{"images":[{"path":"/my art/a.png"}]}"#).unwrap(), "![Z-Image Turbo](</my art/a.png>)");
+    assert!(image_reply(br#"{"images":[]}"#).is_err());
+}
+
 pub fn local_default_models() -> Vec<ModelOption> {
     vec![
         ModelOption {
             id: "gemma4:12b".to_string(),
             name: "Gemma 4 12B (Ollama)".to_string(),
             description: "Local general chat (aichat default)".to_string(),
+            ..ModelOption::default()
+        },
+        ModelOption {
+            id: "zimage".to_string(),
+            name: "Z-Image Turbo (image generation)".to_string(),
+            description: "Generate an image from text on this PC with zimg".to_string(),
+            images: Some(false),
             ..ModelOption::default()
         },
         ModelOption {

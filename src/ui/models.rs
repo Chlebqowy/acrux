@@ -122,7 +122,7 @@ fn fallback(backend: BackendKind) -> &'static [(&'static str, &'static str)] {
         BackendKind::Claude => crate::orbit::backend::CLAUDE_MODELS,
         BackendKind::Codex => &[],
         BackendKind::Kimi => crate::orbit::acp::kimi::MODELS,
-        BackendKind::Local => &[("coder", "Qwen2.5-Coder 14B"), ("gemma4:12b", "Gemma 4")],
+        BackendKind::Local => &[("coder", "Qwen2.5-Coder 14B"), ("gemma4:12b", "Gemma 4"), ("zimage", "Z-Image Turbo (image generation)")],
     }
 }
 

@@ -279,7 +279,7 @@ fn detect_local(ollama_addr: &str, probe_tcp: bool) -> AgentStatus {
             AgentAvailability::Ready,
             format!("Ollama active at {ollama_addr}"),
         )
-    } else if let Some(p) = ollama.or(coder) {
+    } else if let Some(p) = ollama.or(coder).or_else(|| find_on_path("zimg")) {
         (
             AgentAvailability::Ready,
             format!("{} (local GPU, no auth needed)", p.display()),
@@ -287,7 +287,7 @@ fn detect_local(ollama_addr: &str, probe_tcp: bool) -> AgentStatus {
     } else {
         (
             AgentAvailability::NotInstalled,
-            "Neither `ollama` nor `coder` found on PATH".to_string(),
+            "No ollama, coder or zimg found on PATH".to_string(),
         )
     };
 
