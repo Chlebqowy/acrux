@@ -197,7 +197,7 @@ pub fn show(
                         if lit && reveal {
                             ui.scroll_to_rect(item, None);
                         }
-                        menu_item(ui, t, item, row.selected || lit, *restricted, name.clone(), desc.clone(), &resp);
+                        menu_item(ui, t, item, row.selected || lit, *restricted, name.clone(), desc.clone(), &resp, None);
                         if lit {
                             focus_ring(ui, item.shrink(2.0), t.surface.ctrl_radius, t);
                         }
@@ -235,6 +235,7 @@ pub(super) fn menu_item(
     name: Arc<egui::Galley>,
     desc: Arc<egui::Galley>,
     resp: &egui::Response,
+    agent: Option<(crate::orbit::backend::BackendKind, egui::Color32)>,
 ) {
     let painter = ui.painter();
     let active = selected || resp.hovered() || resp.is_pointer_button_down_on();
@@ -251,8 +252,13 @@ pub(super) fn menu_item(
     }
     let left = item.left() + S3 + 6.0 * k;
     let cy = item.center().y;
-    // `.slash-name` is agent ink
-    painter.galley(pos2(left, cy - name.size().y / 2.0), name, t.accent_strong);
+    let (left, ink) = if let Some((kind, color)) = agent {
+        paint_icon(painter, Icon::agent(kind), pos2(left + 6.5, cy), 13.0, color);
+        (left + 18.0, color)
+    } else {
+        (left, t.accent_strong)
+    };
+    painter.galley(pos2(left, cy - name.size().y / 2.0), name, ink);
     let desc_col = if restricted { t.warning } else { t.muted };
     // the right-aligned galley's own rect starts left of 0
     let dx = item.right() - S3 - desc.size().x - desc.rect.left();

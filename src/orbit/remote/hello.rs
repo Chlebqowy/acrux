@@ -53,6 +53,7 @@ pub struct PeerInfo {
 
 #[derive(Debug, Clone)]
 pub enum PeerChange {
+    StartupReady,
     Hello(Box<PeerInfo>),
     Sessions(HashMap<String, PeerSettings>),
     Models(BackendKind, Vec<ModelOption>),
@@ -212,6 +213,7 @@ impl AppState {
         }
         match change {
             // These leave the conversation's settings as they are.
+            PeerChange::StartupReady => return,
             PeerChange::Queue(id, items) => {
                 if self.session_id.as_deref() == Some(id.as_str()) {
                     self.queued_prompts = items.into_iter().enumerate()

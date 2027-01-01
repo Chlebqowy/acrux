@@ -883,3 +883,7 @@ This filters listings only. It does not secure transcripts or stop running sessi
 Run cargo test -p acrux-core. Keep the Naron Termux JSON reader compatible.
 
 Local model `zimage` runs `zimg gen` on the PC with a single text prompt. The first JSON image path becomes a Markdown image in chat history and uses the existing linked image reader. The model accepts no image inputs.
+
+### Continue with another agent
+
+Tab and session context menus share the agent submenu in `ui/menus/context.rs`. It reuses the sidebar icons and colours. The desktop command `/continue codex` takes the same path. `ui/continuation.rs` reads visible user and assistant text from the source tab or saved session, takes up to 16 recent messages (4,000 characters each, 12,000 total), and opens a fresh tab in the same workspace. Local tabs drain the startup queue when ready. Linked tabs wait for the matching session creation reply and agent before sending. The original conversation stays available.

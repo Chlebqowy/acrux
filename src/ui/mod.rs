@@ -55,6 +55,7 @@ pub mod stream;
 pub mod style;
 pub mod system;
 pub mod tabs;
+mod continuation;
 pub mod tasks;
 pub mod terminal;
 pub mod tip;
@@ -1476,6 +1477,10 @@ impl Acrux {
 
     /// New agent tab next to the active one: same engine and folder unless given.
     pub(crate) fn recover_sync(&mut self, cwd: String, prompt: String, link: Option<crate::orbit::remote::link::PeerLink>) {
+        self.open_prompt_tab(self.terminal_agent(), cwd, prompt, link);
+    }
+
+    fn open_prompt_tab(&mut self, backend: BackendKind, cwd: String, prompt: String, link: Option<PeerLink>) {
         let peer = link.map(|link| {
             let (token, fingerprint) = link.credentials();
             core::StartupPeer {
@@ -1488,7 +1493,7 @@ impl Acrux {
                 }),
             }
         });
-        let spec = TabSpec { backend: self.terminal_agent(), cwd, resume: ResumeMode::Fresh, demo: None };
+        let spec = TabSpec { backend, cwd, resume: ResumeMode::Fresh, demo: self.demo.clone() };
         let startup = core::TabStartup { queued: if peer.is_none() { vec![prompt] } else { vec![] }, peer, ..Default::default() };
         let index = self.open_agent_tab(spec, None, None, startup);
         self.select(index);

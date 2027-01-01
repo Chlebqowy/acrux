@@ -579,6 +579,21 @@ fn append_snapshot_at(
     save(&dir.join(SESSIONS), &mut store)
 }
 
+/// Only visible conversation text, using the same filtering as local model history.
+pub(crate) fn saved_chat(backend: BackendKind, id: &str) -> io::Result<Vec<Value>> {
+    let (store, meta) = load_cached(&directory()?)?;
+    if meta.removed.contains(&format!("{}:{id}", backend.short_label())) {
+        return Ok(Vec::new());
+    }
+    let Some(row) = store.sessions.iter().find(|r| matches_session(r, backend, id)) else {
+        return Ok(Vec::new());
+    };
+    if row["queued"].as_array().is_some_and(|q| !q.is_empty()) {
+        return Err(io::Error::other("Wait for queued messages to finish"));
+    }
+    Ok(row["events"].as_array().map_or_else(Vec::new, |events| local_messages(events)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

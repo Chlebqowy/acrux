@@ -294,6 +294,7 @@ pub(crate) fn spawn_tab_with_settings(
         globals,
         demo: spec.demo.is_some(),
         restoring_peer_session: None,
+        startup_prompt: None,
         last_publish: Instant::now(),
         dirty: false,
         watch: crate::orbit::notify::Watch::default(),
@@ -312,6 +313,7 @@ struct Core {
     globals: Globals,
     demo: bool,
     restoring_peer_session: Option<(BackendKind, String)>,
+    startup_prompt: Option<(BackendKind, String)>,
     last_publish: Instant,
     dirty: bool,
     /// Finished turns, approvals and questions, for desktop notifications.
@@ -447,8 +449,12 @@ impl Core {
                 if let Some(prompt) = prompt
                     && let Some(AgentClient::RemotePhone(peer)) = client.as_ref()
                 {
-                    self.state.peer_pending_prompt = Some(prompt);
-                    new_peer_session(peer, &mut self.state);
+                    let state = &mut self.state;
+                    match peer.create_peer_session(state.backend, &state.peer_workspace, &state.current_mode,
+                        &state.current_model, state.current_effort(), true) {
+                        Ok(()) => self.startup_prompt = Some((state.backend, prompt)),
+                        Err(e) => state.set_toast(format!("Cannot open session: {e}")),
+                    }
                 }
                 self.state.peer_url = url;
             } else {
@@ -930,6 +936,17 @@ impl Core {
         super::session_journal::record(state, &ev);
         mirror_event_to_remote(&ev, state, remote_srv).await;
         let got_peer_sessions = matches!(ev, AcpEvent::PeerSessions(_));
+        // A hello also selects a session. Only the reply to this tab's request may release the prompt.
+        if matches!(&ev, AcpEvent::Peer(change) if matches!(**change, super::remote::hello::PeerChange::StartupReady))
+            && let Some((target, prompt)) = self.startup_prompt.take()
+        {
+            if state.remote_peer && state.backend == target && state.session_id.is_some() {
+                state.peer_pending_prompt = Some(prompt);
+            } else {
+                state.set_toast("Unexpected agent. Nothing sent.");
+            }
+        }
+        if matches!(ev, AcpEvent::Disconnected(_)) { self.startup_prompt = None; }
         if matches!(ev, AcpEvent::RpcError { .. } | AcpEvent::Disconnected(_)) {
             state.rollover = RolloverPhase::Idle;
         }

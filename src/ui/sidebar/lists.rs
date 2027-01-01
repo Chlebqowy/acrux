@@ -264,7 +264,7 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                 };
                 let r = super::session_row::session_row(ui, &key, entry, selected, is_armed, kb == Some(i), v, acts);
                 if !s.remote_peer && ui.is_rect_visible(r.rect) {
-                    session_tab_menu(&r, x, acts);
+                    session_tab_menu(&r, x, v, acts);
                 }
                 let r = if r.hovered() && !r.context_menu_opened() {
                     r.tip(format!("{}\n{}", x.title, x.cwd))
@@ -287,7 +287,7 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
     });
 }
 
-fn session_tab_menu(row: &Response, session: &SessionSummary, acts: &mut Vec<Act>) {
+fn session_tab_menu(row: &Response, session: &SessionSummary, v: &View<'_>, acts: &mut Vec<Act>) {
     let id = row.id.with("open in background");
     if row.secondary_clicked() {
         // Keep the modifier from the right-click even when Shift is released before choosing.
@@ -301,7 +301,15 @@ fn session_tab_menu(row: &Response, session: &SessionSummary, acts: &mut Vec<Act
     }
     let background = row.ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
     let shortcut = if background { "Ctrl+Shift+Enter" } else { "Ctrl+Enter" };
-    match context::show(row, &[Entry::new("Open in new tab").keys(shortcut), Entry::new("Open in new window")]) {
+    let entries = [Entry::new("Open in new tab").keys(shortcut), Entry::new("Open in new window"),
+        Entry::new("Rename"), Entry::new("Continue with…").keys("›")];
+    let (clicked, target) = context::conversation(row, &entries, 3, session.backend, |a| {
+        let available = v.listed.as_ref().and_then(|s| s.availability(a));
+        (v.world(a).accent_strong, available != Some(crate::orbit::agents::AgentAvailability::NotInstalled))
+    });
+    if let Some(target) = target { acts.push(Act::Continue(session.clone(), target)); }
+    match clicked {
+        Some(2) => acts.push(Act::RenameStart(session.key(), session.title.clone())),
         Some(0) => acts.push(Act::OpenSessionInTab { session: session.clone(), background }),
         Some(_) => acts.push(Act::OpenSessionInWindow(session.clone())),
         None => {}

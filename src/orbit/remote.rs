@@ -848,7 +848,12 @@ async fn run_ws_session(
                                                 break;
                                             }
                                         }
-                                        let mut payload = json!({ "type": "session:created", "session": session_json(&*snapshot.lock().await) });
+                                        let current = snapshot.lock().await;
+                                        let mut payload = if current.backend_id == wanted && current.session_id != before.session_id && current.session_id != "live" {
+                                            json!({ "type": "session:created", "session": session_json(&current) })
+                                        } else {
+                                            json!({ "type": "bridge:error", "message": "The requested session did not open in time" })
+                                        };
                                         if let Some(rid) = rid {
                                             payload["reqId"] = rid;
                                         }
@@ -1776,7 +1781,14 @@ impl RemotePhoneClient {
     pub fn session_new_for(
         &self, backend: crate::orbit::backend::BackendKind, cwd: &str, mode: &str, model: &str, effort: &str,
     ) -> Result<()> {
+        self.create_peer_session(backend, cwd, mode, model, effort, false)
+    }
+
+    pub(super) fn create_peer_session(
+        &self, backend: crate::orbit::backend::BackendKind, cwd: &str, mode: &str, model: &str, effort: &str, startup: bool,
+    ) -> Result<()> {
         let mut request = json!({ "type": "session:new", "backend": backend.short_label() });
+        if startup { request["reqId"] = json!("tab-startup"); }
         for (key, value) in [("cwd", Some(cwd)), ("mode", Some(mode)), ("model", Some(model)), ("effort", Some(effort))] {
             if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
                 request[key] = json!(value);
@@ -1977,6 +1989,9 @@ fn dispatch_phone_payload(msg: &Value, tx: &mpsc::UnboundedSender<AcpEvent>) {
             {
                 send_peer(tx, hello::PeerChange::Sessions(hello::settings([row])));
                 let _ = tx.send(AcpEvent::PeerCreated(session));
+                if msg["reqId"] == "tab-startup" {
+                    send_peer(tx, hello::PeerChange::StartupReady);
+                }
             }
         }
         "models:list" => {
@@ -2246,6 +2261,32 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         assert!(RemotePhoneClient::connect(&server.lan_url, &token, Some(&server.fingerprint), tx).await.is_err());
         server.stop().await;
+    }
+
+    #[test]
+    fn only_a_matching_creation_reply_releases_the_startup_prompt() {
+        let session = json!({"id":"codex-123", "backend":"codex", "cwd":"/work"});
+        for (msg, ready) in [
+            (json!({"type":"bridge:hello", "sessions":[session]}), false),
+            (json!({"type":"session:created", "session":session, "reqId":12}), false),
+            (json!({"type":"session:created", "session":session, "reqId":"tab-startup"}), true),
+        ] {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            dispatch_phone_bridge_event(&msg, &tx);
+            let mut selected = false;
+            let mut released = false;
+            while let Ok(event) = rx.try_recv() {
+                match event {
+                    AcpEvent::PeerCreated(_) => selected = true,
+                    AcpEvent::Peer(change) if matches!(*change, hello::PeerChange::StartupReady) => {
+                        assert!(selected);
+                        released = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(released, ready);
+        }
     }
 
     #[test]

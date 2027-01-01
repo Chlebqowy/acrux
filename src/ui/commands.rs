@@ -592,6 +592,7 @@ fn has_argument(line: &str) -> bool {
         || editor_arg(line).is_some()
         || hex_arg(line).is_some()
         || rename_arg(line).is_some()
+        || line.starts_with("/continue ")
         || rc_arg(line).is_some()
         || task_arg(line).is_some()
         || image_arg(line).is_some()
@@ -749,6 +750,12 @@ pub fn hook(shell: Shell) -> impl FnMut(&mut App, &Action) -> Result<()> {
                 let (_, ln) = super::files::split_location(loc);
                 let path = acrux.locate(loc);
                 acrux.open_editor(Some(path), ln.map(|n| n as usize));
+            });
+        } else if let Some(name) = line.strip_prefix("/continue ") {
+            shell.with_loaded(|acrux| match (acrux.active_state(), BackendKind::parse(name)) {
+                (Some(state), Some(target)) if target != state.backend => acrux.continue_chat(&state, target),
+                (None, _) => acrux.set_toast(NO_SESSION),
+                _ => acrux.set_toast("Choose a different available agent"),
             });
         } else if let Some(title) = rename_arg(line) {
             shell.with_loaded(|acrux| match sidebar::current_session(acrux) {
@@ -1239,6 +1246,8 @@ mod tests {
         assert!(intercept("/image").is_some() && intercept("/image remove").is_some() && intercept("/image a b.png").is_some());
         assert_eq!((image_arg("/image a b.png"), image_arg("/image remove")), (Some("a b.png"), None));
         assert!(intercept("/new").is_none());
+        assert!(intercept("/continue codex").is_some());
+        assert!(intercept("/continue").is_none());
         assert!(intercept("hello").is_none());
         let mut list = vec![SlashCommandInfo { name: "theme".to_owned(), description: String::new() }];
         advertise(&mut list);

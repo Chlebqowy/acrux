@@ -142,6 +142,7 @@ pub enum Act {
     ChooseFolder,
     NewSession,
     OpenSession(crate::orbit::acp::SessionSummary),
+    Continue(crate::orbit::acp::SessionSummary, BackendKind),
     OpenSessionInTab { session: crate::orbit::acp::SessionSummary, background: bool },
     OpenSessionInWindow(crate::orbit::acp::SessionSummary),
     Command(usize),
@@ -824,6 +825,7 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         }
         Act::NewSession => acrux.new_session(),
         Act::OpenSession(session) => acrux.open_session(&session),
+        Act::Continue(session, target) => acrux.continue_saved(&session, target),
         Act::OpenSessionInTab { session, background } => acrux.open_session_in_tab(&session, background),
         Act::OpenSessionInWindow(session) => crate::ui::windows::open_session(acrux, &session),
         Act::Command(index) => acrux.send(Cmd::Sidebar(SidebarSection::Commands, index)),
