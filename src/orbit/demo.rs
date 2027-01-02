@@ -39,7 +39,7 @@ impl DemoScenario {
     }
 }
 
-/// The canned demo data is Antigravity's: give another agent's demo its own name and models.
+/// The canned demo data is Antigravity's: give another agent's demo its own name, modes and models.
 pub fn show_as(state: &mut AppState, backend: crate::orbit::backend::BackendKind) {
     use crate::orbit::backend::{self, BackendKind};
     // A linked computer says what it runs.
@@ -47,6 +47,8 @@ pub fn show_as(state: &mut AppState, backend: crate::orbit::backend::BackendKind
         return;
     }
     state.backend = backend;
+    state.modes = crate::orbit::modes::modes_for(backend);
+    state.current_mode = crate::orbit::modes::default_mode_for(backend).into();
     let models = match backend {
         BackendKind::Agy => return,
         BackendKind::Claude => backend::claude_default_models(),

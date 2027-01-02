@@ -214,7 +214,9 @@ pub fn show(
                         if lit && reveal {
                             ui.scroll_to_rect(item, None);
                         }
-                        menu_item(ui, t, item, row.selected || lit, *restricted, name.clone(), desc.clone(), &resp, None);
+                        let mode = (list.kind == Some(PickerKind::Mode))
+                            .then(|| super::super::sidebar::Tone::of_mode(&row.key).colours(t).0);
+                        menu_item(ui, t, item, row.selected || lit, *restricted, name.clone(), desc.clone(), &resp, None, mode);
                         if lit {
                             focus_ring(ui, item.shrink(2.0), t.surface.ctrl_radius, t);
                         }
@@ -253,18 +255,19 @@ pub(super) fn menu_item(
     desc: Arc<egui::Galley>,
     resp: &egui::Response,
     agent: Option<(crate::orbit::backend::BackendKind, egui::Color32)>,
+    mode: Option<Color32>,
 ) {
     let painter = ui.painter();
     let active = selected || resp.hovered() || resp.is_pointer_button_down_on();
     // transition: background var(--ease), padding-left 140ms ease
     let k = fx::tween(ui.ctx(), resp.id.with("active"), if active { 1.0 } else { 0.0 }, 0.14, Ease::EASE);
     if k > 0.0 {
-        fx::fill_rrect(painter, item, t.surface.ctrl_radius, fx::Fill::Solid(t.soft[0].gamma_multiply(k)));
-        // box-shadow: inset 3px 0 0 agent-1 (clipped by the 8 px radius)
+        fx::fill_rrect(painter, item, t.surface.ctrl_radius, fx::Fill::Solid(mode.map_or(t.soft[0], |c| c.gamma_multiply(0.16)).gamma_multiply(k)));
+        // box-shadow: inset 3px 0 0 accent (clipped by the 8 px radius)
         let strip = Rect::from_min_max(item.min, pos2(item.left() + 3.0, item.bottom()));
         let bar = fx::clip_to_rect(&fx::rrect_path(item, t.surface.ctrl_radius), strip);
         if bar.len() >= 3 {
-            painter.add(Shape::convex_polygon(bar, t.fx.agent[0].gamma_multiply(k), Stroke::NONE));
+            painter.add(Shape::convex_polygon(bar, mode.unwrap_or(t.fx.agent[0]).gamma_multiply(k), Stroke::NONE));
         }
     }
     let left = item.left() + S3 + 6.0 * k;
@@ -273,7 +276,7 @@ pub(super) fn menu_item(
         paint_icon(painter, Icon::agent(kind), pos2(left + 6.5, cy), 13.0, color);
         (left + 18.0, color)
     } else {
-        (left, t.accent_strong)
+        (left, mode.unwrap_or(t.accent_strong))
     };
     painter.galley(pos2(left, cy - name.size().y / 2.0), name, ink);
     let desc_col = if restricted { t.warning } else { t.muted };

@@ -16,6 +16,7 @@ pub(super) mod foot;
 mod keylist;
 pub(crate) mod lists;
 mod pill;
+pub(super) use pill::Tone;
 mod session_row;
 pub(super) mod top;
 

@@ -31,15 +31,15 @@ impl Tone {
     pub fn of_mode(id: &str) -> Self {
         let id: String = id.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
         match id.as_str() {
-            "plan" | "chat" | "suggest" => Self::Search,
-            "acceptedits" | "autoedit" => Self::Edit,
-            "manual" | "default" | "ask" | "readonly" => Self::Read,
+            "plan" | "chat" | "suggest" | "readonly" => Self::Search,
+            "acceptedits" | "autoedit" | "workspacewrite" | "yolo" => Self::Edit,
+            "manual" | "default" | "ask" | "approvalonly" => Self::Read,
             _ => Self::Exec,
         }
     }
 
     /// `--tone-<t>` and `--tone-<t>-2`.
-    fn colours(self, t: &Tokens) -> (Color32, Color32) {
+    pub(crate) fn colours(self, t: &Tokens) -> (Color32, Color32) {
         let c = match self {
             Self::Exec => t.success,
             Self::Edit => t.warning,

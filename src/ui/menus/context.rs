@@ -135,7 +135,7 @@ fn draw(ui: &mut egui::Ui, entries: &[Entry<'_>], agents: &[(BackendKind, Color3
         let resp = ui.interact(item, ui.layer_id().id.with(("item", i)), Sense::click());
         let spoken = format!("{} {}", entry.label, entry.keys);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, entry.enabled, spoken.trim()));
-        menu_item(&ui, t, item, false, false, name, keys, &resp, agents.get(i).copied());
+        menu_item(&ui, t, item, false, false, name, keys, &resp, agents.get(i).copied(), None);
         if resp.has_focus() {
             focus_ring(&ui, item.shrink(2.0), t.surface.ctrl_radius, t);
         }
