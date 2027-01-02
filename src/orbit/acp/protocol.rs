@@ -65,6 +65,8 @@ pub struct SessionSummary {
     pub updated_at: String,
     /// Unix milliseconds for sorting the merged, cross-agent list.
     pub updated_ms: i64,
+    /// Pinned to the top of the session list.
+    pub pinned: bool,
 }
 
 impl SessionSummary {
@@ -73,7 +75,11 @@ impl SessionSummary {
     pub(crate) fn merge_into(saved: &mut Vec<Self>, discovered: &[Self]) {
         for row in discovered {
             match saved.iter_mut().find(|old| old.matches(row.backend, Some(&row.id))) {
-                Some(old) if row.updated_ms >= old.updated_ms => old.clone_from(row),
+                Some(old) if row.updated_ms >= old.updated_ms => {
+                    let pinned = old.pinned || row.pinned;
+                    old.clone_from(row);
+                    old.pinned = pinned;
+                }
                 Some(_) => {}
                 None => saved.push(row.clone()),
             }
@@ -102,6 +108,7 @@ mod session_tests {
             cwd: String::new(),
             updated_at: String::new(),
             updated_ms,
+            pinned: false,
         }
     }
 

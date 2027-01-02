@@ -61,7 +61,7 @@ pub const BRIDGE_PORT: u16 = if TESTING { 8797 } else { 8787 };
 ///
 /// **Changing it?** A change that breaks the link or adds a feature to it raises it here **and** in Orbit
 /// (`agy-pocket` repo), in the same piece of work. Never change one side only.
-pub const PEER_COMPAT: u32 = 7;
+pub const PEER_COMPAT: u32 = 8;
 
 /// The window/taskbar icon: the app's sky behind the Acrux mark (`cargo run --example icon`).
 #[cfg(not(feature = "testing"))]

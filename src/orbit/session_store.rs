@@ -249,6 +249,7 @@ fn summary(row: &Value) -> Option<SessionSummary> {
         cwd: row["cwd"].as_str().unwrap_or_default().to_owned(),
         updated_ms,
         updated_at,
+        pinned: row["pinned"].as_bool().unwrap_or(false),
     })
 }
 

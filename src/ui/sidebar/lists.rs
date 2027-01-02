@@ -262,9 +262,21 @@ fn session_list(ui: &mut Ui, rect: Rect, sessions: &[SessionSummary], v: &View<'
                     tag: (v.world(x.backend).soft_grad(), v.world(x.backend).accent_strong),
                     age: &x.updated_at,
                 };
-                let r = super::session_row::session_row(ui, &key, entry, selected, is_armed, kb == Some(i), v, acts);
-                if !s.remote_peer && ui.is_rect_visible(r.rect) {
-                    session_tab_menu(&r, x, v, acts);
+                let r = super::session_row::session_row(ui, &key, entry, selected, x.pinned, is_armed, kb == Some(i), v, acts);
+                if ui.is_rect_visible(r.rect) {
+                    if s.remote_peer {
+                        let entries = [
+                            Entry::new(if x.pinned { "Unpin" } else { "Pin" }),
+                            Entry::new("Rename"),
+                        ];
+                        match context::show(&r, &entries) {
+                            Some(0) => acts.push(Act::Pin(x.key(), !x.pinned)),
+                            Some(1) => acts.push(Act::RenameStart(x.key(), x.title.clone())),
+                            _ => {}
+                        }
+                    } else {
+                        session_tab_menu(&r, x, v, acts);
+                    }
                 }
                 let r = if r.hovered() && !r.context_menu_opened() {
                     r.tip(format!("{}\n{}", x.title, x.cwd))
@@ -301,18 +313,24 @@ fn session_tab_menu(row: &Response, session: &SessionSummary, v: &View<'_>, acts
     }
     let background = row.ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
     let shortcut = if background { "Ctrl+Shift+Enter" } else { "Ctrl+Enter" };
-    let entries = [Entry::new("Open in new tab").keys(shortcut), Entry::new("Open in new window"),
-        Entry::new("Rename"), Entry::new("Continue with…").keys("›")];
-    let (clicked, target) = context::conversation(row, &entries, 3, session.backend, |a| {
+    let entries = [
+        Entry::new("Open in new tab").keys(shortcut),
+        Entry::new("Open in new window"),
+        Entry::new(if session.pinned { "Unpin" } else { "Pin" }),
+        Entry::new("Rename"),
+        Entry::new("Continue with…").keys("›"),
+    ];
+    let (clicked, target) = context::conversation(row, &entries, 4, session.backend, |a| {
         let available = v.listed.as_ref().and_then(|s| s.availability(a));
         (v.world(a).accent_strong, available != Some(crate::orbit::agents::AgentAvailability::NotInstalled))
     });
     if let Some(target) = target { acts.push(Act::Continue(session.clone(), target)); }
     match clicked {
-        Some(2) => acts.push(Act::RenameStart(session.key(), session.title.clone())),
         Some(0) => acts.push(Act::OpenSessionInTab { session: session.clone(), background }),
-        Some(_) => acts.push(Act::OpenSessionInWindow(session.clone())),
-        None => {}
+        Some(1) => acts.push(Act::OpenSessionInWindow(session.clone())),
+        Some(2) => acts.push(Act::Pin(session.key(), !session.pinned)),
+        Some(3) => acts.push(Act::RenameStart(session.key(), session.title.clone())),
+        Some(_) | None => {}
     }
 }
 

@@ -93,6 +93,7 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
             title: "ACP reconnect & border merge".to_string(),
             cwd: state.cwd.clone(),
             updated_at: "now".to_string(),
+            pinned: false,
         },
         SessionSummary {
             backend: crate::orbit::backend::BackendKind::Codex,
@@ -101,6 +102,7 @@ pub fn apply_demo(state: &mut AppState, scenario: DemoScenario) {
             title: "Audit token telemetry parser".to_string(),
             cwd: r"C:\Users\Chlebqowy\Projects\telemetry-ui".to_string(),
             updated_at: "yesterday".to_string(),
+            pinned: false,
         },
     ];
 

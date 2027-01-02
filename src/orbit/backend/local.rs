@@ -793,6 +793,7 @@ pub fn discover_local_sessions(limit: usize) -> Vec<SessionSummary> {
             title,
             cwd: String::new(),
             updated_at: format_relative_time(mtime),
+            pinned: false,
         });
     }
     out

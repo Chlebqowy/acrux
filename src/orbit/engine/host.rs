@@ -93,6 +93,12 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| state.workspace_short_name());
 
+    let session_pinned = state
+        .session_id
+        .as_deref()
+        .and_then(|id| state.sessions.iter().find(|s| s.matches(state.backend, Some(id))))
+        .is_some_and(|s| s.pinned);
+
     RemoteSnapshot {
         host,
         cwd: state.cwd.clone(),
@@ -101,6 +107,7 @@ pub(crate) fn build_remote_snapshot(state: &AppState) -> RemoteSnapshot {
             .clone()
             .unwrap_or_else(|| "live".to_string()),
         session_title,
+        session_pinned,
         backend_name: state.backend.label().to_string(),
         backend_id: state.backend.short_label().to_string(),
         model_id: state.current_model.clone(),
@@ -368,6 +375,41 @@ pub(crate) async fn handle_remote_command(
                 } else {
                     Err(format!("Session '{session_id}' not found"))
                 }
+            };
+            let _ = result.send(outcome);
+        }
+        RemoteCommand::PinSession { session_id, pinned, result } => {
+            let active_id = state.session_id.clone().unwrap_or_else(|| "live".to_owned());
+            let target_backend = state
+                .sessions
+                .iter()
+                .find(|s| s.id == session_id)
+                .map(|s| s.backend)
+                .or_else(|| (session_id == active_id).then_some(state.backend));
+            let outcome = if let Some(backend) = target_backend {
+                if super::pin_session(state, client, true, backend, &session_id, pinned) {
+                    bins.sessions.send_modify(|saved| {
+                        if let Some(row) = saved.iter_mut().find(|s| s.matches(backend, Some(&session_id))) {
+                            row.pinned = pinned;
+                        }
+                        saved.sort_by_key(|s| (std::cmp::Reverse(s.pinned), std::cmp::Reverse(s.updated_ms)));
+                    });
+                    let snap = build_remote_snapshot(state);
+                    let mut session = crate::orbit::remote::session_json(&snap);
+                    if session_id != active_id {
+                        session["id"] = json!(session_id);
+                        session["pinned"] = json!(pinned);
+                    }
+                    if let Some(srv) = remote_srv.as_ref() {
+                        srv.update_snapshot(snap).await;
+                        srv.broadcast_json(json!({ "type": "sessions:list", "sessions": [session.clone()] }));
+                    }
+                    Ok(session)
+                } else {
+                    Err("Could not update session pin".to_owned())
+                }
+            } else {
+                Err(format!("Session '{session_id}' not found"))
             };
             let _ = result.send(outcome);
         }

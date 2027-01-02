@@ -176,6 +176,8 @@ pub enum Act {
     RenameCancel,
     /// Session id, the new title.
     RenameSave(String, String),
+    /// Session id, pinned state.
+    Pin(String, bool),
     /// First delete click: arm it.
     ArmDelete(String),
     /// Second delete click.
@@ -867,6 +869,10 @@ pub fn apply(acrux: &mut super::Acrux, act: Act, ctx: &egui::Context) {
         Act::RenameSave(key, title) => {
             end_rename(acrux);
             send_listed(acrux, &key, |s| Cmd::RenameSession { backend: s.backend, id: s.id, title });
+        }
+        Act::Pin(key, pinned) => {
+            acrux.sidebar.armed_delete = None;
+            send_listed(acrux, &key, |s| Cmd::PinSession { backend: s.backend, id: s.id, pinned });
         }
         Act::ArmDelete(id) => {
             acrux.sidebar.rename = None;

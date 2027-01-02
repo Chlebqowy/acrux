@@ -73,6 +73,7 @@ icons! {
     Shield => "shield", 16;
     File => "file", 14;
     Pencil => "pencil", 14;
+    Pin => "pin", 14;
     Search => "search", 14;
     Globe => "globe", 14;
     /// Acrux: the star spirit.

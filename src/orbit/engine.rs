@@ -662,7 +662,7 @@ pub(crate) fn listed_sessions() -> Vec<SessionSummary> {
         Err(error) => eprintln!("Couldn't load saved Acrux sessions: {error}"),
     }
     metadata.apply_all(&mut list);
-    list.sort_by_key(|s| std::cmp::Reverse(s.updated_ms));
+    list.sort_by_key(|s| (std::cmp::Reverse(s.pinned), std::cmp::Reverse(s.updated_ms)));
     list
 }
 
@@ -758,6 +758,33 @@ pub(crate) fn delete_session(state: &mut AppState, client: &Option<AgentClient>,
             state.sessions.retain(|s| !s.matches(backend, Some(id)));
             state.sidebar_index = state.sidebar_index.min(state.sessions.len().saturating_sub(1));
             state.set_toast("Session deleted");
+            true
+        }
+        Err(e) => {
+            state.set_toast(e);
+            false
+        }
+    }
+}
+
+/// Sidebar pin: keeps a session at the top of the list. A phone tab asks the bridge.
+pub(crate) fn pin_session(state: &mut AppState, client: &Option<AgentClient>, persist: bool, backend: BackendKind, id: &str, pinned: bool) -> bool {
+    let label = if pinned { "Session pinned" } else { "Session unpinned" };
+    if let Some(AgentClient::RemotePhone(pc)) = client {
+        match pc.session_pin(id, pinned) {
+            Ok(()) => state.set_toast(label),
+            Err(e) => state.set_toast(format!("Pin failed: {e}")),
+        }
+        return false;
+    }
+    let stored = if persist { session_meta::set_pinned(backend, id, pinned) } else { Ok(()) };
+    match stored {
+        Ok(()) => {
+            if let Some(s) = state.sessions.iter_mut().find(|s| s.matches(backend, Some(id))) {
+                s.pinned = pinned;
+            }
+            state.order_sessions();
+            state.set_toast(label);
             true
         }
         Err(e) => {

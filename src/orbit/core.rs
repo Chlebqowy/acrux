@@ -134,6 +134,8 @@ pub enum Cmd {
     ToggleTool(String),
     /// Sidebar: give a past session a title.
     RenameSession { backend: BackendKind, id: String, title: String },
+    /// Sidebar: pin or unpin a session at the top of the list.
+    PinSession { backend: BackendKind, id: String, pinned: bool },
     /// Sidebar: take a past session off the list (the agent's own history stays).
     DeleteSession { backend: BackendKind, id: String },
     /// Reuse an already-connected idle Agy ACP process for a fresh session without respawning.
@@ -690,6 +692,7 @@ impl Core {
                 | Cmd::LoadSession { .. }
                 | Cmd::DeleteSession { .. }
                 | Cmd::RenameSession { .. }
+                | Cmd::PinSession { .. }
                 | Cmd::Pick(PickerKind::Session | PickerKind::Backend, _)
                 | Cmd::Palette(_)
                 | Cmd::Sidebar(_, _)
@@ -1241,6 +1244,16 @@ impl Core {
                         if let Some(row) = saved.iter_mut().find(|s| s.matches(backend, Some(&id))) {
                             row.title = title;
                         }
+                    });
+                }
+            }
+            Cmd::PinSession { backend, id, pinned } => {
+                if pin_session(state, client, persist, backend, &id, pinned) && persist {
+                    bins.sessions.send_modify(|saved| {
+                        if let Some(row) = saved.iter_mut().find(|s| s.matches(backend, Some(&id))) {
+                            row.pinned = pinned;
+                        }
+                        saved.sort_by_key(|s| (std::cmp::Reverse(s.pinned), std::cmp::Reverse(s.updated_ms)));
                     });
                 }
             }

@@ -62,6 +62,7 @@ impl AppState {
                             title: "Current session".to_string(),
                             cwd: self.cwd.clone(),
                             updated_at: "now".to_string(),
+                            pinned: false,
                         },
                     );
                 }

@@ -62,6 +62,7 @@ mod desktop {
                 cwd: format!("C:\\Users\\Chlebqowy\\Projects\\workspace-{i}\\acrux"),
                 updated_at: format!("{}m", i + 1),
                 updated_ms: 1_700_000_000_000 - i as i64 * 60_000,
+                pinned: false,
             });
         }
         let old_code: String = (0..60).map(|l| format!("    let v{l} = compute_step({l});\n")).collect();

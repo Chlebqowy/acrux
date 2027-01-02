@@ -1408,6 +1408,7 @@ pub fn discover_agy_sessions(current_cwd: &str, limit: usize) -> Vec<SessionSumm
             title,
             cwd: cwd.clone(),
             updated_at: format_relative_time(mtime),
+            pinned: false,
         };
         if !current_cwd.is_empty() && cwd.eq_ignore_ascii_case(current_cwd) {
             matching_cwd.push(summary);
@@ -1519,6 +1520,7 @@ pub fn discover_claude_sessions(current_cwd: &str, limit: usize) -> Vec<SessionS
             title,
             cwd: cwd.clone(),
             updated_at,
+            pinned: false,
         };
         if !current_cwd.is_empty() && cwd.eq_ignore_ascii_case(current_cwd) {
             matching_cwd.push(summary);
@@ -2147,6 +2149,7 @@ fn codex_session_summary(path: &std::path::Path, mtime: std::time::SystemTime) -
         title,
         cwd,
         updated_at: format_relative_time(mtime),
+        pinned: false,
     })
 }
 

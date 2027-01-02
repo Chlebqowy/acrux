@@ -1898,7 +1898,8 @@ impl AppState {
         let selected = selected.as_deref();
         let backend = self.backend;
         self.sessions.sort_by(|a, b| {
-            b.matches(backend, selected).cmp(&a.matches(backend, selected))
+            b.pinned.cmp(&a.pinned)
+                .then_with(|| b.matches(backend, selected).cmp(&a.matches(backend, selected)))
                 .then_with(|| b.updated_ms.cmp(&a.updated_ms))
                 .then_with(|| a.backend.short_label().cmp(b.backend.short_label()))
                 .then_with(|| a.id.cmp(&b.id))

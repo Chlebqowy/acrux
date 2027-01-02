@@ -37,10 +37,17 @@ pub fn armed(armed: &Option<(String, Instant)>, id: &str) -> bool {
     armed.as_ref().is_some_and(|(at, when)| at == id && when.elapsed() < DELETE_WINDOW)
 }
 
-/// Mobile's `.session-item-wrap`: the row + rename + delete (armed: "Delete" in danger).
+#[derive(Clone, Copy)]
+enum RowBtnTone {
+    Normal,
+    Accent,
+    Danger,
+}
+
+/// Mobile's `.session-item-wrap`: the row + pin (when pinned) + rename + delete (armed: "Delete" in danger).
 /// Returns the row's own response (open the session on click).
 #[allow(clippy::too_many_arguments)]
-pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: bool, kb: bool, v: &View<'_>, acts: &mut Vec<Act>) -> Response {
+pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, pinned: bool, armed: bool, kb: bool, v: &View<'_>, acts: &mut Vec<Act>) -> Response {
     let t = v.t;
     let (wrap, wrap_resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     if !ui.is_rect_visible(wrap) && !kb && !selected && !armed {
@@ -59,6 +66,11 @@ pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: boo
         right = rect.left();
         rect
     });
+    let pin = (!armed && pinned).then(|| {
+        let rect = Rect::from_min_max(pos2(right - 2.0 - 24.0, cy - 14.0), pos2(right - 2.0, cy + 14.0));
+        right = rect.left();
+        rect
+    });
     let title = x.title;
     let row = Rect::from_min_max(inner.min, pos2(right, inner.max.y));
     let r = interact(ui, row, ("row", id), &format!("Open session {title}"), true, Some(selected));
@@ -69,8 +81,15 @@ pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: boo
         if kb {
             focus_ring(ui, wrap, t.surface.row_radius(), t);
         }
+        if let Some(rect) = pin
+            && row_icon_button(ui, rect, &format!("Unpin {title}"), Icon::Pin, 1.0, RowBtnTone::Accent, t)
+                .tip("Unpin session")
+                .clicked()
+        {
+            acts.push(Act::Pin(id.to_owned(), false));
+        }
         if let Some(rect) = rename
-            && row_icon_button(ui, rect, &format!("Rename {title}"), Icon::Pencil, btn_o, false, t).clicked()
+            && row_icon_button(ui, rect, &format!("Rename {title}"), Icon::Pencil, btn_o, RowBtnTone::Normal, t).clicked()
         {
             acts.push(Act::RenameStart(id.to_owned(), title.to_owned()));
         }
@@ -82,7 +101,7 @@ pub fn session_row(ui: &mut Ui, id: &str, x: Row<'_>, selected: bool, armed: boo
             if r.tip("Click again to delete").clicked() {
                 acts.push(Act::Delete(id.to_owned()));
             }
-        } else if row_icon_button(ui, delete, &format!("Delete {title}"), Icon::Trash, btn_o, true, t).tip("Delete session").clicked() {
+        } else if row_icon_button(ui, delete, &format!("Delete {title}"), Icon::Trash, btn_o, RowBtnTone::Danger, t).tip("Delete session").clicked() {
             acts.push(Act::ArmDelete(id.to_owned()));
         }
     }
@@ -162,14 +181,21 @@ pub fn rename_row(ui: &mut Ui, rename: &SessionRename, selected: bool, kb: bool,
     }
 }
 
-/// Mobile's `row_icon_button`: muted until hovered, then a raised square (danger: red icon).
-fn row_icon_button(ui: &Ui, rect: Rect, label: &str, icon: Icon, o: f32, danger: bool, t: &Tokens) -> Response {
+/// Mobile's `row_icon_button`: muted until hovered, then a raised square (danger: red icon, accent: agent ink).
+fn row_icon_button(ui: &Ui, rect: Rect, label: &str, icon: Icon, o: f32, tone: RowBtnTone, t: &Tokens) -> Response {
     let r = interact(ui, rect, label, label, true, None);
     let fg = if r.hovered() {
         ui.painter().rect(rect, t.surface.ctrl_radius, t.fx.surface_hover, Stroke::new(1.0, t.border), StrokeKind::Inside);
-        if danger { t.danger } else { t.text }
+        match tone {
+            RowBtnTone::Danger => t.danger,
+            RowBtnTone::Accent => t.accent_strong,
+            RowBtnTone::Normal => t.text,
+        }
     } else {
-        t.muted
+        match tone {
+            RowBtnTone::Accent => t.accent_strong,
+            RowBtnTone::Normal | RowBtnTone::Danger => t.muted,
+        }
     };
     paint_icon(ui.painter(), icon, rect.center(), 14.0, fg.gamma_multiply(o));
     r

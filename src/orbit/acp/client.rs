@@ -721,6 +721,7 @@ async fn dispatch_incoming(
                             title,
                             cwd,
                             updated_at,
+                            pinned: false,
                         });
                     }
                 }

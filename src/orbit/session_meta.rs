@@ -20,6 +20,7 @@ pub const AUTO_TITLE: usize = 48;
 pub struct SessionMeta {
     pub titles: BTreeMap<String, String>,
     pub removed: BTreeSet<String>,
+    pub pinned: BTreeSet<String>,
 }
 
 fn key(backend: BackendKind, id: &str) -> String {
@@ -85,25 +86,43 @@ impl SessionMeta {
     pub fn remove(&mut self, backend: BackendKind, id: &str) {
         let key = key(backend, id);
         self.titles.remove(&key);
+        self.pinned.remove(&key);
         self.removed.insert(key);
+    }
+
+    pub fn set_pinned(&mut self, backend: BackendKind, id: &str, pinned: bool) {
+        let key = key(backend, id);
+        if pinned {
+            self.pinned.insert(key);
+        } else {
+            self.pinned.remove(&key);
+        }
+    }
+
+    pub fn is_pinned(&self, backend: BackendKind, id: &str) -> bool {
+        self.pinned.contains(&key(backend, id))
     }
 
     pub(crate) fn apply_all(&self, list: &mut Vec<SessionSummary>) {
         list.retain(|row| !self.removed.contains(&row.key()) && super::visibility::listed(&row.key(), &row.title));
         for row in list {
-            if let Some(title) = self.titles.get(&row.key()) {
+            let k = row.key();
+            if let Some(title) = self.titles.get(&k) {
                 row.title.clone_from(title);
             }
+            row.pinned = self.pinned.contains(&k);
         }
     }
 
-    /// Drops removed sessions from `list` and puts custom titles on the rest.
+    /// Drops removed sessions from `list` and puts custom titles and pin state on the rest.
     pub fn apply(&self, backend: BackendKind, list: &mut Vec<SessionSummary>) {
         list.retain(|s| !self.removed.contains(&key(backend, &s.id)) && super::visibility::listed(&key(backend, &s.id), &s.title));
         for s in list.iter_mut() {
-            if let Some(title) = self.titles.get(&key(backend, &s.id)) {
+            let k = key(backend, &s.id);
+            if let Some(title) = self.titles.get(&k) {
                 s.title = title.clone();
             }
+            s.pinned = self.pinned.contains(&k);
         }
     }
 }
@@ -139,12 +158,20 @@ pub fn remove(backend: BackendKind, id: &str) -> Result<(), String> {
     }).map_err(|error| format!("Couldn't save the session list: {error}"))
 }
 
+/// Pins or unpins a session in the user's file.
+pub fn set_pinned(backend: BackendKind, id: &str, pinned: bool) -> Result<(), String> {
+    super::session_store::edit_metadata(|meta| {
+        meta.set_pinned(backend, id, pinned);
+        Ok(())
+    }).map_err(|error| format!("Couldn't save the session list: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn summary(id: &str, title: &str) -> SessionSummary {
-        SessionSummary { backend: BackendKind::Agy, updated_ms: 0, id: id.into(), title: title.into(), cwd: ".".into(), updated_at: "now".into() }
+        SessionSummary { backend: BackendKind::Agy, updated_ms: 0, id: id.into(), title: title.into(), cwd: ".".into(), updated_at: "now".into(), pinned: false }
     }
 
     #[test]
@@ -185,10 +212,23 @@ bridge   reconnect "), "Fix the bridge reconnect");
         let long = "x".repeat(200);
         assert_eq!(meta.rename(BackendKind::Agy, "id", &long).map(|t| t.chars().count()), Ok(MAX_TITLE));
         meta.remove(BackendKind::Local, "chat");
+        meta.set_pinned(BackendKind::Agy, "id", true);
         let dir = std::env::temp_dir().join(format!("acrux-session-meta-{}", std::process::id()));
         let file = dir.join("sessions.json");
         meta.save_to(&file).unwrap();
         assert_eq!(SessionMeta::load_from(&file), meta);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pinned_sessions_apply_and_clear_on_remove() {
+        let mut meta = SessionMeta::default();
+        meta.set_pinned(BackendKind::Claude, "a", true);
+        let mut list = vec![summary("a", "first"), summary("b", "second")];
+        meta.apply(BackendKind::Claude, &mut list);
+        assert!(list[0].pinned);
+        assert!(!list[1].pinned);
+        meta.remove(BackendKind::Claude, "a");
+        assert!(!meta.is_pinned(BackendKind::Claude, "a"));
     }
 }

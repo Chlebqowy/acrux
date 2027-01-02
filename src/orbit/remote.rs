@@ -110,6 +110,11 @@ pub enum RemoteCommand {
         title: String,
         result: oneshot::Sender<Result<Value, String>>,
     },
+    PinSession {
+        session_id: String,
+        pinned: bool,
+        result: oneshot::Sender<Result<Value, String>>,
+    },
     DeleteSessions {
         session_ids: Vec<String>,
         result: oneshot::Sender<Result<Vec<String>, String>>,
@@ -171,6 +176,7 @@ pub struct RemoteSnapshot {
     pub cwd: String,
     pub session_id: String,
     pub session_title: String,
+    pub session_pinned: bool,
     pub backend_name: String,
     pub backend_id: String,
     pub model_id: String,
@@ -897,6 +903,17 @@ async fn run_ws_session(
                                     _ => reply(json!({ "type": "bridge:error", "message": "Session rename timed out" })),
                                 }
                             }
+                            "session:pin" => {
+                                let session_id = msg.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();
+                                let pinned = msg.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+                                let (result, rx) = oneshot::channel();
+                                cmd_tx.send(RemoteCommand::PinSession { session_id, pinned, result });
+                                match tokio::time::timeout(Duration::from_secs(5), rx).await {
+                                    Ok(Ok(Ok(session))) => reply(json!({ "type": "session:pinned", "session": session })),
+                                    Ok(Ok(Err(message))) => reply(json!({ "type": "bridge:error", "message": message })),
+                                    _ => reply(json!({ "type": "bridge:error", "message": "Session pin timed out" })),
+                                }
+                            }
                             "session:delete" => {
                                 let ids: Vec<String> = if let Some(arr) = msg.get("sessionIds").and_then(Value::as_array) {
                                     arr.iter()
@@ -1360,7 +1377,8 @@ pub(crate) fn session_json(s: &RemoteSnapshot) -> Value {
         "effort": s.effort,
         "updatedAt": chrono::Utc::now().timestamp_millis(),
         "eventCount": s.history_events.len(),
-        "unread": flow::is_unread(&s.session_id)
+        "unread": flow::is_unread(&s.session_id),
+        "pinned": s.session_pinned
     })
 }
 
@@ -1837,6 +1855,11 @@ impl RemotePhoneClient {
         self.send_json(json!({ "type": "session:rename", "sessionId": session_id, "title": title }))
     }
 
+    /// Orbit bridge `session:pin` (`naron-proto/src/request.rs`).
+    pub fn session_pin(&self, session_id: &str, pinned: bool) -> Result<()> {
+        self.send_json(json!({ "type": "session:pin", "sessionId": session_id, "pinned": pinned }))
+    }
+
     /// Orbit bridge `session:delete` (`orbit-proto/src/request.rs`).
     pub fn session_delete(&self, session_id: &str) -> Result<()> {
         self.send_json(json!({ "type": "session:delete", "sessionIds": [session_id] }))
@@ -1922,6 +1945,7 @@ fn phone_session(session: &Value) -> Option<SessionSummary> {
         cwd: session.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned(),
         updated_at: "phone".to_owned(),
         updated_ms: session.get("updatedAt").and_then(Value::as_i64).unwrap_or_default(),
+        pinned: session.get("pinned").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -2423,6 +2447,9 @@ mod tests {
                     RemoteCommand::RenameSession { session_id, title, result } => {
                         let _ = result.send(Ok(json!({ "id": session_id, "title": title })));
                     }
+                    RemoteCommand::PinSession { session_id, pinned, result } => {
+                        let _ = result.send(Ok(json!({ "id": session_id, "pinned": pinned })));
+                    }
                     RemoteCommand::DeleteSessions { session_ids, result } => {
                         let _ = result.send(Ok(session_ids));
                     }
@@ -2445,6 +2472,12 @@ mod tests {
         let r1 = recv_by_req_id(&mut reader, "r1").await;
         assert_eq!(r1["type"], "session:renamed");
         assert_eq!(r1["session"]["title"], "Renamed");
+
+        // session:pin
+        write_ws_client_text(&mut writer, &json!({ "type": "session:pin", "reqId": "r1p", "sessionId": "s-1", "pinned": true }).to_string()).await.unwrap();
+        let r1p = recv_by_req_id(&mut reader, "r1p").await;
+        assert_eq!(r1p["type"], "session:pinned");
+        assert_eq!(r1p["session"]["pinned"], true);
 
         // session:delete
         write_ws_client_text(&mut writer, &json!({ "type": "session:delete", "reqId": "r2", "sessionIds": ["s-1", "s-2"] }).to_string()).await.unwrap();
