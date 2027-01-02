@@ -353,7 +353,7 @@ pub(super) fn row(ui: &mut Ui, x: Row<'_>, selected: bool, v: &View<'_>) -> Resp
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, x.title));
     if ui.is_rect_visible(rect) {
         row_back(ui, rect, selected, r.hovered(), v.t);
-        row_content(ui, rect, rect.right() - 8.0, x, v.t);
+        let _ = row_content(ui, rect, rect.right() - 8.0, x, false, v.t);
     }
     r
 }
@@ -369,8 +369,8 @@ pub(super) fn row_back(ui: &Ui, rect: Rect, selected: bool, hovered: bool, t: &T
     }
 }
 
-/// A row's inside, its tag and time ending at `side_r`.
-pub(super) fn row_content(ui: &Ui, rect: Rect, side_r: f32, x: Row<'_>, t: &Tokens) {
+/// A row's inside, its tag and time ending at `side_r`. Returns `true` if the inline pin icon was clicked.
+pub(super) fn row_content(ui: &Ui, rect: Rect, side_r: f32, x: Row<'_>, pinned: bool, t: &Tokens) -> bool {
     let title = x.title;
     let p = ui.painter();
     let cy = rect.center().y;
@@ -389,8 +389,21 @@ pub(super) fn row_content(ui: &Ui, rect: Rect, side_r: f32, x: Row<'_>, t: &Toke
     let time = galley(ui, x.age, META, t.muted);
     let time_l = side_r - time.size().x;
     text_left(p, time, time_l, sub_c, t.muted);
-    let name = one_line(ui, title, ITEM, t.text, tag_rect.left() - 8.0 - text_l);
-    text_left(p, name, text_l, title_c, t.text);
+    let mut unpin_clicked = false;
+    let pin_indent = if pinned {
+        let pin_center = pos2(text_l + 5.0, title_c);
+        let hit = Rect::from_center_size(pin_center, vec2(18.0, 20.0));
+        let r = crate::ui::widgets::interact(ui, hit, ("unpin", x.id), &format!("Unpin {title}"), true, None)
+            .tip("Unpin session");
+        let colour = if r.hovered() { t.text } else { t.accent_strong };
+        paint_icon(p, Icon::Pin, pin_center, 10.5, colour);
+        unpin_clicked = r.clicked();
+        14.0
+    } else {
+        0.0
+    };
+    let name = one_line(ui, title, ITEM, t.text, tag_rect.left() - 8.0 - (text_l + pin_indent));
+    text_left(p, name, text_l + pin_indent, title_c, t.text);
     let indent = if x.folder { 14.0 } else { 0.0 };
     let room = time_l - 8.0 - (text_l + indent);
     if !x.sub.is_empty() && room > 16.0 {
@@ -402,6 +415,7 @@ pub(super) fn row_content(ui: &Ui, rect: Rect, side_r: f32, x: Row<'_>, t: &Toke
         };
         text_left(p, sub, text_l + indent, sub_c, t.muted);
     }
+    unpin_clicked
 }
 
 fn command_list(ui: &mut Ui, commands: &[SlashCommandInfo], v: &View<'_>, acts: &mut Vec<Act>) {
